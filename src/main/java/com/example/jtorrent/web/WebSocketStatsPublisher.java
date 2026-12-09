@@ -33,9 +33,21 @@ public class WebSocketStatsPublisher {
         subscribeToEvents();
     }
 
+    private final java.util.function.Consumer<TransferStatsEvent> statsListener = this::onTransferStats;
+    private final java.util.function.Consumer<TorrentEvent> torrentListener = this::onTorrentEvent;
+
     private void subscribeToEvents() {
-        EventBus.getInstance().subscribe(TransferStatsEvent.class, this::onTransferStats);
-        EventBus.getInstance().subscribe(TorrentEvent.class, this::onTorrentEvent);
+        EventBus.getInstance().subscribe(TransferStatsEvent.class, statsListener);
+        EventBus.getInstance().subscribe(TorrentEvent.class, torrentListener);
+    }
+
+    /**
+     * The port the server socket is bound to.
+     *
+     * @return port, or the configured port when not started
+     */
+    public int getPort() {
+        return serverSocket != null ? serverSocket.getLocalPort() : port;
     }
 
     public void start() {
@@ -67,6 +79,8 @@ public class WebSocketStatsPublisher {
         } catch (IOException ignored) {
         }
 
+        EventBus.getInstance().unsubscribe(TransferStatsEvent.class, statsListener);
+        EventBus.getInstance().unsubscribe(TorrentEvent.class, torrentListener);
         connections.forEach(WebSocketConnection::close);
         connections.clear();
         executor.shutdown();
@@ -177,9 +191,12 @@ public class WebSocketStatsPublisher {
     }
 
     private void onTransferStats(TransferStatsEvent event) {
-        String json = String.format(
-                "{\"type\":\"stats\",\"downloadRate\":%d,\"uploadRate\":%d,\"downloaded\":%d,\"uploaded\":%d}",
-                event.getDownloadRate(), event.getUploadRate(), event.getDownloadedBytes(), event.getUploadedBytes());
+        String json = String.format(java.util.Locale.ROOT,
+                "{\"type\":\"stats\",\"hash\":\"%s\",\"downloadRate\":%d,\"uploadRate\":%d,"
+                        + "\"downloaded\":%d,\"uploaded\":%d,\"peers\":%d,\"progress\":%s}",
+                bytesToHex(event.getInfoHash()), event.getDownloadRate(), event.getUploadRate(),
+                event.getDownloadedBytes(), event.getUploadedBytes(), event.getActivePeers(),
+                Double.toString(event.getProgress()));
         broadcast(json);
     }
 

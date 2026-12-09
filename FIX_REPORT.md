@@ -143,13 +143,26 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
   accounting itself is covered by `UploadHandlerAccountingTest` (P1) and the round trip above. Seeding after
   completion is a separate item to decide.
 
+## P7 — TransferStatsEvent was never published (commit `PENDING`)
+
+- **Problem:** `WebSocketStatsPublisher` listened for `TransferStatsEvent`, but nothing in the codebase ever published
+  one, so WebSocket clients never received stats; the frame also had no torrent hash, peer count or progress.
+- **Tests:** `TransferStatsPublishingTest`: `tick()` publishes exactly one event per *running* torrent with real
+  rate/bytes/peers/progress; `start()` schedules at a fixed 1 s period; end to end, a `WebServer` on ports 0 with a
+  raw RFC 6455 client (`support/RawWebSocketClient`) receives `{"type":"stats",...}` frames carrying the real values.
+- **RED:** `Expected size: 1 but was: 0` (no event published); `Wanted but not invoked: scheduleAtFixedRate`;
+  `SocketTimeoutException: Read timed out` (no frame arrives).
+- **Fix:** new `web/TransferStatsTicker` (1 s, injected scheduler); `WebServer` takes a sessions supplier
+  (`HeadlessServer` passes the session manager), exposes the bound WebSocket port; the stats frame now includes
+  `hash`, `peers`, `progress`; the publisher unsubscribes from the `EventBus` on stop (it leaked listeners before).
+
 ## Not started
 
-P7, P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20,
+P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20,
 W1 – W14, G1 – G3, `NoPlaceholdersGuardTest`, class-reachability test, JaCoCo threshold raise,
 final test counts / coverage before-after / README change list.
 
 ## Test counts so far
 
-Last full run: 1156 run, 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
+Last full run: 1159 run, 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
 16 % branch); before/after coverage figures will be added in the final report.

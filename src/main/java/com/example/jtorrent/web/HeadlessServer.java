@@ -24,7 +24,7 @@ public class HeadlessServer {
         RestRouter router = new RestRouter(torrentController, peerController, statsController);
         AuthManager authManager = new AuthManager(config.getWebPassword());
 
-        this.webServer = new WebServer(config, router, authManager);
+        this.webServer = new WebServer(config, router, authManager, sessionManager::getAllSessions);
     }
 
     public void start() throws Exception {

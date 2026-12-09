@@ -22,14 +22,35 @@ public class WebServer {
     private final RestRouter router;
     private final WebSocketStatsPublisher statsPublisher;
     private final ExecutorService executor;
+    private final TransferStatsTicker statsTicker;
+    private final java.util.concurrent.ScheduledExecutorService tickScheduler =
+            Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread t = new Thread(r, "transfer-stats-ticker");
+                t.setDaemon(true);
+                return t;
+            });
     private HttpServer server;
     private final AtomicBoolean running = new AtomicBoolean(false);
 
     public WebServer(Config config, RestRouter router, AuthManager authManager) {
+        this(config, router, authManager, java.util.List::of);
+    }
+
+    /**
+     * Create a server that also streams transfer statistics of the given sessions over WebSocket.
+     *
+     * @param config      configuration (web and WebSocket ports, 0 picks a free port)
+     * @param router      REST router
+     * @param authManager authentication
+     * @param sessions    sessions whose statistics are published each second
+     */
+    public WebServer(Config config, RestRouter router, AuthManager authManager,
+            java.util.function.Supplier<java.util.Collection<com.example.jtorrent.core.TorrentSession>> sessions) {
         this.port = config.getWebPort();
         this.router = router;
         this.authManager = authManager;
         this.statsPublisher = new WebSocketStatsPublisher(config.getWebSocketPort());
+        this.statsTicker = new TransferStatsTicker(sessions, tickScheduler);
         this.executor = Executors.newFixedThreadPool(Runtime.getRuntime().availableProcessors() * 2);
     }
 
@@ -48,6 +69,7 @@ public class WebServer {
 
         server.start();
         statsPublisher.start();
+        statsTicker.start();
 
         logger.info("Web server started on port %d", port);
     }
@@ -60,10 +82,21 @@ public class WebServer {
         if (server != null) {
             server.stop(0);
         }
+        statsTicker.stop();
+        tickScheduler.shutdownNow();
         statsPublisher.stop();
         executor.shutdown();
 
         logger.info("Web server stopped");
+    }
+
+    /**
+     * The WebSocket port actually bound.
+     *
+     * @return port
+     */
+    public int getWebSocketPort() {
+        return statsPublisher.getPort();
     }
 
     public boolean isRunning() {
