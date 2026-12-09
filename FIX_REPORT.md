@@ -118,7 +118,7 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
 - **Open:** a session-level "uploaded equals bytes served" test needs a seeding path (session does not verify existing
   files on start); the figure is covered at the announcer/protocol level.
 
-## P5 — /api/stats returned hard-coded zeros (commit `PENDING`)
+## P5 — /api/stats returned hard-coded zeros (commit `e5162ff`)
 
 - **Problem:** `totalUploaded`, `downloadRate`, `uploadRate` were literal 0, so `shareRatio` was always 0.
 - **Tests:** `StatsControllerContractTest` (parses the real JSON envelope; asserts the exact key set and every value
