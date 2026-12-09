@@ -33,8 +33,10 @@ FROM eclipse-temurin:21-jre-jammy AS runtime
 RUN groupadd --gid 1000 appuser \
     && useradd --uid 1000 --gid appuser --shell /bin/false --create-home appuser
 
-# Install curl for container health checks.
+# Apply OS security patches (base image lags behind fixed glibc builds) and
+# install curl for container health checks.
 RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/*
 
