@@ -1,0 +1,76 @@
+# FIX_REPORT
+
+Branch: `fix/placeholders-and-wiring` (not pushed). Work follows the test-first workflow:
+RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), one commit per item.
+
+**Progress: audit + 3 of 24 numbered items done. This report is a checkpoint, not the final report.**
+
+## 0.2 — No-skipped-tests audit (commit `6ab68fd`)
+
+- **Tests written first:** `meta/NoSkippedTestsGuardTest` (source scan: skip annotations, assumptions,
+  `Thread.sleep`, empty catches, assertion-free tests).
+- **RED:** the guard flagged 11 `Thread.sleep` calls, 2 empty catches, 7 assertion-free tests
+  (e.g. `UPnPManagerTest`, `NatPmpManagerTest`, `ArgsParserUnitTest`, `TorrentCreatorTest`,
+  `DhtNodeComprehensiveTest`, `MessageStreamEncryptionTest#computeSecretDeterministic`).
+- **Fix:** sleeps replaced by latches / Awaitility (`awaitility` 4.2.1 added as test dependency);
+  vacuous tests given real assertions; `TransferStats` got an injectable clock;
+  `PerformanceMetrics` got `isClosed()`, `getLogIntervalSeconds()` and a package-private
+  periodic-log hook; `NatPmpManager.isRunning()` added. CI: removed `-DskipITs` and both
+  `-DskipTests`; added `.github/scripts/check-test-reports.sh` and a CI step that fails on any
+  skipped test or an empty run.
+- **Consolidation decisions:** none yet.
+- **OPEN (not done):** `-DfailIfNoTests=false` / `failIfNoSpecifiedTests=false` remain in `ci.yml`
+  and `nightly.yml`. They can only be removed once real `*IntegrationTest` / `*Stress*` classes
+  exist (G2). The strict "no skip flags in build config" guard test is intentionally **not yet
+  committed** so the branch stays green; it must be added together with G2.
+- **OPEN:** `UPnPManagerTest` still performs real LAN discovery; it is replaced under W5.
+- **OPEN:** audit of `DiagnosticDumpTest` (os.name branching), `PortMappingServiceTest`,
+  `BencodeExceptionTest` is not finished (guard does not detect those patterns yet).
+
+## P1 — Upload speed/total were random numbers (commit `ca44c47`)
+
+- **Tests first:** `TransferStatsUploadRateTest` (4), `UploadHandlerAccountingTest`,
+  `TorrentSessionUploadFiguresTest`, `TransferSummaryPresenterTest` (4).
+- **RED:** `expected: 0L but was: -1L` (rate/total stubs), `expected: 6753L but was: -1L`
+  (UploadHandler total), presenter tests `UnsupportedOperationException`.
+- **Fix:** `TransferStats` keeps timestamped upload samples and exposes
+  `getUploadRateBytesPerSec()` over a 5 s sliding window using an injected clock.
+  `TorrentSession` implements new `core/TransferView` and delegates to `TransferStats`;
+  all simulated fields/methods deleted. TUI, status bar and statistics panel read real values;
+  display logic moved to JavaFX-free `gui/presenter/TransferSummaryPresenter`.
+- **Open:** the persisted `DownloadState.uploadedBytes` is added to the total under P6.
+
+## P2 — Connected-peer count inflated (commit `e833366`)
+
+- **Tests first:** `TorrentSessionPeerCountTest` (4).
+- **RED:** `expected: 3 but was: 0`, `expected: 1 but was: 0`.
+- **Fix:** removed `Math.max(1, workers)` and `connectedPeersEstimate`. A concurrent set of
+  handshaken peers is updated through `onPeerHandshakeComplete` / `onPeerDisconnected`, called
+  after the handshake on both outbound and inbound paths and on disconnect.
+- **Open:** the test drives the two hooks directly; the loopback "3 real peers" version arrives
+  with the G2 integration tests.
+
+## B1 — Peer ID never randomised (commit `4f5a04f`)
+
+- **Tests first:** `TorrentSessionPeerIdTest` (4), including a loopback test with a fake HTTP
+  tracker and fake peer that compares the announced `peer_id` with the handshake peer ID.
+- **RED:** `expected "-PN0100-" but was "-JT0100-"`, identical IDs across sessions, all-zero
+  12-byte random part.
+- **Fix:** one ID per session (`FormatUtils.generatePeerId()`, 12 random digits, prefix
+  `-PN0100-`), used for every announce, handshake and metadata fetch. `FormatUtilsTest` prefix
+  assertion updated for the new client prefix (test change is intentional).
+- **Note:** the audit text said the ID "changes on every announce"; in fact it was constant
+  (`copyOfRange` filled a throwaway copy), so the real defect was the zero-filled random part.
+- **Open:** the "same ID across start/re-announce/stop" assertion covers announces seen so far;
+  `stopped`/`completed` announces arrive with P4.
+
+## Not started
+
+P3, P4, P5, P6, P7, P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20,
+W1 – W14, G1 – G3, `NoPlaceholdersGuardTest`, class-reachability test, JaCoCo threshold raise,
+final test counts / coverage before-after / README change list.
+
+## Test counts so far
+
+Last full run: 1122 run, 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
+16 % branch); before/after coverage figures will be added in the final report.
