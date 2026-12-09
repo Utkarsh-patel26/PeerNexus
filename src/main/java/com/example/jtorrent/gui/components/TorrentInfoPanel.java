@@ -260,15 +260,16 @@ public class TorrentInfoPanel extends TabPane {
         content.setPadding(new Insets(10));
 
         TorrentFile torrentFile = session.getTorrentFile();
-        int numPieces = torrentFile.pieceCount();
+        int numPieces = torrentFile != null ? torrentFile.pieceCount() : 0;
+        java.util.BitSet completed = session.getCompletedPiecesSnapshot();
 
         // Create canvas for piece visualization
         Canvas canvas = new Canvas(600, 400);
         GraphicsContext gc = canvas.getGraphicsContext2D();
 
         // Calculate grid dimensions
-        int cols = (int) Math.ceil(Math.sqrt(numPieces));
-        int rows = (int) Math.ceil((double) numPieces / cols);
+        int cols = Math.max(1, (int) Math.ceil(Math.sqrt(numPieces)));
+        int rows = Math.max(1, (int) Math.ceil((double) numPieces / cols));
         double cellWidth = canvas.getWidth() / cols;
         double cellHeight = canvas.getHeight() / rows;
 
@@ -279,9 +280,7 @@ public class TorrentInfoPanel extends TabPane {
             double x = col * cellWidth;
             double y = row * cellHeight;
 
-            // TODO: Get actual piece status from PieceManager
-            // For now, draw empty (white) pieces
-            gc.setFill(Color.LIGHTGRAY);
+            gc.setFill(completed.get(i) ? Color.GREEN : Color.LIGHTGRAY);
             gc.fillRect(x, y, cellWidth - 1, cellHeight - 1);
         }
 

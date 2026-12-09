@@ -26,8 +26,9 @@ public class PieceMapPanel extends BorderPane {
     private Label statsLabel;
     private Timeline refreshTimeline;
 
-    private static final int PIECE_SIZE = 10; // Size of each piece square in pixels
-    private static final int PIECES_PER_ROW = 50;
+    private static final int MAX_PIECE_SIZE = 10; // Preferred size of each piece square in pixels
+    private static final int MAX_CANVAS_DIM = 8000; // JavaFX textures fail (blank canvas) beyond ~8192px
+    private static final int PADDING = 10;
 
     public PieceMapPanel() {
         initializeUI();
@@ -89,9 +90,20 @@ public class PieceMapPanel extends BorderPane {
                 return;
             }
 
-            int rows = (int) Math.ceil(totalPieces / (double) PIECES_PER_ROW);
-            double desiredWidth = PIECES_PER_ROW * PIECE_SIZE + 20;
-            double desiredHeight = rows * PIECE_SIZE + 20;
+            // Pick a layout that keeps the canvas within the texture limit, even for huge torrents
+            int pieceSize = MAX_PIECE_SIZE;
+            int perRow = 50;
+            int rows = (int) Math.ceil(totalPieces / (double) perRow);
+            while (rows * pieceSize + 2 * PADDING > MAX_CANVAS_DIM && pieceSize > 2) {
+                pieceSize--;
+            }
+            if (rows * pieceSize + 2 * PADDING > MAX_CANVAS_DIM) {
+                perRow = (int) Math.ceil(Math.sqrt(totalPieces * 4.0));
+                rows = (int) Math.ceil(totalPieces / (double) perRow);
+                pieceSize = Math.max(1, Math.min(pieceSize, (MAX_CANVAS_DIM - 2 * PADDING) / Math.max(rows, perRow)));
+            }
+            double desiredWidth = perRow * pieceSize + 2 * PADDING;
+            double desiredHeight = rows * pieceSize + 2 * PADDING;
             if (canvas.getWidth() != desiredWidth) {
                 canvas.setWidth(desiredWidth);
             }
@@ -99,20 +111,15 @@ public class PieceMapPanel extends BorderPane {
                 canvas.setHeight(desiredHeight);
             }
 
-            // Get graphics context from canvas
             GraphicsContext gc = canvas.getGraphicsContext2D();
-
-            // Clear canvas first
             gc.setFill(Color.web("#2f3136"));
             gc.fillRect(0, 0, canvas.getWidth(), canvas.getHeight());
 
-            // Draw pieces
+            int gap = pieceSize > 2 ? 1 : 0;
             int downloaded = 0;
             for (int i = 0; i < totalPieces; i++) {
-                int row = i / PIECES_PER_ROW;
-                int col = i % PIECES_PER_ROW;
-                int x = col * PIECE_SIZE + 10;
-                int y = row * PIECE_SIZE + 10;
+                int x = (i % perRow) * pieceSize + PADDING;
+                int y = (i / perRow) * pieceSize + PADDING;
 
                 if (bitfield.get(i)) {
                     gc.setFill(Color.web("#43b581")); // Green for downloaded (matches theme)
@@ -121,7 +128,7 @@ public class PieceMapPanel extends BorderPane {
                     gc.setFill(Color.web("#40444b")); // Dark gray for not downloaded
                 }
 
-                gc.fillRect(x, y, PIECE_SIZE - 1, PIECE_SIZE - 1);
+                gc.fillRect(x, y, pieceSize - gap, pieceSize - gap);
             }
 
             // Update stats
