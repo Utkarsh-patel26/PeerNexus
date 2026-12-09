@@ -34,6 +34,7 @@ public class TransferStats {
     private final java.util.function.LongSupplier clock;
     private long lastLogTime;
     private final SlidingRate uploadRate;
+    private final SlidingRate downloadRate;
     private long lastDownloadBytes = 0;
     private long lastUploadBytes = 0;
 
@@ -54,6 +55,7 @@ public class TransferStats {
         this.clock = clock;
         this.lastLogTime = clock.getAsLong();
         this.uploadRate = new SlidingRate(clock, RATE_WINDOW_MS);
+        this.downloadRate = new SlidingRate(clock, RATE_WINDOW_MS);
     }
 
     /**
@@ -64,6 +66,7 @@ public class TransferStats {
     public void recordDownload(int bytes) {
         downloadedBlocks.incrementAndGet();
         downloadedBytes.addAndGet(bytes);
+        downloadRate.record(bytes);
     }
 
     /**
@@ -217,6 +220,15 @@ public class TransferStats {
      */
     public long getUploadRateBytesPerSec() {
         return uploadRate.bytesPerSecond();
+    }
+
+    /**
+     * Download rate over the sliding window.
+     *
+     * @return bytes per second
+     */
+    public long getDownloadRateBytesPerSec() {
+        return downloadRate.bytesPerSecond();
     }
 
     public long getUploadedBytes() {

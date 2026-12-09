@@ -13,6 +13,13 @@ public interface TransferView {
     long getUploadRateBytesPerSec();
 
     /**
+     * Download rate over the sliding window.
+     *
+     * @return bytes per second
+     */
+    long getDownloadRateBytesPerSec();
+
+    /**
      * Bytes uploaded since the session started (plus any persisted total).
      *
      * @return total uploaded bytes

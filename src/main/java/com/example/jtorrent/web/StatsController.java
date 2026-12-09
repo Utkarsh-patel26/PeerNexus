@@ -34,6 +34,9 @@ public class StatsController {
                     totalDownloaded += downloadState.getDownloadedBytes();
                 }
                 totalPeers += session.getConnectedPeerCount();
+                totalUploaded += session.getTotalUploadedBytes();
+                downloadRate += session.getDownloadRateBytesPerSec();
+                uploadRate += session.getUploadRateBytesPerSec();
 
                 if (session.isRunning()) {
                     if (session.isComplete()) {

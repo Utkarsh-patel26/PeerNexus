@@ -15,6 +15,11 @@ class TransferSummaryPresenterTest {
         }
 
         @Override
+        public long getDownloadRateBytesPerSec() {
+            return 0;
+        }
+
+        @Override
         public long getTotalUploadedBytes() {
             return total;
         }

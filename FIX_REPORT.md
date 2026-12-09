@@ -118,13 +118,22 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
 - **Open:** a session-level "uploaded equals bytes served" test needs a seeding path (session does not verify existing
   files on start); the figure is covered at the announcer/protocol level.
 
+## P5 — /api/stats returned hard-coded zeros (commit `PENDING`)
+
+- **Problem:** `totalUploaded`, `downloadRate`, `uploadRate` were literal 0, so `shareRatio` was always 0.
+- **Tests:** `StatsControllerContractTest` (parses the real JSON envelope; asserts the exact key set and every value
+  across three sessions: running, seeding, stopped) and `TransferStatsDownloadRateTest` (new download window).
+- **RED:** `expected: 2000L but was: 0L` (totalUploaded); `expected: 800L but was: 0L`.
+- **Fix:** `StatsController` sums `TransferView` figures; `TransferStats` gained a download `SlidingRate`;
+  `TransferView`/`TorrentSession` expose `getDownloadRateBytesPerSec()`.
+
 ## Not started
 
-P5, P6, P7, P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20,
+P6, P7, P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20,
 W1 – W14, G1 – G3, `NoPlaceholdersGuardTest`, class-reachability test, JaCoCo threshold raise,
 final test counts / coverage before-after / README change list.
 
 ## Test counts so far
 
-Last full run: 1149 run, 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
+Last full run: 1153 run, 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
 16 % branch); before/after coverage figures will be added in the final report.

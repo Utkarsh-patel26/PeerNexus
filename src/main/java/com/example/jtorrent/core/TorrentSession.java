@@ -2158,6 +2158,17 @@ public class TorrentSession implements TransferView {
   }
 
   /**
+   * Download rate over the sliding window, from blocks actually received.
+   *
+   * @return download rate in bytes/sec
+   */
+  @Override
+  public long getDownloadRateBytesPerSec() {
+    TransferStats stats = transferStats;
+    return stats != null ? stats.getDownloadRateBytesPerSec() : 0;
+  }
+
+  /**
    * Total bytes actually uploaded to peers.
    *
    * @return total uploaded bytes
