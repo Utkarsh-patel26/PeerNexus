@@ -27,6 +27,27 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
 - **OPEN:** audit of `DiagnosticDumpTest` (os.name branching), `PortMappingServiceTest`,
   `BencodeExceptionTest` is not finished (guard does not detect those patterns yet).
 
+## 0.2 audit, part 2 — DiagnosticDumpTest, PortMappingServiceTest, BencodeExceptionTest
+
+- **Tests first:** `DiagnosticDumpTest$OperatingSystemReportingTests` (Windows + Linux names injected),
+  `...ErrorHandlingTests` (output dir whose parent is a regular file), `PortMappingServiceTest$PortMappingTests`
+  (injected gateway discovery), `BencodeExceptionTest` (4 parser-behaviour tests replacing 2 tautologies).
+- **RED:** Linux case reported the host OS: `OS: Windows 11 10.0` instead of `OS: Linux`
+  (the Windows case only passed because the host is Windows, i.e. it would fail on Linux CI);
+  `PortMappingServiceTest` `TimeoutException` (injection ignored, real network discovery ran).
+  `BencodeExceptionTest` exercises existing behaviour, so it was proven sensitive by mutation:
+  changing the parser message made `parserReportsUnterminatedIntegerWithPosition` fail with
+  `Integer never ends near 1 ==> expected: <true> but was: <false>`; the mutation was reverted.
+- **Fix:** `DiagnosticDump.generateDump(..., Function<String,String> systemProperty)` overload
+  (old signature delegates with `System::getProperty`). The OS-dependent "impossible path" in the test
+  is gone; the test now uses a path under a regular file, which fails on every OS. `PortMappingService`
+  got a constructor taking a gateway-discovery `Supplier`; the old tests that swallowed exceptions or only
+  asserted `assertNotNull(new X())` now assert real state.
+- **Test correction (my test, not the code):** my first Bencode assertion expected position 0; the parser reports
+  the position where the digits start (1). Test fixed; parser unchanged.
+- **Open:** `PortMappingService` still ends with a stub ("UPnP fallback not in this class"); replaced under W5.
+  The fake-gateway test of a *successful* mapping needs a configurable NAT-PMP port (W5).
+
 ## P1 — Upload speed/total were random numbers (commit `ca44c47`)
 
 - **Tests first:** `TransferStatsUploadRateTest` (4), `UploadHandlerAccountingTest`,
@@ -72,5 +93,5 @@ final test counts / coverage before-after / README change list.
 
 ## Test counts so far
 
-Last full run: 1122 run, 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
+Last full run: 1127 run, 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
 16 % branch); before/after coverage figures will be added in the final report.

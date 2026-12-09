@@ -9,6 +9,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 public final class PortMappingService implements AutoCloseable {
     private final int port;
+    private final java.util.function.Supplier<Optional<InetAddress>> gatewayDiscovery;
     private final AtomicReference<MappingMethod> activeMethod = new AtomicReference<>();
     private NatPmpManager natPmpManager;
     private PcpManager pcpManager;
@@ -16,7 +17,19 @@ public final class PortMappingService implements AutoCloseable {
     private volatile int mappedPort;
 
     public PortMappingService(int port) {
+        this(port, NatPmpManager::discoverGateway);
+    }
+
+    /**
+     * Create a service with an injectable gateway discovery.
+     *
+     * @param port             local port to map
+     * @param gatewayDiscovery finds the gateway address
+     */
+    public PortMappingService(int port,
+            java.util.function.Supplier<Optional<InetAddress>> gatewayDiscovery) {
         this.port = port;
+        this.gatewayDiscovery = gatewayDiscovery;
     }
 
     public CompletableFuture<MappingResult> mapPort(Duration lifetime) {
@@ -38,7 +51,7 @@ public final class PortMappingService implements AutoCloseable {
     private CompletableFuture<MappingResult> tryNatPmp(Duration lifetime) {
         return CompletableFuture.supplyAsync(() -> {
             try {
-                Optional<InetAddress> gateway = NatPmpManager.discoverGateway();
+                Optional<InetAddress> gateway = gatewayDiscovery.get();
                 if (gateway.isEmpty()) {
                     return new MappingResult(false, null, 0, "No gateway found");
                 }
@@ -67,7 +80,7 @@ public final class PortMappingService implements AutoCloseable {
     private CompletableFuture<MappingResult> tryPcp(Duration lifetime) {
         return CompletableFuture.supplyAsync(() -> {
             try {
-                Optional<InetAddress> gateway = NatPmpManager.discoverGateway();
+                Optional<InetAddress> gateway = gatewayDiscovery.get();
                 if (gateway.isEmpty()) {
                     return new MappingResult(false, null, 0, "No gateway found");
                 }

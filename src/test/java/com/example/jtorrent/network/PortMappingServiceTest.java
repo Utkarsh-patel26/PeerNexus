@@ -31,10 +31,13 @@ class PortMappingServiceTest {
     class ConstructionTests {
 
         @Test
-        @DisplayName("Should create with port")
-        void shouldCreateWithPort() {
+        @DisplayName("Should start with nothing mapped")
+        void shouldStartWithNothingMapped() {
             portMappingService = new PortMappingService(TEST_PORT);
-            assertNotNull(portMappingService);
+
+            assertTrue(portMappingService.getActiveMethod().isEmpty());
+            assertTrue(portMappingService.getExternalAddress().isEmpty());
+            assertEquals(0, portMappingService.getMappedPort());
         }
     }
 
@@ -43,22 +46,23 @@ class PortMappingServiceTest {
     class PortMappingTests {
 
         @Test
-        @DisplayName("Should attempt to map port")
-        void shouldAttemptToMapPort() {
-            portMappingService = new PortMappingService(TEST_PORT);
+        @DisplayName("Should fail with a clear error and no active method when no gateway is found")
+        void shouldFailWhenNoGatewayIsFound() throws Exception {
+            java.util.concurrent.atomic.AtomicInteger discoveries =
+                    new java.util.concurrent.atomic.AtomicInteger();
+            portMappingService = new PortMappingService(TEST_PORT, () -> {
+                discoveries.incrementAndGet();
+                return Optional.empty();
+            });
 
-            CompletableFuture<PortMappingService.MappingResult> future = portMappingService
-                    .mapPort(Duration.ofHours(1));
+            PortMappingService.MappingResult result =
+                    portMappingService.mapPort(Duration.ofHours(1)).get(5, TimeUnit.SECONDS);
 
-            assertNotNull(future);
-
-            // Will fail without actual UPnP/NAT-PMP router
-            try {
-                PortMappingService.MappingResult result = future.get(2, TimeUnit.SECONDS);
-                assertNotNull(result);
-            } catch (Exception e) {
-                // Expected in test environment
-            }
+            assertFalse(result.success());
+            assertNotNull(result.error());
+            assertTrue(discoveries.get() >= 1, "injected discovery must be used");
+            assertTrue(portMappingService.getActiveMethod().isEmpty());
+            assertEquals(0, portMappingService.getMappedPort());
         }
     }
 
@@ -183,10 +187,12 @@ class PortMappingServiceTest {
         @Test
         @DisplayName("Should be usable with try-with-resources")
         void shouldBeUsableWithTryWithResources() {
+            PortMappingService escaped;
             try (PortMappingService service = new PortMappingService(TEST_PORT)) {
-                assertNotNull(service);
+                escaped = service;
+                assertEquals(0, service.getMappedPort());
             }
-            // Auto-closed
+            assertTrue(escaped.getActiveMethod().isEmpty());
         }
     }
 }

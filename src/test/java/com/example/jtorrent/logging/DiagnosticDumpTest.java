@@ -331,29 +331,47 @@ class DiagnosticDumpTest {
     class ErrorHandlingTests {
 
         @Test
-        @DisplayName("Should handle invalid directory gracefully")
-        void shouldThrowIOExceptionForInvalidDirectory() {
-            // On most systems, Files.createDirectories will succeed or create parent dirs
-            // Test with a path that is truly impossible to create (e.g., on Windows,
-            // invalid chars)
-            assertDoesNotThrow(() -> {
-                try {
-                    Path invalidDir;
-                    if (System.getProperty("os.name").toLowerCase().contains("win")) {
-                        // Windows-specific invalid path - Paths.get may throw InvalidPathException
-                        invalidDir = Paths.get("C:\\invalid<>path|with*illegal?chars");
-                    } else {
-                        // Unix-specific - try to create in root which requires permissions
-                        invalidDir = Paths.get("/root/test_impossible_dir_" + System.currentTimeMillis());
-                    }
-                    DiagnosticDump.generateDump(invalidDir, "test", null);
-                } catch (Exception e) {
-                    // Expected on most systems - InvalidPathException or IOException
-                    assertTrue(e instanceof IOException || e instanceof InvalidPathException ||
-                            e instanceof FileSystemException,
-                            "Expected IOException, InvalidPathException or FileSystemException, got: " + e.getClass());
-                }
-            });
+        @DisplayName("Should fail with IOException when the output directory cannot be created")
+        void shouldThrowIOExceptionWhenOutputDirectoryCannotBeCreated() throws IOException {
+            // A directory path whose parent is a regular file cannot be created on any OS.
+            Path blocker = Files.createFile(tempDir.resolve("blocker"));
+            Path impossible = blocker.resolve("dumps");
+
+            assertThrows(IOException.class,
+                    () -> DiagnosticDump.generateDump(impossible, "test", null));
+            assertFalse(Files.exists(impossible));
+        }
+    }
+
+    @Nested
+    @DisplayName("Operating System Reporting Tests")
+    class OperatingSystemReportingTests {
+
+        private String dumpWithOs(String osName, String osVersion) throws IOException {
+            java.util.Map<String, String> props = new java.util.HashMap<>();
+            props.put("os.name", osName);
+            props.put("os.version", osVersion);
+            props.put("os.arch", "amd64");
+            Path dump = DiagnosticDump.generateDump(tempDir, "os-" + osName.hashCode(), null, props::get);
+            return Files.readString(dump);
+        }
+
+        @Test
+        @DisplayName("Reports a Windows OS name and version from the injected source")
+        void reportsWindowsOsFromInjectedSource() throws IOException {
+            String content = dumpWithOs("Windows 11", "10.0");
+
+            assertTrue(content.contains("OS: Windows 11 10.0"), content.substring(0, 400));
+            assertTrue(content.contains("Arch: amd64"));
+        }
+
+        @Test
+        @DisplayName("Reports a non-Windows OS name and version from the injected source")
+        void reportsLinuxOsFromInjectedSource() throws IOException {
+            String content = dumpWithOs("Linux", "6.8.0");
+
+            assertTrue(content.contains("OS: Linux 6.8.0"), content.substring(0, 400));
+            assertFalse(content.contains("OS: Windows"));
         }
     }
 }
