@@ -143,7 +143,7 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
   accounting itself is covered by `UploadHandlerAccountingTest` (P1) and the round trip above. Seeding after
   completion is a separate item to decide.
 
-## P7 — TransferStatsEvent was never published (commit `PENDING`)
+## P7 — TransferStatsEvent was never published (commit `0742756`)
 
 - **Problem:** `WebSocketStatsPublisher` listened for `TransferStatsEvent`, but nothing in the codebase ever published
   one, so WebSocket clients never received stats; the frame also had no torrent hash, peer count or progress.
