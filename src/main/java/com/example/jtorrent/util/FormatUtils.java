@@ -11,7 +11,7 @@ public final class FormatUtils {
   private static final long KB = 1024L;
   private static final long MB = KB * 1024L;
   private static final long GB = MB * 1024L;
-  private static final byte[] PEER_ID_PREFIX = "-JT0001-".getBytes(StandardCharsets.US_ASCII);
+  private static final byte[] PEER_ID_PREFIX = "-PN0100-".getBytes(StandardCharsets.US_ASCII);
   private static final ThreadLocal<SecureRandom> RANDOM =
       ThreadLocal.withInitial(SecureRandom::new);
 

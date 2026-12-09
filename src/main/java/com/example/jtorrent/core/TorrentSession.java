@@ -19,6 +19,7 @@ import com.example.jtorrent.storage.DiskManager;
 import com.example.jtorrent.storage.PieceManager;
 import com.example.jtorrent.storage.PieceState;
 import com.example.jtorrent.storage.PieceVerifier;
+import com.example.jtorrent.util.FormatUtils;
 import com.example.jtorrent.tracker.AnnounceRequest;
 import com.example.jtorrent.tracker.AnnounceResponse;
 import com.example.jtorrent.tracker.HttpTrackerClient;
@@ -103,6 +104,9 @@ public class TorrentSession implements TransferView {
   private final AtomicLong totalSeeders = new AtomicLong(0);
   private final AtomicLong totalLeechers = new AtomicLong(0);
   private final AtomicLong connectedSeeders = new AtomicLong(0);
+  /** Peer ID generated once per session and used for trackers, handshakes and metadata fetches. */
+  private final byte[] peerId = FormatUtils.generatePeerId();
+
   /** Peers that completed the handshake and are connected right now (inbound and outbound). */
   private final Set<InetSocketAddress> handshakenPeers = ConcurrentHashMap.newKeySet();
 
@@ -423,8 +427,7 @@ public class TorrentSession implements TransferView {
 
     // Fetch metadata using BEP-9
     logger.info("Starting metadata exchange via BEP-9 (ut_metadata)...");
-    byte[] peerId = generatePeerId();
-    MetadataFetcher fetcher = new MetadataFetcher(magnet.getInfoHash(), peerId, config, logger);
+    MetadataFetcher fetcher = new MetadataFetcher(magnet.getInfoHash(), getPeerId(), config, logger);
 
     byte[] metadata;
     try {
@@ -839,7 +842,7 @@ public class TorrentSession implements TransferView {
       long left) throws Exception {
     AnnounceRequest request = new AnnounceRequest(
         infoHash,
-        generatePeerId(),
+        getPeerId(),
         config.getPort(),
         0, // uploaded
         downloaded,
@@ -875,13 +878,12 @@ public class TorrentSession implements TransferView {
   }
 
   /**
-   * Generate a random peer ID.
+   * The peer ID this session presents to trackers, peers and metadata fetches.
+   *
+   * @return 20-byte peer ID
    */
-  private byte[] generatePeerId() {
-    byte[] peerId = new byte[20];
-    System.arraycopy("-JT0100-".getBytes(), 0, peerId, 0, 8);
-    new java.security.SecureRandom().nextBytes(Arrays.copyOfRange(peerId, 8, 20));
-    return peerId;
+  public byte[] getPeerId() {
+    return peerId.clone();
   }
 
   /**
@@ -1080,7 +1082,7 @@ public class TorrentSession implements TransferView {
 
     try {
       // Create peer connection and accept the socket
-      peer = new PeerConnection(torrentFile.infoHash(), generatePeerId());
+      peer = new PeerConnection(torrentFile.infoHash(), getPeerId());
       peer.accept(clientSocket, 30000); // 30 second timeout
 
       // Wait for and complete handshake
@@ -1438,7 +1440,7 @@ public class TorrentSession implements TransferView {
         return;
       }
 
-      peer = new PeerConnection(torrentFile.infoHash(), generatePeerId());
+      peer = new PeerConnection(torrentFile.infoHash(), getPeerId());
       stats = new PeerStats(peerAddress.toString(), peerAddress);
 
       peer.connect(peerAddress, 5000);
