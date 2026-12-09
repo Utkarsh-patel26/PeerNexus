@@ -370,7 +370,8 @@ public class PeerListPanel extends BorderPane {
             // Calculate rates
             double downRate = activePeer.getDownloadRate();
             this.downloadRate = new SimpleStringProperty(formatRate((long) downRate));
-            this.uploadRate = new SimpleStringProperty("0 B/s"); // TODO: Add upload rate tracking
+            this.uploadRate = new SimpleStringProperty(
+                com.example.jtorrent.gui.presenter.PeerRowPresenter.uploadRateText(activePeer.getStats()));
 
             // Calculate progress (based on bitfield and total pieces)
             double prog = calculateProgress(connection.getPeerBitfield(), connection.getTotalPieces());

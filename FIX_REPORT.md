@@ -85,6 +85,21 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
 - **Open:** the "same ID across start/re-announce/stop" assertion covers announces seen so far;
   `stopped`/`completed` announces arrive with P4.
 
+## P3 — Per-peer upload rate always "0 B/s" (commit `dd4ac73`)
+
+- **Tests first:** `gui/presenter/PeerRowPresenterTest` (4): bytes sent through the real `UploadHandler` to one fake
+  peer show the right rate (`"2.0 KB/s"` for 10 240 B in the 5 s window) and every other peer shows `"0 B/s"`;
+  rate falls back to 0 after the window; rates are independent per peer.
+- **RED:** `expected: "2.0 KB/s" but was: "0 B/s"` and `expected: "1.0 KB/s" but was: "0 B/s"`.
+- **Fix:** extracted the P1 window logic into `core/SlidingRate` (injectable clock); `TransferStats` and
+  `PeerStats` both use it (no second implementation). `PeerStats` got a clock-taking constructor; its upload
+  rate is now the window rate (the old `updateRates` upload delta is gone, download handling unchanged).
+  `PeerListPanel` renders the cell through the JavaFX-free `PeerRowPresenter`.
+- **Decision:** `PeerStats.getUploadRateBytesPerSec()` changed from "rate since last `updateRates`" to the sliding
+  window; existing Choker tests still pass.
+- **Open:** the peer table is built from outbound `activePeers` only, so inbound peers (the ones we mostly upload
+  to) are not listed; fixing that is a separate change to the peer list model.
+
 ## Not started
 
 P3, P4, P5, P6, P7, P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20,
@@ -93,5 +108,5 @@ final test counts / coverage before-after / README change list.
 
 ## Test counts so far
 
-Last full run: 1127 run, 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
+Last full run: 1131 run, 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
 16 % branch); before/after coverage figures will be added in the final report.

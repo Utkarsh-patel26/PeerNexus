@@ -1,5 +1,7 @@
 package com.example.jtorrent.scheduler;
 
+import com.example.jtorrent.core.SlidingRate;
+import com.example.jtorrent.core.TransferStats;
 import java.net.InetSocketAddress;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -11,17 +13,17 @@ public class PeerStats {
 
   private final String peerId;
   private final InetSocketAddress address;
+  private final java.util.function.LongSupplier clock;
+  private final SlidingRate uploadRate;
   private final AtomicLong uploadedBytes = new AtomicLong(0);
   private final AtomicLong downloadedBytes = new AtomicLong(0);
   private final AtomicLong lastUploadTime = new AtomicLong(0);
   private final AtomicLong lastDownloadTime = new AtomicLong(0);
 
   // For rate calculation
-  private volatile long uploadBytesAtWindow;
   private volatile long downloadBytesAtWindow;
   private volatile long windowStartTime;
 
-  private volatile double uploadRateBytesPerSec;
   private volatile double downloadRateBytesPerSec;
 
   private volatile boolean choked = true;
@@ -42,11 +44,24 @@ public class PeerStats {
   }
 
   public PeerStats(String peerId, InetSocketAddress address) {
+    this(peerId, address, System::currentTimeMillis);
+  }
+
+  /**
+   * Create statistics for a peer with an injectable clock.
+   *
+   * @param peerId  peer identifier
+   * @param address peer address (may be null)
+   * @param clock   millisecond time source
+   */
+  public PeerStats(String peerId, InetSocketAddress address,
+      java.util.function.LongSupplier clock) {
     this.peerId = peerId;
     this.address = address;
-    long now = System.currentTimeMillis();
+    this.clock = clock;
+    this.uploadRate = new SlidingRate(clock, TransferStats.RATE_WINDOW_MS);
+    long now = clock.getAsLong();
     this.windowStartTime = now;
-    this.uploadBytesAtWindow = 0;
     this.downloadBytesAtWindow = 0;
     this.connectionStartTime = new AtomicLong(now);
     this.lastActivityTime = now;
@@ -68,7 +83,8 @@ public class PeerStats {
    */
   public void recordUpload(long bytes) {
     uploadedBytes.addAndGet(bytes);
-    lastUploadTime.set(System.currentTimeMillis());
+    uploadRate.record(bytes);
+    lastUploadTime.set(clock.getAsLong());
   }
 
   /**
@@ -112,16 +128,11 @@ public class PeerStats {
     long elapsed = now - windowStartTime;
 
     if (elapsed > 0) {
-      long currentUploaded = uploadedBytes.get();
       long currentDownloaded = downloadedBytes.get();
-
-      long uploadDelta = currentUploaded - uploadBytesAtWindow;
       long downloadDelta = currentDownloaded - downloadBytesAtWindow;
 
-      uploadRateBytesPerSec = (uploadDelta * 1000.0) / elapsed;
       downloadRateBytesPerSec = (downloadDelta * 1000.0) / elapsed;
 
-      uploadBytesAtWindow = currentUploaded;
       downloadBytesAtWindow = currentDownloaded;
       windowStartTime = now;
     }
@@ -133,7 +144,7 @@ public class PeerStats {
    * @return bytes per second
    */
   public double getUploadRateBytesPerSec() {
-    return uploadRateBytesPerSec;
+    return uploadRate.bytesPerSecond();
   }
 
   /**
@@ -339,7 +350,7 @@ public class PeerStats {
             + "success=%.1f%%, idle=%.1fs]",
         peerId != null ? peerId.substring(0, Math.min(8, peerId.length())) : "unknown",
         downloadRateBytesPerSec / 1024.0,
-        uploadRateBytesPerSec / 1024.0,
+        getUploadRateBytesPerSec() / 1024.0,
         getQualityScore(),
         getAverageLatency(),
         getSuccessRate() * 100,
