@@ -103,7 +103,8 @@ public class TorrentSession implements TransferView {
   private final AtomicLong totalSeeders = new AtomicLong(0);
   private final AtomicLong totalLeechers = new AtomicLong(0);
   private final AtomicLong connectedSeeders = new AtomicLong(0);
-  private final AtomicLong connectedPeersEstimate = new AtomicLong(0);
+  /** Peers that completed the handshake and are connected right now (inbound and outbound). */
+  private final Set<InetSocketAddress> handshakenPeers = ConcurrentHashMap.newKeySet();
 
 
   /**
@@ -1092,6 +1093,7 @@ public class TorrentSession implements TransferView {
       }
 
       logger.info("[UPLOAD] Handshake complete with incoming peer %s", remoteAddress);
+      onPeerHandshakeComplete(remoteAddress);
 
       // Register with choker
       PeerStats chokerStats = choker.addPeer(peerIdStr);
@@ -1195,6 +1197,7 @@ public class TorrentSession implements TransferView {
       logger.debug("[UPLOAD] Error handling incoming peer %s: %s", remoteAddress, e.getMessage());
     } finally {
       // Cleanup
+      onPeerDisconnected(remoteAddress);
       peerIdToConnection.remove(peerIdStr);
       currentlyUnchokedPeers.remove(peerIdStr);
       if (choker != null) {
@@ -1351,11 +1354,7 @@ public class TorrentSession implements TransferView {
 
           tui.setDownloadedBytes(currentBytes);
 
-          // Count active (non-completed) workers to estimate connected peers
-          long activeWorkers = workers.stream().filter(w -> !w.isDone()).count();
-          long connectedPeers = Math.max(1, activeWorkers); // At least 1 if any downloading
-
-          connectedPeersEstimate.set(connectedPeers);
+          long connectedPeers = getConnectedPeerCount();
 
           // Display seeder count from tracker and connected seeders
           tui.setPeerCounts(connectedPeers, connectedSeeders.get());
@@ -1678,6 +1677,7 @@ public class TorrentSession implements TransferView {
       // Register as active peer for scheduler
       ActivePeer activePeer = new ActivePeer(peerAddress, peer, stats);
       activePeers.put(peerAddress, activePeer);
+      onPeerHandshakeComplete(peerAddress);
 
       // Download pieces - timeout after 5 minutes per peer
       long startTime = System.currentTimeMillis();
@@ -1902,6 +1902,7 @@ public class TorrentSession implements TransferView {
     } finally {
       // Remove from active peers
       activePeers.remove(peerAddress);
+      onPeerDisconnected(peerAddress);
 
       // Clean shutdown - remove from connection manager
       String peerIdStr = peerAddress.toString();
@@ -2190,12 +2191,29 @@ public class TorrentSession implements TransferView {
   }
 
   /**
+   * Record that a peer finished the BitTorrent handshake.
+   *
+   * @param address peer address
+   */
+  public void onPeerHandshakeComplete(InetSocketAddress address) {
+    handshakenPeers.add(address);
+  }
+
+  /**
+   * Record that a handshaken peer is gone.
+   *
+   * @param address peer address
+   */
+  public void onPeerDisconnected(InetSocketAddress address) {
+    handshakenPeers.remove(address);
+  }
+
+  /**
    * Connected peers currently registered as active.
    */
+  @Override
   public int getConnectedPeerCount() {
-    int active = activePeers != null ? activePeers.size() : 0;
-    int estimated = Math.toIntExact(connectedPeersEstimate.get());
-    return Math.max(active, estimated);
+    return handshakenPeers.size();
   }
 
   /**
