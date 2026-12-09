@@ -127,7 +127,7 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
 - **Fix:** `StatsController` sums `TransferView` figures; `TransferStats` gained a download `SlidingRate`;
   `TransferView`/`TorrentSession` expose `getDownloadRateBytesPerSec()`.
 
-## P6 — /api/torrents rates were 0 and uploaded was never persisted (commit `PENDING`)
+## P6 — /api/torrents rates were 0 and uploaded was never persisted (commit `a4a78e9`)
 
 - **Problem:** `downloadRate`/`uploadRate` were literal 0; `uploaded` read `DownloadState.uploadedBytes`, which nothing
   ever updated, so it was 0 and restarts lost the total.
