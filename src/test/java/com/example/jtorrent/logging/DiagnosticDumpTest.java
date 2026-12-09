@@ -225,12 +225,8 @@ class DiagnosticDumpTest {
 
         @Test
         @DisplayName("Should create multiple dump files")
-        void shouldCreateMultipleDumpFiles() throws IOException, InterruptedException {
+        void shouldCreateMultipleDumpFiles() throws IOException {
             Path dump1 = DiagnosticDump.generateDump(tempDir, "crash", null);
-
-            // Wait to ensure different timestamp
-            Thread.sleep(1100);
-
             Path dump2 = DiagnosticDump.generateDump(tempDir, "hang", null);
 
             assertTrue(Files.exists(dump1));

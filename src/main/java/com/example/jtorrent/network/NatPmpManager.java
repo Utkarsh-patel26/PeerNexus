@@ -38,6 +38,10 @@ public final class NatPmpManager implements AutoCloseable {
         });
     }
 
+    public boolean isRunning() {
+        return running.get();
+    }
+
     public void start() {
         if (running.compareAndSet(false, true)) {
             executor.scheduleAtFixedRate(this::refreshMappings,

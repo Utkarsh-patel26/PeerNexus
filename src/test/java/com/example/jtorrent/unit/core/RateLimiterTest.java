@@ -346,10 +346,8 @@ class RateLimiterTest {
                         for (int j = 0; j < 100; j++) {
                             long acquired = rateLimiter.tryAcquire(100);
                             totalAcquired.addAndGet(acquired);
-                            Thread.sleep(1);
+                            Thread.yield();
                         }
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
                     } finally {
                         completeLatch.countDown();
                     }
@@ -377,7 +375,9 @@ class RateLimiterTest {
             });
 
             testThread.start();
-            Thread.sleep(100);
+            org.awaitility.Awaitility.await().atMost(2, TimeUnit.SECONDS)
+                    .until(() -> testThread.getState() == Thread.State.TIMED_WAITING
+                            || testThread.getState() == Thread.State.WAITING);
             testThread.interrupt();
             testThread.join(2000);
 
@@ -417,7 +417,9 @@ class RateLimiterTest {
 
             acquireThread.start();
             acquireStarted.await();
-            Thread.sleep(100); // Give more time for acquire to start
+            org.awaitility.Awaitility.await().atMost(2, TimeUnit.SECONDS)
+                    .until(() -> acquireThread.getState() == Thread.State.TIMED_WAITING
+                            || acquireThread.getState() == Thread.State.WAITING);
             rateLimiter.setLimit(10000); // Much higher limit to speed up
 
             assertThat(acquireComplete.await(10, TimeUnit.SECONDS)).isTrue();

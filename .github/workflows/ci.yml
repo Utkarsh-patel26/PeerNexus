@@ -71,7 +71,10 @@ jobs:
           cache: maven
 
       - name: Build and run unit tests
-        run: mvn clean verify -B -DskipITs
+        run: mvn clean verify -B
+
+      - name: Fail on skipped tests or empty test runs
+        run: bash .github/scripts/check-test-reports.sh
 
       - name: JaCoCo coverage verification
         run: mvn jacoco:check@jacoco-check -B
@@ -171,7 +174,7 @@ jobs:
           cache: maven
 
       - name: Build fat JAR
-        run: mvn clean package -B -DskipTests
+        run: mvn clean package -B
 
       - name: Upload JAR artifact
         uses: actions/upload-artifact@v4

@@ -100,6 +100,7 @@ class UPnPManagerTest {
 
             for (Thread t : threads) {
                 t.join(5000);
+                assertFalse(t.isAlive(), "discovery thread finished");
             }
         }
     }

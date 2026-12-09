@@ -200,16 +200,13 @@ class DownloadCoordinatorTest {
 
         @Test
         @DisplayName("Should calculate upload rate")
-        void shouldCalculateUploadRate() throws InterruptedException {
-            // Record some uploads
+        void shouldCalculateUploadRate() {
             coordinator.recordUpload(1000);
 
-            // Wait a bit and check rate
-            Thread.sleep(10);
-            long rate = coordinator.getUploadRate();
-
-            // Rate should be non-negative
-            assertTrue(rate >= 0);
+            // The rate window refreshes once per second, so right after the upload it still
+            // reports the previous (empty) window while the byte total is already exact.
+            assertEquals(0, coordinator.getUploadRate());
+            assertEquals(1000, coordinator.getTotalUploaded());
         }
     }
 

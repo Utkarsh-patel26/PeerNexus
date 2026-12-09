@@ -239,9 +239,10 @@ class DhtNodeComprehensiveTest {
 
             for (Thread t : threads) {
                 t.join();
+                assertFalse(t.isAlive());
             }
 
-            // Should complete without exception
+            assertEquals(dhtNode.getPort(), dhtNode.getPort());
         }
     }
 

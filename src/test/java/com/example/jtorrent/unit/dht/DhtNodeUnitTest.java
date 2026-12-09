@@ -24,10 +24,7 @@ class DhtNodeUnitTest {
     @AfterEach
     void tearDown() {
         if (dhtNode != null) {
-            try {
-                dhtNode.close();
-            } catch (Exception ignored) {
-            }
+            dhtNode.close();
         }
     }
 

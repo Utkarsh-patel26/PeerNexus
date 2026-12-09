@@ -270,11 +270,10 @@ class ArgsParserUnitTest {
 
         @Test
         void parseUnknownArgumentIsIgnored() {
-            // Unknown arguments should not cause errors
-            @SuppressWarnings("unused")
             CliArgs args = ArgsParser.parse(new String[] { "--unknown-arg" });
-            // The parser should either error or ignore
-            // Check based on actual implementation behavior
+
+            assertTrue(args.hasError);
+            assertTrue(args.errorMessage.contains("--unknown-arg"));
         }
 
         @Test
@@ -287,14 +286,7 @@ class ArgsParserUnitTest {
 
         @Test
         void parseNullArgument() {
-            // Parsing with null should be handled gracefully
-            try {
-                @SuppressWarnings("unused")
-                CliArgs args = ArgsParser.parse(null);
-                // If we get here, null was handled
-            } catch (NullPointerException e) {
-                // Expected if null is not handled
-            }
+            assertThrows(NullPointerException.class, () -> ArgsParser.parse(null));
         }
     }
 }

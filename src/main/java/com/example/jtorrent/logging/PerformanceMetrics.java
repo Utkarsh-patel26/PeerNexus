@@ -21,8 +21,8 @@ public class PerformanceMetrics implements AutoCloseable {
     private final Map<String, Histogram> histograms = new ConcurrentHashMap<>();
 
     private final ScheduledExecutorService scheduler;
-    @SuppressWarnings("unused") // Stored for future reference/logging
     private final long logIntervalSeconds;
+    private final Runnable onPeriodicLog;
 
     /**
      * Create a performance metrics collector.
@@ -31,7 +31,18 @@ public class PerformanceMetrics implements AutoCloseable {
      *                           disable)
      */
     public PerformanceMetrics(long logIntervalSeconds) {
+        this(logIntervalSeconds, () -> { });
+    }
+
+    /**
+     * Create a collector that additionally invokes a hook after each periodic log.
+     *
+     * @param logIntervalSeconds interval between periodic log outputs (0 to disable)
+     * @param onPeriodicLog      invoked after every periodic log run
+     */
+    PerformanceMetrics(long logIntervalSeconds, Runnable onPeriodicLog) {
         this.logIntervalSeconds = logIntervalSeconds;
+        this.onPeriodicLog = onPeriodicLog;
         this.scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "PerformanceMetrics-Logger");
             t.setDaemon(true);
@@ -40,7 +51,10 @@ public class PerformanceMetrics implements AutoCloseable {
 
         if (logIntervalSeconds > 0) {
             scheduler.scheduleAtFixedRate(
-                    this::logMetrics,
+                    () -> {
+                        logMetrics();
+                        this.onPeriodicLog.run();
+                    },
                     logIntervalSeconds,
                     logIntervalSeconds,
                     TimeUnit.SECONDS);
@@ -178,6 +192,24 @@ public class PerformanceMetrics implements AutoCloseable {
         counters.clear();
         gauges.clear();
         histograms.clear();
+    }
+
+    /**
+     * Configured periodic logging interval in seconds (0 when disabled).
+     *
+     * @return interval seconds
+     */
+    public long getLogIntervalSeconds() {
+        return logIntervalSeconds;
+    }
+
+    /**
+     * Whether the periodic logger has been shut down.
+     *
+     * @return true after close
+     */
+    public boolean isClosed() {
+        return scheduler.isShutdown();
     }
 
     @Override

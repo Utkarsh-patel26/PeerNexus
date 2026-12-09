@@ -31,13 +31,27 @@ public class TransferStats {
     private final AtomicLong piecesCompleted = new AtomicLong(0);
     private final AtomicLong piecesInProgress = new AtomicLong(0);
 
-    private long lastLogTime = System.currentTimeMillis();
+    private final java.util.function.LongSupplier clock;
+    private long lastLogTime;
     private long lastDownloadBytes = 0;
     private long lastUploadBytes = 0;
 
     public TransferStats(Logger logger, String context) {
+        this(logger, context, System::currentTimeMillis);
+    }
+
+    /**
+     * Create stats with an injectable millisecond clock.
+     *
+     * @param logger  logger
+     * @param context log context label
+     * @param clock   millisecond time source
+     */
+    public TransferStats(Logger logger, String context, java.util.function.LongSupplier clock) {
         this.logger = logger;
         this.context = context;
+        this.clock = clock;
+        this.lastLogTime = clock.getAsLong();
     }
 
     /**
@@ -128,7 +142,7 @@ public class TransferStats {
      * @param outstandingRequests number of outstanding block requests
      */
     public void logIfDue(long intervalMs, int outstandingRequests) {
-        long now = System.currentTimeMillis();
+        long now = clock.getAsLong();
         if (now - lastLogTime >= intervalMs) {
             logSummary(outstandingRequests);
             lastLogTime = now;
@@ -141,7 +155,7 @@ public class TransferStats {
      * @param outstandingRequests number of outstanding block requests
      */
     public void logSummary(int outstandingRequests) {
-        long now = System.currentTimeMillis();
+        long now = clock.getAsLong();
         long elapsed = now - lastLogTime;
 
         if (elapsed > 0) {
@@ -174,7 +188,7 @@ public class TransferStats {
      */
     public void forceLog(int outstandingRequests) {
         logSummary(outstandingRequests);
-        lastLogTime = System.currentTimeMillis();
+        lastLogTime = clock.getAsLong();
     }
 
     // Getters

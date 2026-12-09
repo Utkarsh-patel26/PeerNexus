@@ -49,8 +49,9 @@ class NatPmpManagerTest {
             InetAddress gateway = InetAddress.getByName("192.168.1.1");
 
             try (NatPmpManager manager = new NatPmpManager(gateway)) {
+                assertFalse(manager.isRunning());
                 manager.start();
-                // If no exception, start was successful
+                assertTrue(manager.isRunning());
             }
         }
 
@@ -62,7 +63,7 @@ class NatPmpManagerTest {
             try (NatPmpManager manager = new NatPmpManager(gateway)) {
                 manager.start();
                 manager.start(); // Should be idempotent
-                // No exception expected
+                assertTrue(manager.isRunning());
             }
         }
     }

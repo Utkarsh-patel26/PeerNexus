@@ -91,7 +91,7 @@ class MessageStreamEncryptionTest {
         }
 
         @Test
-        void computeSecretDeterministic() {
+        void computeSecretDeterministic() throws Exception {
             encryption.generateKeyPair();
             byte[] ourPublicKey = encryption.getPublicKey().clone();
 
@@ -102,6 +102,13 @@ class MessageStreamEncryptionTest {
             encryption.computeSecret(peerPublicKey);
             peerEncryption.computeSecret(ourPublicKey);
 
+            byte[] infoHash = new byte[20];
+            java.util.Arrays.fill(infoHash, (byte) 7);
+            encryption.initializeCiphers(infoHash, true);
+            peerEncryption.initializeCiphers(infoHash, false);
+
+            byte[] message = "BitTorrent protocol".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+            assertThat(peerEncryption.decrypt(encryption.encrypt(message))).isEqualTo(message);
         }
 
         @Test
