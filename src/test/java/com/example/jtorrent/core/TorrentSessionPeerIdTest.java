@@ -4,25 +4,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.example.jtorrent.config.Config;
 import com.example.jtorrent.logging.Logger;
-import com.example.jtorrent.metadata.TorrentCreator;
-import com.example.jtorrent.parser.BencodeParser;
-import com.sun.net.httpserver.HttpServer;
-import java.io.DataInputStream;
-import java.net.InetAddress;
-import java.net.InetSocketAddress;
-import java.net.ServerSocket;
+import com.example.jtorrent.support.FakeHttpTracker;
+import com.example.jtorrent.support.FakeSeeder;
+import com.example.jtorrent.support.TorrentFixture;
 import java.net.URI;
-import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
-import java.util.List;
-import java.util.Map;
-import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -67,96 +55,42 @@ class TorrentSessionPeerIdTest {
     @Test
     @Timeout(60)
     void trackerAnnouncesAndPeerHandshakeCarryTheSameRandomPeerId() throws Exception {
-        // Fake peer that records the 68-byte handshake it receives.
-        ServerSocket fakePeer = new ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"));
-        CountDownLatch handshakeSeen = new CountDownLatch(1);
-        byte[][] handshakePeerId = new byte[1][];
-        ExecutorService pool = Executors.newCachedThreadPool();
-        pool.submit(() -> {
-            try (var socket = fakePeer.accept()) {
-                byte[] handshake = new byte[68];
-                new DataInputStream(socket.getInputStream()).readFully(handshake);
-                handshakePeerId[0] = Arrays.copyOfRange(handshake, 48, 68);
-                handshakeSeen.countDown();
-            } catch (Exception ignored) {
-                // test ends by closing the socket
-            }
-            return null;
-        });
+        try (FakeHttpTracker tracker = new FakeHttpTracker()) {
+            TorrentFixture fixture = TorrentFixture.create(tempDir, 3, 16384, tracker.announceUrl());
+            try (FakeSeeder seeder = new FakeSeeder(fixture.torrent.infoHash(), fixture.content, 16384)) {
+                tracker.returningPeers(seeder.address());
 
-        // Fake HTTP tracker that records the peer_id of every announce and returns the fake peer.
-        List<byte[]> announcedPeerIds = new CopyOnWriteArrayList<>();
-        HttpServer tracker = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        tracker.createContext("/announce", exchange -> {
-            for (String pair : exchange.getRequestURI().getRawQuery().split("&")) {
-                if (pair.startsWith("peer_id=")) {
-                    announcedPeerIds.add(URLDecoder.decode(pair.substring(8),
-                            StandardCharsets.ISO_8859_1).getBytes(StandardCharsets.ISO_8859_1));
+                Config config = new Config();
+                config.setPort(TorrentFixture.freePort());
+                config.setDhtEnabled(false);
+                config.setStateDirectory(tempDir.resolve("state").toString());
+                TorrentSession session = new TorrentSession(fixture.torrentPath.toUri(),
+                        tempDir.resolve("downloads"), config, Logger.getLogger("peer-id-e2e"));
+                Thread runner = new Thread(() -> {
+                    try {
+                        session.start();
+                    } catch (Exception ignored) {
+                        // the session is stopped by the test
+                    }
+                }, "session-runner");
+                runner.setDaemon(true);
+                runner.start();
+
+                try {
+                    assertThat(seeder.awaitHandshake(30, TimeUnit.SECONDS)).as("peer handshake").isTrue();
+                } finally {
+                    session.stop();
+                    runner.join(10_000);
                 }
+
+                byte[] expected = session.getPeerId();
+                assertThat(Arrays.copyOfRange(expected, 8, 20)).isNotEqualTo(new byte[12]);
+                assertThat(tracker.announces()).isNotEmpty();
+                for (FakeHttpTracker.Announce announce : tracker.announces()) {
+                    assertThat(announce.peerId()).isEqualTo(expected);
+                }
+                assertThat(seeder.remotePeerIds().get(0)).isEqualTo(expected);
             }
-            byte[] compact = new byte[6];
-            compact[0] = 127;
-            compact[3] = 1;
-            compact[4] = (byte) (fakePeer.getLocalPort() >> 8);
-            compact[5] = (byte) fakePeer.getLocalPort();
-            byte[] body;
-            try {
-                body = BencodeParser.encode(Map.of("interval", 1800L, "peers", compact));
-            } catch (com.example.jtorrent.parser.BencodeException e) {
-                throw new java.io.IOException(e);
-            }
-            exchange.sendResponseHeaders(200, body.length);
-            exchange.getResponseBody().write(body);
-            exchange.close();
-        });
-        tracker.start();
-
-        Path content = tempDir.resolve("data.bin");
-        Files.write(content, new byte[3 * 16384]);
-        Path torrent = tempDir.resolve("data.torrent");
-        new TorrentCreator.Builder()
-                .addTracker("http://127.0.0.1:" + tracker.getAddress().getPort() + "/announce")
-                .setPieceSize(16384)
-                .build()
-                .createTorrent(content, torrent, null);
-
-        int listenPort;
-        try (ServerSocket probe = new ServerSocket(0)) {
-            listenPort = probe.getLocalPort();
         }
-        Config config = new Config();
-        config.setPort(listenPort);
-        config.setDhtEnabled(false);
-        config.setStateDirectory(tempDir.resolve("state").toString());
-        Path downloads = tempDir.resolve("downloads");
-        TorrentSession session = new TorrentSession(torrent.toUri(), downloads, config,
-                Logger.getLogger("peer-id-e2e"));
-        Thread runner = new Thread(() -> {
-            try {
-                session.start();
-            } catch (Exception ignored) {
-                // session is stopped by the test
-            }
-        }, "session-runner");
-        runner.setDaemon(true);
-        runner.start();
-
-        try {
-            assertThat(handshakeSeen.await(30, TimeUnit.SECONDS)).as("peer handshake received").isTrue();
-        } finally {
-            session.stop();
-            runner.join(10_000);
-            tracker.stop(0);
-            fakePeer.close();
-            pool.shutdownNow();
-        }
-
-        assertThat(announcedPeerIds).isNotEmpty();
-        byte[] expected = session.getPeerId();
-        assertThat(Arrays.copyOfRange(expected, 8, 20)).isNotEqualTo(new byte[12]);
-        for (byte[] announced : announcedPeerIds) {
-            assertThat(announced).isEqualTo(expected);
-        }
-        assertThat(handshakePeerId[0]).isEqualTo(expected);
     }
 }

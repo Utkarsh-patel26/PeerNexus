@@ -104,6 +104,11 @@ public class TorrentSession implements TransferView {
   private final AtomicLong totalSeeders = new AtomicLong(0);
   private final AtomicLong totalLeechers = new AtomicLong(0);
   private final AtomicLong connectedSeeders = new AtomicLong(0);
+  private volatile TrackerAnnouncer trackerAnnouncer;
+  private final java.util.concurrent.atomic.AtomicBoolean completedAnnounced =
+      new java.util.concurrent.atomic.AtomicBoolean(false);
+  private static final long STOP_ANNOUNCE_TIMEOUT_SECONDS = 5;
+
   /** Peer ID generated once per session and used for trackers, handshakes and metadata fetches. */
   private final byte[] peerId = FormatUtils.generatePeerId();
 
@@ -183,10 +188,6 @@ public class TorrentSession implements TransferView {
         dhtNode.bootstrap(bootstrapNodes);
       }
 
-      // Discover peers
-      Set<InetSocketAddress> peers = discoverPeers();
-      logger.info("Discovered %d peer(s)", peers.size());
-
       // Start TUI
       if (tui != null) {
         tui.setTorrentInfo(torrentFile.name(), torrentFile.totalLength());
@@ -253,6 +254,9 @@ public class TorrentSession implements TransferView {
           logger.error("Failed to save download state", e);
         }
       }
+
+      // Tell the trackers we are leaving (carries the final uploaded/downloaded/left figures)
+      announceStopped();
 
       // Close DHT
       if (dhtNode != null) {
@@ -350,12 +354,8 @@ public class TorrentSession implements TransferView {
             try {
               // For magnet links, we don't have metadata yet, so use left=0 (metadata only
               // mode)
-              List<PeerEndpoint> result = queryTracker(
-                  trackerUrl,
-                  magnet.getInfoHash(),
-                  0, // downloaded
-                  0 // left (0 means we're just looking for peers for metadata exchange)
-              );
+              // No metadata yet: figures are zero while we only look for peers
+              List<PeerEndpoint> result = queryTracker(trackerUrl, magnet.getInfoHash(), false);
 
               if (!result.isEmpty()) {
                 for (PeerEndpoint peer : result) {
@@ -738,25 +738,10 @@ public class TorrentSession implements TransferView {
     }
 
     // Determine which trackers to use
-    List<String> trackersToQuery = new ArrayList<>();
-
-    if (torrentFile.primaryAnnounce() != null) {
-      trackersToQuery.add(torrentFile.primaryAnnounce().toString());
-    }
-
-    // Add all trackers from announce-list
-    for (URI tracker : torrentFile.announceList()) {
-      String trackerUrl = tracker.toString();
-      if (!trackersToQuery.contains(trackerUrl)) {
-        trackersToQuery.add(trackerUrl);
-      }
-    }
-
-    // If no trackers found in torrent, use fallback public trackers (only for
-    // non-private)
-    if (trackersToQuery.isEmpty() && !isPrivateTorrent) {
+    List<String> trackersToQuery = trackerUrls();
+    if (trackersToQuery.size() > 0 && torrentFile.primaryAnnounce() == null
+        && torrentFile.announceList().isEmpty()) {
       logger.warn("No trackers in torrent file, using fallback public trackers");
-      trackersToQuery.addAll(getFallbackTrackers());
     }
 
     // Query all available trackers
@@ -813,68 +798,105 @@ public class TorrentSession implements TransferView {
   }
 
   /**
-   * Query a tracker for peers (for regular torrents with TorrentFile).
+   * Query a tracker for peers (for regular torrents with TorrentFile). The announcer decides
+   * whether an announce is due and which BEP 3 event it carries.
    */
   private List<PeerEndpoint> queryTracker(String announceUrl) throws Exception {
-    if (torrentFile == null) {
-      throw new IllegalStateException("TorrentFile is null - use queryTracker with raw parameters");
-    }
+    return queryTracker(announceUrl, false);
+  }
 
-    return queryTracker(
-        announceUrl,
-        torrentFile.infoHash(),
-        downloadState != null ? downloadState.getDownloadedBytes() : 0,
-        torrentFile.totalLength() - (downloadState != null ? downloadState.getDownloadedBytes() : 0));
+  private List<PeerEndpoint> queryTracker(String announceUrl, boolean force) throws Exception {
+    if (torrentFile == null) {
+      throw new IllegalStateException("TorrentFile is null - use queryTracker with an info hash");
+    }
+    return queryTracker(announceUrl, torrentFile.infoHash(), force);
   }
 
   /**
-   * Query a tracker for peers (for magnet links or when TorrentFile not yet
-   * available).
+   * Query a tracker for peers (for magnet links or when TorrentFile not yet available).
    *
    * @param announceUrl tracker announce URL
    * @param infoHash    torrent info hash
-   * @param downloaded  bytes downloaded so far
-   * @param left        bytes left to download
-   * @return list of peer endpoints
+   * @param force       announce even if the tracker's interval has not elapsed
+   * @return list of peer endpoints (empty when no announce was due)
    * @throws Exception if tracker query fails
    */
-  private List<PeerEndpoint> queryTracker(String announceUrl, byte[] infoHash, long downloaded,
-      long left) throws Exception {
-    AnnounceRequest request = new AnnounceRequest(
-        infoHash,
-        getPeerId(),
-        config.getPort(),
-        0, // uploaded
-        downloaded,
-        left,
-        AnnounceRequest.Event.STARTED);
-
-    AnnounceResponse response = null;
-    if (announceUrl.startsWith("http://") || announceUrl.startsWith("https://")) {
-      try (HttpTrackerClient client = new HttpTrackerClient(URI.create(announceUrl))) {
-        response = client.announce(request);
-      } catch (Exception e) {
-        throw e;
-      }
-    } else if (announceUrl.startsWith("udp://")) {
-      try (UdpTrackerClient client = new UdpTrackerClient(URI.create(announceUrl))) {
-        response = client.announce(request);
-      } catch (Exception e) {
-        throw e;
-      }
-    } else {
-      throw new IllegalArgumentException("Unsupported tracker protocol: " + announceUrl);
+  private List<PeerEndpoint> queryTracker(String announceUrl, byte[] infoHash, boolean force)
+      throws Exception {
+    TrackerAnnouncer.Result result = announcerFor(infoHash)
+        .announce(announceUrl, getConnectedPeerCount() == 0, force);
+    if (!result.announced()) {
+      logger.debug("Announce to %s not due yet", announceUrl);
+      return new ArrayList<>();
     }
+    totalSeeders.set(result.seeders());
+    totalLeechers.set(result.leechers());
+    logger.info("Tracker reports: %d seeders, %d leechers", result.seeders(), result.leechers());
+    return new ArrayList<>(result.peers());
+  }
 
-    // Update tracker statistics
-    if (response != null && !response.isFailure()) {
-      totalSeeders.set(response.seeders());
-      totalLeechers.set(response.leechers());
-      logger.info("Tracker reports: %d seeders, %d leechers", response.seeders(), response.leechers());
-      return response.peers();
+  private synchronized TrackerAnnouncer announcerFor(byte[] infoHash) {
+    if (trackerAnnouncer == null) {
+      trackerAnnouncer = new TrackerAnnouncer(infoHash, getPeerId(), config::getPort,
+          this::announceTotals, System::currentTimeMillis, TrackerAnnouncer.defaultTransport());
     }
+    return trackerAnnouncer;
+  }
 
-    return new ArrayList<>();
+  /** Real figures for tracker announces; during magnet metadata exchange nothing is known yet. */
+  private TrackerAnnouncer.Totals announceTotals() {
+    long uploaded = getTotalUploadedBytes();
+    if (torrentFile == null || downloadState == null) {
+      return new TrackerAnnouncer.Totals(uploaded, 0, 0);
+    }
+    long downloaded = downloadState.getDownloadedBytes();
+    return new TrackerAnnouncer.Totals(uploaded, downloaded,
+        Math.max(0, torrentFile.totalLength() - downloaded));
+  }
+
+  /** Trackers of this torrent (primary, announce-list and, for public torrents, fallbacks). */
+  private List<String> trackerUrls() {
+    List<String> urls = new ArrayList<>();
+    if (torrentFile == null) {
+      return urls;
+    }
+    if (torrentFile.primaryAnnounce() != null) {
+      urls.add(torrentFile.primaryAnnounce().toString());
+    }
+    for (URI tracker : torrentFile.announceList()) {
+      if (!urls.contains(tracker.toString())) {
+        urls.add(tracker.toString());
+      }
+    }
+    if (urls.isEmpty() && !torrentFile.isPrivate()) {
+      urls.addAll(getFallbackTrackers());
+    }
+    return urls;
+  }
+
+  /** Tell the trackers the download finished, once, if it finished during this session. */
+  private void announceCompletedOnce() {
+    if (trackerAnnouncer != null && completedAnnounced.compareAndSet(false, true)) {
+      trackerAnnouncer.announceCompleted(trackerUrls());
+    }
+  }
+
+  /** Best-effort STOPPED announce on shutdown, bounded so a dead tracker cannot stall stop(). */
+  private void announceStopped() {
+    TrackerAnnouncer announcer = trackerAnnouncer;
+    if (announcer == null) {
+      return;
+    }
+    ExecutorService stopper = Executors.newSingleThreadExecutor();
+    Future<?> task = stopper.submit(() -> announcer.announceStopped(trackerUrls()));
+    try {
+      task.get(STOP_ANNOUNCE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+    } catch (Exception e) {
+      task.cancel(true);
+      logger.warn("Stopped announce did not finish: %s", e.getMessage());
+    } finally {
+      stopper.shutdownNow();
+    }
   }
 
   /**
@@ -1286,6 +1308,7 @@ public class TorrentSession implements TransferView {
     long lastBytesValue = downloadState != null ? downloadState.getDownloadedBytes() : 0;
     long lastSpeedCalcTime = System.currentTimeMillis();
     long lastPeerDiscovery = System.currentTimeMillis();
+    final boolean completeAtStart = pieceManager.isComplete();
 
     while (running.get() && !pieceManager.isComplete()) {
       try {
@@ -1407,6 +1430,9 @@ public class TorrentSession implements TransferView {
     // Download complete
     if (pieceManager.isComplete()) {
       logger.info("Download complete!");
+      if (!completeAtStart) {
+        announceCompletedOnce();
+      }
       if (downloadState != null) {
         downloadState.setStatus(DownloadState.DownloadStatus.COMPLETED);
       }
@@ -2361,7 +2387,7 @@ public class TorrentSession implements TransferView {
     for (String trackerUrl : allTrackers) {
       Future<Void> future = executor.submit(() -> {
         try {
-          List<PeerEndpoint> peers = queryTracker(trackerUrl);
+          List<PeerEndpoint> peers = queryTracker(trackerUrl, true);
           for (PeerEndpoint peer : peers) {
             newPeers.add(peer.address());
           }

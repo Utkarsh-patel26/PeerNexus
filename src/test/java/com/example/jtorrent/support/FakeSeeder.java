@@ -1,0 +1,119 @@
+package com.example.jtorrent.support;
+
+import com.example.jtorrent.peer.Message;
+import com.example.jtorrent.peer.PeerConnection;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.ByteBuffer;
+import java.util.Arrays;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+
+/**
+ * Loopback seeder that completes the real BitTorrent handshake, announces every piece and serves
+ * block requests from in-memory content.
+ */
+public final class FakeSeeder implements AutoCloseable {
+
+    private static final byte[] SEEDER_PEER_ID = "-FS0001-fakeseeder01".getBytes();
+
+    private final byte[] infoHash;
+    private final byte[] content;
+    private final int pieceLength;
+    private final ServerSocket server;
+    private final ExecutorService pool = Executors.newCachedThreadPool(r -> {
+        Thread t = new Thread(r, "fake-seeder");
+        t.setDaemon(true);
+        return t;
+    });
+    private final List<byte[]> remotePeerIds = new CopyOnWriteArrayList<>();
+    private final CountDownLatch firstHandshake = new CountDownLatch(1);
+    private final AtomicLong bytesServed = new AtomicLong();
+
+    public FakeSeeder(byte[] infoHash, byte[] content, int pieceLength) throws IOException {
+        this.infoHash = infoHash.clone();
+        this.content = content.clone();
+        this.pieceLength = pieceLength;
+        this.server = new ServerSocket(0, 20, InetAddress.getByName("127.0.0.1"));
+        pool.submit(this::acceptLoop);
+    }
+
+    public InetSocketAddress address() {
+        return new InetSocketAddress("127.0.0.1", server.getLocalPort());
+    }
+
+    /** Peer IDs seen in handshakes received from clients. */
+    public List<byte[]> remotePeerIds() {
+        return remotePeerIds;
+    }
+
+    public boolean awaitHandshake(long timeout, TimeUnit unit) throws InterruptedException {
+        return firstHandshake.await(timeout, unit);
+    }
+
+    public long bytesServed() {
+        return bytesServed.get();
+    }
+
+    private void acceptLoop() {
+        while (!server.isClosed()) {
+            try {
+                Socket socket = server.accept();
+                pool.submit(() -> serve(socket));
+            } catch (IOException e) {
+                return;
+            }
+        }
+    }
+
+    private void serve(Socket socket) {
+        try (PeerConnection connection = new PeerConnection(infoHash, SEEDER_PEER_ID)) {
+            connection.accept(socket, 30_000);
+            connection.handshake();
+            remotePeerIds.add(connection.remotePeerId().clone());
+            firstHandshake.countDown();
+
+            int pieces = (content.length + pieceLength - 1) / pieceLength;
+            byte[] bitfield = new byte[(pieces + 7) / 8];
+            for (int i = 0; i < pieces; i++) {
+                bitfield[i / 8] |= (byte) (0x80 >> (i % 8));
+            }
+            connection.send(new Message(Message.BITFIELD, bitfield));
+            connection.send(new Message(Message.UNCHOKE));
+
+            while (!server.isClosed() && connection.isConnected()) {
+                Message message = connection.receive();
+                if (message != null && message.type() == Message.REQUEST) {
+                    ByteBuffer request = ByteBuffer.wrap(message.payload());
+                    int index = request.getInt();
+                    int begin = request.getInt();
+                    int length = request.getInt();
+                    int from = index * pieceLength + begin;
+                    byte[] block = Arrays.copyOfRange(content, from, Math.min(from + length, content.length));
+                    connection.send(Message.piece(index, begin, block));
+                    bytesServed.addAndGet(block.length);
+                }
+            }
+        } catch (Exception e) {
+            // connection ended; nothing to report in a test double
+        }
+    }
+
+    @Override
+    public void close() {
+        try {
+            server.close();
+        } catch (IOException ignored) {
+            // closing
+        }
+        pool.shutdownNow();
+    }
+}

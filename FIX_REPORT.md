@@ -85,7 +85,7 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
 - **Open:** the "same ID across start/re-announce/stop" assertion covers announces seen so far;
   `stopped`/`completed` announces arrive with P4.
 
-## P3 — Per-peer upload rate always "0 B/s" (commit `dd4ac73`)
+## P3 — Per-peer upload rate always "0 B/s" (commit `be5927c`)
 
 - **Tests first:** `gui/presenter/PeerRowPresenterTest` (4): bytes sent through the real `UploadHandler` to one fake
   peer show the right rate (`"2.0 KB/s"` for 10 240 B in the 5 s window) and every other peer shows `"0 B/s"`;
@@ -100,13 +100,31 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
 - **Open:** the peer table is built from outbound `activePeers` only, so inbound peers (the ones we mostly upload
   to) are not listed; fixing that is a separate change to the peer list model.
 
+## P4 — Tracker announces (commit `PENDING`)
+
+- **Problem:** every announce sent `uploaded=0` and event `started`, even re-announces; `min interval` was ignored;
+  `completed` and `stopped` were never sent; `start()` ran peer discovery twice (once with the result discarded).
+- **Tests:** `TrackerAnnouncerTest` (12, pure, injected clock/transport), `TrackerAnnounceProtocolTest` (real HTTP and
+  UDP clients against `FakeHttpTracker` / `FakeUdpTracker` on loopback; full sequence `started, "", completed, stopped`;
+  uploaded equals bytes served through `UploadHandler`), `HttpTrackerMinIntervalTest`, `TorrentSessionTrackerEventsTest`
+  (whole session against fake tracker + `FakeSeeder`: `started, completed, stopped`, left=0 on completion).
+  The B1 test was moved onto the same `support/` harness (no second harness).
+- **RED:** `Expecting actual: ["started","started"] to contain exactly ["started","completed","stopped"]`;
+  `expected: 120 but was: 0` (min interval); announcer stub: 12/12 failures on assertions.
+- **Fix:** new `core/TrackerAnnouncer` (per-tracker state, started/none/completed once/stopped once, interval,
+  min interval, 30 s floor, forced re-announce); `AnnounceResponse.minInterval()`; `HttpTrackerClient` parses
+  `min interval`; `TorrentSession` uses it, sends real totals, announces `completed` once and `stopped` on stop
+  (bounded to 5 s), and no longer double-discovers in `start()`.
+- **Open:** a session-level "uploaded equals bytes served" test needs a seeding path (session does not verify existing
+  files on start); the figure is covered at the announcer/protocol level.
+
 ## Not started
 
-P3, P4, P5, P6, P7, P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20,
+P5, P6, P7, P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20,
 W1 – W14, G1 – G3, `NoPlaceholdersGuardTest`, class-reachability test, JaCoCo threshold raise,
 final test counts / coverage before-after / README change list.
 
 ## Test counts so far
 
-Last full run: 1131 run, 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
+Last full run: 1149 run, 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
 16 % branch); before/after coverage figures will be added in the final report.
