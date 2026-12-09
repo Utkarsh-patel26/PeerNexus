@@ -1,5 +1,6 @@
 package com.example.jtorrent.gui.components;
 
+import com.example.jtorrent.gui.presenter.TransferSummaryPresenter;
 import com.example.jtorrent.config.Config;
 import com.example.jtorrent.core.TorrentSession;
 import com.example.jtorrent.gui.MainWindowController;
@@ -494,8 +495,8 @@ public class DownloadManagerPanel {
         long uploadSpeed = 0;
         if (sess != null && sess.getDownloadState() != null) {
           downloadedBytes = sess.getDownloadState().getDownloadedBytes();
-          uploadedBytes = sess.getTotalSimulatedUpload();
-          uploadSpeed = sess.getSimulatedUploadSpeed();
+          uploadedBytes = sess.getTotalUploadedBytes();
+          uploadSpeed = sess.getUploadRateBytesPerSec();
         }
 
         mainController.getStatisticsPanel().setDownloadSpeed(
@@ -517,13 +518,7 @@ public class DownloadManagerPanel {
   }
 
   private static String formatBytes(long bytes) {
-    if (bytes <= 0) {
-      return "0 B";
-    }
-    final String[] units = { "B", "KB", "MB", "GB" };
-    int digitGroups = (int) (Math.log10(bytes) / Math.log10(1024));
-    digitGroups = Math.min(digitGroups, units.length - 1);
-    return String.format("%.1f %s", bytes / Math.pow(1024, digitGroups), units[digitGroups]);
+    return TransferSummaryPresenter.formatBytes(bytes);
   }
 
   // Public methods for external access

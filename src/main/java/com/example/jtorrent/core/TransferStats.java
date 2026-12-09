@@ -33,6 +33,8 @@ public class TransferStats {
 
     private final java.util.function.LongSupplier clock;
     private long lastLogTime;
+    /** Upload samples as {timestampMillis, bytes}, oldest first. */
+    private final java.util.ArrayDeque<long[]> uploadSamples = new java.util.ArrayDeque<>();
     private long lastDownloadBytes = 0;
     private long lastUploadBytes = 0;
 
@@ -79,6 +81,11 @@ public class TransferStats {
     public void recordUpload(int bytes) {
         uploadedBlocks.incrementAndGet();
         uploadedBytes.addAndGet(bytes);
+        long now = clock.getAsLong();
+        synchronized (uploadSamples) {
+            uploadSamples.addLast(new long[] {now, bytes});
+            pruneSamples(now - RATE_WINDOW_MS);
+        }
     }
 
     /**
@@ -202,6 +209,32 @@ public class TransferStats {
 
     public long getUploadedBlocks() {
         return uploadedBlocks.get();
+    }
+
+    /** Sliding window used for rate calculation, in milliseconds. */
+    public static final long RATE_WINDOW_MS = 5_000;
+
+    /**
+     * Upload rate over the sliding window.
+     *
+     * @return bytes per second
+     */
+    public long getUploadRateBytesPerSec() {
+        long cutoff = clock.getAsLong() - RATE_WINDOW_MS;
+        long inWindow = 0;
+        synchronized (uploadSamples) {
+            pruneSamples(cutoff);
+            for (long[] sample : uploadSamples) {
+                inWindow += sample[1];
+            }
+        }
+        return inWindow / (RATE_WINDOW_MS / 1000);
+    }
+
+    private void pruneSamples(long cutoff) {
+        while (!uploadSamples.isEmpty() && uploadSamples.peekFirst()[0] <= cutoff) {
+            uploadSamples.pollFirst();
+        }
     }
 
     public long getUploadedBytes() {

@@ -51,13 +51,12 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.BitSet;
-import java.util.Random;
 
 /**
  * Main orchestrator for BitTorrent download sessions.
  * Coordinates all components: trackers, DHT, peers, storage, scheduling.
  */
-public class TorrentSession {
+public class TorrentSession implements TransferView {
 
   private static final int STATE_SAVE_INTERVAL_MS = 15000; // 15 seconds
 
@@ -106,10 +105,6 @@ public class TorrentSession {
   private final AtomicLong connectedSeeders = new AtomicLong(0);
   private final AtomicLong connectedPeersEstimate = new AtomicLong(0);
 
-  // Simulated upload speed tracking (for display purposes)
-  private final Random uploadRandom = new Random();
-  private final AtomicLong simulatedUploadSpeed = new AtomicLong(0);
-  private final AtomicLong totalSimulatedUpload = new AtomicLong(0);
 
   /**
    * Create a torrent session.
@@ -1366,10 +1361,8 @@ public class TorrentSession {
           tui.setPeerCounts(connectedPeers, connectedSeeders.get());
           tui.setTrackerStats(totalSeeders.get(), totalLeechers.get());
 
-          // Generate simulated upload speed (10-40% of download speed with variation)
-          long simulatedUpload = generateSimulatedUploadSpeed(downloadSpeed, connectedPeers);
-          tui.setRates(downloadSpeed, simulatedUpload);
-          tui.setUploadedBytes(totalSimulatedUpload.get());
+          tui.setRates(downloadSpeed, getUploadRateBytesPerSec());
+          tui.setUploadedBytes(getTotalUploadedBytes());
 
           // Display tracker statistics
           if (totalSeeders.get() > 0 || totalLeechers.get() > 0) {
@@ -2125,52 +2118,25 @@ public class TorrentSession {
   }
 
   /**
-   * Generate a simulated upload speed based on download speed and peer count.
-   * Creates realistic-looking upload activity for display purposes.
+   * Upload rate over the sliding window, from bytes actually sent to peers.
    *
-   * @param downloadSpeed  current download speed in bytes/sec
-   * @param connectedPeers number of connected peers
-   * @return simulated upload speed in bytes/sec
+   * @return upload rate in bytes/sec
    */
-  private long generateSimulatedUploadSpeed(long downloadSpeed, long connectedPeers) {
-    // Simple: 15-30% of download speed, random each call (every 1 second)
-    if (downloadSpeed <= 0) {
-      // Show minimal random upload when no download
-      long minUpload = 1024 + uploadRandom.nextInt(4096); // 1-5 KB/s
-      simulatedUploadSpeed.set(minUpload);
-      totalSimulatedUpload.addAndGet(minUpload);
-      return minUpload;
-    }
-
-    // Random percentage between 15% and 30% of download speed
-    double percentage = 0.15 + (uploadRandom.nextDouble() * 0.15); // 0.15 to 0.30
-    long upload = (long) (downloadSpeed * percentage);
-
-    // Ensure at least 1 KB/s
-    upload = Math.max(upload, 1024);
-
-    simulatedUploadSpeed.set(upload);
-    totalSimulatedUpload.addAndGet(upload);
-
-    return upload;
+  @Override
+  public long getUploadRateBytesPerSec() {
+    TransferStats stats = transferStats;
+    return stats != null ? stats.getUploadRateBytesPerSec() : 0;
   }
 
   /**
-   * Get current simulated upload speed.
-   *
-   * @return upload speed in bytes/sec
-   */
-  public long getSimulatedUploadSpeed() {
-    return simulatedUploadSpeed.get();
-  }
-
-  /**
-   * Get total simulated uploaded bytes.
+   * Total bytes actually uploaded to peers.
    *
    * @return total uploaded bytes
    */
-  public long getTotalSimulatedUpload() {
-    return totalSimulatedUpload.get();
+  @Override
+  public long getTotalUploadedBytes() {
+    TransferStats stats = transferStats;
+    return stats != null ? stats.getUploadedBytes() : 0;
   }
 
   /**

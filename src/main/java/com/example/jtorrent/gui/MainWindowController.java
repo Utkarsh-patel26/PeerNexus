@@ -7,6 +7,7 @@ import com.example.jtorrent.gui.components.FileListPanel;
 import com.example.jtorrent.gui.components.MenuBarController;
 import com.example.jtorrent.gui.components.PeerListPanel;
 import com.example.jtorrent.gui.components.PieceMapPanel;
+import com.example.jtorrent.gui.presenter.TransferSummaryPresenter;
 import com.example.jtorrent.gui.components.StatisticsPanel;
 import com.example.jtorrent.gui.components.TrackerListPanel;
 import com.example.jtorrent.logging.Logger;
@@ -344,8 +345,7 @@ public class MainWindowController {
         var session = item.getSession();
         if (session != null) {
           totalPeers += session.getConnectedPeerCount();
-          // Get simulated upload speed from session
-          totalUploadSpeed += session.getSimulatedUploadSpeed();
+          totalUploadSpeed += session.getUploadRateBytesPerSec();
         }
       }
     }
@@ -362,16 +362,7 @@ public class MainWindowController {
    * Format bytes per second as human-readable speed.
    */
   private String formatSpeed(long bytesPerSec) {
-    if (bytesPerSec <= 0) {
-      return "0 KB/s";
-    }
-    if (bytesPerSec < 1024) {
-      return bytesPerSec + " B/s";
-    }
-    if (bytesPerSec < 1024 * 1024) {
-      return String.format("%.1f KB/s", bytesPerSec / 1024.0);
-    }
-    return String.format("%.2f MB/s", bytesPerSec / (1024.0 * 1024.0));
+    return TransferSummaryPresenter.formatSpeed(bytesPerSec);
   }
 
   /**
