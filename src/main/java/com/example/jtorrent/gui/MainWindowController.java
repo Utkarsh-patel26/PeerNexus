@@ -461,8 +461,8 @@ public class MainWindowController {
    */
   public void updateBottomPanelsForSelection(DownloadItem item) {
     selectedDownloadItem = item;
-    if (item == null) {
-      // Clear all panels when nothing selected
+    if (item == null || item.getSession() == null) {
+      // Clear all panels when nothing selected or session not ready (e.g. magnet link resolving)
       if (fileListPanel != null)
         fileListPanel.setSession(null);
       if (trackerListPanel != null)
