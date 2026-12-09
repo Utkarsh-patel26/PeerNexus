@@ -100,7 +100,7 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
 - **Open:** the peer table is built from outbound `activePeers` only, so inbound peers (the ones we mostly upload
   to) are not listed; fixing that is a separate change to the peer list model.
 
-## P4 — Tracker announces (commit `PENDING`)
+## P4 — Tracker announces (commit `9450d2e`)
 
 - **Problem:** every announce sent `uploaded=0` and event `started`, even re-announces; `min interval` was ignored;
   `completed` and `stopped` were never sent; `start()` ran peer discovery twice (once with the result discarded).
