@@ -78,9 +78,9 @@ public class TorrentController {
                 "name", session.getName(),
                 "size", totalSize,
                 "downloaded", downloaded,
-                "uploaded", downloadState.getUploadedBytes(),
-                "downloadRate", 0L, // Rate tracking not available from DownloadState
-                "uploadRate", 0L, // Rate tracking not available from DownloadState
+                "uploaded", session.getTotalUploadedBytes(),
+                "downloadRate", session.getDownloadRateBytesPerSec(),
+                "uploadRate", session.getUploadRateBytesPerSec(),
                 "progress", progress,
                 "state", state,
                 "peers", session.getConnectedPeerCount());

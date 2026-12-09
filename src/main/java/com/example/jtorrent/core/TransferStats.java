@@ -231,6 +231,26 @@ public class TransferStats {
         return downloadRate.bytesPerSecond();
     }
 
+    /**
+     * Write the current uploaded total into a persisted download state.
+     *
+     * @param state state to update
+     */
+    public void persistInto(com.example.jtorrent.persistence.DownloadState state) {
+        state.setUploadedBytes(uploadedBytes.get());
+    }
+
+    /**
+     * Continue counting from the uploaded total of a persisted state.
+     *
+     * @param state state loaded from disk
+     */
+    public void restoreFrom(com.example.jtorrent.persistence.DownloadState state) {
+        long restored = Math.max(0, state.getUploadedBytes());
+        uploadedBytes.set(restored);
+        lastUploadBytes = restored;
+    }
+
     public long getUploadedBytes() {
         return uploadedBytes.get();
     }

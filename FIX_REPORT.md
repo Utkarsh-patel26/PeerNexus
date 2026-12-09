@@ -127,13 +127,29 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
 - **Fix:** `StatsController` sums `TransferView` figures; `TransferStats` gained a download `SlidingRate`;
   `TransferView`/`TorrentSession` expose `getDownloadRateBytesPerSec()`.
 
+## P6 — /api/torrents rates were 0 and uploaded was never persisted (commit `PENDING`)
+
+- **Problem:** `downloadRate`/`uploadRate` were literal 0; `uploaded` read `DownloadState.uploadedBytes`, which nothing
+  ever updated, so it was 0 and restarts lost the total.
+- **Tests:** `TorrentControllerContractTest` (every field), `UploadedBytesPersistenceTest` (stats -> state -> file ->
+  reload -> stats round trip: 20 480 bytes in, 20 480 out, further uploads accumulate and restored bytes do not
+  count as rate; and a real session resuming from a saved state keeps the earlier total).
+- **RED:** `expected: 700L but was: 0L`; `expected: 20480L but was: 0L`; `expected: 7777L but was: 0L`.
+- **Fix:** `TransferStats.persistInto/restoreFrom`; `TorrentSession` restores on start, syncs into `DownloadState`
+  every second and before every save (periodic saver, stop, recheck); `getTotalUploadedBytes()` falls back to the
+  persisted value when not started; `TorrentController` reports live rates and total.
+- **Open:** no end-to-end "leecher downloads N bytes from a live session, stop, reload" test: `start()` stops the
+  session as soon as the download completes (no seeding phase) and unchoking runs on a fixed 10 s timer. The upload
+  accounting itself is covered by `UploadHandlerAccountingTest` (P1) and the round trip above. Seeding after
+  completion is a separate item to decide.
+
 ## Not started
 
-P6, P7, P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20,
+P7, P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20,
 W1 – W14, G1 – G3, `NoPlaceholdersGuardTest`, class-reachability test, JaCoCo threshold raise,
 final test counts / coverage before-after / README change list.
 
 ## Test counts so far
 
-Last full run: 1153 run, 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
+Last full run: 1156 run, 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
 16 % branch); before/after coverage figures will be added in the final report.

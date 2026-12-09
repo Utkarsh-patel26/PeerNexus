@@ -248,6 +248,7 @@ public class TorrentSession implements TransferView {
         try {
           Path stateFile = Paths.get(config.getStateDirectory(),
               downloadState.getStateFileName());
+          syncUploadedBytes();
           downloadState.save(stateFile);
           logger.info("Saved download state");
         } catch (IOException e) {
@@ -566,6 +567,9 @@ public class TorrentSession implements TransferView {
 
     // Transfer statistics aggregator
     transferStats = new TransferStats(logger, "Download");
+    if (downloadState != null) {
+      transferStats.restoreFrom(downloadState);
+    }
 
     // Request scheduler for pipeline management
     requestScheduler = new RequestScheduler(requestTracker, pieceManager, transferStats, logger);
@@ -919,7 +923,8 @@ public class TorrentSession implements TransferView {
           if (downloadState != null) {
             Path stateFile = Paths.get(config.getStateDirectory(),
                 downloadState.getStateFileName());
-            downloadState.save(stateFile);
+            syncUploadedBytes();
+          downloadState.save(stateFile);
             logger.debug("Saved download state");
           }
         } catch (InterruptedException e) {
@@ -1362,6 +1367,8 @@ public class TorrentSession implements TransferView {
           }
           lastPeerDiscovery = now;
         }
+
+        syncUploadedBytes();
 
         // Update TUI with real values
         if (tui != null && downloadState != null) {
@@ -2176,7 +2183,20 @@ public class TorrentSession implements TransferView {
   @Override
   public long getTotalUploadedBytes() {
     TransferStats stats = transferStats;
-    return stats != null ? stats.getUploadedBytes() : 0;
+    if (stats != null) {
+      return stats.getUploadedBytes();
+    }
+    DownloadState persisted = downloadState;
+    return persisted != null ? persisted.getUploadedBytes() : 0;
+  }
+
+  /** Copy the live uploaded total into the persisted state (called before every save). */
+  private void syncUploadedBytes() {
+    TransferStats stats = transferStats;
+    DownloadState state = downloadState;
+    if (stats != null && state != null) {
+      stats.persistInto(state);
+    }
   }
 
   /**
@@ -2339,7 +2359,8 @@ public class TorrentSession implements TransferView {
 
         // Save state
         Path stateFile = Paths.get(config.getStateDirectory(), downloadState.getStateFileName());
-        downloadState.save(stateFile);
+        syncUploadedBytes();
+          downloadState.save(stateFile);
       }
 
       logger.info("Force recheck complete: %d/%d pieces valid", validPieces, pieceManager.getPieceCount());
