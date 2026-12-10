@@ -696,7 +696,7 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
 Part A (A1 PEX, A2 port mapping and IPv6, A3 close to tray and DHT restart) is batch 6.3–6.5 above. Differences from the
 A2 text: `IPv6Support` is not used, see 6.4.
 
-## B1 — W7: one choker, BEP 3 (commit `PENDING-B1`)
+## B1 — W7: one choker, BEP 3 (commit `e402b9c`)
 
 - `ChokingManager` (unused) deleted; `scheduler/Choker` is the single choker and `TorrentSession.runChokeRound` now only
   sends the CHOKE/UNCHOKE messages for what `Choker.runChokingAlgorithm(seeding)` decides (it used to carry its own copy of
@@ -711,6 +711,24 @@ A2 text: `IPv6Support` is not used, see 6.4.
   three interested leechers unchokes exactly two; RED against the old session: the condition never held, all three were
   unchoked).
 
+## B2 — W7: one peer scorer, eviction, corrupt-piece blame and auto-ban (commit `PENDING-B2`)
+
+- Consolidation: three scoring classes existed (`PeerScorer`, `core/PeerScore`, `PeerScoring`) next to the quality score of
+  `PeerStats`. `PeerScorer` and `PeerScore` (unused) are deleted; `PeerScoring` is the one scorer and was rewritten: scores per
+  IP (a reconnect from another port is the same peer), no private timed ban list (it duplicated the ban list), and a ban handler
+  called once when an IP reaches `maxCorruptPieces` (new config key, default 3, in `config.example.json`).
+- It was never created in production; `TorrentSessionManager` and standalone sessions now create it and the handler bans the IP
+  through the shared ban list for every torrent and closes its connections (`banPeer`).
+- Blame: `TorrentSession` remembers which peers sent blocks of each unverified piece; on a failed hash they all get
+  `recordHashFailure`, on a good piece `rewardGoodPiece`. When several peers contributed blocks to one failed piece all of
+  them are blamed (the blocks cannot be told apart after the hash fails).
+- Eviction: `PeerConnectionManager.registerPeer` already had it but `beginConnect` refused at the limit before it could run.
+  `beginConnect` now closes the worst peer of the torrent when at the per-torrent or global limit, only if it scores below an
+  unknown peer and is not sending us at least 16 KiB/s.
+- Tests: `PeerScoringTest` (3; RED: 2 assertion failures against a stub that never banned), `PeerConnectionManagerEvictionTest`
+  (4; RED: 2 assertion failures, the two guards that nothing is evicted passed), `TorrentSessionCorruptPeerTest` (RED: the
+  peer was never banned, 90 s condition timeout; with `FakeSeeder.corrupting()`), `ConfigSettingsTest` extended.
+
 ## Not started
 
 P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20,
@@ -719,5 +737,5 @@ final test counts / coverage before-after / README change list.
 
 ## Test counts so far
 
-Last full run: 1393 run (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
+Last full run: 1401 run (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
 16 % branch); before/after coverage figures will be added in the final report.

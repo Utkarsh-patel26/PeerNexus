@@ -1046,6 +1046,25 @@ public class TorrentSession implements PeerControl, TransferView {
     }
   }
 
+  /** Peers that sent blocks of each piece that has not been verified yet. */
+  private final java.util.Map<Integer, Set<InetSocketAddress>> pieceContributors = new ConcurrentHashMap<>();
+
+  /** A piece was verified or failed: reward or blame the peers whose blocks it is made of. */
+  private void blamePieceContributors(int pieceIndex, boolean valid) {
+    Set<InetSocketAddress> contributors = pieceContributors.remove(pieceIndex);
+    PeerScoring scoring = connectionManager == null ? null : connectionManager.getPeerScoring();
+    if (contributors == null || scoring == null) {
+      return;
+    }
+    for (InetSocketAddress peer : contributors) {
+      if (valid) {
+        scoring.rewardGoodPiece(peer);
+      } else {
+        scoring.recordHashFailure(peer, pieceIndex);
+      }
+    }
+  }
+
   private void announcePiece(int pieceIndex, boolean hashValid) {
     if (torrentFile == null) {
       return;
@@ -1148,7 +1167,8 @@ public class TorrentSession implements PeerControl, TransferView {
 
     // Peer connection manager (shared across torrents when the application provides one)
     if (connectionManager == null) {
-      connectionManager = new PeerConnectionManager();
+      connectionManager = new PeerConnectionManager(new PeerScoring(config.getMaxCorruptPieces(),
+          address -> banPeer(address.getHostAddress())));
       connectionManager.setMaxGlobalPeers(config.getMaxGlobalPeers());
     }
     connectionManager.setMaxPeersPerTorrent(bytesToHex(torrentFile.infoHash()), config.getMaxPeers());
@@ -2386,7 +2406,7 @@ public class TorrentSession implements PeerControl, TransferView {
 
                   try {
                     // Handle piece data
-                    handlePieceData(incomingMsg, pieceIndex);
+                    handlePieceData(incomingMsg, pieceIndex, peerAddress);
                     blocksDownloaded++;
                     lastSuccessTime = System.currentTimeMillis();
 
@@ -2623,7 +2643,7 @@ public class TorrentSession implements PeerControl, TransferView {
   /**
    * Handle received piece data.
    */
-  private void handlePieceData(Message msg, int pieceIndex) throws Exception {
+  private void handlePieceData(Message msg, int pieceIndex, InetSocketAddress from) throws Exception {
     byte[] payload = msg.payload();
     if (payload.length < 8)
       return;
@@ -2644,6 +2664,8 @@ public class TorrentSession implements PeerControl, TransferView {
     byte[] blockData = new byte[payload.length - 8];
     System.arraycopy(payload, 8, blockData, 0, blockData.length);
 
+    pieceContributors.computeIfAbsent(pieceIndex, k -> ConcurrentHashMap.newKeySet()).add(from);
+
     // Write to disk
     if (diskManager != null) {
       diskManager.writeBlock(pieceIndex, begin, blockData);
@@ -2662,6 +2684,7 @@ public class TorrentSession implements PeerControl, TransferView {
           if (valid) {
             pieceManager.setPieceState(pieceIndex, PieceState.COMPLETE);
             logger.info("✓ Piece %d verified and marked COMPLETE", pieceIndex);
+            blamePieceContributors(pieceIndex, true);
             announcePiece(pieceIndex, true);
 
             // Update download state
@@ -2675,6 +2698,7 @@ public class TorrentSession implements PeerControl, TransferView {
             logger.warn("✗ Piece %d verification FAILED (failure #%d) - will re-download", pieceIndex,
                 verificationFailures.incrementAndGet());
             pieceManager.setPieceState(pieceIndex, PieceState.MISSING);
+            blamePieceContributors(pieceIndex, false);
             announcePiece(pieceIndex, false);
           }
         } catch (Exception e) {

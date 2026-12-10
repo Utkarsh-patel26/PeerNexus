@@ -42,6 +42,7 @@ public final class FakeSeeder implements AutoCloseable {
     private volatile boolean serving = true;
     private boolean gated = false;
     private volatile boolean duplicateBlocks;
+    private volatile boolean corrupt;
     private final List<Integer> requestedPieces = new CopyOnWriteArrayList<>();
     private final List<Runnable> pendingReplies = new java.util.ArrayList<>();
     private volatile com.example.jtorrent.encryption.EncryptionMode encryption =
@@ -98,6 +99,12 @@ public final class FakeSeeder implements AutoCloseable {
 
     public int refusedConnections() {
         return refusedConnections.get();
+    }
+
+    /** Serve damaged data: the first byte of every block is flipped, so every piece fails verification. */
+    public FakeSeeder corrupting() {
+        corrupt = true;
+        return this;
     }
 
     /** Answer every block request twice, like a peer whose reply crosses a retransmitted request. */
@@ -208,6 +215,9 @@ public final class FakeSeeder implements AutoCloseable {
                     int length = request.getInt();
                     int from = index * pieceLength + begin;
                     byte[] block = Arrays.copyOfRange(content, from, Math.min(from + length, content.length));
+                    if (corrupt && block.length > 0) {
+                        block[0] ^= (byte) 0xFF;
+                    }
                     requestedPieces.add(index);
                     Runnable reply = () -> {
                         try {

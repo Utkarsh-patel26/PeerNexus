@@ -53,6 +53,8 @@ public class PeerConnectionManager {
     private final AtomicInteger halfOpenTotal = new AtomicInteger();
 
     // Peer behavior scoring (misbehavior tracking)
+    private static final double GOOD_DOWNLOAD_RATE = 16 * 1024;
+
     private PeerScoring peerScoring;
 
     // Cleanup thread
@@ -143,6 +145,15 @@ public class PeerConnectionManager {
      *
      * @param peerScoring the peer scoring system
      */
+    public PeerScoring getPeerScoring() {
+        return peerScoring;
+    }
+
+    /**
+     * Set the peer scoring system.
+     *
+     * @param peerScoring the peer scoring system
+     */
     public void setPeerScoring(PeerScoring peerScoring) {
         this.peerScoring = peerScoring;
     }
@@ -161,12 +172,6 @@ public class PeerConnectionManager {
             PeerConnection connection,
             PeerStats stats,
             String torrentId) {
-
-        // Check if peer is banned
-        if (peerScoring != null && peerScoring.isBanned(address)) {
-            logger.debug("Rejecting banned peer %s", address);
-            return false;
-        }
 
         // Check global limit
         if (totalConnections.get() >= maxGlobalPeers) {
@@ -344,10 +349,11 @@ public class PeerConnectionManager {
         if (halfOpenTotal.get() >= maxHalfOpen) {
             return false;
         }
-        if (totalConnections.get() + halfOpenTotal.get() >= maxGlobalPeers) {
+        if (totalConnections.get() + halfOpenTotal.get() >= maxGlobalPeers && !evictWorstPeerOf(torrentId)) {
             return false;
         }
-        if (registeredFor(torrentId) + torrentHalfOpen.get() >= maxPeersFor(torrentId)) {
+        if (registeredFor(torrentId) + torrentHalfOpen.get() >= maxPeersFor(torrentId)
+                && !evictWorstPeerOf(torrentId)) {
             return false;
         }
         halfOpenTotal.incrementAndGet();
@@ -387,6 +393,42 @@ public class PeerConnectionManager {
         halfOpenByTorrent.remove(torrentId);
     }
 
+    /**
+     * At a limit, close the worst peer of the torrent to make room for the newcomer. Only a peer that scores worse than an
+     * unknown peer would is replaced, and never one that is currently sending us data at a good rate.
+     *
+     * @return true if a peer was closed
+     */
+    private boolean evictWorstPeerOf(String torrentId) {
+        List<ManagedPeerConnection> peers = peersByTorrent.get(torrentId);
+        if (peers == null) {
+            return false;
+        }
+        ManagedPeerConnection worst = null;
+        synchronized (peers) {
+            for (ManagedPeerConnection candidate : peers) {
+                if (candidate.isClosed() || candidate.stats.getDownloadRateBytesPerSec() >= GOOD_DOWNLOAD_RATE) {
+                    continue;
+                }
+                candidate.setCombinedScore(calculateCombinedScore(candidate.address, candidate.stats));
+                if (worst == null || candidate.getCombinedScore() < worst.getCombinedScore()) {
+                    worst = candidate;
+                }
+            }
+        }
+        if (worst == null) {
+            return false;
+        }
+        double unknownPeer = calculateCombinedScore(worst.address, new PeerStats("newcomer"), true);
+        if (worst.getCombinedScore() >= unknownPeer) {
+            return false;
+        }
+        logger.info("Closing low-quality peer %s (score %.1f, an unknown peer scores %.1f) for a newcomer",
+                worst.address, worst.getCombinedScore(), unknownPeer);
+        removePeer(worst.address, "replaced by a newcomer");
+        return true;
+    }
+
     private int maxPeersFor(String torrentId) {
         return maxPeersByTorrent.getOrDefault(torrentId, MAX_PEERS_PER_TORRENT);
     }
@@ -416,13 +458,6 @@ public class PeerConnectionManager {
 
         for (ManagedPeerConnection managed : activePeers.values()) {
             if (managed.isClosed()) {
-                toRemove.add(managed.address);
-                continue;
-            }
-
-            // Check if peer became banned
-            if (peerScoring != null && peerScoring.isBanned(managed.address)) {
-                logger.info("Removing banned peer %s", managed.address);
                 toRemove.add(managed.address);
                 continue;
             }
@@ -490,23 +525,22 @@ public class PeerConnectionManager {
      * @return combined score (0-200, higher is better)
      */
     private double calculateCombinedScore(InetSocketAddress address, PeerStats stats) {
+        return calculateCombinedScore(address, stats, false);
+    }
+
+    private double calculateCombinedScore(InetSocketAddress address, PeerStats stats, boolean unknownPeer) {
         // Performance score (0-100)
         double performanceScore = stats.getQualityScore();
 
         // Behavior score from PeerScoring (0-150, higher is better)
         double behaviorScore = 100.0; // Default for new peers
         if (peerScoring != null) {
-            int peerScore = peerScoring.getPeerScore(address);
-            if (peerScore >= 0) {
-                // Normalize to 0-100 range (original range is 0-150)
-                behaviorScore = (peerScore / 150.0) * 100.0;
-            } else {
-                // Banned peer
-                return -1.0;
-            }
+            // Normalize to 0-100 range (original range is 0-150); an unknown peer starts at the initial score
+            int peerScore = unknownPeer ? PeerScoring.INITIAL_SCORE : peerScoring.getPeerScore(address);
+            behaviorScore = (peerScore / 150.0) * 100.0;
 
             // Apply deprioritization penalty
-            if (peerScoring.shouldDeprioritize(address)) {
+            if (!unknownPeer && peerScoring.shouldDeprioritize(address)) {
                 behaviorScore *= 0.5; // 50% penalty for misbehaving peers
             }
         }
@@ -595,12 +629,10 @@ public class PeerConnectionManager {
      * @return stats summary string
      */
     public String getStatsSummary() {
-        int bannedCount = peerScoring != null ? peerScoring.getBannedPeers().size() : 0;
         return String.format(
-                "Peers: %d/%d global | Banned: %d | Avg Score: %.1f | Top 5: %s",
+                "Peers: %d/%d global | Avg Score: %.1f | Top 5: %s",
                 totalConnections.get(),
                 MAX_GLOBAL_PEERS,
-                bannedCount,
                 activePeers.values().stream()
                         .mapToDouble(ManagedPeerConnection::getCombinedScore)
                         .average()

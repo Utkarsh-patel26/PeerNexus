@@ -23,6 +23,7 @@
   "upnpEnabled": false,
   "autoStart": true,
   "closeToTray": true,
+  "maxCorruptPieces": 3,
   "dhtPort": 6881,
   "dhtBootstrapNodes": [
     "router.bittorrent.com:6881",

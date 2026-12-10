@@ -46,6 +46,7 @@ public class Config {
 
   // Transfer settings
   private int uploadSlots = DEFAULT_UPLOAD_SLOTS;
+  private int maxCorruptPieces = 3;
   private long maxUploadBytesPerSec = DEFAULT_MAX_UPLOAD_BPS;
   private long maxDownloadBytesPerSec = DEFAULT_MAX_DOWNLOAD_BPS;
 
@@ -111,6 +112,7 @@ public class Config {
     config.maxPeers = intValue(map, "maxPeers", config.maxPeers);
     config.listenAddress = textValue(map, "listenAddress", config.listenAddress);
     config.uploadSlots = intValue(map, "uploadSlots", config.uploadSlots);
+    config.maxCorruptPieces = intValue(map, "maxCorruptPieces", config.maxCorruptPieces);
     config.maxUploadBytesPerSec = longValue(map, "maxUploadKBps", config.maxUploadBytesPerSec / 1024) * 1024;
     config.maxDownloadBytesPerSec = longValue(map, "maxDownloadKBps", config.maxDownloadBytesPerSec / 1024) * 1024;
     config.downloadDirectory = textValue(map, "downloadDirectory", config.downloadDirectory);
@@ -221,6 +223,7 @@ public class Config {
     map.put("maxGlobalPeers", maxGlobalPeers);
     map.put("listenAddress", listenAddress);
     map.put("uploadSlots", uploadSlots);
+    map.put("maxCorruptPieces", maxCorruptPieces);
     map.put("maxUploadKBps", maxUploadBytesPerSec / 1024);
     map.put("maxDownloadKBps", maxDownloadBytesPerSec / 1024);
     map.put("downloadDirectory", downloadDirectory);
@@ -318,6 +321,15 @@ public class Config {
 
   public int getUploadSlots() {
     return uploadSlots;
+  }
+
+  /** Corrupt pieces from one IP address after which the peer is banned. */
+  public int getMaxCorruptPieces() {
+    return maxCorruptPieces;
+  }
+
+  public void setMaxCorruptPieces(int maxCorruptPieces) {
+    this.maxCorruptPieces = maxCorruptPieces;
   }
 
   public void setUploadSlots(int uploadSlots) {
@@ -600,6 +612,7 @@ public class Config {
     copy.maxGlobalPeers = this.maxGlobalPeers;
     copy.listenAddress = this.listenAddress;
     copy.uploadSlots = this.uploadSlots;
+    copy.maxCorruptPieces = this.maxCorruptPieces;
     copy.maxUploadBytesPerSec = this.maxUploadBytesPerSec;
     copy.maxDownloadBytesPerSec = this.maxDownloadBytesPerSec;
     copy.downloadDirectory = this.downloadDirectory;
@@ -642,6 +655,7 @@ public class Config {
     this.maxGlobalPeers = other.maxGlobalPeers;
     this.listenAddress = other.listenAddress;
     this.uploadSlots = other.uploadSlots;
+    this.maxCorruptPieces = other.maxCorruptPieces;
     this.maxUploadBytesPerSec = other.maxUploadBytesPerSec;
     this.maxDownloadBytesPerSec = other.maxDownloadBytesPerSec;
     this.downloadDirectory = other.downloadDirectory;

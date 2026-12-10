@@ -33,7 +33,8 @@ public class TorrentSessionManager {
         this.config = config;
         this.bandwidthLimiter = new BandwidthLimiter(config.getMaxUploadBytesPerSec(),
                 config.getMaxDownloadBytesPerSec());
-        this.connectionManager = new PeerConnectionManager();
+        this.connectionManager = new PeerConnectionManager(new com.example.jtorrent.core.PeerScoring(
+                config.getMaxCorruptPieces(), this::banEverywhere));
         this.connectionManager.setMaxGlobalPeers(config.getMaxGlobalPeers());
         this.executor = Executors.newCachedThreadPool(r -> {
             Thread t = new Thread(r, "TorrentSession-Worker");
@@ -108,6 +109,14 @@ public class TorrentSessionManager {
                 logger.error("Failed to start torrent %s: %s", hash, e.getMessage());
             }
         });
+    }
+
+    /** A peer sent too many corrupt pieces: ban its address for every torrent and drop its connections. */
+    private void banEverywhere(java.net.InetAddress address) {
+        for (TorrentSession session : sessions.values()) {
+            session.banPeer(address.getHostAddress());
+        }
+        getBanlist().banIP(address.getHostAddress());
     }
 
     public void stopTorrent(String hash) throws Exception {
