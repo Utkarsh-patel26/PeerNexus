@@ -24,6 +24,16 @@ public class RequestScheduler {
     private final PieceManager pieceManager;
     private final TransferStats transferStats;
     private final Logger logger;
+    private final EndgameManager endgame;
+
+    /**
+     * The endgame policy of this scheduler.
+     *
+     * @return endgame manager
+     */
+    public EndgameManager endgame() {
+        return endgame;
+    }
 
     public RequestScheduler(BlockRequestTracker requestTracker, PieceManager pieceManager,
             TransferStats transferStats, Logger logger) {
@@ -42,6 +52,7 @@ public class RequestScheduler {
         this.pieceManager = pieceManager;
         this.transferStats = transferStats;
         this.logger = logger;
+        this.endgame = new EndgameManager(pieceManager, requestTracker);
     }
 
     /**
@@ -175,37 +186,17 @@ public class RequestScheduler {
             return false; // No bitfield yet
         }
 
-        // Pieces a stream is waiting for come first, lowest index first
-        BlockInfo block = null;
-        for (int priorityPiece : pieceManager.getPriorityCandidates(peerBitfield)) {
-            block = firstUnrequestedBlock(priorityPiece);
+        BlockInfo block = nextRegularBlock(peerBitfield, peerAddress);
+        if (block == null && endgame.update()) {
+            // every remaining block is already requested: ask this peer for one somebody else was asked for
+            block = endgame.duplicateBlockFor(peerAddress, peerBitfield).orElse(null);
             if (block != null) {
-                break;
+                logger.debug("[ISSUE_REQUEST] endgame duplicate %d:%d to %s", block.pieceIndex(), block.offset(),
+                        peerAddress);
             }
         }
-
         if (block == null) {
-            // Select piece using smart strategy
-            PieceSelectionStrategy strategy = pieceManager.getRecommendedStrategy();
-            int pieceIndex = pieceManager.selectPiece(peerBitfield, strategy);
-
-            if (pieceIndex < 0) {
-                logger.debug("[ISSUE_REQUEST] No suitable piece for peer %s (strategy: %s)",
-                        peerAddress, strategy);
-                return false; // No suitable piece
-            }
-
-            if (pieceManager.getMissingBlocks(pieceIndex).isEmpty()) {
-                logger.debug("[ISSUE_REQUEST] Piece %d has no missing blocks", pieceIndex);
-                return false;
-            }
-
-            // Find a block not already requested
-            block = firstUnrequestedBlock(pieceIndex);
-            if (block == null) {
-                logger.debug("[ISSUE_REQUEST] All blocks in piece %d already requested", pieceIndex);
-                return false; // All blocks already requested
-            }
+            return false;
         }
 
         // Create and send REQUEST message
@@ -228,6 +219,7 @@ public class RequestScheduler {
 
             logger.info("[ISSUE_REQUEST] SUCCESS - Sent REQUEST to %s for piece %d offset %d length %d",
                     peerAddress, block.pieceIndex(), block.offset(), block.length());
+            endgame.update();
             return true;
 
         } catch (IOException e) {
@@ -235,6 +227,24 @@ public class RequestScheduler {
             activePeer.recordFailure();
             return false;
         }
+    }
+
+    /** The next block nobody has been asked for, by priority and the piece selection strategy; null if there is none. */
+    private BlockInfo nextRegularBlock(java.util.BitSet peerBitfield, InetSocketAddress peerAddress) {
+        // Pieces a stream is waiting for come first, lowest index first
+        for (int priorityPiece : pieceManager.getPriorityCandidates(peerBitfield)) {
+            BlockInfo block = firstUnrequestedBlock(priorityPiece);
+            if (block != null) {
+                return block;
+            }
+        }
+        PieceSelectionStrategy strategy = pieceManager.getRecommendedStrategy();
+        int pieceIndex = pieceManager.selectPiece(peerBitfield, strategy);
+        if (pieceIndex < 0) {
+            logger.debug("[ISSUE_REQUEST] No suitable piece for peer %s (strategy: %s)", peerAddress, strategy);
+            return null;
+        }
+        return firstUnrequestedBlock(pieceIndex);
     }
 
     /** First missing block of a piece that nobody has been asked for yet, or null. */

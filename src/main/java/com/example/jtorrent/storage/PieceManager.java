@@ -109,6 +109,16 @@ public class PieceManager {
     this.pieceLevels = levels == null ? null : levels.clone();
   }
 
+  /**
+   * Whether the piece is wanted (not set to "never download").
+   *
+   * @param piece piece index
+   * @return true if it is wanted
+   */
+  public boolean isWanted(int piece) {
+    return wanted(piece);
+  }
+
   private boolean wanted(int piece) {
     int[] levels = pieceLevels;
     return levels == null || levels[piece] > 0;

@@ -210,4 +210,43 @@ public class BlockRequestTracker {
     public List<BlockRequest> getAllRequests() {
         return new ArrayList<>(outstandingRequests);
     }
+
+    /**
+     * Peers a block has been requested from.
+     *
+     * @param pieceIndex piece
+     * @param offset block offset
+     * @return the peers, in request order
+     */
+    public List<InetSocketAddress> requestersOf(int pieceIndex, int offset) {
+        List<InetSocketAddress> peers = new ArrayList<>();
+        for (BlockRequest request : outstandingRequests) {
+            if (request.getPieceIndex() == pieceIndex && request.getOffset() == offset && !request.isFulfilled()) {
+                peers.add(request.getPeer());
+            }
+        }
+        return peers;
+    }
+
+    /**
+     * A block arrived: forget every request for it.
+     *
+     * @param pieceIndex piece
+     * @param offset block offset
+     * @param from the peer that sent it
+     * @return the other peers the block was requested from (they should be sent CANCEL)
+     */
+    public List<InetSocketAddress> fulfillBlock(int pieceIndex, int offset, InetSocketAddress from) {
+        List<InetSocketAddress> others = new ArrayList<>();
+        for (BlockRequest request : outstandingRequests) {
+            if (request.getPieceIndex() == pieceIndex && request.getOffset() == offset) {
+                request.markFulfilled();
+                removeRequest(request);
+                if (!request.getPeer().equals(from) && !others.contains(request.getPeer())) {
+                    others.add(request.getPeer());
+                }
+            }
+        }
+        return others;
+    }
 }

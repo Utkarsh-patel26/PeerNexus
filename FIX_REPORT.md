@@ -711,7 +711,7 @@ A2 text: `IPv6Support` is not used, see 6.4.
   three interested leechers unchokes exactly two; RED against the old session: the condition never held, all three were
   unchoked).
 
-## B2 — W7: one peer scorer, eviction, corrupt-piece blame and auto-ban (commit `PENDING-B2`)
+## B2 — W7: one peer scorer, eviction, corrupt-piece blame and auto-ban (commit `193a712`)
 
 - Consolidation: three scoring classes existed (`PeerScorer`, `core/PeerScore`, `PeerScoring`) next to the quality score of
   `PeerStats`. `PeerScorer` and `PeerScore` (unused) are deleted; `PeerScoring` is the one scorer and was rewritten: scores per
@@ -729,6 +729,21 @@ A2 text: `IPv6Support` is not used, see 6.4.
   (4; RED: 2 assertion failures, the two guards that nothing is evicted passed), `TorrentSessionCorruptPeerTest` (RED: the
   peer was never banned, 90 s condition timeout; with `FakeSeeder.corrupting()`), `ConfigSettingsTest` extended.
 
+## B3 — W7: endgame (commit `PENDING-B3`)
+
+- `EndgameManager` (unused, with its own copy of the request bookkeeping and a "10 pieces left" rule) rewritten as a thin policy
+  over `BlockRequestTracker`: endgame starts the moment every missing block of every wanted piece has been requested, evaluated
+  after each request is issued; a block may be asked of at most three peers and never twice of the same peer. `RequestScheduler`
+  owns it and asks it for a duplicate when it has no unrequested block left for a peer. `forceRecheck()` resets it.
+- `BlockRequestTracker.requestersOf` and `fulfillBlock` (removes every request for an arrived block and returns the other
+  peers). `TorrentSession` sends CANCEL to those peers and discards a block that is already present or whose piece is complete
+  (`getDuplicateBlocksDiscarded`), instead of writing it again (before, a repeated block was written and counted again).
+- Tests: `EndgameSchedulerTest` (5; RED: 5 assertion failures against a stub), `EndgameSessionTest` (2, two gated
+  `FakeSeeder`s: every block requested from both, CANCEL for all four blocks reaches the loser, result byte-identical; and
+  `duplicatingBlocks()`). The session tests were written after the code; mutation checks (CANCEL not sent; duplicate guard
+  reduced to the complete-piece case) made them fail, and the duplicate test was tightened (>= 3 discarded) after the first
+  mutation did not flip it. `FakeSeeder` gained `requestedBlocks()` and `cancelledBlocks()`.
+
 ## Not started
 
 P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20,
@@ -737,5 +752,5 @@ final test counts / coverage before-after / README change list.
 
 ## Test counts so far
 
-Last full run: 1401 run (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
+Last full run: 1408 run (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
 16 % branch); before/after coverage figures will be added in the final report.

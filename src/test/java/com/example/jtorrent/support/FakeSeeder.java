@@ -43,6 +43,8 @@ public final class FakeSeeder implements AutoCloseable {
     private boolean gated = false;
     private volatile boolean duplicateBlocks;
     private volatile boolean corrupt;
+    private final java.util.List<String> cancelled = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private final java.util.List<String> requestedBlocks = new java.util.concurrent.CopyOnWriteArrayList<>();
     private final List<Integer> requestedPieces = new CopyOnWriteArrayList<>();
     private final List<Runnable> pendingReplies = new java.util.ArrayList<>();
     private volatile com.example.jtorrent.encryption.EncryptionMode encryption =
@@ -99,6 +101,16 @@ public final class FakeSeeder implements AutoCloseable {
 
     public int refusedConnections() {
         return refusedConnections.get();
+    }
+
+    /** The blocks ("piece:offset") the client has cancelled, in arrival order. */
+    public java.util.List<String> cancelledBlocks() {
+        return cancelled;
+    }
+
+    /** The blocks ("piece:offset") the client has requested, in arrival order. */
+    public java.util.List<String> requestedBlocks() {
+        return requestedBlocks;
     }
 
     /** Serve damaged data: the first byte of every block is flipped, so every piece fails verification. */
@@ -208,6 +220,10 @@ public final class FakeSeeder implements AutoCloseable {
 
             while (!server.isClosed() && connection.isConnected()) {
                 Message message = connection.receive();
+                if (message != null && message.type() == Message.CANCEL) {
+                    ByteBuffer cancel = ByteBuffer.wrap(message.payload());
+                    cancelled.add(cancel.getInt() + ":" + cancel.getInt());
+                }
                 if (message != null && serving && message.type() == Message.REQUEST) {
                     ByteBuffer request = ByteBuffer.wrap(message.payload());
                     int index = request.getInt();
@@ -219,6 +235,7 @@ public final class FakeSeeder implements AutoCloseable {
                         block[0] ^= (byte) 0xFF;
                     }
                     requestedPieces.add(index);
+                    requestedBlocks.add(index + ":" + begin);
                     Runnable reply = () -> {
                         try {
                             synchronized (connection) {

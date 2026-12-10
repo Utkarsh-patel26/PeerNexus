@@ -281,6 +281,15 @@ public class TorrentSession implements PeerControl, TransferView {
   }
 
   /**
+   * Blocks that arrived a second time (endgame duplicates, retransmissions) and were thrown away unwritten.
+   *
+   * @return count
+   */
+  public long getDuplicateBlocksDiscarded() {
+    return duplicateBlocks.get();
+  }
+
+  /**
    * Addresses the DHT node has heard from (its working routing nodes).
    *
    * @return nodes, empty without a DHT node
@@ -291,6 +300,7 @@ public class TorrentSession implements PeerControl, TransferView {
   }
 
   private volatile List<String> dhtBootstrapUsed = List.of();
+  private final java.util.concurrent.atomic.AtomicLong duplicateBlocks = new java.util.concurrent.atomic.AtomicLong();
 
   private void bootstrapDht(DhtNode node) {
     List<String> configured = config.getDhtBootstrapNodes();
@@ -1061,6 +1071,21 @@ public class TorrentSession implements PeerControl, TransferView {
         scoring.rewardGoodPiece(peer);
       } else {
         scoring.recordHashFailure(peer, pieceIndex);
+      }
+    }
+  }
+
+  /** A block arrived: tell the other peers it was requested from (endgame) that we no longer want it. */
+  private void cancelDuplicateRequests(List<InetSocketAddress> others, int pieceIndex, int offset, int length) {
+    for (InetSocketAddress other : others) {
+      ActivePeer peer = activePeers.get(other);
+      if (peer == null || !peer.isConnected()) {
+        continue;
+      }
+      try {
+        peer.getConnection().send(Message.cancel(pieceIndex, offset, length));
+      } catch (IOException e) {
+        logger.debug("Could not send CANCEL to %s: %s", other, e.getMessage());
       }
     }
   }
@@ -2411,7 +2436,8 @@ public class TorrentSession implements PeerControl, TransferView {
                     lastSuccessTime = System.currentTimeMillis();
 
                     // Mark request fulfilled in tracker
-                    requestTracker.fulfillRequest(pieceIndex, offset);
+                    cancelDuplicateRequests(requestTracker.fulfillBlock(pieceIndex, offset, peerAddress), pieceIndex,
+                        offset, blockSize);
 
                     // Record success for peer scoring
                     activePeer.recordSuccess();
@@ -2656,7 +2682,8 @@ public class TorrentSession implements PeerControl, TransferView {
       return;
 
     // A duplicate block of a piece that is already verified must not be verified and announced again
-    if (pieceManager.getPieceState(pieceIndex) == PieceState.COMPLETE) {
+    if (pieceManager.getPieceState(pieceIndex) == PieceState.COMPLETE || pieceManager.hasBlock(pieceIndex, begin)) {
+      duplicateBlocks.incrementAndGet();
       return;
     }
 
@@ -2993,6 +3020,9 @@ public class TorrentSession implements PeerControl, TransferView {
     }
 
     logger.info("Starting force recheck of all pieces...");
+    if (requestScheduler != null) {
+      requestScheduler.endgame().reset();
+    }
 
     try {
       // Convert List<byte[]> pieces to concatenated byte array
