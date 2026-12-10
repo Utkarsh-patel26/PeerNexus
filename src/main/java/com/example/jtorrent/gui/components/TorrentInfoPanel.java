@@ -1,7 +1,8 @@
 package com.example.jtorrent.gui.components;
 
 import com.example.jtorrent.core.TorrentSession;
-import com.example.jtorrent.parser.FileEntry;
+import com.example.jtorrent.gui.presenter.PropertiesPresenter;
+import com.example.jtorrent.storage.FilePriority;
 import com.example.jtorrent.parser.TorrentFile;
 import javafx.geometry.Insets;
 import javafx.scene.control.*;
@@ -12,11 +13,9 @@ import javafx.scene.paint.Color;
 import javafx.scene.canvas.Canvas;
 import javafx.scene.canvas.GraphicsContext;
 
-import java.net.URI;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.List;
-import java.util.Map;
 
 /**
  * Comprehensive information panel for a torrent with 5 tabs:
@@ -62,175 +61,137 @@ public class TorrentInfoPanel extends TabPane {
         VBox content = new VBox(10);
         content.setPadding(new Insets(10));
 
-        TorrentFile torrentFile = session.getTorrentFile();
+        PropertiesPresenter.Properties p = PropertiesPresenter.describe(session);
 
         GridPane grid = new GridPane();
         grid.setHgap(10);
         grid.setVgap(10);
         grid.setPadding(new Insets(10));
-
         int row = 0;
-
-        // Name
-        grid.add(new Label("Name:"), 0, row);
-        grid.add(new Label(torrentFile.name()), 1, row++);
-
-        // Info Hash
-        grid.add(new Label("Info Hash:"), 0, row);
-        grid.add(new Label(torrentFile.infoHashHex()), 1, row++);
-
-        // Total Size
-        grid.add(new Label("Total Size:"), 0, row);
-        grid.add(new Label(formatSize(torrentFile.totalLength())), 1, row++);
-
-        // Piece Length
-        grid.add(new Label("Piece Length:"), 0, row);
-        grid.add(new Label(formatSize(torrentFile.pieceLength())), 1, row++);
-
-        // Piece Count
-        grid.add(new Label("Piece Count:"), 0, row);
-        grid.add(new Label(String.valueOf(torrentFile.pieceCount())), 1, row++);
-
-        // Root dict for optional fields
-        Map<String, Object> rootDict = torrentFile.rootDict();
-
-        // Creation Date
-        if (rootDict.containsKey("creation date")) {
-            grid.add(new Label("Creation Date:"), 0, row);
-            SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
-            long creationDate = ((Number) rootDict.get("creation date")).longValue();
-            grid.add(new Label(sdf.format(new Date(creationDate * 1000))), 1, row++);
+        row = addRow(grid, row, "Name:", p.name());
+        row = addRow(grid, row, "Info Hash:", p.infoHash());
+        row = addRow(grid, row, "Total Size:", formatSize(p.totalSize()));
+        row = addRow(grid, row, "Piece Length:", formatSize(p.pieceLength()));
+        row = addRow(grid, row, "Piece Count:", String.valueOf(p.pieceCount()));
+        row = addRow(grid, row, "Save Path:", p.savePath());
+        row = addRow(grid, row, "Share Ratio:", String.format("%.2f", p.ratio()));
+        if (p.created() != null) {
+            row = addRow(grid, row, "Creation Date:", new SimpleDateFormat("yyyy-MM-dd HH:mm:ss")
+                    .format(Date.from(p.created())));
         }
-
-        // Created By
-        if (rootDict.containsKey("created by")) {
-            grid.add(new Label("Created By:"), 0, row);
-            grid.add(new Label((String) rootDict.get("created by")), 1, row++);
+        if (!p.createdBy().isEmpty()) {
+            row = addRow(grid, row, "Created By:", p.createdBy());
         }
-
-        // Comment
-        if (rootDict.containsKey("comment")) {
+        if (!p.comment().isEmpty()) {
             grid.add(new Label("Comment:"), 0, row);
-            TextArea commentArea = new TextArea((String) rootDict.get("comment"));
+            TextArea commentArea = new TextArea(p.comment());
             commentArea.setWrapText(true);
             commentArea.setPrefRowCount(3);
             commentArea.setEditable(false);
             grid.add(commentArea, 1, row++);
         }
-
-        // Encoding
-        if (rootDict.containsKey("encoding")) {
-            grid.add(new Label("Encoding:"), 0, row);
-            grid.add(new Label((String) rootDict.get("encoding")), 1, row++);
-        }
-
-        // Private
-        Map<String, Object> info = torrentFile.infoMap();
-        boolean isPrivate = info.containsKey("private") && ((Number) info.get("private")).intValue() == 1;
-        grid.add(new Label("Private:"), 0, row);
-        grid.add(new Label(isPrivate ? "Yes" : "No"), 1, row++);
+        addRow(grid, row, "Private:", p.isPrivate() ? "Yes" : "No");
 
         content.getChildren().add(grid);
         tab.setContent(content);
         return tab;
     }
 
+    private static int addRow(GridPane grid, int row, String label, String value) {
+        grid.add(new Label(label), 0, row);
+        Label valueLabel = new Label(value);
+        valueLabel.setWrapText(true);
+        grid.add(valueLabel, 1, row);
+        return row + 1;
+    }
+
     /**
-     * Tab 2: Files
+     * Tab 2: Files, each with a priority the user can change (Skip never downloads the file).
      */
     private Tab createFilesTab() {
         Tab tab = new Tab("Files");
         BorderPane content = new BorderPane();
         content.setPadding(new Insets(10));
 
-        // File tree with checkboxes
-        TreeView<FileTreeItem> fileTree = new TreeView<>();
-        fileTree.setShowRoot(true);
+        PropertiesPresenter.Properties p = PropertiesPresenter.describe(session);
+        TableView<PropertiesPresenter.FileRow> table = new TableView<>();
 
-        TorrentFile torrentFile = session.getTorrentFile();
-        TreeItem<FileTreeItem> root = new TreeItem<>(
-                new FileTreeItem(torrentFile.name(), torrentFile.totalLength(), true));
-        root.setExpanded(true);
+        TableColumn<PropertiesPresenter.FileRow, String> nameCol = new TableColumn<>("File");
+        nameCol.setCellValueFactory(c -> new javafx.beans.property.SimpleStringProperty(c.getValue().path()));
+        nameCol.setPrefWidth(380);
 
-        // Build file tree
-        if (!torrentFile.isSingleFile() && torrentFile.files() != null) {
-            // Multi-file mode
-            for (FileEntry fileEntry : torrentFile.files()) {
-                TreeItem<FileTreeItem> fileItem = new TreeItem<>(
-                        new FileTreeItem(
-                                fileEntry.path(),
-                                fileEntry.length(),
-                                false));
-                root.getChildren().add(fileItem);
-            }
-        } else {
-            // Single-file mode
-            TreeItem<FileTreeItem> fileItem = new TreeItem<>(
-                    new FileTreeItem(
-                            torrentFile.name(),
-                            torrentFile.totalLength(),
-                            false));
-            root.getChildren().add(fileItem);
-        }
+        TableColumn<PropertiesPresenter.FileRow, String> sizeCol = new TableColumn<>("Size");
+        sizeCol.setCellValueFactory(c -> new javafx.beans.property.SimpleStringProperty(
+                formatSize(c.getValue().size())));
+        sizeCol.setPrefWidth(100);
 
-        fileTree.setRoot(root);
+        TableColumn<PropertiesPresenter.FileRow, FilePriority> priorityCol = new TableColumn<>("Priority");
+        priorityCol.setCellValueFactory(c -> new javafx.beans.property.SimpleObjectProperty<>(
+                session.getFilePriority(c.getValue().index())));
+        priorityCol.setCellFactory(col -> new PriorityCell());
+        priorityCol.setPrefWidth(120);
 
-        // Custom cell factory with checkboxes
-        fileTree.setCellFactory(tv -> new FileTreeCell());
+        table.getColumns().addAll(List.of(nameCol, sizeCol, priorityCol));
+        table.getItems().addAll(p.files());
 
-        Label infoLabel = new Label(
-                "Select files to download. Unselected files will be skipped.");
-        infoLabel.setStyle("-fx-font-style: italic; -fx-text-fill: gray;");
-
-        VBox wrapper = new VBox(10, infoLabel, fileTree);
-        content.setCenter(wrapper);
-
+        Label info = new Label("Skipped files are not downloaded; pieces shared with a wanted file are still fetched.");
+        info.setStyle("-fx-font-style: italic; -fx-text-fill: gray;");
+        content.setCenter(new VBox(10, info, table));
         tab.setContent(content);
         return tab;
     }
 
+    /** A combo box in the priority column that changes the session's file priority. */
+    private final class PriorityCell extends TableCell<PropertiesPresenter.FileRow, FilePriority> {
+        private final ComboBox<FilePriority> combo = new ComboBox<>();
+
+        PriorityCell() {
+            combo.getItems().addAll(FilePriority.values());
+            combo.setConverter(new javafx.util.StringConverter<>() {
+                @Override
+                public String toString(FilePriority priority) {
+                    return priority == null ? "" : PropertiesPresenter.label(priority);
+                }
+
+                @Override
+                public FilePriority fromString(String text) {
+                    return null;
+                }
+            });
+            combo.setOnAction(e -> {
+                PropertiesPresenter.FileRow row = getTableRow() == null ? null : getTableRow().getItem();
+                if (row != null && combo.getValue() != null && combo.getValue() != session.getFilePriority(row.index())) {
+                    session.setFilePriority(row.index(), combo.getValue());
+                }
+            });
+        }
+
+        @Override
+        protected void updateItem(FilePriority priority, boolean empty) {
+            super.updateItem(priority, empty);
+            if (empty || priority == null) {
+                setGraphic(null);
+            } else {
+                combo.setValue(priority);
+                setGraphic(combo);
+            }
+        }
+    }
+
     /**
-     * Tab 3: Trackers
+     * Tab 3: Trackers announced to by this torrent.
      */
     private Tab createTrackersTab() {
         Tab tab = new Tab("Trackers");
         BorderPane content = new BorderPane();
         content.setPadding(new Insets(10));
 
-        // Tracker table
-        TableView<TrackerInfo> trackerTable = new TableView<>();
-
-        TableColumn<TrackerInfo, String> urlCol = new TableColumn<>("URL");
-        urlCol.setCellValueFactory(cellData -> cellData.getValue().urlProperty());
-        urlCol.setPrefWidth(400);
-
-        TableColumn<TrackerInfo, String> statusCol = new TableColumn<>("Status");
-        statusCol.setCellValueFactory(cellData -> cellData.getValue().statusProperty());
-        statusCol.setPrefWidth(100);
-
-        TableColumn<TrackerInfo, String> seedersCol = new TableColumn<>("Seeders");
-        seedersCol.setCellValueFactory(cellData -> cellData.getValue().seedersProperty());
-        seedersCol.setPrefWidth(80);
-
-        TableColumn<TrackerInfo, String> leechersCol = new TableColumn<>("Leechers");
-        leechersCol.setCellValueFactory(cellData -> cellData.getValue().leechersProperty());
-        leechersCol.setPrefWidth(80);
-
-        trackerTable.getColumns().addAll(List.of(urlCol, statusCol, seedersCol, leechersCol));
-
-        // Add trackers from torrent file
-        TorrentFile torrentFile = session.getTorrentFile();
-        if (torrentFile.primaryAnnounce() != null) {
-            trackerTable.getItems().add(
-                    new TrackerInfo(torrentFile.primaryAnnounce().toString(), "Unknown", "0", "0"));
-        }
-
-        if (torrentFile.announceList() != null) {
-            for (URI trackerUri : torrentFile.announceList()) {
-                trackerTable.getItems().add(
-                        new TrackerInfo(trackerUri.toString(), "Unknown", "0", "0"));
-            }
-        }
+        TableView<String> trackerTable = new TableView<>();
+        TableColumn<String, String> urlCol = new TableColumn<>("URL");
+        urlCol.setCellValueFactory(c -> new javafx.beans.property.SimpleStringProperty(c.getValue()));
+        urlCol.setPrefWidth(560);
+        trackerTable.getColumns().add(urlCol);
+        trackerTable.getItems().addAll(PropertiesPresenter.describe(session).trackers());
 
         content.setCenter(trackerTable);
         tab.setContent(content);
@@ -339,111 +300,6 @@ public class TorrentInfoPanel extends TabPane {
         if (bytes < 1024 * 1024 * 1024)
             return String.format("%.2f MB", bytes / (1024.0 * 1024));
         return String.format("%.2f GB", bytes / (1024.0 * 1024 * 1024));
-    }
-
-    /**
-     * File tree item for the Files tab.
-     */
-    private static class FileTreeItem {
-        private final String name;
-        private final long size;
-        private final boolean isDirectory;
-        private boolean selected = true;
-
-        public FileTreeItem(String name, long size, boolean isDirectory) {
-            this.name = name;
-            this.size = size;
-            this.isDirectory = isDirectory;
-        }
-
-        @Override
-        public String toString() {
-            if (isDirectory) {
-                return name;
-            }
-            return String.format("%s (%s)", name, formatSize(size));
-        }
-
-        private String formatSize(long bytes) {
-            if (bytes < 1024)
-                return bytes + " B";
-            if (bytes < 1024 * 1024)
-                return String.format("%.2f KB", bytes / 1024.0);
-            if (bytes < 1024 * 1024 * 1024)
-                return String.format("%.2f MB", bytes / (1024.0 * 1024));
-            return String.format("%.2f GB", bytes / (1024.0 * 1024 * 1024));
-        }
-
-        public boolean isSelected() {
-            return selected;
-        }
-
-        public void setSelected(boolean selected) {
-            this.selected = selected;
-        }
-    }
-
-    /**
-     * Custom tree cell with checkboxes.
-     */
-    private static class FileTreeCell extends TreeCell<FileTreeItem> {
-        private final CheckBox checkBox;
-
-        public FileTreeCell() {
-            this.checkBox = new CheckBox();
-            checkBox.setOnAction(e -> {
-                FileTreeItem item = getItem();
-                if (item != null) {
-                    item.setSelected(checkBox.isSelected());
-                }
-            });
-        }
-
-        @Override
-        protected void updateItem(FileTreeItem item, boolean empty) {
-            super.updateItem(item, empty);
-            if (empty || item == null) {
-                setText(null);
-                setGraphic(null);
-            } else {
-                checkBox.setSelected(item.isSelected());
-                setText(item.toString());
-                setGraphic(checkBox);
-            }
-        }
-    }
-
-    /**
-     * Tracker information for the Trackers tab.
-     */
-    private static class TrackerInfo {
-        private final javafx.beans.property.SimpleStringProperty url;
-        private final javafx.beans.property.SimpleStringProperty status;
-        private final javafx.beans.property.SimpleStringProperty seeders;
-        private final javafx.beans.property.SimpleStringProperty leechers;
-
-        public TrackerInfo(String url, String status, String seeders, String leechers) {
-            this.url = new javafx.beans.property.SimpleStringProperty(url);
-            this.status = new javafx.beans.property.SimpleStringProperty(status);
-            this.seeders = new javafx.beans.property.SimpleStringProperty(seeders);
-            this.leechers = new javafx.beans.property.SimpleStringProperty(leechers);
-        }
-
-        public javafx.beans.property.SimpleStringProperty urlProperty() {
-            return url;
-        }
-
-        public javafx.beans.property.SimpleStringProperty statusProperty() {
-            return status;
-        }
-
-        public javafx.beans.property.SimpleStringProperty seedersProperty() {
-            return seeders;
-        }
-
-        public javafx.beans.property.SimpleStringProperty leechersProperty() {
-            return leechers;
-        }
     }
 
     /**

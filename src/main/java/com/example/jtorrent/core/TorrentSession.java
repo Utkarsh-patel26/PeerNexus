@@ -158,6 +158,8 @@ public class TorrentSession implements PeerControl, TransferView {
     this.chokeTimer = chokeTimer;
   }
 
+  private final Map<Integer, com.example.jtorrent.storage.FilePriority> filePriorities =
+      new java.util.concurrent.ConcurrentHashMap<>();
   private final PeriodicRunner chokeTimer;
   private volatile Runnable cancelChokeTimer = () -> { };
   private static final long CHOKE_ROUND_MILLIS = 10_000;
@@ -731,6 +733,84 @@ public class TorrentSession implements PeerControl, TransferView {
   }
 
   /**
+   * Choose how much a file of the torrent is wanted. Pieces that belong only to skipped files are never requested and
+   * the download is complete without them. The choice is saved with the download state and applies at once.
+   * Before the torrent is loaded it is remembered and applied when the session starts.
+   *
+   * @param fileIndex index of the file in torrent order
+   * @param priority new priority
+   * @throws IllegalArgumentException if the torrent is known and has no such file
+   */
+  public void setFilePriority(int fileIndex, com.example.jtorrent.storage.FilePriority priority) {
+    TorrentFile torrent = torrentFile;
+    if (fileIndex < 0 || (torrent != null && fileIndex >= torrent.files().size())) {
+      throw new IllegalArgumentException("The torrent has no file " + fileIndex);
+    }
+    filePriorities.put(fileIndex, priority);
+    DownloadState state = downloadState;
+    if (state != null) {
+      state.setFilePriority(fileIndex, priority.level());
+      saveStateQuietly();
+    }
+    applyFilePriorities();
+  }
+
+  /**
+   * The priority of a file of the torrent.
+   *
+   * @param fileIndex index of the file in torrent order
+   * @return its priority (normal when never changed)
+   */
+  public com.example.jtorrent.storage.FilePriority getFilePriority(int fileIndex) {
+    com.example.jtorrent.storage.FilePriority chosen = filePriorities.get(fileIndex);
+    if (chosen != null) {
+      return chosen;
+    }
+    DownloadState state = downloadState;
+    return state == null ? com.example.jtorrent.storage.FilePriority.NORMAL
+        : com.example.jtorrent.storage.FilePriority.fromLevel(state.getFilePriority(fileIndex));
+  }
+
+  private void saveStateQuietly() {
+    TorrentFile torrent = torrentFile;
+    DownloadState state = downloadState;
+    if (torrent == null || state == null) {
+      return;
+    }
+    try {
+      state.save(Paths.get(config.getStateDirectory(), bytesToHex(torrent.infoHash()) + ".state"));
+    } catch (IOException e) {
+      logger.warn("Could not save the file priorities: %s", e.getMessage());
+    }
+  }
+
+  /** Merge priorities chosen before start into the state, adopt the saved ones, and tell the piece manager. */
+  private void restoreFilePriorities() {
+    for (Map.Entry<Integer, com.example.jtorrent.storage.FilePriority> entry : filePriorities.entrySet()) {
+      downloadState.setFilePriority(entry.getKey(), entry.getValue().level());
+    }
+    for (int i = 0; i < torrentFile.files().size(); i++) {
+      filePriorities.putIfAbsent(i, com.example.jtorrent.storage.FilePriority.fromLevel(
+          downloadState.getFilePriority(i)));
+    }
+    applyFilePriorities();
+  }
+
+  private void applyFilePriorities() {
+    TorrentFile torrent = torrentFile;
+    PieceManager pieces = pieceManager;
+    if (torrent == null || pieces == null) {
+      return;
+    }
+    int files = torrent.files().size();
+    com.example.jtorrent.storage.FilePriority[] priorities = new com.example.jtorrent.storage.FilePriority[files];
+    for (int i = 0; i < files; i++) {
+      priorities[i] = getFilePriority(i);
+    }
+    pieces.setPieceLevels(com.example.jtorrent.storage.FilePieceMap.pieceLevels(torrent, priorities));
+  }
+
+  /**
    * How many downloaded pieces failed their hash check since the session was created.
    *
    * @return failure count
@@ -771,6 +851,9 @@ public class TorrentSession implements PeerControl, TransferView {
         torrentFile.pieces().size(),
         torrentFile.pieceLength(),
         torrentFile.totalLength());
+    if (downloadState != null) {
+      restoreFilePriorities();
+    }
 
     // Restore completed pieces from state
     if (downloadState != null) {
@@ -2587,6 +2670,15 @@ public class TorrentSession implements PeerControl, TransferView {
    */
   public DownloadState getDownloadState() {
     return downloadState;
+  }
+
+  /**
+   * Where the torrent's files are saved.
+   *
+   * @return the download directory
+   */
+  public Path getOutputDirectory() {
+    return outputDir;
   }
 
   /**

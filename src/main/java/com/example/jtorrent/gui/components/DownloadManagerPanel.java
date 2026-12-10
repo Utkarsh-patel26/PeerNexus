@@ -506,7 +506,21 @@ public class DownloadManagerPanel {
   }
 
   public void showPropertiesForSelected() {
-    // TODO: Implement properties dialog
+    DownloadItem selected = downloadTable.getSelectionModel().getSelectedItem();
+    if (selected == null || selected.getSession() == null) {
+      return;
+    }
+    TorrentSession session = selected.getSession();
+    javafx.stage.Stage dialog = new javafx.stage.Stage();
+    try {
+      TorrentInfoPanel panel = new TorrentInfoPanel(session);
+      dialog.setTitle("Properties - " + session.getTorrentFile().name());
+      dialog.setScene(new javafx.scene.Scene(panel, 720, 520));
+      dialog.setOnHidden(e -> panel.cleanup());
+      dialog.show();
+    } catch (IllegalStateException e) {
+      new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.INFORMATION, e.getMessage()).showAndWait();
+    }
   }
 
   public void recheckSelected() {

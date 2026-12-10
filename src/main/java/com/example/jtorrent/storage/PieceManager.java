@@ -22,6 +22,7 @@ public class PieceManager {
   private final Map<Integer, java.util.concurrent.CompletableFuture<Void>> completionFutures =
       new ConcurrentHashMap<>();
   private volatile BitSet priorityPieces = new BitSet();
+  private volatile int[] pieceLevels;
 
   private final int pieceCount;
   private final int pieceLength;
@@ -96,6 +97,52 @@ public class PieceManager {
   }
 
   /**
+   * How much each piece is wanted: 0 never download, 1 low, 2 normal, 3 high. Higher levels are requested first and a
+   * level 0 piece is never requested and does not hold up completion. Null makes every piece normal.
+   *
+   * @param levels one level per piece (copied), or null
+   */
+  public void setPieceLevels(int[] levels) {
+    if (levels != null && levels.length != pieceCount) {
+      throw new IllegalArgumentException("Expected " + pieceCount + " levels but got " + levels.length);
+    }
+    this.pieceLevels = levels == null ? null : levels.clone();
+  }
+
+  private boolean wanted(int piece) {
+    int[] levels = pieceLevels;
+    return levels == null || levels[piece] > 0;
+  }
+
+  /** Keep only the pieces of the highest level among those the peer has and that are not complete yet. */
+  private BitSet restrictToWantedLevel(BitSet peerBitfield) {
+    int[] levels = pieceLevels;
+    if (levels == null) {
+      return peerBitfield;
+    }
+    lock.readLock().lock();
+    try {
+      int best = 0;
+      for (int i = peerBitfield.nextSetBit(0); i >= 0 && i < pieceCount; i = peerBitfield.nextSetBit(i + 1)) {
+        if (pieceStates[i] != PieceState.COMPLETE) {
+          best = Math.max(best, levels[i]);
+        }
+      }
+      BitSet restricted = new BitSet(pieceCount);
+      if (best > 0) {
+        for (int i = peerBitfield.nextSetBit(0); i >= 0 && i < pieceCount; i = peerBitfield.nextSetBit(i + 1)) {
+          if (levels[i] == best) {
+            restricted.set(i);
+          }
+        }
+      }
+      return restricted;
+    } finally {
+      lock.readLock().unlock();
+    }
+  }
+
+  /**
    * The pieces currently wanted first.
    *
    * @return copy of the priority set
@@ -117,7 +164,7 @@ public class PieceManager {
       return candidates;
     }
     for (int i = wanted.nextSetBit(0); i >= 0 && i < pieceCount; i = wanted.nextSetBit(i + 1)) {
-      if (peerBitfield.get(i) && getPieceState(i) != PieceState.COMPLETE) {
+      if (peerBitfield.get(i) && wanted(i) && getPieceState(i) != PieceState.COMPLETE) {
         candidates.add(i);
       }
     }
@@ -291,6 +338,7 @@ public class PieceManager {
     if (peerBitfield == null) {
       return -1;
     }
+    peerBitfield = restrictToWantedLevel(peerBitfield);
 
     switch (strategy) {
       case RANDOM_FIRST:
@@ -529,7 +577,21 @@ public class PieceManager {
    * @return true if all pieces complete
    */
   public boolean isComplete() {
-    return getCompletedCount() == pieceCount;
+    int[] levels = pieceLevels;
+    if (levels == null) {
+      return getCompletedCount() == pieceCount;
+    }
+    lock.readLock().lock();
+    try {
+      for (int i = 0; i < pieceCount; i++) {
+        if (levels[i] > 0 && pieceStates[i] != PieceState.COMPLETE) {
+          return false;
+        }
+      }
+      return true;
+    } finally {
+      lock.readLock().unlock();
+    }
   }
 
   /**

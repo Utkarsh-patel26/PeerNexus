@@ -1,66 +1,32 @@
 package com.example.jtorrent.storage;
 
-/**
- * Priority levels for file downloads.
- * Controls which files are downloaded and in what order.
- */
+/** How much the user wants a file of a torrent. The numbers are what the download state file stores. */
 public enum FilePriority {
-    /**
-     * Do not download this file.
-     */
-    SKIP(0),
+  SKIP(0), LOW(1), NORMAL(2), HIGH(3);
 
-    /**
-     * Low priority - download after normal priority files.
-     */
-    LOW(1),
+  private final int level;
 
-    /**
-     * Normal priority - default for all files.
-     */
-    NORMAL(2),
+  FilePriority(int level) {
+    this.level = level;
+  }
 
-    /**
-     * High priority - download before normal priority files.
-     */
-    HIGH(3);
+  public int level() {
+    return level;
+  }
 
-    private final int value;
-
-    FilePriority(int value) {
-        this.value = value;
+  /**
+   * The priority stored as a number.
+   *
+   * @param level 0 to 3
+   * @return priority
+   * @throws IllegalArgumentException for any other number
+   */
+  public static FilePriority fromLevel(int level) {
+    for (FilePriority priority : values()) {
+      if (priority.level == level) {
+        return priority;
+      }
     }
-
-    /**
-     * Get the numeric priority value.
-     *
-     * @return priority value (higher = more important)
-     */
-    public int getValue() {
-        return value;
-    }
-
-    /**
-     * Check if this file should be downloaded.
-     *
-     * @return true if priority is not SKIP
-     */
-    public boolean shouldDownload() {
-        return this != SKIP;
-    }
-
-    /**
-     * Get FilePriority from integer value.
-     *
-     * @param value the priority value
-     * @return corresponding FilePriority
-     */
-    public static FilePriority fromValue(int value) {
-        for (FilePriority priority : values()) {
-            if (priority.value == value) {
-                return priority;
-            }
-        }
-        return NORMAL;
-    }
+    throw new IllegalArgumentException("Unknown file priority " + level);
+  }
 }

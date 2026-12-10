@@ -502,7 +502,7 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
   They still only cover the "no gateway" paths; a fake gateway for the happy path comes with W5.
 - **Open:** speed limits are stored in whole KB/s (`maxUploadKBps`), so a limit that is not a multiple of 1024 is rounded down on save.
 
-## Batch 5.4 — P18: the settings dialog (commit `PENDING-5.4`)
+## Batch 5.4 — P18: the settings dialog (commit `4a93d89`)
 
 - **Was:** the dialog filled connection timeout, UPnP, auto-start, seed-after-complete, DHT port, bootstrap nodes, log level/file, piece
   timeout and queue size from hard-coded strings ("TODO: Add to Config"), validated only five fields and saved four of them;
@@ -537,6 +537,28 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
   tightened to 10 s.
 - **Open:** a change of the DHT port or bootstrap nodes only applies to torrents started afterwards (the DHT node is created per
   session); the dialog's max-peers is per torrent (global max is still config-only); UPnP is not active (W5).
+
+## Batch 5.5 — P16 + W12: properties dialog and per-file priorities (commit `PENDING-5.5`)
+
+- **Was:** `showPropertiesForSelected` was a `TODO`; `TorrentInfoPanel` existed but nothing opened it, its file tab had checkboxes
+  that did nothing and its tracker tab showed made-up "Unknown / 0 / 0" status columns. `DownloadState` stored `filePriorities`
+  but nothing read them.
+- **Piece selection:** `FilePieceMap.pieceLevels` turns one `FilePriority` per file into one level per piece (the highest priority
+  among the files that have bytes in the piece, so a piece shared by a skipped and a wanted file is still fetched; empty files own
+  nothing). `PieceManager.setPieceLevels` makes every strategy (random-first, rarest, sequential, endgame) and the priority-piece
+  list ignore level-0 pieces, request higher levels first and low ones last, and `isComplete()` means "every wanted piece is
+  complete" so the session finishes without the skipped files.
+- **Session:** `TorrentSession.setFilePriority/getFilePriority` apply at once, are saved in the `.state` file and restored after a
+  restart; a priority chosen before the torrent is loaded is applied at start. Unknown file index is refused with
+  `The torrent has no file N`.
+- **Dialog:** `PropertiesPresenter` (name, info hash, size, piece count/length, save path, files with size and priority, trackers,
+  created by / comment / date, private flag, share ratio) feeds `TorrentInfoPanel`: General, a Files table with a priority
+  drop-down per file, and a Trackers list without the invented status columns. Double-click/menu "Properties" opens it.
+- **RED:** `FilePieceMapTest` 4 of 6 and `PieceManagerLevelsTest` 5 of 6 failed on assertions against no-op stubs;
+  `SessionFilePriorityTest` 3 of 3 failed; `PropertiesPresenterTest` 5 of 5 failed (empty values returned by the stub).
+- **Open:** raising a priority of a skipped file after the torrent already finished (state "seeding") does not restart the download
+  until the torrent is resumed; the properties dialog is not covered by a scene test (its logic is in the presenter, as agreed);
+  the Peers and Piece Map tabs of `TorrentInfoPanel` were not touched.
 
 ## Not started
 
