@@ -30,6 +30,7 @@ class TorrentSessionTrackerEventsTest {
                 Config config = new Config();
                 config.setPort(TorrentFixture.freePort());
                 config.setDhtEnabled(false);
+                config.setSeedAfterComplete(false);
                 config.setStateDirectory(tempDir.resolve("state").toString());
                 Path downloads = tempDir.resolve("downloads");
                 TorrentSession session = new TorrentSession(fixture.torrentPath.toUri(), downloads, config,

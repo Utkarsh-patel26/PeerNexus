@@ -125,11 +125,31 @@ public class TorrentSession implements TransferView {
    * @param logger    logger instance
    */
   public TorrentSession(URI input, Path outputDir, Config config, Logger logger) {
+    this(input, outputDir, config, logger, PeriodicRunner.system());
+  }
+
+  /**
+   * Create a session with an injectable timer for the 10 second unchoke round.
+   *
+   * @param input       .torrent file path or magnet URI
+   * @param outputDir   output directory
+   * @param config      configuration
+   * @param logger      logger instance
+   * @param chokeTimer  runs the choking round periodically
+   */
+  public TorrentSession(URI input, Path outputDir, Config config, Logger logger,
+      PeriodicRunner chokeTimer) {
     this.input = input;
     this.outputDir = outputDir;
     this.config = config;
     this.logger = logger;
+    this.chokeTimer = chokeTimer;
   }
+
+  private final PeriodicRunner chokeTimer;
+  private volatile Runnable cancelChokeTimer = () -> { };
+  private static final long CHOKE_ROUND_MILLIS = 10_000;
+  private final java.util.concurrent.CountDownLatch stopSignal = new java.util.concurrent.CountDownLatch(1);
 
   /**
    * Start the download session (blocking until complete or interrupted).
@@ -206,11 +226,32 @@ public class TorrentSession implements TransferView {
       // Wait for completion or interruption
       waitForCompletion();
 
-      logger.info("Download session completed");
-      completed.set(true);
+      if (pieceManager != null && pieceManager.isComplete()) {
+        completed.set(true);
+        logger.info("Download session completed");
+        if (config.isSeedAfterComplete() && running.get()) {
+          seedUntilStopped();
+        }
+      }
 
     } finally {
       stop();
+    }
+  }
+
+  /**
+   * Keep the listener and upload path running until the session is stopped. Requests have
+   * stopped (the download workers are gone); the choking round now unchokes by upload rate.
+   */
+  private void seedUntilStopped() {
+    if (downloadState != null) {
+      downloadState.setStatus(DownloadState.DownloadStatus.SEEDING);
+    }
+    logger.info("Seeding %s until stopped", torrentFile.name());
+    try {
+      stopSignal.await();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
     }
   }
 
@@ -220,6 +261,8 @@ public class TorrentSession implements TransferView {
   public void stop() {
     if (running.compareAndSet(true, false)) {
       logger.info("Stopping torrent session");
+      cancelChokeTimer.run();
+      stopSignal.countDown();
 
       // Stop TUI
       if (tui != null) {
@@ -942,11 +985,16 @@ public class TorrentSession implements TransferView {
    * Start choking algorithm thread for upload management.
    */
   private void startChokingThread() {
-    Thread chokingThread = new Thread(() -> {
-      while (running.get()) {
-        try {
-          Thread.sleep(10000); // Run every 10 seconds
+    cancelChokeTimer = chokeTimer.schedule(CHOKE_ROUND_MILLIS, this::runChokeRound);
+    logger.info("Started choking rounds (6 regular + 1 optimistic unchoke)");
+  }
 
+  /** One unchoke round: tit-for-tat while downloading, by upload rate once seeding. */
+  private void runChokeRound() {
+    if (!running.get()) {
+      return;
+    }
+    try {
           if (choker != null) {
             // Update all peer rates
             choker.updateAllRates(10000);
@@ -960,9 +1008,15 @@ public class TorrentSession implements TransferView {
                 .filter(PeerStats::isPeerInterested)
                 .collect(Collectors.toList());
 
-            // Sort by download rate (descending) - tit-for-tat
-            interestedPeers.sort((a, b) -> Double.compare(
-                b.getDownloadRateBytesPerSec(), a.getDownloadRateBytesPerSec()));
+            // Downloading: reward the peers that feed us (tit-for-tat).
+            // Seeding: nobody feeds us, so serve the peers that take data fastest.
+            if (pieceManager != null && pieceManager.isComplete()) {
+              interestedPeers.sort((a, b) -> Double.compare(
+                  b.getUploadRateBytesPerSec(), a.getUploadRateBytesPerSec()));
+            } else {
+              interestedPeers.sort((a, b) -> Double.compare(
+                  b.getDownloadRateBytesPerSec(), a.getDownloadRateBytesPerSec()));
+            }
 
             // Unchoke top 6 interested peers by download rate
             Set<String> newUnchokedPeers = new HashSet<>();
@@ -1039,16 +1093,9 @@ public class TorrentSession implements TransferView {
                   choker.getTotalDownloadRate() / 1024.0);
             }
           }
-        } catch (InterruptedException e) {
-          break;
-        } catch (Exception e) {
-          logger.error("Error in choking thread: %s", e.getMessage());
-        }
-      }
-    }, "Choking-Algorithm");
-    chokingThread.setDaemon(true);
-    chokingThread.start();
-    logger.info("Started choking algorithm thread (6 regular + 1 optimistic unchoke)");
+    } catch (Exception e) {
+      logger.error("Error in choking round: %s", e.getMessage());
+    }
   }
 
   /**

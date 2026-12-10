@@ -45,6 +45,7 @@ public class Config {
 
   // Feature toggles
   private boolean dhtEnabled = DEFAULT_DHT_ENABLED;
+  private boolean seedAfterComplete = true;
   private boolean pexEnabled = DEFAULT_PEX_ENABLED;
   private int dhtPort = DEFAULT_DHT_PORT;
   private List<String> dhtBootstrapNodes = getDefaultBootstrapNodes();
@@ -105,6 +106,9 @@ public class Config {
       }
       if (map.containsKey("stateDirectory")) {
         config.stateDirectory = (String) map.get("stateDirectory");
+      }
+      if (map.containsKey("seedAfterComplete")) {
+        config.seedAfterComplete = (Boolean) map.get("seedAfterComplete");
       }
       if (map.containsKey("dhtEnabled")) {
         config.dhtEnabled = (Boolean) map.get("dhtEnabled");
@@ -200,6 +204,7 @@ public class Config {
     sb.append("  \"maxDownloadKBps\": ").append(maxDownloadBytesPerSec / 1024).append(",\n");
     sb.append("  \"downloadDirectory\": \"").append(downloadDirectory).append("\",\n");
     sb.append("  \"stateDirectory\": \"").append(stateDirectory).append("\",\n");
+    sb.append("  \"seedAfterComplete\": ").append(seedAfterComplete).append(",\n");
     sb.append("  \"dhtEnabled\": ").append(dhtEnabled).append(",\n");
     sb.append("  \"pexEnabled\": ").append(pexEnabled).append(",\n");
     sb.append("  \"logLevel\": \"").append(logLevel).append("\",\n");
@@ -298,6 +303,19 @@ public class Config {
 
   public void setStateDirectory(String stateDirectory) {
     this.stateDirectory = stateDirectory;
+  }
+
+  /**
+   * Whether a session keeps uploading after its download completes.
+   *
+   * @return true to keep seeding (default), false to stop on completion
+   */
+  public boolean isSeedAfterComplete() {
+    return seedAfterComplete;
+  }
+
+  public void setSeedAfterComplete(boolean seedAfterComplete) {
+    this.seedAfterComplete = seedAfterComplete;
   }
 
   public boolean isDhtEnabled() {
@@ -452,6 +470,7 @@ public class Config {
     copy.downloadDirectory = this.downloadDirectory;
     copy.stateDirectory = this.stateDirectory;
     copy.dhtEnabled = this.dhtEnabled;
+    copy.seedAfterComplete = this.seedAfterComplete;
     copy.pexEnabled = this.pexEnabled;
     copy.dhtPort = this.dhtPort;
     copy.dhtBootstrapNodes = new ArrayList<>(this.dhtBootstrapNodes);
@@ -483,6 +502,7 @@ public class Config {
     this.downloadDirectory = other.downloadDirectory;
     this.stateDirectory = other.stateDirectory;
     this.dhtEnabled = other.dhtEnabled;
+    this.seedAfterComplete = other.seedAfterComplete;
     this.pexEnabled = other.pexEnabled;
     this.dhtPort = other.dhtPort;
     this.dhtBootstrapNodes = new ArrayList<>(other.dhtBootstrapNodes);

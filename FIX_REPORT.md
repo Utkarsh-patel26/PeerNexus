@@ -115,8 +115,8 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
   min interval, 30 s floor, forced re-announce); `AnnounceResponse.minInterval()`; `HttpTrackerClient` parses
   `min interval`; `TorrentSession` uses it, sends real totals, announces `completed` once and `stopped` on stop
   (bounded to 5 s), and no longer double-discovers in `start()`.
-- **Open:** a session-level "uploaded equals bytes served" test needs a seeding path (session does not verify existing
-  files on start); the figure is covered at the announcer/protocol level.
+- **Closed in Batch 3 item 1:** `TorrentSessionSeedingTest` checks the `uploaded` value the fake tracker receives with
+  `stopped` equals the bytes the session served to a fake leecher.
 
 ## P5 — /api/stats returned hard-coded zeros (commit `e5162ff`)
 
@@ -138,10 +138,8 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
 - **Fix:** `TransferStats.persistInto/restoreFrom`; `TorrentSession` restores on start, syncs into `DownloadState`
   every second and before every save (periodic saver, stop, recheck); `getTotalUploadedBytes()` falls back to the
   persisted value when not started; `TorrentController` reports live rates and total.
-- **Open:** no end-to-end "leecher downloads N bytes from a live session, stop, reload" test: `start()` stops the
-  session as soon as the download completes (no seeding phase) and unchoking runs on a fixed 10 s timer. The upload
-  accounting itself is covered by `UploadHandlerAccountingTest` (P1) and the round trip above. Seeding after
-  completion is a separate item to decide.
+- **Closed in Batch 3 item 1:** the live round trip (leecher downloads N bytes from a seeding session, stop, reload,
+  `uploadedBytes == N`) is in `TorrentSessionSeedingTest`.
 
 ## P7 — TransferStatsEvent was never published (commit `0742756`)
 
@@ -156,6 +154,26 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
   (`HeadlessServer` passes the session manager), exposes the bound WebSocket port; the stats frame now includes
   `hash`, `peers`, `progress`; the publisher unsubscribes from the `EventBus` on stop (it leaked listeners before).
 
+## Batch 3.1 — Seeding after completion (commit `PENDING-3.1`)
+
+- **Decision (yours):** `Config.seedAfterComplete`, default true; false keeps the old stop-on-completion behaviour.
+  The settings-dialog checkbox comes with P18.
+- **Problem:** `start()` returned and `stop()` ran as soon as the last piece arrived, so a finished torrent could never
+  upload; the unchoke round was a real 10 s `Thread.sleep` that tests could not drive.
+- **Tests:** `TorrentSessionSeedingTest` (session downloads from `FakeSeeder`, announces `completed`, keeps running;
+  `FakeLeecher` connects, is unchoked by a hand-fired round, downloads all 3 pieces; the tracker's `stopped` announce
+  carries `uploaded == 49152`, and so does the persisted `.state`; and `seedAfterComplete=false` stops on completion),
+  `ConfigSeedAfterCompleteTest`.
+- **RED:** `Expecting value to be true but was false` (session stopped right after completion, `runner.isAlive()`).
+- **Fix:** `TorrentSession` seeds on a stop latch after completion (state `SEEDING`); the unchoke round is a method run
+  by an injected `PeriodicRunner` (real daemon timer in production, `ManualPeriodic` in tests, period 10 000 ms
+  asserted); once complete the round ranks interested peers by *upload* rate instead of download rate;
+  `isCompleted()` is now only true when the pieces are all there (it was also true after giving up with no peers).
+- **Test changes for the old behaviour:** `TorrentSessionTrackerEventsTest` and the session test in
+  `UploadedBytesPersistenceTest` now set `seedAfterComplete=false`, because they assert the stop-on-completion flow.
+- **Note:** the CLI (`DownloadSessionHandler`) now keeps seeding after completion until Ctrl-C unless the config sets
+  `seedAfterComplete: false`.
+
 ## Not started
 
 P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20,
@@ -164,5 +182,5 @@ final test counts / coverage before-after / README change list.
 
 ## Test counts so far
 
-Last full run: 1159 run, 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
+Last full run: 1164 run, 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
 16 % branch); before/after coverage figures will be added in the final report.

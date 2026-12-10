@@ -71,6 +71,7 @@ class UploadedBytesPersistenceTest {
                 Config config = new Config();
                 config.setPort(TorrentFixture.freePort());
                 config.setDhtEnabled(false);
+                config.setSeedAfterComplete(false);
                 config.setStateDirectory(stateDir.toString());
                 TorrentSession session = new TorrentSession(fixture.torrentPath.toUri(),
                         tempDir.resolve("downloads"), config, Logger.getLogger("uploaded-resume"));
