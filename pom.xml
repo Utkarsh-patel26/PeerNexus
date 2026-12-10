@@ -17,6 +17,9 @@
         <maven.compiler.source>21</maven.compiler.source>
         <maven.compiler.target>21</maven.compiler.target>
         <maven.compiler.release>21</maven.compiler.release>
+        <!-- Build output directory. The Java IDE extension writes ECJ-compiled classes into target/;
+             run Maven with -Dbuild.dir=target-cli so every build is compiled by javac only. -->
+        <build.dir>target</build.dir>
         <junit.version>5.10.2</junit.version>
         <javafx.version>21.0.2</javafx.version>
     </properties>
@@ -73,6 +76,7 @@
     </dependencies>
 
     <build>
+        <directory>${build.dir}</directory>
         <finalName>jtorrent-gui</finalName>
         <plugins>
             <!-- Compiler Plugin -->

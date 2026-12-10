@@ -250,7 +250,7 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
 - **Fix:** `encodeCompactNodes` (IPv4 only; IPv6 nodes are skipped until `nodes6` is added), `find_node` handler, 204 for
   unknown methods, `addNode` seam for tests.
 
-## Batch 3.7 / P11 — Real Kademlia (commit: see `git log --grep "(P11)"`; a commit cannot contain its own hash)
+## Batch 3.7 / P11 — Real Kademlia (commit `afeeeab`)
 
 - **Problem:** the "routing table" was a `Map` capped at 100 entries with no buckets and no eviction; `getPeers` asked the
   3 closest known nodes once and never followed the nodes they returned (responses were not even parsed for `nodes`);
@@ -286,6 +286,22 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
 - **Open:** the routing table is not persisted across restarts; there is no IPv6 end-to-end test (only the codec is
   tested; the socket opener decides whether the node listens on IPv6); the refresh timer period (1 minute) is real time,
   only the staleness decision uses the injected clock.
+
+## Batch 4.0 — Build hygiene: who wrote ECJ classes into target/
+
+- **Finding:** the Red Hat Java extension (`redhat.java` 1.59, the Eclipse JDT language server, i.e. ECJ) is running with this
+  folder as a workspace (`workspaceStorage/60556d9a.../redhat.java/jdt_ws`, project `com.example-jtorrent-cli`). Its
+  auto-build writes ECJ-compiled classes, which tolerate compile errors and throw "Unresolved compilation problem" at
+  runtime, into `target/classes`. The pom itself uses plain javac (`maven-compiler-plugin` 3.12.1, no ECJ).
+- **Choice:** a Maven property `build.dir` (default `target`, used as `<build><directory>`), so CLI builds run with
+  `-Dbuild.dir=target-cli` and share nothing with the IDE; `target-cli/` is git-ignored. I did not touch `.vscode`
+  (it would change your IDE for everyone who clones the repo). Default builds are unchanged.
+- **Result:** clean `mvn -B clean verify -Dbuild.dir=target-cli` on HEAD (javac only): 1216 run, 0 failures, 0 errors,
+  0 skipped. All RED/GREEN runs from here on use `-Dbuild.dir=target-cli`.
+- **Observed flake (not reproduced):** the first javac run failed two timing-sensitive tests
+  (`TorrentSessionPeerIdTest` 30 s handshake wait, `PieceVerifierTest$PerformanceTests` 10 s limit) at the moment the
+  language server was re-importing the project after my pom edit (CPU starvation); both pass alone and the full rerun
+  was green.
 
 ## Not started
 
