@@ -75,10 +75,21 @@ class StreamingEndToEndTest {
                 web.start();
                 try {
                     await().atMost(Duration.ofSeconds(30)).until(() -> !seeder.requestedPieces().isEmpty());
+                    // the gated seeder never answers, so the pipeline fills up and then stops growing
+                    java.util.concurrent.atomic.AtomicInteger last = new java.util.concurrent.atomic.AtomicInteger(-1);
+                    await().during(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(20)).until(() -> {
+                        int now = seeder.requestedPieces().size();
+                        return now == last.getAndSet(now) && now >= 2;
+                    });
                     int pipelined = seeder.requestedPieces().size();
 
-                    // file 1 starts at torrent byte 400000; range 500000-500099 of the file is torrent byte 900000+
+                    // file 1 starts at torrent byte 400000. Pieces are chosen at random, so look for a place in the
+                    // file, late in the torrent, whose piece is not among the ones already requested.
                     long offset = 500_000;
+                    while ((int) ((400_000 + offset) / PIECE) <= pipelined + 2
+                            || seeder.requestedPieces().contains((int) ((400_000 + offset) / PIECE))) {
+                        offset -= PIECE;
+                    }
                     int neededPiece = (int) ((400_000 + offset) / PIECE);
                     assertThat(neededPiece).as("a piece late in the torrent").isGreaterThan(pipelined + 2);
                     assertThat(seeder.requestedPieces()).doesNotContain(neededPiece);
@@ -96,8 +107,9 @@ class StreamingEndToEndTest {
 
                     assertThat(response.statusCode()).isEqualTo(206);
                     assertThat(response.headers().firstValue("Content-Range"))
-                            .hasValue("bytes 500000-500099/600000");
-                    assertThat(response.body()).isEqualTo(Arrays.copyOfRange(fixture.content, 900_000, 900_100));
+                            .hasValue("bytes " + offset + "-" + (offset + 99) + "/600000");
+                    assertThat(response.body()).isEqualTo(Arrays.copyOfRange(fixture.content,
+                            (int) (400_000 + offset), (int) (400_000 + offset + 100)));
 
                     List<Integer> requested = seeder.requestedPieces();
                     assertThat(requested).contains(neededPiece);

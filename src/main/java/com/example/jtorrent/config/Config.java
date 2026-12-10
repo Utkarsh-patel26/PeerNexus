@@ -71,7 +71,7 @@ public class Config {
   private int connectionTimeoutMs = DEFAULT_CONNECTION_TIMEOUT_MS;
   private boolean upnpEnabled = false;
   private boolean autoStart = true;
-  private boolean encryptionEnabled = false;
+  private com.example.jtorrent.encryption.EncryptionMode encryption = com.example.jtorrent.encryption.EncryptionMode.DISABLED;
   private List<String> trackerBlacklist = new ArrayList<>();
 
   // Metadata fetching settings (for magnet links)
@@ -120,7 +120,17 @@ public class Config {
     config.logLevel = textValue(map, "logLevel", config.logLevel);
     config.blocklistPath = textValue(map, "blocklistPath", config.blocklistPath);
     config.logFile = textValue(map, "logFile", config.logFile);
-    config.encryptionEnabled = booleanValue(map, "encryptionEnabled", config.encryptionEnabled);
+    if (map.containsKey("encryption")) {
+      String mode = textValue(map, "encryption", config.encryption.id());
+      try {
+        config.encryption = com.example.jtorrent.encryption.EncryptionMode.parse(mode);
+      } catch (IllegalArgumentException e) {
+        throw new IllegalArgumentException("Invalid configuration: \"encryption\" must be disabled, enabled or forced but is \""
+            + mode + "\"");
+      }
+    } else if (booleanValue(map, "encryptionEnabled", false)) {
+      config.encryption = com.example.jtorrent.encryption.EncryptionMode.ENABLED; // key of older versions
+    }
     config.metadataConnectTimeoutMs = intValue(map, "metadataConnectTimeoutMs", config.metadataConnectTimeoutMs);
     config.metadataConnectRetries = intValue(map, "metadataConnectRetries", config.metadataConnectRetries);
     config.metadataParallelPeers = intValue(map, "metadataParallelPeers", config.metadataParallelPeers);
@@ -223,7 +233,7 @@ public class Config {
     if (!blocklistPath.isEmpty()) {
       map.put("blocklistPath", blocklistPath);
     }
-    map.put("encryptionEnabled", encryptionEnabled);
+    map.put("encryption", encryption.id());
     map.put("metadataConnectTimeoutMs", metadataConnectTimeoutMs);
     map.put("metadataConnectRetries", metadataConnectRetries);
     map.put("metadataParallelPeers", metadataParallelPeers);
@@ -472,12 +482,21 @@ public class Config {
     this.autoStart = autoStart;
   }
 
+  public com.example.jtorrent.encryption.EncryptionMode getEncryption() {
+    return encryption;
+  }
+
+  public void setEncryption(com.example.jtorrent.encryption.EncryptionMode encryption) {
+    this.encryption = encryption;
+  }
+
   public boolean isEncryptionEnabled() {
-    return encryptionEnabled;
+    return encryption != com.example.jtorrent.encryption.EncryptionMode.DISABLED;
   }
 
   public void setEncryptionEnabled(boolean encryptionEnabled) {
-    this.encryptionEnabled = encryptionEnabled;
+    this.encryption = encryptionEnabled ? com.example.jtorrent.encryption.EncryptionMode.ENABLED
+        : com.example.jtorrent.encryption.EncryptionMode.DISABLED;
   }
 
   public List<String> getTrackerBlacklist() {
@@ -583,7 +602,7 @@ public class Config {
     copy.blocklistPath = this.blocklistPath;
     copy.pieceTimeout = this.pieceTimeout;
     copy.requestQueueSize = this.requestQueueSize;
-    copy.encryptionEnabled = this.encryptionEnabled;
+    copy.encryption = this.encryption;
     copy.trackerBlacklist = new ArrayList<>(this.trackerBlacklist);
     copy.metadataConnectTimeoutMs = this.metadataConnectTimeoutMs;
     copy.metadataConnectRetries = this.metadataConnectRetries;
@@ -624,7 +643,7 @@ public class Config {
     this.blocklistPath = other.blocklistPath;
     this.pieceTimeout = other.pieceTimeout;
     this.requestQueueSize = other.requestQueueSize;
-    this.encryptionEnabled = other.encryptionEnabled;
+    this.encryption = other.encryption;
     this.trackerBlacklist = new ArrayList<>(other.trackerBlacklist);
     this.metadataConnectTimeoutMs = other.metadataConnectTimeoutMs;
     this.metadataConnectRetries = other.metadataConnectRetries;

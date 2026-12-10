@@ -43,6 +43,14 @@ public final class FakeSeeder implements AutoCloseable {
     private boolean gated = false;
     private final List<Integer> requestedPieces = new CopyOnWriteArrayList<>();
     private final List<Runnable> pendingReplies = new java.util.ArrayList<>();
+    private volatile com.example.jtorrent.encryption.EncryptionMode encryption =
+            com.example.jtorrent.encryption.EncryptionMode.DISABLED;
+    private final java.util.concurrent.atomic.AtomicInteger encryptedConnections =
+            new java.util.concurrent.atomic.AtomicInteger();
+    private final java.util.concurrent.atomic.AtomicInteger plaintextConnections =
+            new java.util.concurrent.atomic.AtomicInteger();
+    private final java.util.concurrent.atomic.AtomicInteger refusedConnections =
+            new java.util.concurrent.atomic.AtomicInteger();
 
     public FakeSeeder(byte[] infoHash, byte[] content, int pieceLength) throws IOException {
         this(infoHash, content, pieceLength, "127.0.0.1");
@@ -68,6 +76,27 @@ public final class FakeSeeder implements AutoCloseable {
 
     public boolean awaitHandshake(long timeout, TimeUnit unit) throws InterruptedException {
         return firstHandshake.await(timeout, unit);
+    }
+
+    /**
+     * Understand Message Stream Encryption: ENABLED accepts encrypted and plaintext peers, FORCED only encrypted ones,
+     * DISABLED (the default) treats an encrypted handshake as garbage and closes the connection.
+     */
+    public FakeSeeder encryption(com.example.jtorrent.encryption.EncryptionMode mode) {
+        this.encryption = mode;
+        return this;
+    }
+
+    public int encryptedConnections() {
+        return encryptedConnections.get();
+    }
+
+    public int plaintextConnections() {
+        return plaintextConnections.get();
+    }
+
+    public int refusedConnections() {
+        return refusedConnections.get();
     }
 
     /** Keep the connection open but never answer block requests (a peer that stalls). */
@@ -123,8 +152,35 @@ public final class FakeSeeder implements AutoCloseable {
 
     private void serve(Socket socket) {
         try (PeerConnection connection = new PeerConnection(infoHash, SEEDER_PEER_ID)) {
-            connection.accept(socket, 30_000);
+            java.io.InputStream in = socket.getInputStream();
+            java.io.OutputStream out = socket.getOutputStream();
+            boolean encrypted = false;
+            if (encryption != com.example.jtorrent.encryption.EncryptionMode.DISABLED) {
+                byte[] first = in.readNBytes(20);
+                boolean plain = first.length == 20 && first[0] == 19 && new String(first, 1, 19,
+                        java.nio.charset.StandardCharsets.US_ASCII).equals("BitTorrent protocol");
+                if (plain) {
+                    if (encryption == com.example.jtorrent.encryption.EncryptionMode.FORCED) {
+                        refusedConnections.incrementAndGet();
+                        return;
+                    }
+                    in = new java.io.SequenceInputStream(new java.io.ByteArrayInputStream(first), in);
+                } else {
+                    try {
+                        var channel = com.example.jtorrent.encryption.MseHandshake.respond(in, out, first,
+                                java.util.List.of(infoHash), encryption, null);
+                        in = channel.in();
+                        out = channel.out();
+                        encrypted = channel.encrypted();
+                    } catch (IOException e) {
+                        refusedConnections.incrementAndGet();
+                        return;
+                    }
+                }
+            }
+            connection.accept(socket, in, out, encrypted, 30_000);
             connection.handshake();
+            (encrypted ? encryptedConnections : plaintextConnections).incrementAndGet();
             remotePeerIds.add(connection.remotePeerId().clone());
             firstHandshake.countDown();
 

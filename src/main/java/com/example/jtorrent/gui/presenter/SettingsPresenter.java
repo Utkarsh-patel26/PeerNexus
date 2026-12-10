@@ -20,7 +20,7 @@ public final class SettingsPresenter {
       String maxUploadKBps, String maxDownloadKBps, String uploadSlots, boolean dhtEnabled, String dhtPort,
       String bootstrapNodes, String downloadDirectory, String stateDirectory, boolean autoStart,
       boolean seedAfterComplete, String logLevel, String logFile, String pieceTimeoutSeconds,
-      String requestQueueSize, String streamPort) {
+      String requestQueueSize, String streamPort, String encryption) {
   }
 
   /**
@@ -53,7 +53,7 @@ public final class SettingsPresenter {
         String.join("\n", c.getDhtBootstrapNodes()), c.getDownloadDirectory(), c.getStateDirectory(), c.isAutoStart(),
         c.isSeedAfterComplete(), c.getLogLevel(), c.getLogFile() == null ? "" : c.getLogFile(),
         String.valueOf(c.getPieceTimeout() / 1000), String.valueOf(c.getRequestQueueSize()),
-        String.valueOf(c.getStreamPort()));
+        String.valueOf(c.getStreamPort()), c.getEncryption().id());
   }
 
   /**
@@ -103,6 +103,12 @@ public final class SettingsPresenter {
         500, updated.getRequestQueueSize()));
     updated.setStreamPort(number(errors, "streamPort", "Stream port", form.streamPort(), 0, 65535,
         updated.getStreamPort()));
+
+    try {
+      updated.setEncryption(com.example.jtorrent.encryption.EncryptionMode.parse(form.encryption()));
+    } catch (IllegalArgumentException e) {
+      errors.put("encryption", "Encryption must be one of disabled, enabled, forced");
+    }
 
     if (!errors.isEmpty()) {
       return new Result(false, errors, "Fix the highlighted settings");

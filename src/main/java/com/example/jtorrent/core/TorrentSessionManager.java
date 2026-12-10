@@ -223,10 +223,20 @@ public class TorrentSessionManager {
         int port = config.getPort() > 0 ? config.getPort() : 6881;
         try {
             listener = new InboundListener(port, address -> getBanlist().isBanned(address), this::runningSessionFor,
-                    connectionManager);
+                    connectionManager, config::getEncryption, this::servedInfoHashes);
         } catch (java.io.IOException e) {
             logger.error("Could not listen for incoming peers on port %d: %s", port, e.getMessage());
         }
+    }
+
+    private java.util.Collection<byte[]> servedInfoHashes() {
+        java.util.List<byte[]> hashes = new java.util.ArrayList<>();
+        for (Map.Entry<String, TorrentSession> entry : sessions.entrySet()) {
+            if (entry.getValue().isRunning()) {
+                hashes.add(hexToBytes(entry.getKey()));
+            }
+        }
+        return hashes;
     }
 
     private TorrentSession runningSessionFor(byte[] infoHash) {

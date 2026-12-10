@@ -14,7 +14,7 @@
   "logLevel": "INFO",
   "logFile": "./logs/jtorrent.log",
   "blocklistPath": "",
-  "encryptionEnabled": false,
+  "encryption": "disabled",
   "metadataConnectTimeoutMs": 15000,
   "metadataConnectRetries": 3,
   "metadataParallelPeers": 20,

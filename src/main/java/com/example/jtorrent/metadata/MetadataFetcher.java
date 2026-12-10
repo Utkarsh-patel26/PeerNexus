@@ -188,6 +188,7 @@ public class MetadataFetcher {
       int retries = config.getMetadataConnectRetries();
       logger.info("Connecting to peer %s for metadata exchange (timeout=%dms, retries=%d)...",
           peer, timeout, retries);
+      conn.setEncryptionMode(config.getEncryption());
       conn.connect(peer, timeout, retries);
       logger.info("Connected successfully to %s", peer);
 

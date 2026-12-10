@@ -59,6 +59,7 @@ public class SettingsDialog extends Stage {
     private boolean configChanged = false;
 
     private TextField streamPortField;
+    private ComboBox<String> encryptionCombo;
 
     public SettingsDialog(Stage owner, GuiServices services) {
         this.services = services;
@@ -163,6 +164,15 @@ public class SettingsDialog extends Stage {
         grid.add(streamLabel, 0, row);
         grid.add(streamPortField, 1, row);
         grid.add(new Label("Local port media players connect to (0 = any free port)"), 2, row);
+        row++;
+
+        // Encryption
+        encryptionCombo = new ComboBox<>();
+        encryptionCombo.getItems().addAll("disabled", "enabled", "forced");
+        grid.add(new Label("Encryption:"), 0, row);
+        grid.add(encryptionCombo, 1, row);
+        grid.add(new Label("enabled = prefer encrypted, fall back to plaintext; forced = encrypted peers only"),
+                2, row);
         row++;
 
         // Enable UPnP
@@ -423,6 +433,7 @@ public class SettingsDialog extends Stage {
         connectionTimeoutField.setText(form.connectionTimeoutSeconds());
         enableUpnpCheckBox.setSelected(form.upnpEnabled());
         streamPortField.setText(form.streamPort());
+        encryptionCombo.setValue(form.encryption());
         maxUploadField.setText(form.maxUploadKBps());
         maxDownloadField.setText(form.maxDownloadKBps());
         uploadSlotsField.setText(form.uploadSlots());
@@ -449,7 +460,7 @@ public class SettingsDialog extends Stage {
                 dhtPortField.getText(), bootstrapNodesArea.getText(), downloadDirField.getText(),
                 stateDirField.getText(), autoStartCheckBox.isSelected(), seedAfterCompleteCheckBox.isSelected(),
                 logLevelCombo.getValue(), logFileField.getText(), pieceTimeoutField.getText(),
-                requestQueueSizeField.getText(), streamPortField.getText());
+                requestQueueSizeField.getText(), streamPortField.getText(), encryptionCombo.getValue());
         SettingsPresenter.Result result = presenter.apply(form);
         if (!result.ok()) {
             String details = String.join("\n", result.errors().values());

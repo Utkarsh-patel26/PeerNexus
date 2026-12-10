@@ -3,7 +3,12 @@ package com.example.jtorrent.core;
 import com.example.jtorrent.logging.Logger;
 import com.example.jtorrent.scheduler.PeerConnectionManager;
 import java.io.IOException;
+import com.example.jtorrent.encryption.EncryptionMode;
+import com.example.jtorrent.encryption.MseHandshake;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.Collection;
+import java.util.function.Supplier;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
@@ -33,6 +38,8 @@ public final class InboundListener implements AutoCloseable {
   private final Predicate<InetAddress> banned;
   private final Function<byte[], TorrentSession> sessions;
   private final PeerConnectionManager limits;
+  private final Supplier<EncryptionMode> encryption;
+  private final Supplier<Collection<byte[]>> servedHashes;
   private final ExecutorService handlers = Executors.newCachedThreadPool(r -> {
     Thread thread = new Thread(r, "Inbound-Peer");
     thread.setDaemon(true);
@@ -48,10 +55,15 @@ public final class InboundListener implements AutoCloseable {
    * @param banned says whether an address is banned (checked before anything is read)
    * @param sessions finds the running session of an info hash, or null
    * @param limits connection limits shared by all torrents
+   * @param encryption how encrypted and plaintext peers are treated (read for every connection)
+   * @param servedHashes info hashes of the torrents an encrypted peer may be asking for
    * @throws IOException if the port cannot be bound
    */
   public InboundListener(int port, Predicate<InetAddress> banned, Function<byte[], TorrentSession> sessions,
-      PeerConnectionManager limits) throws IOException {
+      PeerConnectionManager limits, Supplier<EncryptionMode> encryption, Supplier<Collection<byte[]>> servedHashes)
+      throws IOException {
+    this.encryption = encryption;
+    this.servedHashes = servedHashes;
     this.banned = banned;
     this.sessions = sessions;
     this.limits = limits;
@@ -98,8 +110,42 @@ public final class InboundListener implements AutoCloseable {
         return;
       }
       socket.setSoTimeout(HANDSHAKE_TIMEOUT_MS);
-      byte[] handshake = readHandshake(socket.getInputStream());
-      if (handshake == null) {
+      InputStream in = socket.getInputStream();
+      OutputStream out = socket.getOutputStream();
+      boolean encrypted = false;
+      EncryptionMode mode = encryption.get();
+      byte[] first = readUpTo(in, 20);
+      byte[] handshake;
+      if (first == null) {
+        return;
+      }
+      if (startsLikeBitTorrent(first)) {
+        if (mode == EncryptionMode.FORCED) {
+          logger.info("Refusing plaintext connection from %s: encryption is forced", remote);
+          return;
+        }
+        handshake = readHandshake(in, first);
+      } else if (mode != EncryptionMode.DISABLED) {
+        MseHandshake.Channel channel;
+        try {
+          channel = MseHandshake.respond(in, out, first, servedHashes.get(), mode, null);
+        } catch (IOException e) {
+          logger.debug("Closing %s: encryption handshake failed: %s", remote, e.getMessage());
+          return;
+        }
+        in = channel.in();
+        out = channel.out();
+        encrypted = channel.encrypted();
+        byte[] firstDecrypted = readUpTo(in, 20);
+        if (firstDecrypted == null) {
+          return;
+        }
+        handshake = readHandshake(in, firstDecrypted);
+      } else {
+        logger.debug("Closing %s: not a BitTorrent handshake", remote);
+        return;
+      }
+      if (handshake == null || !startsLikeBitTorrent(handshake)) {
         logger.debug("Closing %s: not a BitTorrent handshake", remote);
         return;
       }
@@ -117,7 +163,7 @@ public final class InboundListener implements AutoCloseable {
       reserved = true;
       handedOver = true;
       reserved = false; // the session releases the reservation
-      session.acceptInboundPeer(socket, remote, handshake);
+      session.acceptInboundPeer(socket, remote, handshake, in, out, encrypted);
     } catch (IOException e) {
       logger.debug("Inbound connection from %s failed: %s", remote, e.getMessage());
     } finally {
@@ -134,19 +180,28 @@ public final class InboundListener implements AutoCloseable {
     }
   }
 
-  private static byte[] readHandshake(InputStream in) throws IOException {
-    byte[] handshake = new byte[HANDSHAKE_SIZE];
+  /** Read exactly {@code length} bytes, or return null if the connection ends first. */
+  private static byte[] readUpTo(InputStream in, int length) throws IOException {
+    byte[] data = new byte[length];
     int read = 0;
-    while (read < HANDSHAKE_SIZE) {
-      int n = in.read(handshake, read, HANDSHAKE_SIZE - read);
+    while (read < length) {
+      int n = in.read(data, read, length - read);
       if (n < 0) {
         return null;
       }
       read += n;
-      if (read >= 20 && !startsLikeBitTorrent(handshake)) {
-        return null;
-      }
     }
+    return data;
+  }
+
+  /** Complete a handshake whose first 20 bytes are known. */
+  private static byte[] readHandshake(InputStream in, byte[] first) throws IOException {
+    byte[] rest = readUpTo(in, HANDSHAKE_SIZE - first.length);
+    if (rest == null) {
+      return null;
+    }
+    byte[] handshake = Arrays.copyOf(first, HANDSHAKE_SIZE);
+    System.arraycopy(rest, 0, handshake, first.length, rest.length);
     return handshake;
   }
 

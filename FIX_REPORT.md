@@ -579,7 +579,7 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
 
 # Batch 6 (networking)
 
-## Batch 6.1 — one shared inbound listener (commit `PENDING-6.1`)
+## Batch 6.1 — one shared inbound listener (commit `929b1b0`)
 
 - **Was:** every `TorrentSession` opened its own `ServerSocket` on `config.getPort()`, so with several torrents only the first
   one could accept inbound peers; the others logged a bind failure.
@@ -595,6 +595,43 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
   rebinding, was written with the listener and has no RED run.
 - **Open:** IPv6 listening is item 6.4; encryption detection on the same socket is item 6.2.
 
+## Batch 6.2 — W4: Message Stream Encryption (commit `PENDING-6.2`)
+
+- **Was:** `MessageStreamEncryption` (Javadoc "BEP 7"; MSE has no BEP) had the right group and RC4 discard but its "handshake" methods
+  (`createInitialPayload`, `verifyHandshake`) were not the protocol (no pads, no req2/req3, no VC, no crypto_provide/select) and
+  nothing used the class. Peer public keys of 0 or >= P were accepted.
+- **Now:** `MseHandshake.initiate/respond` implement the full exchange (Ya/PadA, Yb/PadB, HASH('req1',S), HASH('req2',SKEY) xor
+  HASH('req3',S), ENCRYPT(VC, crypto_provide, PadC, IA), ENCRYPT(VC, crypto_select, PadD), RC4 keyA/keyB with 1024 bytes discarded,
+  synchronisation on req1 and on the encrypted VC, 512-byte pad limits, IA accepted). `MessageStreamEncryption` keeps the
+  primitives (group, private/public key, secret, hashes, `Rc4`) and now rejects public keys that are not group elements.
+  Config `encryption`: `disabled` (default, as before) | `enabled` | `forced`; the old `encryptionEnabled` key is still read
+  (true = enabled); the settings dialog has an Encryption drop-down (presenter validates it).
+  - Outbound (`PeerConnection.connect`): `enabled` tries MSE and on failure redials in plaintext; `forced` fails. Also used by the
+    metadata fetcher.
+  - Inbound (`InboundListener`): the first 20 bytes tell a plaintext handshake from MSE; `forced` closes plaintext, `disabled`
+    closes MSE, otherwise the SKEY of req2 is looked up among the running torrents of the manager (a wrong hash is closed).
+- **Tests** (all written after the implementation, so there is **no RED run**; instead the checks below):
+  - `MseSpecVectorsTest` (6): RFC 6229 RC4 vectors at offset 0 and 1024, and DH public keys, secret, req1, req2^req3, keyA/keyB and
+    both keystreams computed by an independent implementation (Python hashlib/pow/ARC4).
+  - `MseHandshakeTest` (10): our initiator's exact bytes, and our responder's answer, against transcripts built by that independent
+    implementation (including an IA payload and the RC4 stream continuing after the handshake); wrong req2; invalid DH value;
+    noise; missing sync marker; real sockets with FORCED on both sides and a check that "BitTorrent protocol" never appears on the wire.
+  - `EncryptionNetworkTest` (9): encrypted outbound to the manager's listener exchanges BitTorrent messages; `enabled` falls back
+    to a plaintext-only seeder (and uses encryption with a capable one); `forced` never uses a plaintext seeder and refuses plaintext
+    leechers; `disabled` refuses MSE; unknown info hash closed; two torrents, the encrypted peer reaches the right one.
+  - Mutation checks (listener's forced refusal, the plaintext fallback, the req2 comparison each disabled) failed 7 of those tests.
+  - Presenter/Config: `SettingsPresenterTest` was updated first and failed (3 assertion failures) before the field was wired;
+    `ConfigSettingsTest` +3.
+- **Migrated/dropped tests:** `MessageStreamEncryptionTest` lost `InitialPayloadTests` (2) and `HandshakeVerificationTests` (3),
+  which tested the two non-spec methods that were deleted; its zero and all-0xFF peer key tests now expect the
+  `IllegalArgumentException` instead of "no exception". `full.json` uses `"encryption": "enabled"`.
+- **Flaky test fixed on the way:** the first verify of this item failed `StreamingEndToEndTest` (from item 4 of batch 4):
+  it assumed random-first selection had not already asked for piece 54 among its 15 pipelined requests, which is wrong in about
+  one run in five. It now waits for the gated pipeline to stop growing and picks a file offset whose piece was not requested.
+- **Open:** the initiator's "responder selected plaintext" branch is only reachable against a third-party client (our responder
+  always prefers RC4), so it has no test; we send no IA (the BitTorrent handshake follows the negotiation, one more round trip);
+  `disabled` remains the default.
+
 ## Not started
 
 P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20,
@@ -603,5 +640,5 @@ final test counts / coverage before-after / README change list.
 
 ## Test counts so far
 
-Last full run: 1333 run (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
+Last full run: 1356 run (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
 16 % branch); before/after coverage figures will be added in the final report.

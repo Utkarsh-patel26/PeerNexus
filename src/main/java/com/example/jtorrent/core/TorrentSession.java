@@ -1425,7 +1425,8 @@ public class TorrentSession implements PeerControl, TransferView {
     int port = config.getPort() > 0 ? config.getPort() : 6881;
     try {
       ownListener = new InboundListener(port, address -> banlist().isBanned(address),
-          hash -> java.util.Arrays.equals(hash, torrentFile.infoHash()) ? this : null, connectionManager);
+          hash -> java.util.Arrays.equals(hash, torrentFile.infoHash()) ? this : null, connectionManager,
+          config::getEncryption, () -> java.util.List.of(torrentFile.infoHash()));
     } catch (IOException e) {
       logger.error("[UPLOAD] Failed to start incoming peer listener on port %d: %s", port, e.getMessage());
     }
@@ -1447,15 +1448,20 @@ public class TorrentSession implements PeerControl, TransferView {
    * @param socket the connection
    * @param remoteAddress the peer's address
    * @param remoteHandshake the 68 handshake bytes the peer sent
+   * @param in the (decrypted) input to read the rest from
+   * @param out the (encrypting) output to answer on
+   * @param encrypted whether the connection is RC4 encrypted
    */
-  public void acceptInboundPeer(Socket socket, InetSocketAddress remoteAddress, byte[] remoteHandshake) {
-    handleIncomingPeer(socket, remoteAddress, remoteHandshake);
+  public void acceptInboundPeer(Socket socket, InetSocketAddress remoteAddress, byte[] remoteHandshake,
+      java.io.InputStream in, java.io.OutputStream out, boolean encrypted) {
+    handleIncomingPeer(socket, remoteAddress, remoteHandshake, in, out, encrypted);
   }
 
   /**
    * Handle an incoming peer connection (for upload).
    */
-  private void handleIncomingPeer(Socket clientSocket, InetSocketAddress remoteAddress, byte[] remoteHandshake) {
+  private void handleIncomingPeer(Socket clientSocket, InetSocketAddress remoteAddress, byte[] remoteHandshake,
+      java.io.InputStream in, java.io.OutputStream out, boolean encrypted) {
     PeerConnection peer = null;
     String peerIdStr = remoteAddress.toString();
     String torrentId = bytesToHex(torrentFile.infoHash());
@@ -1469,7 +1475,7 @@ public class TorrentSession implements PeerControl, TransferView {
       // Create peer connection and accept the socket
       peer = new PeerConnection(torrentFile.infoHash(), getPeerId());
       peer.setBandwidthLimiter(bandwidthLimiter, torrentId);
-      peer.accept(clientSocket, 30000); // 30 second timeout
+      peer.accept(clientSocket, in, out, encrypted, 30000); // 30 second timeout
 
       // Answer the handshake the listener already read
       peer.handshake(remoteHandshake);
@@ -1879,6 +1885,7 @@ public class TorrentSession implements PeerControl, TransferView {
 
       peer = peerConnectionFactory.apply(torrentFile.infoHash(), getPeerId());
       peer.setBandwidthLimiter(bandwidthLimiter, torrentId);
+      peer.setEncryptionMode(config.getEncryption());
       stats = new PeerStats(peerAddress.toString(), peerAddress);
 
       peer.connect(peerAddress, config.getConnectionTimeoutMs());

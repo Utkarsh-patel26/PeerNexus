@@ -40,7 +40,7 @@ class ConfigSettingsTest {
         c.setConnectionTimeoutMs(2500);
         c.setUpnpEnabled(true);
         c.setAutoStart(false);
-        c.setEncryptionEnabled(true);
+        c.setEncryption(com.example.jtorrent.encryption.EncryptionMode.FORCED);
         c.setStreamPort(40002);
         c.setWebPort(40003);
         c.setWebSocketPort(40004);
@@ -128,5 +128,34 @@ class ConfigSettingsTest {
         Map<String, Object> everything = (Map<String, Object>) Json.parse(everythingChanged().toJson());
 
         assertThat(example.keySet()).containsExactlyInAnyOrderElementsOf(everything.keySet());
+    }
+
+    @Test
+    void theEncryptionModeIsWrittenAsAWordAndReadBack() {
+        for (var mode : com.example.jtorrent.encryption.EncryptionMode.values()) {
+            Config c = new Config();
+            c.setEncryption(mode);
+
+            assertThat(c.toJson()).contains("\"encryption\": \"" + mode.name().toLowerCase() + "\"");
+            assertThat(Config.fromJson(c.toJson()).getEncryption()).isEqualTo(mode);
+        }
+    }
+
+    @Test
+    void theEncryptionModeDefaultsToDisabledAndTheOldBooleanKeyStillWorks() {
+        assertThat(new Config().getEncryption()).isEqualTo(com.example.jtorrent.encryption.EncryptionMode.DISABLED);
+        assertThat(Config.fromJson("{\"encryptionEnabled\": true}").getEncryption())
+                .isEqualTo(com.example.jtorrent.encryption.EncryptionMode.ENABLED);
+        assertThat(Config.fromJson("{\"encryptionEnabled\": false}").getEncryption())
+                .isEqualTo(com.example.jtorrent.encryption.EncryptionMode.DISABLED);
+        assertThat(Config.fromJson("{\"encryptionEnabled\": true, \"encryption\": \"forced\"}").getEncryption())
+                .as("the new key wins").isEqualTo(com.example.jtorrent.encryption.EncryptionMode.FORCED);
+    }
+
+    @Test
+    void anUnknownEncryptionModeIsRefusedWithTheValueShown() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> Config.fromJson("{\"encryption\": \"maybe\"}"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Invalid configuration: \"encryption\" must be disabled, enabled or forced but is \"maybe\"");
     }
 }

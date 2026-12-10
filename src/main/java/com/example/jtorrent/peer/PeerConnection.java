@@ -5,6 +5,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import com.example.jtorrent.encryption.EncryptionMode;
+import com.example.jtorrent.encryption.MseHandshake;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.ByteBuffer;
@@ -24,6 +26,8 @@ public class PeerConnection implements AutoCloseable {
   private final byte[] infoHash;
   private final byte[] localPeerId;
   private Socket socket;
+  private volatile boolean encrypted;
+  private EncryptionMode encryptionMode = EncryptionMode.DISABLED;
   private InputStream in;
   private OutputStream out;
   private byte[] remotePeerId;
@@ -106,12 +110,10 @@ public class PeerConnection implements AutoCloseable {
 
     while (attempts < maxAttempts) {
       try {
-        socket = new Socket();
-        socket.connect(address, timeout);
-        socket.setSoTimeout(timeout);
-        in = socket.getInputStream();
-        out = socket.getOutputStream();
-        connected.set(true);
+        openSocket(address, timeout);
+        if (encryptionMode != EncryptionMode.DISABLED) {
+          negotiateEncryption(address, timeout);
+        }
         return; // Success!
 
       } catch (java.net.ConnectException | java.net.SocketTimeoutException e) {
@@ -145,6 +147,57 @@ public class PeerConnection implements AutoCloseable {
     throw new IOException("Failed to connect after " + attempts + " attempts", lastException);
   }
 
+  private void openSocket(InetSocketAddress address, int timeout) throws IOException {
+    socket = new Socket();
+    socket.connect(address, timeout);
+    socket.setSoTimeout(timeout);
+    in = socket.getInputStream();
+    out = socket.getOutputStream();
+    connected.set(true);
+  }
+
+  /**
+   * Run the Message Stream Encryption handshake on the new connection. With ENABLED a peer that does not understand it
+   * (it closes the connection) is dialled again in plaintext; with FORCED that is a failure.
+   */
+  private void negotiateEncryption(InetSocketAddress address, int timeout) throws IOException {
+    try {
+      MseHandshake.Channel channel = MseHandshake.initiate(in, out, infoHash, encryptionMode);
+      in = channel.in();
+      out = channel.out();
+      encrypted = channel.encrypted();
+    } catch (IOException e) {
+      connected.set(false);
+      try {
+        socket.close();
+      } catch (IOException ignored) {
+        // already closed
+      }
+      if (encryptionMode == EncryptionMode.FORCED) {
+        throw new IOException("Encrypted connection to " + address + " failed: " + e.getMessage(), e);
+      }
+      openSocket(address, timeout);
+    }
+  }
+
+  /**
+   * Choose whether outgoing connections negotiate Message Stream Encryption (set before {@link #connect}).
+   *
+   * @param mode DISABLED, ENABLED (encrypt, fall back to plaintext) or FORCED
+   */
+  public void setEncryptionMode(EncryptionMode mode) {
+    this.encryptionMode = mode == null ? EncryptionMode.DISABLED : mode;
+  }
+
+  /**
+   * Whether the connection is RC4 encrypted.
+   *
+   * @return true after a successful encrypted handshake
+   */
+  public boolean isEncrypted() {
+    return encrypted;
+  }
+
   /**
    * Update the socket read timeout.
    *
@@ -165,10 +218,26 @@ public class PeerConnection implements AutoCloseable {
    * @throws IOException if setup fails
    */
   public void accept(Socket acceptedSocket, int timeout) throws IOException {
+    accept(acceptedSocket, acceptedSocket.getInputStream(), acceptedSocket.getOutputStream(), false, timeout);
+  }
+
+  /**
+   * Accept a connection whose streams the listener has already negotiated (and possibly decrypted).
+   *
+   * @param acceptedSocket the accepted socket
+   * @param input the stream to read from
+   * @param output the stream to write to
+   * @param isEncrypted whether the streams are RC4 encrypted
+   * @param timeout socket timeout in milliseconds
+   * @throws IOException if setup fails
+   */
+  public void accept(Socket acceptedSocket, InputStream input, OutputStream output, boolean isEncrypted,
+      int timeout) throws IOException {
     this.socket = acceptedSocket;
     socket.setSoTimeout(timeout);
-    in = socket.getInputStream();
-    out = socket.getOutputStream();
+    in = input;
+    out = output;
+    encrypted = isEncrypted;
     connected.set(true);
   }
 

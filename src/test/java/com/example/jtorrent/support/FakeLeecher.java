@@ -22,13 +22,28 @@ public final class FakeLeecher implements AutoCloseable {
     private final java.util.concurrent.CountDownLatch closed = new java.util.concurrent.CountDownLatch(1);
 
     public FakeLeecher(byte[] infoHash, int port) throws IOException {
-        this(infoHash, port, null);
+        this(infoHash, port, (String) null);
     }
 
     /**
      * Connect from a chosen loopback source address (for example 127.0.0.2), so a test can ban this leecher without
      * also banning the 127.0.0.1 seeder.
      */
+    public FakeLeecher(byte[] infoHash, int port, com.example.jtorrent.encryption.EncryptionMode encryption)
+            throws IOException {
+        connection = new PeerConnection(infoHash, LEECHER_PEER_ID);
+        connection.setEncryptionMode(encryption);
+        connection.connect(new InetSocketAddress("127.0.0.1", port), 5_000);
+        connection.handshake();
+        reader = new Thread(this::readLoop, "fake-leecher");
+        reader.setDaemon(true);
+        reader.start();
+    }
+
+    public boolean isEncrypted() {
+        return connection.isEncrypted();
+    }
+
     public FakeLeecher(byte[] infoHash, int port, String sourceAddress) throws IOException {
         connection = new PeerConnection(infoHash, LEECHER_PEER_ID);
         if (sourceAddress == null) {

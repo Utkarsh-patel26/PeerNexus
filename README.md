@@ -610,7 +610,7 @@ cp config.example.json config.json
   "pexEnabled": true,
 
   // Security
-  "encryptionEnabled": false,        // MSE/PE message stream encryption
+  "encryption": "disabled",           // MSE message stream encryption: disabled, enabled (prefer, fall back) or forced
 
   // Logging
   "logLevel": "INFO",                // DEBUG | INFO | WARN | ERROR
