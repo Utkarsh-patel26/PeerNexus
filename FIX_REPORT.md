@@ -236,7 +236,7 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
 - **Open (until P11):** the nodes `announcePeer` talks to still come from the flat routing table; P11 replaces that with
   an iterative lookup that collects tokens along the way.
 
-## Batch 3.6 / P9 — get_peers returned no nodes, find_node did not exist (commit `PENDING-P9`)
+## Batch 3.6 / P9 — get_peers returned no nodes, find_node did not exist (commit `0129c45`)
 
 - **Problem:** with no peers stored, `get_peers` answered `nodes: ""` ("simplified - just return empty for now"), so no
   requester could ever walk towards a target; `find_node` was missing from `handleQuery` (silently dropped, like every
@@ -250,6 +250,43 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
 - **Fix:** `encodeCompactNodes` (IPv4 only; IPv6 nodes are skipped until `nodes6` is added), `find_node` handler, 204 for
   unknown methods, `addNode` seam for tests.
 
+## Batch 3.7 / P11 — Real Kademlia (commit: see `git log --grep "(P11)"`; a commit cannot contain its own hash)
+
+- **Problem:** the "routing table" was a `Map` capped at 100 entries with no buckets and no eviction; `getPeers` asked the
+  3 closest known nodes once and never followed the nodes they returned (responses were not even parsed for `nodes`);
+  `announcePeer` only told nodes already in the flat map; nothing refreshed stale parts of the table; a node joining
+  the network learned nothing beyond the node it pinged.
+- **Tests (all loopback, injected clock / seeded random, no sleeps, no public host):**
+  - `RoutingTableTest` (17): bucket index = highest differing bit, XOR distance ordering (measured to the target, not
+    to zero), `closest` sorted and complete, own id never stored, `randomIdInBucket`, K=8 capacity, the oldest contact is
+    pinged before any replacement, an answering oldest is kept and the newcomer dropped, a dead or timed-out oldest is
+    replaced, re-seeing a contact makes it most recent, one pending candidate per bucket, buckets are independent,
+    stale buckets after 15 minutes / fresh after `touchBucket` / empty buckets never stale.
+  - `CompactNodesTest` (4): 26-byte IPv4 and 38-byte IPv6 entries, round trip, partial trailing entry, null.
+  - `IterativeLookupTest` (7): converges on the 8 truly closest nodes from one seed in a 60-node simulated network, stops
+    without asking everyone, collects peers and per-node tokens, skips unresponsive nodes, exactly ALPHA=3 queries in
+    flight, no seeds, never queries or returns our own id.
+  - `DhtNetworkTest` (3): 30 real `DhtNode`s, each joined through only the previous one. A hash is chosen so neither the
+    announcing end nor the finding end is among its 8 closest; the far end finds the peer through the lookup. Mutation
+    check: with the lookup removed from `getPeers` this test fails (it did *not* before I added that precondition, so
+    the first version of the test was too weak). Plus: every node knows at least 3 others, and the peer ends up on 2 to
+    8 of the closest nodes including the single closest.
+  - `DhtRefreshTest` (1): a bucket is refreshed only after 15 minutes, with a find_node for a random id inside that
+    bucket, and only once; `DhtEvictionTest` (1): a full bucket pings its oldest over UDP and replaces it when it does
+    not answer.
+- **RED:** unit tests against stubs (18 failures, 3 errors); node level: `Expecting ArrayList: ... to contain peer`
+  (far end found nothing), `routing table of a node ... >= 3`, `stored on several of the closest nodes`,
+  `refreshStaleBuckets: expected: 1 but was: 0`.
+- **Fix:** `RoutingTable` (160 buckets, K=8, ping-oldest eviction, 15-minute staleness on the injected clock), `Contact`,
+  `CompactNodes` (`nodes` and `nodes6`, parsed from every response and emitted in replies), `IterativeLookup`
+  (ALPHA=3 rounds, ends when the K closest live candidates were all asked, collects peers and tokens, no
+  wait/notify). `DhtNode`: nodes that answer or query us enter the table; `bootstrap` ends with a lookup of our own id (the
+  join); `getPeers` = stored peers + lookup; `announcePeer` = lookup, then announce to each closest node with its token;
+  a daemon task refreshes stale buckets every minute.
+- **Open:** the routing table is not persisted across restarts; there is no IPv6 end-to-end test (only the codec is
+  tested; the socket opener decides whether the node listens on IPv6); the refresh timer period (1 minute) is real time,
+  only the staleness decision uses the injected clock.
+
 ## Not started
 
 P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20,
@@ -258,5 +295,5 @@ final test counts / coverage before-after / README change list.
 
 ## Test counts so far
 
-Last full run: 1183 run, 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
+Last full run: 1216 run, 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
 16 % branch); before/after coverage figures will be added in the final report.

@@ -12,6 +12,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -40,7 +42,7 @@ public class DhtNode implements AutoCloseable {
   private final DhtSettings settings;
   private final byte[] nodeId;
   private final DatagramSocket socket;
-  private final Map<String, DhtPeer> routingTable;
+  private final RoutingTable routingTable;
   private final Map<String, List<InetSocketAddress>> peerStorage;
   private final Map<String, PendingRequest> pendingRequests;
   private final AtomicInteger transactionCounter;
@@ -51,6 +53,7 @@ public class DhtNode implements AutoCloseable {
   private final java.util.concurrent.CountDownLatch closed = new java.util.concurrent.CountDownLatch(1);
   private final AtomicBoolean running;
   private final Thread receiveThread;
+  private final ScheduledExecutorService maintenance;
 
   /**
    * Create a DHT node.
@@ -72,10 +75,12 @@ public class DhtNode implements AutoCloseable {
     this.settings = settings;
     this.nodeId = generateNodeId(settings);
     this.socket = settings.socketOpener().open();
-    this.routingTable = new ConcurrentHashMap<>();
     this.peerStorage = new ConcurrentHashMap<>();
     this.pendingRequests = new ConcurrentHashMap<>();
     this.transactionCounter = new AtomicInteger(settings.random().nextInt());
+    // a full bucket pings its oldest contact before replacing it
+    this.routingTable = new RoutingTable(nodeId, settings.clock(),
+        contact -> query(contact.address, "ping", new HashMap<>()).handle((r, t) -> t == null));
     this.secretCurrent = newSecret();
     this.secretPrevious = newSecret();
     this.lastSecretRotation = settings.clock().getAsLong();
@@ -83,6 +88,12 @@ public class DhtNode implements AutoCloseable {
     this.receiveThread = new Thread(this::receiveLoop, "DHT-Receive");
     this.receiveThread.setDaemon(true);
     this.receiveThread.start();
+    this.maintenance = Executors.newSingleThreadScheduledExecutor(r -> {
+      Thread t = new Thread(r, "DHT-Maintenance");
+      t.setDaemon(true);
+      return t;
+    });
+    this.maintenance.scheduleWithFixedDelay(this::refreshStaleBucketsQuietly, 1, 1, TimeUnit.MINUTES);
   }
 
   /**
@@ -154,9 +165,9 @@ public class DhtNode implements AutoCloseable {
    */
   public List<InetSocketAddress> getWorkingNodes() {
     List<InetSocketAddress> workingNodes = new ArrayList<>();
-    for (DhtPeer peer : routingTable.values()) {
-      if (peer != null && peer.address != null) {
-        workingNodes.add(peer.address);
+    for (Contact contact : routingTable.all()) {
+      if (contact.address != null) {
+        workingNodes.add(contact.address);
       }
     }
     return workingNodes;
@@ -202,6 +213,8 @@ public class DhtNode implements AutoCloseable {
       }
       if (answered > 0) {
         LOGGER.info("Bootstrap successful, %d node(s) responded", answered);
+        // Join: look up our own id so nodes near us learn about us and we learn about them
+        lookup(nodeId, false);
         return true;
       }
     }
@@ -224,70 +237,49 @@ public class DhtNode implements AutoCloseable {
   }
 
   /**
-   * Find peers for an info hash.
+   * Find peers for an info hash: what this node stores plus an iterative get_peers lookup.
    *
    * @param infoHash 20-byte info hash
    * @return list of peer addresses
    */
   public List<InetSocketAddress> getPeers(byte[] infoHash) {
-    String infoHashKey = bytesToHex(infoHash);
-
-    // Check local storage first
-    List<InetSocketAddress> localPeers = peerStorage.get(infoHashKey);
-    if (localPeers != null && !localPeers.isEmpty()) {
-      return new ArrayList<>(localPeers);
+    java.util.Set<InetSocketAddress> peers = new java.util.LinkedHashSet<>();
+    List<InetSocketAddress> local = peerStorage.get(bytesToHex(infoHash));
+    if (local != null) {
+      peers.addAll(local);
     }
-
-    // Query DHT nodes
-    List<DhtPeer> closestNodes = getClosestNodes(infoHash, ALPHA);
-    List<InetSocketAddress> peers = new ArrayList<>();
-
-    for (DhtPeer node : closestNodes) {
-      try {
-        List<InetSocketAddress> nodePeers = sendGetPeers(node.address, infoHash);
-        peers.addAll(nodePeers);
-      } catch (Exception e) {
-        // Node didn't respond, continue
-      }
-    }
-
-    return peers;
+    peers.addAll(lookup(infoHash, true).peers());
+    return new ArrayList<>(peers);
   }
 
   /**
-   * Announce that we have a torrent.
+   * Announce that we have a torrent: find the K closest nodes with a get_peers lookup, then send
+   * each of them announce_peer with the token it handed out during that lookup.
    *
    * @param infoHash 20-byte info hash
    * @param port     our listening port
    */
   public void announcePeer(byte[] infoHash, int port) {
-    List<DhtPeer> closestNodes = getClosestNodes(infoHash, K);
-
-    for (DhtPeer node : closestNodes) {
+    IterativeLookup.Result result = lookup(infoHash, true);
+    for (Contact node : result.closest()) {
+      byte[] token = result.tokens().get(node.address);
+      if (token == null) {
+        continue;
+      }
       try {
-        announceTo(node.address, infoHash, port);
+        Map<String, Object> args = new HashMap<>();
+        args.put("info_hash", infoHash);
+        args.put("port", (long) port);
+        args.put("token", token);
+        query(node.address, "announce_peer", args).get();
       } catch (Exception e) {
         LOGGER.debug("announce_peer to %s failed: %s", node.address, e.getMessage());
       }
     }
   }
 
-  /**
-   * Announce to one node with the token that node handed out in its get_peers reply.
-   */
-  private void announceTo(InetSocketAddress address, byte[] infoHash, int port) throws Exception {
-    Map<String, Object> lookup = new HashMap<>();
-    lookup.put("info_hash", infoHash);
-    Map<String, Object> reply = query(address, "get_peers", lookup).get();
-    Object token = reply.get("token");
-    if (!(token instanceof byte[])) {
-      throw new IOException("node " + address + " returned no token");
-    }
-    Map<String, Object> args = new HashMap<>();
-    args.put("info_hash", infoHash);
-    args.put("port", (long) port);
-    args.put("token", token);
-    query(address, "announce_peer", args).get();
+  private IterativeLookup.Result lookup(byte[] target, boolean forPeers) {
+    return IterativeLookup.run(nodeId, target, forPeers, routingTable.closest(target, K), this::query);
   }
 
   /**
@@ -359,33 +351,46 @@ public class DhtNode implements AutoCloseable {
    * @param address node address
    */
   void addNode(byte[] id, InetSocketAddress address) {
-    addToRoutingTable(id, address);
+    routingTable.seen(id, address);
+  }
+
+  /**
+   * Refresh buckets untouched for 15 minutes: look up a random id inside each of them.
+   *
+   * @return number of buckets refreshed
+   */
+  int refreshStaleBuckets() {
+    List<Integer> stale = routingTable.staleBuckets();
+    for (int bucket : stale) {
+      routingTable.touchBucket(bucket);
+      byte[] target = RoutingTable.randomIdInBucket(nodeId, bucket, settings.random());
+      lookup(target, false);
+    }
+    return stale.size();
+  }
+
+  private void refreshStaleBucketsQuietly() {
+    try {
+      refreshStaleBuckets();
+    } catch (RuntimeException e) {
+      LOGGER.debug("Bucket refresh failed: %s", e.getMessage());
+    }
+  }
+
+  /**
+   * Peers announced to this node for an info hash.
+   *
+   * @param infoHash info hash
+   * @return number of stored peers
+   */
+  int storedPeerCount(byte[] infoHash) {
+    List<InetSocketAddress> stored = peerStorage.get(bytesToHex(infoHash));
+    return stored == null ? 0 : stored.size();
   }
 
   private byte[] nextTransactionId() {
     int value = transactionCounter.incrementAndGet();
     return new byte[] {(byte) (value >> 24), (byte) (value >> 16), (byte) (value >> 8), (byte) value};
-  }
-
-  /**
-   * Send get_peers query.
-   *
-   * @param address  node address
-   * @param infoHash 20-byte info hash
-   * @return list of peers
-   */
-  private List<InetSocketAddress> sendGetPeers(InetSocketAddress address, byte[] infoHash)
-      throws Exception {
-    Map<String, Object> args = new HashMap<>();
-    args.put("info_hash", infoHash);
-    Map<String, Object> r = query(address, "get_peers", args).get();
-    Object valuesObj = r.get("values");
-    if (valuesObj instanceof List) {
-      @SuppressWarnings("unchecked")
-      List<Object> values = (List<Object>) valuesObj;
-      return decodePeerList(values);
-    }
-    return new ArrayList<>();
   }
 
   /**
@@ -482,6 +487,10 @@ public class DhtNode implements AutoCloseable {
           sendError(sender, txnId, 204, "Method Unknown");
           break;
       }
+      // learn about the node that queried us (after answering, so the reply is not about itself)
+      if (dict.get("a") instanceof Map<?, ?> args && args.get("id") instanceof byte[] id && id.length == 20) {
+        routingTable.seen(id, sender);
+      }
     } catch (Exception e) {
       // Ignore
     }
@@ -502,7 +511,7 @@ public class DhtNode implements AutoCloseable {
       }
       byte[] senderId = (byte[]) response.get("id");
       if (senderId != null && senderId.length == 20) {
-        addToRoutingTable(senderId, sender);
+        routingTable.seen(senderId, sender);
       }
       request.future.complete(response);
     } catch (Exception e) {
@@ -582,7 +591,7 @@ public class DhtNode implements AutoCloseable {
         r.put("values", values);
       } else {
         // No peers known: hand back the K closest nodes so the requester can keep walking
-        r.put("nodes", encodeCompactNodes(getClosestNodes(infoHash, K)));
+        putClosestNodes(r, infoHash);
       }
 
       response.put("r", r);
@@ -610,7 +619,7 @@ public class DhtNode implements AutoCloseable {
       }
       Map<String, Object> r = new HashMap<>();
       r.put("id", nodeId);
-      r.put("nodes", encodeCompactNodes(getClosestNodes((byte[]) target, K)));
+      putClosestNodes(r, (byte[]) target);
       Map<String, Object> response = new HashMap<>();
       response.put("y", "r");
       response.put("t", txnId);
@@ -622,23 +631,14 @@ public class DhtNode implements AutoCloseable {
     }
   }
 
-  /**
-   * Compact node info: 20-byte id, 4-byte IPv4 address, 2-byte port (26 bytes per node).
-   * Nodes with IPv6 addresses are skipped.
-   */
-  private static byte[] encodeCompactNodes(List<DhtPeer> nodes) {
-    java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-    for (DhtPeer node : nodes) {
-      byte[] ip = node.address.getAddress() == null ? null : node.address.getAddress().getAddress();
-      if (ip == null || ip.length != 4) {
-        continue;
-      }
-      out.writeBytes(node.nodeId);
-      out.writeBytes(ip);
-      out.write(node.address.getPort() >> 8);
-      out.write(node.address.getPort());
+  /** Add the K closest known nodes to a reply: IPv4 in {@code nodes}, IPv6 in {@code nodes6}. */
+  private void putClosestNodes(Map<String, Object> r, byte[] target) {
+    List<Contact> closest = routingTable.closest(target, K);
+    r.put("nodes", CompactNodes.encode4(closest));
+    byte[] nodes6 = CompactNodes.encode6(closest);
+    if (nodes6.length > 0) {
+      r.put("nodes6", nodes6);
     }
-    return out.toByteArray();
   }
 
   /**
@@ -737,53 +737,6 @@ public class DhtNode implements AutoCloseable {
   }
 
   /**
-   * Get closest nodes to a target.
-   */
-  private List<DhtPeer> getClosestNodes(byte[] target, int count) {
-    List<DhtPeer> nodes = new ArrayList<>(routingTable.values());
-    nodes.sort((a, b) -> {
-      byte[] distA = xorDistance(a.nodeId, target);
-      byte[] distB = xorDistance(b.nodeId, target);
-      return compareBytes(distA, distB);
-    });
-    return nodes.subList(0, Math.min(count, nodes.size()));
-  }
-
-  /**
-   * Add node to routing table.
-   */
-  private void addToRoutingTable(byte[] nodeId, InetSocketAddress address) {
-    String key = bytesToHex(nodeId);
-    if (routingTable.size() < 100) { // Simplified limit
-      routingTable.put(key, new DhtPeer(nodeId, address));
-    }
-  }
-
-  /**
-   * Calculate XOR distance between two node IDs.
-   */
-  private static byte[] xorDistance(byte[] a, byte[] b) {
-    byte[] result = new byte[20];
-    for (int i = 0; i < 20; i++) {
-      result[i] = (byte) (a[i] ^ b[i]);
-    }
-    return result;
-  }
-
-  /**
-   * Compare two byte arrays.
-   */
-  private static int compareBytes(byte[] a, byte[] b) {
-    for (int i = 0; i < Math.min(a.length, b.length); i++) {
-      int diff = (a[i] & 0xFF) - (b[i] & 0xFF);
-      if (diff != 0) {
-        return diff;
-      }
-    }
-    return a.length - b.length;
-  }
-
-  /**
    * Encode peer address as 6-byte compact format.
    */
   private static byte[] encodePeerAddress(InetSocketAddress address) {
@@ -835,6 +788,7 @@ public class DhtNode implements AutoCloseable {
   public void close() {
     running.set(false);
     closed.countDown();
+    maintenance.shutdownNow();
     socket.close();
     for (PendingRequest pending : pendingRequests.values()) {
       pending.future.completeExceptionally(new IOException("DHT node closed"));
@@ -843,19 +797,6 @@ public class DhtNode implements AutoCloseable {
       receiveThread.join(1000);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
-    }
-  }
-
-  /**
-   * DHT peer information.
-   */
-  private static class DhtPeer {
-    final byte[] nodeId;
-    final InetSocketAddress address;
-
-    DhtPeer(byte[] nodeId, InetSocketAddress address) {
-      this.nodeId = nodeId;
-      this.address = address;
     }
   }
 
