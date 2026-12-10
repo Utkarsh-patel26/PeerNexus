@@ -2,148 +2,119 @@ package com.example.jtorrent.streaming;
 
 import com.example.jtorrent.parser.FileEntry;
 import com.example.jtorrent.parser.TorrentFile;
-import com.example.jtorrent.storage.PieceManager;
-import com.example.jtorrent.storage.PieceState;
-import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicLong;
 
+/** Maps positions inside one file of a torrent to pieces, and decides which pieces to download first for playback. */
 public class StreamingPieceSelector {
 
-    private static final int HIGH_PRIORITY_PIECES = 20;
-    private static final int BUFFER_PIECES = 50;
+  private final int pieceLength;
+  private final int pieceCount;
+  private final long fileStart;
+  private final long fileLength;
+  private final int lookaheadPieces;
 
-    private final PieceManager pieceManager;
-    private final TorrentFile torrentFile;
-    @SuppressWarnings("unused") // Stored for reference, used in calculations
-    private final int fileIndex;
-    @SuppressWarnings("unused") // Reserved for buffer management
-    private final long bufferSize;
-    private final int firstPiece;
-    private final int lastPiece;
-    private final long fileOffset;
-    private final long fileLength;
-    private final AtomicLong currentPosition = new AtomicLong(0);
-    private final BitSet prioritizedPieces;
-
-    public StreamingPieceSelector(PieceManager pieceManager, TorrentFile torrentFile, int fileIndex, long bufferSize) {
-        this.pieceManager = pieceManager;
-        this.torrentFile = torrentFile;
-        this.fileIndex = fileIndex;
-        this.bufferSize = bufferSize;
-        this.prioritizedPieces = new BitSet(pieceManager.getPieceCount());
-
-        FileEntry file = torrentFile.files().get(fileIndex);
-        this.fileLength = file.length();
-        this.fileOffset = calculateFileOffset(fileIndex);
-        this.firstPiece = (int) (fileOffset / torrentFile.pieceLength());
-        this.lastPiece = (int) ((fileOffset + fileLength - 1) / torrentFile.pieceLength());
-
-        prioritizeInitialPieces();
+  /**
+   * Create a selector for one file.
+   *
+   * @param torrentFile the torrent
+   * @param fileIndex index of the file to stream
+   * @param lookaheadPieces how many pieces beyond the ones being read to fetch next
+   */
+  public StreamingPieceSelector(TorrentFile torrentFile, int fileIndex, int lookaheadPieces) {
+    List<FileEntry> files = torrentFile.files();
+    if (fileIndex < 0 || fileIndex >= files.size()) {
+      throw new IllegalArgumentException("No file " + fileIndex + " in torrent");
     }
-
-    private long calculateFileOffset(int targetIndex) {
-        long offset = 0;
-        List<FileEntry> files = torrentFile.files();
-        for (int i = 0; i < targetIndex && i < files.size(); i++) {
-            offset += files.get(i).length();
-        }
-        return offset;
+    long start = 0;
+    for (int i = 0; i < fileIndex; i++) {
+      start += files.get(i).length();
     }
+    this.fileStart = start;
+    this.fileLength = files.get(fileIndex).length();
+    this.pieceLength = torrentFile.pieceLength();
+    this.pieceCount = torrentFile.pieces().size();
+    this.lookaheadPieces = lookaheadPieces;
+  }
 
-    private void prioritizeInitialPieces() {
-        int piecesToPrioritize = Math.min(HIGH_PRIORITY_PIECES, lastPiece - firstPiece + 1);
-        for (int i = 0; i < piecesToPrioritize; i++) {
-            prioritizedPieces.set(firstPiece + i);
-        }
+  /**
+   * Offset of the file within the torrent's byte stream.
+   *
+   * @return start offset
+   */
+  public long fileStart() {
+    return fileStart;
+  }
 
-        if (lastPiece > firstPiece + piecesToPrioritize) {
-            prioritizedPieces.set(lastPiece);
-        }
+  /**
+   * Length of the file.
+   *
+   * @return bytes
+   */
+  public long fileLength() {
+    return fileLength;
+  }
+
+  /**
+   * Piece containing a position of the file.
+   *
+   * @param positionInFile byte offset in the file
+   * @return piece index
+   */
+  public int pieceAt(long positionInFile) {
+    return (int) ((fileStart + positionInFile) / pieceLength);
+  }
+
+  /**
+   * First piece holding bytes of the file.
+   *
+   * @return piece index
+   */
+  public int firstPiece() {
+    return pieceAt(0);
+  }
+
+  /**
+   * Last piece holding bytes of the file.
+   *
+   * @return piece index
+   */
+  public int lastPiece() {
+    return pieceAt(Math.max(0, fileLength - 1));
+  }
+
+  /**
+   * Pieces that hold the bytes {@code [position, position + length)} of the file.
+   *
+   * @param position start in the file
+   * @param length number of bytes
+   * @return pieces, as a bit set
+   */
+  public BitSet piecesFor(long position, long length) {
+    BitSet pieces = new BitSet(pieceCount);
+    if (length > 0) {
+      pieces.set(pieceAt(position), pieceAt(position + length - 1) + 1);
     }
+    return pieces;
+  }
 
-    public void setCurrentPosition(long position) {
-        currentPosition.set(position);
-        updatePriorities();
+  /**
+   * Pieces to download first for a read: the ones it needs, then the lookahead after them (never past the file).
+   *
+   * @param position start of the read in the file
+   * @param length number of bytes read
+   * @return pieces, lowest index first when iterated
+   */
+  public BitSet priorityFor(long position, long length) {
+    BitSet pieces = piecesFor(position, length);
+    if (pieces.isEmpty()) {
+      return pieces;
     }
-
-    private void updatePriorities() {
-        long pos = currentPosition.get();
-        int currentPiece = getFilePieceIndex(pos);
-
-        prioritizedPieces.clear();
-
-        int bufferPieces = (int) Math.min(BUFFER_PIECES, bufferSize / torrentFile.pieceLength());
-
-        for (int i = 0; i < bufferPieces && currentPiece + i <= lastPiece; i++) {
-            prioritizedPieces.set(currentPiece + i);
-        }
+    int last = pieces.length() - 1;
+    int lookaheadEnd = Math.min(lastPiece(), last + lookaheadPieces);
+    if (lookaheadEnd > last) {
+      pieces.set(last + 1, lookaheadEnd + 1);
     }
-
-    public int getFilePieceIndex(long positionInFile) {
-        long globalPosition = fileOffset + positionInFile;
-        return (int) (globalPosition / torrentFile.pieceLength());
-    }
-
-    public List<Integer> selectPieces(BitSet peerBitfield, int maxPieces) {
-        List<Integer> selected = new ArrayList<>();
-
-        for (int i = prioritizedPieces.nextSetBit(0); i >= 0
-                && selected.size() < maxPieces; i = prioritizedPieces.nextSetBit(i + 1)) {
-            if (peerBitfield.get(i) && pieceManager.getPieceState(i) != PieceState.COMPLETE) {
-                selected.add(i);
-            }
-        }
-
-        if (selected.size() < maxPieces) {
-            for (int i = firstPiece; i <= lastPiece && selected.size() < maxPieces; i++) {
-                if (!prioritizedPieces.get(i) && peerBitfield.get(i) &&
-                        pieceManager.getPieceState(i) != PieceState.COMPLETE) {
-                    selected.add(i);
-                }
-            }
-        }
-
-        return selected;
-    }
-
-    public boolean isPrioritized(int pieceIndex) {
-        return prioritizedPieces.get(pieceIndex);
-    }
-
-    public int getFirstPiece() {
-        return firstPiece;
-    }
-
-    public int getLastPiece() {
-        return lastPiece;
-    }
-
-    public double getBufferProgress() {
-        int pos = getFilePieceIndex(currentPosition.get());
-        int bufferEnd = Math.min(pos + BUFFER_PIECES, lastPiece);
-        int total = bufferEnd - pos + 1;
-        int complete = 0;
-
-        for (int i = pos; i <= bufferEnd; i++) {
-            if (pieceManager.getPieceState(i) == PieceState.COMPLETE) {
-                complete++;
-            }
-        }
-
-        return total > 0 ? (double) complete / total * 100.0 : 0.0;
-    }
-
-    public boolean isBufferReady() {
-        int pos = getFilePieceIndex(currentPosition.get());
-        int minBuffer = Math.min(5, lastPiece - pos + 1);
-
-        for (int i = 0; i < minBuffer; i++) {
-            if (pieceManager.getPieceState(pos + i) != PieceState.COMPLETE) {
-                return false;
-            }
-        }
-        return true;
-    }
+    return pieces;
+  }
 }

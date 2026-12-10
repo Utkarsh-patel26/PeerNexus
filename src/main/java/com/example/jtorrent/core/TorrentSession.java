@@ -665,6 +665,57 @@ public class TorrentSession implements PeerControl, TransferView {
     return requestTracker;
   }
 
+  /**
+   * This download as a source for streaming: its metadata, piece completion, bytes on disk and piece priority.
+   *
+   * @return stream source
+   */
+  public com.example.jtorrent.streaming.StreamSource asStreamSource() {
+    return new com.example.jtorrent.streaming.StreamSource() {
+      @Override
+      public TorrentFile torrentFile() {
+        return torrentFile;
+      }
+
+      @Override
+      public java.util.concurrent.CompletableFuture<Void> whenPieceComplete(int pieceIndex) {
+        PieceManager manager = pieceManager;
+        if (manager == null) {
+          return java.util.concurrent.CompletableFuture.failedFuture(
+              new IllegalStateException("The torrent has not been started"));
+        }
+        return manager.whenComplete(pieceIndex);
+      }
+
+      @Override
+      public byte[] readBlock(int pieceIndex, int offset, int length) throws IOException {
+        DiskManager disk = diskManager;
+        if (disk == null) {
+          throw new IOException("The torrent has not been started");
+        }
+        return disk.readBlock(pieceIndex, offset, length);
+      }
+
+      @Override
+      public void prioritize(BitSet pieces) {
+        PieceManager manager = pieceManager;
+        if (manager != null) {
+          manager.setPriorityPieces(pieces);
+        }
+      }
+    };
+  }
+
+  /**
+   * Pieces currently being fetched first because a stream needs them.
+   *
+   * @return copy of the priority set (empty when nothing is streaming)
+   */
+  public BitSet getPriorityPieces() {
+    PieceManager manager = pieceManager;
+    return manager == null ? new BitSet() : manager.getPriorityPieces();
+  }
+
   public void useSharedLimits(BandwidthLimiter limiter, PeerConnectionManager manager) {
     this.bandwidthLimiter = limiter;
     this.connectionManager = manager;

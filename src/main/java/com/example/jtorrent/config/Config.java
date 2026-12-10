@@ -72,6 +72,7 @@ public class Config {
   // Web server settings
   private int webPort = 8080;
   private int webSocketPort = 8081;
+  private int streamPort = 8082;
   private String webPassword = "admin";
 
   public static Config fromFile(Path configPath) throws IOException {
@@ -533,6 +534,19 @@ public class Config {
 
   public void setWebPort(int webPort) {
     this.webPort = webPort;
+  }
+
+  /**
+   * Port of the local HTTP stream server media players connect to (0 picks a free port).
+   *
+   * @return port
+   */
+  public int getStreamPort() {
+    return streamPort;
+  }
+
+  public void setStreamPort(int streamPort) {
+    this.streamPort = streamPort;
   }
 
   public int getWebSocketPort() {

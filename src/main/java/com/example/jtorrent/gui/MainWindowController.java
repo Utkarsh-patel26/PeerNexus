@@ -43,6 +43,7 @@ public class MainWindowController {
   private DownloadManagerPanel downloadManagerPanel;
   private StatisticsPanel statisticsPanel;
   private FileListPanel fileListPanel;
+  private com.example.jtorrent.streaming.StreamingManager streamingManager;
   private TrackerListPanel trackerListPanel;
   private PeerListPanel peerListPanel;
   private PieceMapPanel pieceMapPanel;
@@ -162,6 +163,13 @@ public class MainWindowController {
     Tab filesTab = new Tab("Files");
     filesTab.setClosable(false);
     fileListPanel = new FileListPanel();
+    streamingManager = new com.example.jtorrent.streaming.StreamingManager(config.getStreamPort());
+    try {
+      streamingManager.start();
+      fileListPanel.setStreamingManager(streamingManager);
+    } catch (Exception e) {
+      logger.warn("Stream server could not start on port %d: %s", config.getStreamPort(), e.getMessage());
+    }
     filesTab.setContent(fileListPanel);
     tabPane.getTabs().add(filesTab);
 
@@ -439,6 +447,9 @@ public class MainWindowController {
    * Shutdown the application and clean up resources.
    */
   public void shutdown() {
+    if (streamingManager != null) {
+      streamingManager.stop();
+    }
     if (downloadManagerPanel != null) {
       downloadManagerPanel.shutdown();
     }

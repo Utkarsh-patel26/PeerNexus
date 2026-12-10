@@ -40,6 +40,9 @@ public final class FakeSeeder implements AutoCloseable {
     private final List<Socket> sockets = new CopyOnWriteArrayList<>();
     private final java.util.concurrent.CountDownLatch firstDisconnect = new java.util.concurrent.CountDownLatch(1);
     private volatile boolean serving = true;
+    private boolean gated = false;
+    private final List<Integer> requestedPieces = new CopyOnWriteArrayList<>();
+    private final List<Runnable> pendingReplies = new java.util.ArrayList<>();
 
     public FakeSeeder(byte[] infoHash, byte[] content, int pieceLength) throws IOException {
         this(infoHash, content, pieceLength, "127.0.0.1");
@@ -76,6 +79,30 @@ public final class FakeSeeder implements AutoCloseable {
     /** Wait until a client connection has ended (closed by the client or by an error). */
     public boolean awaitDisconnect(long timeout, TimeUnit unit) throws InterruptedException {
         return firstDisconnect.await(timeout, unit);
+    }
+
+    /** Hold every block reply until {@link #release()} (requests are still recorded in arrival order). */
+    public FakeSeeder gated() {
+        synchronized (pendingReplies) {
+            gated = true;
+        }
+        return this;
+    }
+
+    /** Send the replies held back by {@link #gated()}, in arrival order, and answer normally from now on. */
+    public void release() {
+        List<Runnable> toRun;
+        synchronized (pendingReplies) {
+            gated = false;
+            toRun = new java.util.ArrayList<>(pendingReplies);
+            pendingReplies.clear();
+        }
+        toRun.forEach(Runnable::run);
+    }
+
+    /** Piece indexes of the block requests received, in arrival order. */
+    public List<Integer> requestedPieces() {
+        return requestedPieces;
     }
 
     public long bytesServed() {
@@ -118,8 +145,24 @@ public final class FakeSeeder implements AutoCloseable {
                     int length = request.getInt();
                     int from = index * pieceLength + begin;
                     byte[] block = Arrays.copyOfRange(content, from, Math.min(from + length, content.length));
-                    connection.send(Message.piece(index, begin, block));
-                    bytesServed.addAndGet(block.length);
+                    requestedPieces.add(index);
+                    Runnable reply = () -> {
+                        try {
+                            synchronized (connection) {
+                                connection.send(Message.piece(index, begin, block));
+                            }
+                            bytesServed.addAndGet(block.length);
+                        } catch (Exception e) {
+                            // connection closed meanwhile
+                        }
+                    };
+                    synchronized (pendingReplies) {
+                        if (gated) {
+                            pendingReplies.add(reply);
+                            continue;
+                        }
+                    }
+                    reply.run();
                 }
             }
         } catch (Exception e) {

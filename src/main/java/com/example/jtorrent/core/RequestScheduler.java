@@ -162,36 +162,37 @@ public class RequestScheduler {
             return false; // No bitfield yet
         }
 
-        // Select piece using smart strategy
-        PieceSelectionStrategy strategy = pieceManager.getRecommendedStrategy();
-        int pieceIndex = pieceManager.selectPiece(peerBitfield, strategy);
-
-        if (pieceIndex < 0) {
-            logger.debug("[ISSUE_REQUEST] No suitable piece for peer %s (strategy: %s)",
-                    peerAddress, strategy);
-            return false; // No suitable piece
-        }
-
-        // Get next missing block from piece
-        List<BlockInfo> missingBlocks = pieceManager.getMissingBlocks(pieceIndex);
-        if (missingBlocks.isEmpty()) {
-            logger.debug("[ISSUE_REQUEST] Piece %d has no missing blocks", pieceIndex);
-            return false;
-        }
-
+        // Pieces a stream is waiting for come first, lowest index first
         BlockInfo block = null;
-
-        // Find a block not already requested
-        for (BlockInfo candidate : missingBlocks) {
-            if (!requestTracker.isRequested(candidate.pieceIndex(), candidate.offset())) {
-                block = candidate;
+        for (int priorityPiece : pieceManager.getPriorityCandidates(peerBitfield)) {
+            block = firstUnrequestedBlock(priorityPiece);
+            if (block != null) {
                 break;
             }
         }
 
         if (block == null) {
-            logger.debug("[ISSUE_REQUEST] All blocks in piece %d already requested", pieceIndex);
-            return false; // All blocks already requested
+            // Select piece using smart strategy
+            PieceSelectionStrategy strategy = pieceManager.getRecommendedStrategy();
+            int pieceIndex = pieceManager.selectPiece(peerBitfield, strategy);
+
+            if (pieceIndex < 0) {
+                logger.debug("[ISSUE_REQUEST] No suitable piece for peer %s (strategy: %s)",
+                        peerAddress, strategy);
+                return false; // No suitable piece
+            }
+
+            if (pieceManager.getMissingBlocks(pieceIndex).isEmpty()) {
+                logger.debug("[ISSUE_REQUEST] Piece %d has no missing blocks", pieceIndex);
+                return false;
+            }
+
+            // Find a block not already requested
+            block = firstUnrequestedBlock(pieceIndex);
+            if (block == null) {
+                logger.debug("[ISSUE_REQUEST] All blocks in piece %d already requested", pieceIndex);
+                return false; // All blocks already requested
+            }
         }
 
         // Create and send REQUEST message
@@ -221,6 +222,16 @@ public class RequestScheduler {
             activePeer.recordFailure();
             return false;
         }
+    }
+
+    /** First missing block of a piece that nobody has been asked for yet, or null. */
+    private BlockInfo firstUnrequestedBlock(int pieceIndex) {
+        for (BlockInfo candidate : pieceManager.getMissingBlocks(pieceIndex)) {
+            if (!requestTracker.isRequested(candidate.pieceIndex(), candidate.offset())) {
+                return candidate;
+            }
+        }
+        return null;
     }
 
     /**

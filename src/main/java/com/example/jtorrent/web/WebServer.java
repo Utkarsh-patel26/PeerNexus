@@ -30,6 +30,7 @@ public class WebServer {
                 return t;
             });
     private HttpServer server;
+    private volatile StreamEndpoint streamEndpoint;
     private final AtomicBoolean running = new AtomicBoolean(false);
 
     public WebServer(Config config, RestRouter router, AuthManager authManager) {
@@ -116,7 +117,30 @@ public class WebServer {
         }
     }
 
+    /**
+     * Serve file streams under {@code /api/torrents/{hash}/files/{index}/stream}.
+     *
+     * @param endpoint the stream endpoint
+     */
+    public void setStreamEndpoint(StreamEndpoint endpoint) {
+        this.streamEndpoint = endpoint;
+    }
+
+    /**
+     * The HTTP port actually bound.
+     *
+     * @return port, or -1 if not started
+     */
+    public int getPort() {
+        return server == null ? -1 : server.getAddress().getPort();
+    }
+
     private void handleTorrents(HttpExchange exchange) throws IOException {
+        StreamEndpoint endpoint = streamEndpoint;
+        if (endpoint != null && StreamEndpoint.matches(exchange.getRequestURI().getPath())) {
+            endpoint.handle(exchange);
+            return;
+        }
         String method = exchange.getRequestMethod();
         String path = exchange.getRequestURI().getPath();
         String response;

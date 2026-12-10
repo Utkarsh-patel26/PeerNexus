@@ -19,6 +19,9 @@ public class PieceManager {
   private static final int ENDGAME_THRESHOLD = 10;
 
   private final Random random = new Random();
+  private final Map<Integer, java.util.concurrent.CompletableFuture<Void>> completionFutures =
+      new ConcurrentHashMap<>();
+  private volatile BitSet priorityPieces = new BitSet();
 
   private final int pieceCount;
   private final int pieceLength;
@@ -64,6 +67,63 @@ public class PieceManager {
     return pieceLength;
   }
 
+  /**
+   * A future that completes when the piece is complete (already completed if it is). A piece that is reset to missing
+   * after completing gets a new, pending future the next time someone asks.
+   *
+   * @param pieceIndex piece
+   * @return future
+   */
+  public java.util.concurrent.CompletableFuture<Void> whenComplete(int pieceIndex) {
+    lock.writeLock().lock();
+    try {
+      if (pieceStates[pieceIndex] == PieceState.COMPLETE) {
+        return java.util.concurrent.CompletableFuture.completedFuture(null);
+      }
+      return completionFutures.computeIfAbsent(pieceIndex, k -> new java.util.concurrent.CompletableFuture<>());
+    } finally {
+      lock.writeLock().unlock();
+    }
+  }
+
+  /**
+   * Pieces to download before any others, for example the ones a media player is waiting for. An empty set clears it.
+   *
+   * @param pieces pieces wanted first (copied)
+   */
+  public void setPriorityPieces(BitSet pieces) {
+    this.priorityPieces = pieces == null ? new BitSet() : (BitSet) pieces.clone();
+  }
+
+  /**
+   * The pieces currently wanted first.
+   *
+   * @return copy of the priority set
+   */
+  public BitSet getPriorityPieces() {
+    return (BitSet) priorityPieces.clone();
+  }
+
+  /**
+   * Priority pieces a peer can supply that are not complete yet, lowest index first.
+   *
+   * @param peerBitfield the peer's pieces
+   * @return candidates in the order they should be requested
+   */
+  public List<Integer> getPriorityCandidates(BitSet peerBitfield) {
+    List<Integer> candidates = new ArrayList<>();
+    BitSet wanted = priorityPieces;
+    if (peerBitfield == null || wanted.isEmpty()) {
+      return candidates;
+    }
+    for (int i = wanted.nextSetBit(0); i >= 0 && i < pieceCount; i = wanted.nextSetBit(i + 1)) {
+      if (peerBitfield.get(i) && getPieceState(i) != PieceState.COMPLETE) {
+        candidates.add(i);
+      }
+    }
+    return candidates;
+  }
+
   public PieceState getPieceState(int pieceIndex) {
     lock.readLock().lock();
     try {
@@ -74,18 +134,23 @@ public class PieceManager {
   }
 
   public void setPieceState(int pieceIndex, PieceState state) {
+    java.util.concurrent.CompletableFuture<Void> waiting = null;
     lock.writeLock().lock();
     try {
       pieceStates[pieceIndex] = state;
       if (state == PieceState.COMPLETE) {
         // Mark all blocks as received
         pieceBlockMaps[pieceIndex].set(0, getBlockCount(pieceIndex));
+        waiting = completionFutures.remove(pieceIndex);
       } else if (state == PieceState.MISSING) {
         // Clear all blocks
         pieceBlockMaps[pieceIndex].clear();
       }
     } finally {
       lock.writeLock().unlock();
+    }
+    if (waiting != null) {
+      waiting.complete(null);
     }
   }
 

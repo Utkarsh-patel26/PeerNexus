@@ -1,6 +1,8 @@
 package com.example.jtorrent.gui.components;
 
 import com.example.jtorrent.core.TorrentSession;
+import com.example.jtorrent.gui.presenter.StreamActionPresenter;
+import com.example.jtorrent.streaming.StreamingManager;
 import com.example.jtorrent.parser.FileEntry;
 import com.example.jtorrent.parser.TorrentFile;
 import javafx.animation.KeyFrame;
@@ -29,6 +31,7 @@ public class FileListPanel extends BorderPane {
     private TorrentSession session;
     private Timeline refreshTimeline;
     private boolean filesLoaded = false;
+    private StreamingManager streamingManager;
 
     public FileListPanel() {
         this.files = FXCollections.observableArrayList();
@@ -80,9 +83,48 @@ public class FileListPanel extends BorderPane {
         fileTable.getColumns().addAll(List.of(nameCol, sizeCol, progressCol, priorityCol));
         fileTable.setItems(files);
 
+        MenuItem stream = new MenuItem("Stream");
+        stream.setOnAction(e -> streamSelected());
+        fileTable.setContextMenu(new ContextMenu(stream));
+
         VBox.setVgrow(fileTable, Priority.ALWAYS);
         setCenter(fileTable);
         setPadding(new Insets(10));
+    }
+
+    /**
+     * The stream server the Stream action starts files on.
+     *
+     * @param streamingManager running stream manager
+     */
+    public void setStreamingManager(StreamingManager streamingManager) {
+        this.streamingManager = streamingManager;
+    }
+
+    /** Start streaming the selected file (the largest one if none is selected) and put its URL on the clipboard. */
+    private void streamSelected() {
+        TorrentFile torrentFile = session == null ? null : session.getTorrentFile();
+        int selected = fileTable.getSelectionModel().getSelectedIndex();
+        int index = selected >= 0 ? selected : torrentFile == null ? 0 : StreamActionPresenter.largestFile(torrentFile);
+        int port = streamingManager == null ? -1 : streamingManager.getPort();
+        StreamActionPresenter.Outcome outcome = StreamActionPresenter.describe(torrentFile, index, port);
+        if (outcome.ok()) {
+            try {
+                streamingManager.startStreaming(session, index);
+            } catch (IllegalStateException ex) {
+                outcome = new StreamActionPresenter.Outcome(false, ex.getMessage(), null);
+            }
+        }
+        if (outcome.ok()) {
+            javafx.scene.input.ClipboardContent content = new javafx.scene.input.ClipboardContent();
+            content.putString(outcome.url());
+            javafx.scene.input.Clipboard.getSystemClipboard().setContent(content);
+        }
+        Alert alert = new Alert(outcome.ok() ? Alert.AlertType.INFORMATION : Alert.AlertType.WARNING);
+        alert.setTitle("Stream");
+        alert.setHeaderText(outcome.ok() ? "Stream URL copied to the clipboard" : "Cannot stream");
+        alert.setContentText(outcome.message());
+        alert.show();
     }
 
     public void setSession(TorrentSession session) {

@@ -51,6 +51,37 @@ public final class TorrentFixture {
                 pieceLength);
     }
 
+    /**
+     * A multi-file torrent: files {@code a.bin}, {@code b.bin}, ... of the given lengths holding seeded pseudo-random
+     * content. {@link #content} is the concatenation in torrent order, so piece boundaries fall inside files.
+     *
+     * @param dir         working directory
+     * @param fileLengths length of each file in bytes
+     * @param pieceLength piece size in bytes
+     * @param trackerUrl  announce URL placed in the torrent
+     * @return the fixture
+     */
+    public static TorrentFixture createMultiFile(Path dir, long[] fileLengths, int pieceLength, String trackerUrl)
+            throws IOException, BencodeException {
+        Path root = Files.createDirectories(dir.resolve("album"));
+        Random random = new Random(7);
+        java.io.ByteArrayOutputStream all = new java.io.ByteArrayOutputStream();
+        for (int i = 0; i < fileLengths.length; i++) {
+            byte[] part = new byte[(int) fileLengths[i]];
+            random.nextBytes(part);
+            Files.write(root.resolve((char) ('a' + i) + ".bin"), part);
+            all.write(part);
+        }
+        Path torrentPath = dir.resolve("album.torrent");
+        new TorrentCreator.Builder()
+                .addTracker(trackerUrl)
+                .setPieceSize(pieceLength)
+                .build()
+                .createTorrent(root, torrentPath, null);
+        return new TorrentFixture(all.toByteArray(), torrentPath, TorrentFile.parse(torrentPath.toFile()),
+                pieceLength);
+    }
+
     /** A TCP port that is free right now. */
     public static int freePort() throws IOException {
         try (ServerSocket probe = new ServerSocket(0)) {

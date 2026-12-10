@@ -365,7 +365,7 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
   production code) is left as is; the Config getters are in bytes per second while its JSON keys
   (`maxUploadKBps`/`maxDownloadKBps`) and the CLI flags are in KB/s; no REST endpoint for changing limits at runtime yet (W-items).
 
-## Batch 4.3 — P15 + W9: disconnect and ban (commit `PENDING-4.3`)
+## Batch 4.3 — P15 + W9: disconnect and ban (commit `7557263`)
 
 - **Problem:** the peer table's Disconnect and Ban menu items only logged (`// TODO: Implement ... in TorrentSession`);
   `IPBanlistManager` was used by nothing in production code, handled IPv4 only (an `InetAddress` was matched by its host
@@ -403,6 +403,28 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
   in a shared registry), the ban itself is shared by all sessions in the process and refuses the others at their next
   connection; imported blocklist entries are re-read from the file at start rather than saved in `banlist.txt`.
 
+## Batch 4.4 — P13 + W1: streaming reads real bytes (commit `PENDING-4.4`)
+
+- **Was:** `StreamingManager.readData` returned placeholder data, the piece selector worked on names, the HTTP server had no real
+  Range handling, and nothing started it.
+- **Tests (new):** `StreamingReadTest` (two-file+ torrent, reads across piece and file boundaries byte-identical, blocks on an
+  incomplete piece until it completes, waits only for needed pieces, timeout, priority recorded), `StreamingPieceSelectorTest`
+  (file offset to pieces), `PieceManagerStreamingTest`, `RequestSchedulerPriorityTest`, `HttpStreamServerTest` (200/206/416,
+  suffix, open-ended, clamped, ignored multi-range, HEAD, 404/400/405, mime types), `StreamingEndToEndTest` (gated loopback
+  seeder + real session + authenticated REST Range request; the needed piece is requested ahead of the normal order),
+  `StreamActionPresenterTest`, `StreamingManagerLifecycleTest`.
+- **Replaced:** the old `StreamingManagerTest` and `StreamingPieceSelectorTest` only asserted not-null and used file-name keys.
+- **RED:** reads returned zeros (`expected: [74, -128, ...]`), blocking/timeout tests failed (`Expecting code to raise a
+  throwable`, `Expecting value to be true but was false`), scheduler priority `expected: 3`, HTTP Range 9 of 13 failing
+  against the old server, presenter 5 of 5.
+- **Fix:** `StreamSource` seam (`TorrentSession.asStreamSource()`), `PieceManager.whenComplete/setPriorityPieces/
+  getPriorityCandidates`, priority pieces first in `RequestScheduler`, `RangeResponder`, `MimeTypes`, loopback
+  `HttpStreamServer` (`/stream/{hash}/{index}`), REST `GET|HEAD /api/torrents/{hash}/files/{index}/stream` (`StreamEndpoint`,
+  authenticated), `Config.streamPort` + `--stream-port`, started by `HeadlessServer` and the GUI, GUI "Stream" context-menu
+  action (`StreamActionPresenter`, URL to clipboard). The unused "reserved" fields are gone.
+- **Open:** multi-range requests are answered with the whole file (allowed by RFC 7233); the GUI action copies the URL rather than
+  launching a player; the GUI stream server and the GUI's own sessions are not yet shared with a headless instance.
+
 ## Not started
 
 P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20,
@@ -411,5 +433,5 @@ final test counts / coverage before-after / README change list.
 
 ## Test counts so far
 
-Last full run: 1202 run (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
+Last full run: 1239 run (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
 16 % branch); before/after coverage figures will be added in the final report.
