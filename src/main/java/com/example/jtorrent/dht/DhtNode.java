@@ -314,6 +314,19 @@ public class DhtNode implements AutoCloseable {
     return future;
   }
 
+  /**
+   * Send a query to a node and return the pending response (package-private test seam).
+   *
+   * @param address node to ask
+   * @param method  query name
+   * @param args    query arguments
+   * @return future for the response dictionary
+   */
+  CompletableFuture<Map<String, Object>> queryNode(InetSocketAddress address, String method,
+      Map<String, Object> args) {
+    return query(address, method, args);
+  }
+
   private byte[] nextTransactionId() {
     int value = transactionCounter.incrementAndGet();
     return new byte[] {(byte) (value >> 24), (byte) (value >> 16), (byte) (value >> 8), (byte) value};
@@ -488,7 +501,28 @@ public class DhtNode implements AutoCloseable {
    * Handle error message.
    */
   private void handleError(Map<String, Object> dict, InetSocketAddress sender) {
-    // Just ignore errors for now
+    try {
+      byte[] txnId = (byte[]) dict.get("t");
+      PendingRequest request = pendingRequests.get(
+          new String(txnId, java.nio.charset.StandardCharsets.ISO_8859_1));
+      if (request == null) {
+        return;
+      }
+      int code = 201;
+      String message = "Generic Error";
+      if (dict.get("e") instanceof List<?> error && error.size() >= 2) {
+        if (error.get(0) instanceof Long c) {
+          code = c.intValue();
+        }
+        if (error.get(1) instanceof byte[] text) {
+          message = new String(text, java.nio.charset.StandardCharsets.UTF_8);
+        }
+      }
+      LOGGER.debug("KRPC error %d from %s: %s", code, sender, message);
+      request.future.completeExceptionally(new KrpcException(code, message));
+    } catch (Exception e) {
+      // malformed error message
+    }
   }
 
   /**

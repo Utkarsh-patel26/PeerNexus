@@ -188,7 +188,7 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
 - **Test I had to correct:** my first expectation of the client column (`FL 0001`) was wrong; the existing format is
   `FL 0.0.0.1`. The format itself is unchanged.
 
-## Batch 3.3 / P10 — DHT ping (commit `PENDING-P10`)
+## Batch 3.3 / P10 — DHT ping (commit `c3d2b58`)
 
 - **Problem:** `ping` sent the datagram, slept a fixed second, then returned `pendingRequests.containsKey(txn)`, a map
   nothing ever wrote to, so it was always false; `bootstrap` therefore never succeeded, and it pinged the public routers
@@ -207,6 +207,17 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
   settings, i.e. it contacted the public routers and waited out their back-off. It now uses loopback settings and asserts
   `false`. Nothing else in the DHT tests asserted the old behaviour.
 
+## Batch 3.4 / P12 — KRPC errors were dropped (commit `PENDING-P12`)
+
+- **Problem:** `handleError` was an empty method, so a node answering `y:"e"` left the caller waiting until its
+  timeout and the error code was lost.
+- **Tests:** `DhtKrpcErrorTest`: a fake node replies `e: [201, "Generic Error"]`; the query future fails with a
+  `KrpcException` carrying code 201 and the message, well before the (10 s) timeout; `ping` treats an error reply (204)
+  as "not answered" and returns promptly.
+- **RED:** `Expecting a throwable with cause being an instance of KrpcException but was java.util.concurrent.TimeoutException`.
+- **Fix:** `handleError` parses the `e` list (code, message) and completes the matching pending future exceptionally
+  with the new `KrpcException`.
+
 ## Not started
 
 P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20,
@@ -215,5 +226,5 @@ final test counts / coverage before-after / README change list.
 
 ## Test counts so far
 
-Last full run: 1169 run, 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
+Last full run: 1171 run, 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
 16 % branch); before/after coverage figures will be added in the final report.
