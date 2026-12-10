@@ -347,70 +347,16 @@ public class PeerListPanel extends BorderPane {
         private final boolean isChoked;
 
         public PeerInfo(ActivePeer activePeer) {
-            PeerConnection connection = activePeer.getConnection();
-            InetSocketAddress addr = activePeer.getAddress();
-
-            this.address = new SimpleStringProperty(addr.getAddress().getHostAddress() + ":" + addr.getPort());
-            this.client = new SimpleStringProperty(parseClientName(connection.remotePeerId()));
-
-            // Build flags string
-            StringBuilder flagsBuilder = new StringBuilder();
-            if (connection.peerInterested())
-                flagsBuilder.append("I");
-            if (connection.amInterested())
-                flagsBuilder.append("i");
-            if (connection.peerChoking())
-                flagsBuilder.append("C");
-            if (connection.amChoking())
-                flagsBuilder.append("c");
-            if (connection.peerSupportsExtensions())
-                flagsBuilder.append("E");
-            this.flags = new SimpleStringProperty(flagsBuilder.toString());
-
-            // Calculate rates
-            double downRate = activePeer.getDownloadRate();
-            this.downloadRate = new SimpleStringProperty(formatRate((long) downRate));
-            this.uploadRate = new SimpleStringProperty(
-                com.example.jtorrent.gui.presenter.PeerRowPresenter.uploadRateText(activePeer.getStats()));
-
-            // Calculate progress (based on bitfield and total pieces)
-            double prog = calculateProgress(connection.getPeerBitfield(), connection.getTotalPieces());
-            this.progress = new SimpleDoubleProperty(prog);
-
-            this.isSeeder = connection.isPeerSeeder();
-            this.isChoked = connection.peerChoking();
-        }
-
-        private double calculateProgress(BitSet bitfield, int totalPieces) {
-            if (bitfield == null || totalPieces <= 0)
-                return 0.0;
-            int setBits = bitfield.cardinality();
-            return (double) setBits / totalPieces;
-        }
-
-        private String parseClientName(byte[] peerId) {
-            if (peerId == null || peerId.length < 8) {
-                return "Unknown";
-            }
-
-            // Parse Azureus-style peer ID (-XX1234-)
-            if (peerId[0] == '-' && peerId[7] == '-') {
-                String clientCode = new String(peerId, 1, 2);
-                String version = String.format("%c.%c.%c.%c", peerId[3], peerId[4], peerId[5], peerId[6]);
-                return clientCode + " " + version;
-            }
-
-            return "Unknown";
-        }
-
-        private String formatRate(long bytesPerSec) {
-            if (bytesPerSec == 0)
-                return "0 B/s";
-            if (bytesPerSec < 1024)
-                return bytesPerSec + " B/s";
-            if (bytesPerSec < 1024 * 1024)
-                return String.format("%.1f KB/s", bytesPerSec / 1024.0);
-            return String.format("%.2f MB/s", bytesPerSec / (1024.0 * 1024.0));
+            com.example.jtorrent.gui.presenter.PeerRowPresenter.PeerRow row =
+                    com.example.jtorrent.gui.presenter.PeerRowPresenter.row(activePeer);
+            this.address = new SimpleStringProperty(row.address());
+            this.client = new SimpleStringProperty(row.client());
+            this.flags = new SimpleStringProperty(row.flags());
+            this.downloadRate = new SimpleStringProperty(row.downloadRate());
+            this.uploadRate = new SimpleStringProperty(row.uploadRate());
+            this.progress = new SimpleDoubleProperty(row.progress());
+            this.isSeeder = row.seeder();
+            this.isChoked = row.choked();
         }
 
         // Getters for JavaFX properties

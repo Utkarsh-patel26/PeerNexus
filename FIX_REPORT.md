@@ -97,8 +97,7 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
   `PeerListPanel` renders the cell through the JavaFX-free `PeerRowPresenter`.
 - **Decision:** `PeerStats.getUploadRateBytesPerSec()` changed from "rate since last `updateRates`" to the sliding
   window; existing Choker tests still pass.
-- **Open:** the peer table is built from outbound `activePeers` only, so inbound peers (the ones we mostly upload
-  to) are not listed; fixing that is a separate change to the peer list model.
+- **Closed in Batch 3 item 2:** inbound peers are now in the peer table (see below).
 
 ## P4 — Tracker announces (commit `9450d2e`)
 
@@ -154,7 +153,7 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
   (`HeadlessServer` passes the session manager), exposes the bound WebSocket port; the stats frame now includes
   `hash`, `peers`, `progress`; the publisher unsubscribes from the `EventBus` on stop (it leaked listeners before).
 
-## Batch 3.1 — Seeding after completion (commit `PENDING-3.1`)
+## Batch 3.1 — Seeding after completion (commit `2edd246`)
 
 - **Decision (yours):** `Config.seedAfterComplete`, default true; false keeps the old stop-on-completion behaviour.
   The settings-dialog checkbox comes with P18.
@@ -174,6 +173,21 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
 - **Note:** the CLI (`DownloadSessionHandler`) now keeps seeding after completion until Ctrl-C unless the config sets
   `seedAfterComplete: false`.
 
+## Batch 3.2 — Peer table showed only outbound peers (commit `PENDING-3.2`)
+
+- **Problem:** the table (and `/api/peers`) read `activePeers`, which only holds peers we dialled; the peers that dial in
+  and that we upload to were invisible.
+- **Test:** `TorrentSessionPeerTableTest`: a session holding piece 0 downloads from a stalling fake seeder (outbound) while
+  a `FakeLeecher` dials in (inbound) and is served that piece; the snapshot must hold both, rows come from
+  `PeerRowPresenter.row`, the inbound row shows the per-peer upload rate of the served bytes and the outbound row `0 B/s`.
+- **RED:** `Expected size: 2 but was: 1` (one outbound and one inbound peer).
+- **Fix:** `TorrentSession` keeps `inboundPeers` (registered after the handshake with the choker's `PeerStats`, removed in
+  `finally`) and `getActivePeersSnapshot()` returns both. They are kept apart from `activePeers` so the request
+  scheduler never picks an inbound peer as a block source. The row building moved out of the JavaFX `PeerInfo` into
+  `PeerRowPresenter.row(ActivePeer)` (a `PeerRow` record), so inbound and outbound rows share one code path.
+- **Test I had to correct:** my first expectation of the client column (`FL 0001`) was wrong; the existing format is
+  `FL 0.0.0.1`. The format itself is unchanged.
+
 ## Not started
 
 P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20,
@@ -182,5 +196,5 @@ final test counts / coverage before-after / README change list.
 
 ## Test counts so far
 
-Last full run: 1164 run, 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
+Last full run: 1165 run, 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
 16 % branch); before/after coverage figures will be added in the final report.

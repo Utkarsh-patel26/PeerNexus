@@ -86,6 +86,10 @@ public class TorrentSession implements TransferView {
   private Thread stateSaverThread;
   private Thread schedulerThread;
   private ConcurrentHashMap<InetSocketAddress, ActivePeer> activePeers = new ConcurrentHashMap<>();
+
+  /** Peers that dialled in (upload side); shown in the peer table but never used as block sources. */
+  private final ConcurrentHashMap<InetSocketAddress, ActivePeer> inboundPeers =
+      new ConcurrentHashMap<>();
   private static final int MAX_PEERS_GLOBAL = 80; // Increased from 50 for better throughput
   private static final int MAX_CONCURRENT_WORKERS = 80; // Limit concurrent download workers
 
@@ -1174,6 +1178,7 @@ public class TorrentSession implements TransferView {
       // Register with choker
       PeerStats chokerStats = choker.addPeer(peerIdStr);
       peerIdToConnection.put(peerIdStr, peer);
+      inboundPeers.put(remoteAddress, new ActivePeer(remoteAddress, peer, chokerStats));
 
       // Send our bitfield
       java.util.BitSet ourBitfield = pieceManager.getCompleteBitfield();
@@ -1274,6 +1279,7 @@ public class TorrentSession implements TransferView {
     } finally {
       // Cleanup
       onPeerDisconnected(remoteAddress);
+      inboundPeers.remove(remoteAddress);
       peerIdToConnection.remove(peerIdStr);
       currentlyUnchokedPeers.remove(peerIdStr);
       if (choker != null) {
@@ -2333,10 +2339,12 @@ public class TorrentSession implements TransferView {
    * Snapshot of currently active peers.
    */
   public List<ActivePeer> getActivePeersSnapshot() {
-    if (activePeers == null || activePeers.isEmpty()) {
-      return List.of();
+    List<ActivePeer> snapshot = new ArrayList<>();
+    if (activePeers != null) {
+      snapshot.addAll(activePeers.values());
     }
-    return new ArrayList<>(activePeers.values());
+    snapshot.addAll(inboundPeers.values());
+    return snapshot;
   }
 
   /**

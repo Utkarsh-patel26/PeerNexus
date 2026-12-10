@@ -37,6 +37,7 @@ public final class FakeSeeder implements AutoCloseable {
     private final List<byte[]> remotePeerIds = new CopyOnWriteArrayList<>();
     private final CountDownLatch firstHandshake = new CountDownLatch(1);
     private final AtomicLong bytesServed = new AtomicLong();
+    private volatile boolean serving = true;
 
     public FakeSeeder(byte[] infoHash, byte[] content, int pieceLength) throws IOException {
         this.infoHash = infoHash.clone();
@@ -57,6 +58,12 @@ public final class FakeSeeder implements AutoCloseable {
 
     public boolean awaitHandshake(long timeout, TimeUnit unit) throws InterruptedException {
         return firstHandshake.await(timeout, unit);
+    }
+
+    /** Keep the connection open but never answer block requests (a peer that stalls). */
+    public FakeSeeder stalling() {
+        serving = false;
+        return this;
     }
 
     public long bytesServed() {
@@ -91,7 +98,7 @@ public final class FakeSeeder implements AutoCloseable {
 
             while (!server.isClosed() && connection.isConnected()) {
                 Message message = connection.receive();
-                if (message != null && message.type() == Message.REQUEST) {
+                if (message != null && serving && message.type() == Message.REQUEST) {
                     ByteBuffer request = ByteBuffer.wrap(message.payload());
                     int index = request.getInt();
                     int begin = request.getInt();
