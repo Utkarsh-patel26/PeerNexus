@@ -1551,56 +1551,11 @@ public class TorrentSession implements PeerControl, TransferView {
     }
     try {
           if (choker != null) {
-            // Update all peer rates
-            choker.updateAllRates(10000);
-
-            // Get all peers sorted by download rate
-            Map<String, PeerStats> allPeerStats = choker.getAllPeerStats();
-            List<PeerStats> allPeers = new ArrayList<>(allPeerStats.values());
-
-            // Filter to only interested peers (no point unchoking uninterested peers)
-            List<PeerStats> interestedPeers = allPeers.stream()
-                .filter(PeerStats::isPeerInterested)
-                .collect(Collectors.toList());
-
-            // Downloading: reward the peers that feed us (tit-for-tat).
-            // Seeding: nobody feeds us, so serve the peers that take data fastest.
-            if (pieceManager != null && pieceManager.isComplete()) {
-              interestedPeers.sort((a, b) -> Double.compare(
-                  b.getUploadRateBytesPerSec(), a.getUploadRateBytesPerSec()));
-            } else {
-              interestedPeers.sort((a, b) -> Double.compare(
-                  b.getDownloadRateBytesPerSec(), a.getDownloadRateBytesPerSec()));
-            }
-
-            // Unchoke top 6 interested peers by download rate
-            Set<String> newUnchokedPeers = new HashSet<>();
-            int regularSlots = Math.min(6, interestedPeers.size());
-            for (int i = 0; i < regularSlots; i++) {
-              PeerStats stats = interestedPeers.get(i);
-              stats.setChoked(false);
-              newUnchokedPeers.add(stats.getPeerId());
-            }
-
-            // 1 optimistic unchoke (random interested peer not in top 6)
-            List<PeerStats> remainingPeers = interestedPeers.stream()
-                .filter(p -> !newUnchokedPeers.contains(p.getPeerId()))
-                .collect(Collectors.toList());
-
-            if (!remainingPeers.isEmpty()) {
-              int randomIndex = new java.util.Random().nextInt(remainingPeers.size());
-              PeerStats optimistic = remainingPeers.get(randomIndex);
-              optimistic.setChoked(false);
-              newUnchokedPeers.add(optimistic.getPeerId());
-              logger.info("[CHOKER] Optimistic unchoke: %s", optimistic.getPeerId());
-            }
-
-            // Choke all others (including non-interested peers)
-            for (PeerStats stats : allPeers) {
-              if (!newUnchokedPeers.contains(stats.getPeerId())) {
-                stats.setChoked(true);
-              }
-            }
+            // One round of the BEP 3 algorithm: the choker decides, this method sends the messages
+            choker.updateAllRates(CHOKE_ROUND_MILLIS);
+            boolean seeding = pieceManager != null && pieceManager.isComplete();
+            Set<String> newUnchokedPeers = choker.runChokingAlgorithm(seeding);
+            List<PeerStats> allPeers = new ArrayList<>(choker.getAllPeerStats().values());
 
             // *** CRITICAL FIX: Actually send UNCHOKE/CHOKE wire protocol messages ***
             // Send UNCHOKE to newly unchoked peers
@@ -1641,8 +1596,8 @@ public class TorrentSession implements PeerControl, TransferView {
 
             // Log choking decisions
             if (!allPeers.isEmpty()) {
-              logger.info("[CHOKER] %d peers, %d interested, %d unchoked (upload slots)",
-                  allPeers.size(), interestedPeers.size(), newUnchokedPeers.size());
+              logger.info("[CHOKER] %d peers, %d unchoked (upload slots)",
+                  allPeers.size(), newUnchokedPeers.size());
               logger.debug("Upload: %.1f KB/s, Download: %.1f KB/s",
                   choker.getTotalUploadRate() / 1024.0,
                   choker.getTotalDownloadRate() / 1024.0);

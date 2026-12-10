@@ -18,8 +18,7 @@ class ChokerTest {
     @DisplayName("Get upload slots")
     void testGetUploadSlots() {
         Choker choker = new Choker(5);
-        // Value is clamped to MIN_UPLOAD_SLOTS (6)
-        assertEquals(6, choker.getUploadSlots());
+        assertEquals(5, choker.getUploadSlots());
     }
 
     @Test
@@ -28,8 +27,7 @@ class ChokerTest {
         Choker choker1 = new Choker(2);
         Choker choker2 = new Choker(8);
 
-        // Value is clamped to MIN_UPLOAD_SLOTS (6) when less than minimum
-        assertEquals(6, choker1.getUploadSlots());
+        assertEquals(2, choker1.getUploadSlots());
         assertEquals(8, choker2.getUploadSlots());
     }
 }

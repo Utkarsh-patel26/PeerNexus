@@ -674,7 +674,7 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
   covered by `CompactNodesTest`; no new DHT test was added.
 - Open: UDP trackers have no IPv6 peers (the protocol has none); `IPv6Support` remains unused; no real-router test.
 
-## Batch 6.5 — close to tray, DHT restart at runtime (commit `PENDING-6.5`)
+## Batch 6.5 — close to tray, DHT restart at runtime (commit `5b84f5a`)
 
 - Config `closeToTray` (default true, JSON key `closeToTray`, in `config.example.json`, a checkbox in the settings dialog and a
   field of `SettingsPresenter.Form`). `gui/presenter/CloseRequestPresenter.onCloseRequested(trayInstalled)` returns
@@ -691,6 +691,26 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
 - Open: the stage hide/show on close is JavaFX code and is exercised only through the presenter; there is no TestFX run of the
   real window. Each session still owns its own DHT node, so several sessions on one DHT port fight over it (pre-existing).
 
+# Final batch (parts A–E)
+
+Part A (A1 PEX, A2 port mapping and IPv6, A3 close to tray and DHT restart) is batch 6.3–6.5 above. Differences from the
+A2 text: `IPv6Support` is not used, see 6.4.
+
+## B1 — W7: one choker, BEP 3 (commit `PENDING-B1`)
+
+- `ChokingManager` (unused) deleted; `scheduler/Choker` is the single choker and `TorrentSession.runChokeRound` now only
+  sends the CHOKE/UNCHOKE messages for what `Choker.runChokingAlgorithm(seeding)` decides (it used to carry its own copy of
+  the algorithm with hard-coded 6+1 slots and ignored `uploadSlots`).
+- Rules: `uploadSlots` regular slots ranked by download rate while leeching and by upload rate while seeding; one optimistic
+  slot rotated every 30 s that never repeats the previous peer when another exists and prefers peers connected in the last
+  30 s; a peer that unchoked us and sent nothing for 60 s is snubbed and loses its regular slot. Rounds every 10 s on the
+  injected `PeriodicRunner`. Clock and `RandomGenerator` are injected; `PeerStats` now uses its injected clock everywhere
+  (it still read `System.currentTimeMillis()` in four places).
+- Slot clamp (6..10) removed: the settings allow 1..100. `ChokerTest`/`ChokerAlgorithmTest` clamp tests changed accordingly.
+- Tests: `ChokerBep3Test` (6; RED: 5 assertion failures against a stub), `TorrentSessionSeedingTest` +1 (`uploadSlots=1` with
+  three interested leechers unchokes exactly two; RED against the old session: the condition never held, all three were
+  unchoked).
+
 ## Not started
 
 P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20,
@@ -699,5 +719,5 @@ final test counts / coverage before-after / README change list.
 
 ## Test counts so far
 
-Last full run: 1386 run (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
+Last full run: 1393 run (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
 16 % branch); before/after coverage figures will be added in the final report.

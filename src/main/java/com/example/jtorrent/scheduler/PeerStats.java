@@ -38,6 +38,7 @@ public class PeerStats {
   private final AtomicLong totalLatencyMs = new AtomicLong(0);
   private volatile long lastActivityTime;
   private volatile boolean isSeeder = false;
+  private volatile long peerUnchokedUsAt;
 
   public PeerStats(String peerId) {
     this(peerId, null);
@@ -94,7 +95,7 @@ public class PeerStats {
    */
   public void recordDownload(long bytes) {
     downloadedBytes.addAndGet(bytes);
-    long now = System.currentTimeMillis();
+    long now = clock.getAsLong();
     lastDownloadTime.set(now);
     lastActivityTime = now;
   }
@@ -107,7 +108,7 @@ public class PeerStats {
   public void recordSuccess(long latencyMs) {
     successfulRequests.incrementAndGet();
     totalLatencyMs.addAndGet(latencyMs);
-    lastActivityTime = System.currentTimeMillis();
+    lastActivityTime = clock.getAsLong();
   }
 
   /**
@@ -115,7 +116,7 @@ public class PeerStats {
    */
   public void recordFailure() {
     failedRequests.incrementAndGet();
-    lastActivityTime = System.currentTimeMillis();
+    lastActivityTime = clock.getAsLong();
   }
 
   /**
@@ -124,7 +125,7 @@ public class PeerStats {
    * @param windowMillis time window in milliseconds
    */
   public void updateRates(long windowMillis) {
-    long now = System.currentTimeMillis();
+    long now = clock.getAsLong();
     long elapsed = now - windowStartTime;
 
     if (elapsed > 0) {
@@ -225,7 +226,37 @@ public class PeerStats {
    * @param peerChoked true if peer is choking
    */
   public void setPeerChoked(boolean peerChoked) {
+    if (this.peerChoked && !peerChoked) {
+      peerUnchokedUsAt = clock.getAsLong();
+    }
     this.peerChoked = peerChoked;
+  }
+
+  /**
+   * When this peer last unchoked us (0 if never).
+   *
+   * @return clock milliseconds
+   */
+  public long getPeerUnchokedUsAt() {
+    return peerUnchokedUsAt;
+  }
+
+  /**
+   * When this peer last sent us data (0 if never).
+   *
+   * @return clock milliseconds
+   */
+  public long getLastDownloadTime() {
+    return lastDownloadTime.get();
+  }
+
+  /**
+   * When the connection was made.
+   *
+   * @return clock milliseconds
+   */
+  public long getConnectionStartTime() {
+    return connectionStartTime.get();
   }
 
   /**
@@ -261,7 +292,7 @@ public class PeerStats {
    * @return milliseconds since connection
    */
   public long getConnectionAge() {
-    return System.currentTimeMillis() - connectionStartTime.get();
+    return clock.getAsLong() - connectionStartTime.get();
   }
 
   /**
@@ -270,7 +301,7 @@ public class PeerStats {
    * @return milliseconds
    */
   public long getIdleTime() {
-    return System.currentTimeMillis() - lastActivityTime;
+    return clock.getAsLong() - lastActivityTime;
   }
 
   /**
