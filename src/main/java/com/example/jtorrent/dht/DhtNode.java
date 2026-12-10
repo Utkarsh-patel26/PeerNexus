@@ -1,17 +1,20 @@
 package com.example.jtorrent.dht;
 
+import com.example.jtorrent.logging.Logger;
 import com.example.jtorrent.parser.BencodeParser;
 import java.io.IOException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetSocketAddress;
 import java.net.SocketException;
-import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -32,11 +35,16 @@ public class DhtNode implements AutoCloseable {
       "router.utorrent.com:6881",
       "dht.libtorrent.org:25401");
 
+  private static final Logger LOGGER = Logger.getLogger(DhtNode.class);
+
+  private final DhtSettings settings;
   private final byte[] nodeId;
   private final DatagramSocket socket;
   private final Map<String, DhtPeer> routingTable;
   private final Map<String, List<InetSocketAddress>> peerStorage;
   private final Map<String, PendingRequest> pendingRequests;
+  private final AtomicInteger transactionCounter;
+  private final java.util.concurrent.CountDownLatch closed = new java.util.concurrent.CountDownLatch(1);
   private final AtomicBoolean running;
   private final Thread receiveThread;
 
@@ -47,11 +55,23 @@ public class DhtNode implements AutoCloseable {
    * @throws SocketException if socket cannot be created
    */
   public DhtNode(int port) throws SocketException {
-    this.nodeId = generateNodeId();
-    this.socket = new DatagramSocket(port);
+    this(DhtSettings.onPort(port));
+  }
+
+  /**
+   * Create a DHT node from explicit settings (clock, random source, socket, timeouts).
+   *
+   * @param settings environment of the node
+   * @throws SocketException if the socket cannot be opened
+   */
+  public DhtNode(DhtSettings settings) throws SocketException {
+    this.settings = settings;
+    this.nodeId = generateNodeId(settings);
+    this.socket = settings.socketOpener().open();
     this.routingTable = new ConcurrentHashMap<>();
     this.peerStorage = new ConcurrentHashMap<>();
     this.pendingRequests = new ConcurrentHashMap<>();
+    this.transactionCounter = new AtomicInteger(settings.random().nextInt());
     this.running = new AtomicBoolean(true);
     this.receiveThread = new Thread(this::receiveLoop, "DHT-Receive");
     this.receiveThread.setDaemon(true);
@@ -72,9 +92,9 @@ public class DhtNode implements AutoCloseable {
    *
    * @return node ID
    */
-  private static byte[] generateNodeId() {
+  private static byte[] generateNodeId(DhtSettings settings) {
     byte[] id = new byte[20];
-    new SecureRandom().nextBytes(id);
+    settings.random().nextBytes(id);
     return id;
   }
 
@@ -113,7 +133,7 @@ public class DhtNode implements AutoCloseable {
           nodes.add(new InetSocketAddress(host, port));
         }
       } catch (Exception e) {
-        System.err.println("[DHT] Failed to parse fallback node: " + nodeStr);
+        LOGGER.warn("Failed to parse fallback node: %s", nodeStr);
       }
     }
     return nodes;
@@ -143,59 +163,57 @@ public class DhtNode implements AutoCloseable {
    * @return true if at least one node responded
    */
   public boolean bootstrap(List<InetSocketAddress> bootstrapNodes) {
-    List<InetSocketAddress> nodesToTry = new ArrayList<>();
-
-    // Add user-provided nodes first
-    if (bootstrapNodes != null && !bootstrapNodes.isEmpty()) {
-      nodesToTry.addAll(bootstrapNodes);
-    }
-
-    // Add fallback nodes
-    nodesToTry.addAll(getFallbackBootstrapNodes());
-
-    if (nodesToTry.isEmpty()) {
-      System.err.println("[DHT] No bootstrap nodes available");
+    List<InetSocketAddress> primary = bootstrapNodes != null ? bootstrapNodes : List.of();
+    List<InetSocketAddress> fallback = settings.fallbackBootstrap();
+    if (primary.isEmpty() && fallback.isEmpty()) {
+      LOGGER.warn("No bootstrap nodes available");
       return false;
     }
 
-    int maxAttempts = 5;
-    int[] backoffDelays = { 1000, 2000, 4000, 8000, 16000 }; // Exponential backoff: 1s, 2s, 4s, 8s, 16s
-    int successCount = 0;
+    long[] backoffDelays = settings.bootstrapBackoffMillis();
+    int maxAttempts = backoffDelays.length + 1;
 
     for (int attempt = 0; attempt < maxAttempts; attempt++) {
       if (attempt > 0) {
-        System.out.println("[DHT] Bootstrap attempt " + (attempt + 1) + "/" + maxAttempts);
+        LOGGER.info("Bootstrap attempt %d/%d", attempt + 1, maxAttempts);
         try {
-          Thread.sleep(backoffDelays[attempt - 1]);
+          // wakes up early when the node is closed
+          if (closed.await(backoffDelays[attempt - 1], TimeUnit.MILLISECONDS)) {
+            return false;
+          }
         } catch (InterruptedException e) {
           Thread.currentThread().interrupt();
-          System.err.println("[DHT] Bootstrap interrupted");
-          return successCount > 0;
+          LOGGER.warn("Bootstrap interrupted");
+          return false;
         }
       }
 
-      // Try each bootstrap node
-      for (InetSocketAddress node : nodesToTry) {
-        try {
-          if (ping(node)) {
-            successCount++;
-            System.out.println("[DHT] Successfully contacted bootstrap node: " + node);
-          }
-        } catch (Exception e) {
-          // Silent failure, continue to next node
-        }
+      // The caller's nodes first; the public routers only when none of them answered.
+      int answered = pingAll(primary);
+      if (answered == 0) {
+        answered = pingAll(fallback);
       }
-
-      if (successCount > 0) {
-        System.out.println("[DHT] Bootstrap successful, " + successCount + " node(s) responded");
+      if (answered > 0) {
+        LOGGER.info("Bootstrap successful, %d node(s) responded", answered);
         return true;
       }
     }
 
-    System.err.println("[DHT] WARNING: All bootstrap attempts failed. DHT will not function.");
-    System.err.println("[DHT] Possible causes: Network connectivity, firewall blocking UDP port " + getPort());
-    System.err.println("[DHT] You can manually add working DHT nodes via the GUI");
+    LOGGER.warn("All bootstrap attempts failed. DHT will not function.");
+    LOGGER.warn("Possible causes: network connectivity, firewall blocking UDP port %d", getPort());
+    LOGGER.warn("You can manually add working DHT nodes via the GUI");
     return false;
+  }
+
+  private int pingAll(List<InetSocketAddress> nodes) {
+    int answered = 0;
+    for (InetSocketAddress node : nodes) {
+      if (ping(node)) {
+        answered++;
+        LOGGER.info("Successfully contacted bootstrap node: %s", node);
+      }
+    }
+    return answered;
   }
 
   /**
@@ -255,26 +273,50 @@ public class DhtNode implements AutoCloseable {
    */
   public boolean ping(InetSocketAddress address) {
     try {
-      Map<String, Object> query = new HashMap<>();
-      query.put("y", "q");
-      query.put("q", "ping");
-      Map<String, Object> args = new HashMap<>();
-      args.put("id", nodeId);
-      query.put("a", args);
-
-      String txnId = generateTransactionId();
-      query.put("t", txnId.getBytes());
-
-      byte[] encoded = BencodeParser.encode(query);
-      DatagramPacket packet = new DatagramPacket(encoded, encoded.length, address);
-      socket.send(packet);
-
-      // Wait for response (simplified - in production use proper timeout)
-      Thread.sleep(1000);
-      return pendingRequests.containsKey(txnId);
+      query(address, "ping", new HashMap<>()).join();
+      return true;
     } catch (Exception e) {
       return false;
     }
+  }
+
+  /**
+   * Send a KRPC query. The pending request is registered before the datagram leaves, is
+   * completed by {@link #handleResponse} and fails with a timeout if nobody answers.
+   *
+   * @param address node to ask
+   * @param method  query name (ping, get_peers, ...)
+   * @param args    arguments (the node id is added)
+   * @return future holding the {@code r} dictionary of the response
+   */
+  private CompletableFuture<Map<String, Object>> query(InetSocketAddress address, String method,
+      Map<String, Object> args) {
+    byte[] txn = nextTransactionId();
+    String key = new String(txn, java.nio.charset.StandardCharsets.ISO_8859_1);
+    CompletableFuture<Map<String, Object>> future = new CompletableFuture<>();
+    future.orTimeout(settings.requestTimeoutMillis(), TimeUnit.MILLISECONDS);
+    pendingRequests.put(key, new PendingRequest(address, future));
+    future.whenComplete((r, t) -> pendingRequests.remove(key));
+
+    Map<String, Object> arguments = new HashMap<>(args);
+    arguments.put("id", nodeId);
+    Map<String, Object> message = new HashMap<>();
+    message.put("t", txn);
+    message.put("y", "q");
+    message.put("q", method);
+    message.put("a", arguments);
+    try {
+      byte[] encoded = BencodeParser.encode(message);
+      socket.send(new DatagramPacket(encoded, encoded.length, address));
+    } catch (Exception e) {
+      future.completeExceptionally(e);
+    }
+    return future;
+  }
+
+  private byte[] nextTransactionId() {
+    int value = transactionCounter.incrementAndGet();
+    return new byte[] {(byte) (value >> 24), (byte) (value >> 16), (byte) (value >> 8), (byte) value};
   }
 
   /**
@@ -286,35 +328,16 @@ public class DhtNode implements AutoCloseable {
    */
   private List<InetSocketAddress> sendGetPeers(InetSocketAddress address, byte[] infoHash)
       throws Exception {
-    Map<String, Object> query = new HashMap<>();
-    query.put("y", "q");
-    query.put("q", "get_peers");
     Map<String, Object> args = new HashMap<>();
-    args.put("id", nodeId);
     args.put("info_hash", infoHash);
-    query.put("a", args);
-
-    String txnId = generateTransactionId();
-    query.put("t", txnId.getBytes());
-
-    PendingRequest request = new PendingRequest();
-    pendingRequests.put(txnId, request);
-
-    byte[] encoded = BencodeParser.encode(query);
-    DatagramPacket packet = new DatagramPacket(encoded, encoded.length, address);
-    socket.send(packet);
-
-    // Wait for response (simplified)
-    synchronized (request) {
-      try {
-        request.wait(2000);
-      } catch (InterruptedException e) {
-        Thread.currentThread().interrupt();
-      }
+    Map<String, Object> r = query(address, "get_peers", args).get();
+    Object valuesObj = r.get("values");
+    if (valuesObj instanceof List) {
+      @SuppressWarnings("unchecked")
+      List<Object> values = (List<Object>) valuesObj;
+      return decodePeerList(values);
     }
-
-    pendingRequests.remove(txnId);
-    return request.peers != null ? request.peers : new ArrayList<>();
+    return new ArrayList<>();
   }
 
   /**
@@ -336,8 +359,7 @@ public class DhtNode implements AutoCloseable {
     args.put("token", "dummy".getBytes()); // Should use token from get_peers response
     query.put("a", args);
 
-    String txnId = generateTransactionId();
-    query.put("t", txnId.getBytes());
+    query.put("t", nextTransactionId());
 
     byte[] encoded = BencodeParser.encode(query);
     DatagramPacket packet = new DatagramPacket(encoded, encoded.length, address);
@@ -365,7 +387,7 @@ public class DhtNode implements AutoCloseable {
       } catch (IOException e) {
         if (running.get()) {
           // Only log if we're still running
-          System.err.println("DHT receive error: " + e.getMessage());
+          LOGGER.warn("DHT receive error: %s", e.getMessage());
         }
       }
     }
@@ -446,29 +468,19 @@ public class DhtNode implements AutoCloseable {
   private void handleResponse(Map<String, Object> dict, InetSocketAddress sender) {
     try {
       byte[] txnId = (byte[]) dict.get("t");
-      String txnIdStr = new String(txnId);
-
-      PendingRequest request = pendingRequests.get(txnIdStr);
-      if (request != null) {
-        Map<String, Object> response = (Map<String, Object>) dict.get("r");
-
-        // Check for peers in response
-        Object valuesObj = response.get("values");
-        if (valuesObj instanceof List) {
-          request.peers = decodePeerList((List<Object>) valuesObj);
-        }
-
-        synchronized (request) {
-          request.notify();
-        }
-      }
-
-      // Add sender to routing table
       Map<String, Object> response = (Map<String, Object>) dict.get("r");
+      PendingRequest request = pendingRequests.get(
+          new String(txnId, java.nio.charset.StandardCharsets.ISO_8859_1));
+      if (request == null || response == null) {
+        return;
+      }
       byte[] senderId = (byte[]) response.get("id");
-      addToRoutingTable(senderId, sender);
+      if (senderId != null && senderId.length == 20) {
+        addToRoutingTable(senderId, sender);
+      }
+      request.future.complete(response);
     } catch (Exception e) {
-      // Ignore
+      // malformed response
     }
   }
 
@@ -653,13 +665,6 @@ public class DhtNode implements AutoCloseable {
   }
 
   /**
-   * Generate transaction ID.
-   */
-  private String generateTransactionId() {
-    return "t" + System.currentTimeMillis();
-  }
-
-  /**
    * Convert bytes to hex string.
    */
   private static String bytesToHex(byte[] bytes) {
@@ -673,7 +678,11 @@ public class DhtNode implements AutoCloseable {
   @Override
   public void close() {
     running.set(false);
+    closed.countDown();
     socket.close();
+    for (PendingRequest pending : pendingRequests.values()) {
+      pending.future.completeExceptionally(new IOException("DHT node closed"));
+    }
     try {
       receiveThread.join(1000);
     } catch (InterruptedException e) {
@@ -697,7 +706,13 @@ public class DhtNode implements AutoCloseable {
   /**
    * Pending request tracking.
    */
-  private static class PendingRequest {
-    List<InetSocketAddress> peers;
+  private static final class PendingRequest {
+    final InetSocketAddress address;
+    final CompletableFuture<Map<String, Object>> future;
+
+    PendingRequest(InetSocketAddress address, CompletableFuture<Map<String, Object>> future) {
+      this.address = address;
+      this.future = future;
+    }
   }
 }

@@ -168,11 +168,12 @@ class DhtNodeUnitTest {
 
         @Test
         void bootstrapWithInvalidAddressDoesNotThrow() throws SocketException {
-            dhtNode = new DhtNode(0);
+            dhtNode = new DhtNode(com.example.jtorrent.dht.DhtSettings.loopback()
+                    .requestTimeoutMillis(200).bootstrapBackoffMillis(10));
             List<InetSocketAddress> invalidNodes = List.of(
                     new InetSocketAddress("invalid.example.com", 6881));
-            // Should not throw, even with invalid nodes
-            assertDoesNotThrow(() -> dhtNode.bootstrap(invalidNodes));
+            // Must not throw, and must report that nobody answered (no public host is contacted)
+            assertFalse(dhtNode.bootstrap(invalidNodes));
         }
     }
 

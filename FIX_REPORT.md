@@ -173,7 +173,7 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
 - **Note:** the CLI (`DownloadSessionHandler`) now keeps seeding after completion until Ctrl-C unless the config sets
   `seedAfterComplete: false`.
 
-## Batch 3.2 — Peer table showed only outbound peers (commit `PENDING-3.2`)
+## Batch 3.2 — Peer table showed only outbound peers (commit `26d2a9c`)
 
 - **Problem:** the table (and `/api/peers`) read `activePeers`, which only holds peers we dialled; the peers that dial in
   and that we upload to were invisible.
@@ -188,6 +188,25 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
 - **Test I had to correct:** my first expectation of the client column (`FL 0001`) was wrong; the existing format is
   `FL 0.0.0.1`. The format itself is unchanged.
 
+## Batch 3.3 / P10 — DHT ping (commit `PENDING-P10`)
+
+- **Problem:** `ping` sent the datagram, slept a fixed second, then returned `pendingRequests.containsKey(txn)`, a map
+  nothing ever wrote to, so it was always false; `bootstrap` therefore never succeeded, and it pinged the public routers
+  even when the caller's own node had answered. Transaction ids were `"t" + currentTimeMillis`, so two requests in
+  the same millisecond collided. Output went to `System.out/err`.
+- **Tests:** `DhtPingBootstrapTest` (loopback only): ping to a live node is true in under 300 ms, ping to an unbound port
+  is false within the timeout, bootstrap with one live node is true and the node lands in the routing table, bootstrap
+  with nobody answering is false.
+- **RED:** `Expecting value to be true but was false` (ping and bootstrap).
+- **Fix:** `DhtSettings` (injected clock, `RandomGenerator`, socket opener, request timeout, fallback list, back-off);
+  one future-based `query()` registers the `CompletableFuture` under the transaction id *before* sending, `handleResponse`
+  completes it, `orTimeout` bounds the wait, `close()` fails the rest; ids come from a counter; `bootstrap` tries the
+  caller's nodes first and the public routers only if none answered, and waits between attempts on a latch that
+  `close()` releases (no `Thread.sleep`); `System.out/err` replaced by the project `Logger`.
+- **Existing test changed:** `DhtNodeUnitTest.bootstrapWithInvalidAddressDoesNotThrow` bootstrapped with default
+  settings, i.e. it contacted the public routers and waited out their back-off. It now uses loopback settings and asserts
+  `false`. Nothing else in the DHT tests asserted the old behaviour.
+
 ## Not started
 
 P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20,
@@ -196,5 +215,5 @@ final test counts / coverage before-after / README change list.
 
 ## Test counts so far
 
-Last full run: 1165 run, 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
+Last full run: 1169 run, 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
 16 % branch); before/after coverage figures will be added in the final report.
