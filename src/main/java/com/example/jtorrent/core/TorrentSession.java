@@ -108,9 +108,7 @@ public class TorrentSession implements PeerControl, TransferView {
   private final Set<String> currentlyUnchokedPeers = ConcurrentHashMap.newKeySet();
 
   // Incoming peer listener for uploads
-  private ServerSocket incomingServerSocket;
-  private Thread incomingPeerThread;
-  private final ExecutorService incomingPeerExecutor = Executors.newCachedThreadPool();
+  private InboundListener ownListener;
 
   // Peer statistics tracking
   private final AtomicLong totalSeeders = new AtomicLong(0);
@@ -290,17 +288,11 @@ public class TorrentSession implements PeerControl, TransferView {
         tui.stop();
       }
 
-      // Stop incoming peer listener
-      if (incomingServerSocket != null && !incomingServerSocket.isClosed()) {
-        try {
-          incomingServerSocket.close();
-        } catch (IOException ignored) {
-        }
+      // Stop our own incoming peer listener (a shared one belongs to the manager)
+      if (ownListener != null) {
+        ownListener.close();
+        ownListener = null;
       }
-      if (incomingPeerThread != null) {
-        incomingPeerThread.interrupt();
-      }
-      incomingPeerExecutor.shutdownNow();
 
       // Shutdown connection manager (closes all peer connections)
       if (connectionManager != null) {
@@ -1423,58 +1415,47 @@ public class TorrentSession implements PeerControl, TransferView {
   }
 
   /**
-   * Start listener for incoming peer connections (for seeding/uploading).
-   * This allows other peers to connect to us and request pieces.
+   * Listen for incoming peers on our own port. Sessions that belong to a {@link TorrentSessionManager} do not: the
+   * manager's single listener hands them their peers through {@link #acceptInboundPeer}.
    */
   private void startIncomingPeerListener() {
-    int listenPort = config.getPort();
-    if (listenPort <= 0) {
-      listenPort = 6881; // Default BitTorrent port
+    if (sharedLimits) {
+      return;
     }
+    int port = config.getPort() > 0 ? config.getPort() : 6881;
+    try {
+      ownListener = new InboundListener(port, address -> banlist().isBanned(address),
+          hash -> java.util.Arrays.equals(hash, torrentFile.infoHash()) ? this : null, connectionManager);
+    } catch (IOException e) {
+      logger.error("[UPLOAD] Failed to start incoming peer listener on port %d: %s", port, e.getMessage());
+    }
+  }
 
-    final int port = listenPort;
-    incomingPeerThread = new Thread(() -> {
-      try {
-        incomingServerSocket = new ServerSocket(port);
-        incomingServerSocket.setSoTimeout(1000); // 1 second timeout for accept()
-        logger.info("[UPLOAD] Listening for incoming peer connections on port %d", port);
+  /**
+   * Whether the session is far enough along to take over an incoming connection.
+   *
+   * @return true when running with its components in place
+   */
+  public boolean isAcceptingPeers() {
+    return running.get() && pieceManager != null && uploadHandler != null && connectionManager != null
+        && choker != null;
+  }
 
-        while (running.get()) {
-          try {
-            Socket clientSocket = incomingServerSocket.accept();
-            InetSocketAddress remoteAddress = (InetSocketAddress) clientSocket.getRemoteSocketAddress();
-            logger.info("[UPLOAD] Incoming connection from %s", remoteAddress);
-
-            // Handle incoming peer in a separate thread
-            incomingPeerExecutor.submit(() -> handleIncomingPeer(clientSocket, remoteAddress));
-
-          } catch (java.net.SocketTimeoutException e) {
-            // Normal timeout, continue listening
-          } catch (IOException e) {
-            if (running.get()) {
-              logger.warn("[UPLOAD] Error accepting connection: %s", e.getMessage());
-            }
-          }
-        }
-      } catch (IOException e) {
-        logger.error("[UPLOAD] Failed to start incoming peer listener on port %d: %s", port, e.getMessage());
-      } finally {
-        if (incomingServerSocket != null && !incomingServerSocket.isClosed()) {
-          try {
-            incomingServerSocket.close();
-          } catch (IOException ignored) {
-          }
-        }
-      }
-    }, "Incoming-Peer-Listener");
-    incomingPeerThread.setDaemon(true);
-    incomingPeerThread.start();
+  /**
+   * Take over an incoming connection whose handshake the listener has read; returns when the peer has gone.
+   *
+   * @param socket the connection
+   * @param remoteAddress the peer's address
+   * @param remoteHandshake the 68 handshake bytes the peer sent
+   */
+  public void acceptInboundPeer(Socket socket, InetSocketAddress remoteAddress, byte[] remoteHandshake) {
+    handleIncomingPeer(socket, remoteAddress, remoteHandshake);
   }
 
   /**
    * Handle an incoming peer connection (for upload).
    */
-  private void handleIncomingPeer(Socket clientSocket, InetSocketAddress remoteAddress) {
+  private void handleIncomingPeer(Socket clientSocket, InetSocketAddress remoteAddress, byte[] remoteHandshake) {
     PeerConnection peer = null;
     String peerIdStr = remoteAddress.toString();
     String torrentId = bytesToHex(torrentFile.infoHash());
@@ -1482,18 +1463,7 @@ public class TorrentSession implements PeerControl, TransferView {
     boolean registered = false;
 
     try {
-      if (isBanned(remoteAddress)) {
-        logger.info("[UPLOAD] Refusing incoming connection from banned address %s", remoteAddress);
-        clientSocket.close();
-        return;
-      }
-
-      // Respect the connection limits for inbound peers too
-      if (!connectionManager.beginConnect(torrentId)) {
-        logger.debug("[UPLOAD] Connection limit reached, refusing incoming peer %s", remoteAddress);
-        clientSocket.close();
-        return;
-      }
+      // The listener already checked the ban list and the connection limits and reserved a slot for us
       halfOpen = true;
 
       // Create peer connection and accept the socket
@@ -1501,8 +1471,8 @@ public class TorrentSession implements PeerControl, TransferView {
       peer.setBandwidthLimiter(bandwidthLimiter, torrentId);
       peer.accept(clientSocket, 30000); // 30 second timeout
 
-      // Wait for and complete handshake
-      peer.handshake();
+      // Answer the handshake the listener already read
+      peer.handshake(remoteHandshake);
 
       if (!peer.isHandshakeComplete()) {
         logger.debug("[UPLOAD] Handshake failed with incoming peer %s", remoteAddress);

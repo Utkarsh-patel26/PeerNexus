@@ -178,6 +178,17 @@ public class PeerConnection implements AutoCloseable {
    * @throws IOException if handshake fails
    */
   public void handshake() throws IOException {
+    handshake(null);
+  }
+
+  /**
+   * Perform the handshake when the remote side's handshake was already read (by the shared listener, which needs the
+   * info hash to find the torrent).
+   *
+   * @param alreadyReceived the 68 bytes the peer sent, or null to read them now
+   * @throws IOException if handshake fails
+   */
+  public void handshake(byte[] alreadyReceived) throws IOException {
     if (!connected.get()) {
       throw new IOException("Not connected");
     }
@@ -188,8 +199,11 @@ public class PeerConnection implements AutoCloseable {
     out.flush();
 
     // Receive handshake
-    byte[] handshakeIn = new byte[HANDSHAKE_SIZE];
-    readFully(in, handshakeIn);
+    byte[] handshakeIn = alreadyReceived;
+    if (handshakeIn == null) {
+      handshakeIn = new byte[HANDSHAKE_SIZE];
+      readFully(in, handshakeIn);
+    }
 
     // Validate handshake
     validateHandshake(handshakeIn);

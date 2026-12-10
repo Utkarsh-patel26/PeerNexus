@@ -560,7 +560,7 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
   until the torrent is resumed; the properties dialog is not covered by a scene test (its logic is in the presenter, as agreed);
   the Peers and Piece Map tabs of `TorrentInfoPanel` were not touched.
 
-## Batch 5.6 — P17: system tray (commit `PENDING-5.6`)
+## Batch 5.6 — P17: system tray (commit `7bc70c0`)
 
 - **Was:** `SystemTrayManager` was never instantiated; its pause/resume/add handlers were `TODO`s, its status fields were
   "reserved", and "Open Downloads Folder" opened `~/Downloads` regardless of the settings.
@@ -577,6 +577,24 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
 - **Open:** `AwtTrayPort` itself is not unit-tested (it needs a desktop with a tray; the logic above it is); closing the window
   still quits the application, it does not minimise to the tray.
 
+# Batch 6 (networking)
+
+## Batch 6.1 — one shared inbound listener (commit `PENDING-6.1`)
+
+- **Was:** every `TorrentSession` opened its own `ServerSocket` on `config.getPort()`, so with several torrents only the first
+  one could accept inbound peers; the others logged a bind failure.
+- **Now:** `InboundListener` owns the socket. `TorrentSessionManager` opens it on the first `startTorrent` (port from the config,
+  moved by `applyConfigLimits()` when the settings change, closed in `shutdown()`). For each connection it (1) refuses a banned
+  address before reading anything, (2) reads the 68-byte handshake, closing anything that is not the BitTorrent protocol,
+  (3) finds the running session of that info hash, closing unknown ones, (4) reserves a slot with `beginConnect` (global,
+  per-torrent and half-open limits), (5) hands the socket to `TorrentSession.acceptInboundPeer`, which answers the handshake with
+  `PeerConnection.handshake(byte[])`. A session that is not part of a manager (CLI, tests) starts its own `InboundListener`
+  for just its torrent, so there is still one implementation.
+- **RED:** `SharedInboundListenerTest` (8 tests): 6 of 7 failed against the old code (`IOException: Info hash mismatch` for the
+  second and third torrent, `Expecting value to be false/true` for the unknown-hash, banned and limit cases); the eighth, port
+  rebinding, was written with the listener and has no RED run.
+- **Open:** IPv6 listening is item 6.4; encryption detection on the same socket is item 6.2.
+
 ## Not started
 
 P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20,
@@ -585,5 +603,5 @@ final test counts / coverage before-after / README change list.
 
 ## Test counts so far
 
-Last full run: 1325 run (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
+Last full run: 1333 run (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
 16 % branch); before/after coverage figures will be added in the final report.

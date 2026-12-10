@@ -26,6 +26,7 @@ public class TorrentSessionManager {
     private final EventBus eventBus;
     private final BandwidthLimiter bandwidthLimiter;
     private final PeerConnectionManager connectionManager;
+    private InboundListener listener;
 
     public TorrentSessionManager(Config config) {
         this.config = config;
@@ -98,6 +99,7 @@ public class TorrentSessionManager {
             throw new IllegalArgumentException("Torrent not found: " + hash);
         }
 
+        ensureListener();
         executor.submit(() -> {
             try {
                 session.start();
@@ -204,6 +206,50 @@ public class TorrentSessionManager {
         return config;
     }
 
+    /**
+     * The TCP port the shared listener is bound to.
+     *
+     * @return port, or -1 while no torrent has been started
+     */
+    public synchronized int getListenPort() {
+        return listener == null ? -1 : listener.getPort();
+    }
+
+    /** Open the one listener for every torrent if it is not open yet. */
+    private synchronized void ensureListener() {
+        if (listener != null) {
+            return;
+        }
+        int port = config.getPort() > 0 ? config.getPort() : 6881;
+        try {
+            listener = new InboundListener(port, address -> getBanlist().isBanned(address), this::runningSessionFor,
+                    connectionManager);
+        } catch (java.io.IOException e) {
+            logger.error("Could not listen for incoming peers on port %d: %s", port, e.getMessage());
+        }
+    }
+
+    private TorrentSession runningSessionFor(byte[] infoHash) {
+        StringBuilder hex = new StringBuilder();
+        for (byte b : infoHash) {
+            hex.append(String.format("%02x", b));
+        }
+        return sessions.get(hex.toString());
+    }
+
+    /**
+     * Listen on the configured port again if it was changed (existing peers stay connected).
+     */
+    public synchronized void rebindListener() {
+        if (listener != null && listener.getPort() != (config.getPort() > 0 ? config.getPort() : 6881)) {
+            listener.close();
+            listener = null;
+            if (!sessions.isEmpty()) {
+                ensureListener();
+            }
+        }
+    }
+
     public String getDownloadDirectory() {
         return config.getDownloadDirectory();
     }
@@ -246,6 +292,7 @@ public class TorrentSessionManager {
     public void applyConfigLimits() {
         setSpeedLimits(config.getMaxUploadBytesPerSec(), config.getMaxDownloadBytesPerSec());
         connectionManager.setMaxGlobalPeers(config.getMaxGlobalPeers());
+        rebindListener();
         for (TorrentSession session : sessions.values()) {
             if (session.getTorrentFile() != null) {
                 connectionManager.setMaxPeersPerTorrent(session.getTorrentFile().infoHashHex(), config.getMaxPeers());
@@ -306,6 +353,12 @@ public class TorrentSessionManager {
     public void shutdown() {
         sessions.values().forEach(TorrentSession::stop);
         sessions.clear();
+        synchronized (this) {
+            if (listener != null) {
+                listener.close();
+                listener = null;
+            }
+        }
         executor.shutdown();
     }
 
