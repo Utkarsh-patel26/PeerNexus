@@ -78,6 +78,8 @@ public class TorrentSession implements PeerControl, TransferView {
   private PeerConnectionManager connectionManager;
   /** True when the limiter and connection manager belong to the application and are shared by all torrents. */
   private boolean sharedLimits;
+  private final java.util.concurrent.atomic.AtomicInteger verificationFailures =
+      new java.util.concurrent.atomic.AtomicInteger();
   /** Peers turned away because a connection limit was reached; retried when a slot frees up. */
   private final java.util.Queue<InetSocketAddress> deferredPeers = new java.util.concurrent.ConcurrentLinkedQueue<>();
   private BlockRequestTracker requestTracker;
@@ -725,6 +727,24 @@ public class TorrentSession implements PeerControl, TransferView {
    */
   public Config getConfig() {
     return config;
+  }
+
+  /**
+   * How many downloaded pieces failed their hash check since the session was created.
+   *
+   * @return failure count
+   */
+  public int getVerificationFailures() {
+    return verificationFailures.get();
+  }
+
+  private void announcePiece(int pieceIndex, boolean hashValid) {
+    if (torrentFile == null) {
+      return;
+    }
+    com.example.jtorrent.events.EventBus.getInstance().publishAsync(
+        new com.example.jtorrent.events.PieceCompletedEvent(
+            torrentFile.infoHash(), pieceIndex, pieceManager.getPieceLength(pieceIndex), hashValid));
   }
 
   public void useSharedLimits(BandwidthLimiter limiter, PeerConnectionManager manager) {
@@ -2361,6 +2381,7 @@ public class TorrentSession implements PeerControl, TransferView {
           if (valid) {
             pieceManager.setPieceState(pieceIndex, PieceState.COMPLETE);
             logger.info("✓ Piece %d verified and marked COMPLETE", pieceIndex);
+            announcePiece(pieceIndex, true);
 
             // Update download state
             if (downloadState != null) {
@@ -2370,8 +2391,10 @@ public class TorrentSession implements PeerControl, TransferView {
             // CRITICAL: Broadcast HAVE message to ALL connected peers
             broadcastHaveMessage(pieceIndex);
           } else {
-            logger.warn("✗ Piece %d verification FAILED - will re-download", pieceIndex);
+            logger.warn("✗ Piece %d verification FAILED (failure #%d) - will re-download", pieceIndex,
+                verificationFailures.incrementAndGet());
             pieceManager.setPieceState(pieceIndex, PieceState.MISSING);
+            announcePiece(pieceIndex, false);
           }
         } catch (Exception e) {
           logger.error("Error verifying piece %d: %s", pieceIndex, e.getMessage());
@@ -2672,10 +2695,12 @@ public class TorrentSession implements PeerControl, TransferView {
 
       // Update download state
       if (downloadState != null) {
-        // Clear and re-mark all completed pieces
+        // The recheck is the truth: record the pieces that verified and forget the ones that did not
         for (int i = 0; i < pieceManager.getPieceCount(); i++) {
           if (pieceManager.getPieceState(i) == PieceState.COMPLETE) {
             downloadState.markPieceComplete(i);
+          } else {
+            downloadState.markPieceMissing(i);
           }
         }
 
@@ -2700,6 +2725,13 @@ public class TorrentSession implements PeerControl, TransferView {
     } catch (Exception e) {
       logger.error("Force recheck failed: %s", e.getMessage());
       return -1;
+    } finally {
+      // the recheck reopened the files to read them; a stopped session must not keep them open
+      try {
+        diskManager.close();
+      } catch (IOException e) {
+        logger.error("Failed to close disk manager after recheck", e);
+      }
     }
   }
 

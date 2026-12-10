@@ -427,7 +427,7 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
 
 # Batch 5
 
-## Batch 5.1 — One shared Config and session manager in the GUI (commit `PENDING-5.1`)
+## Batch 5.1 — One shared Config and session manager in the GUI (commit `27c1c83`)
 
 - **Was:** `DownloadManagerPanel.addDownload` built `new Config()` and an unshared `TorrentSession` per download, so settings
   saved in the dialog never reached a session, each session had no global limiter, and the Ban action only closed the selected
@@ -450,6 +450,26 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
 - **Note:** `Config` stores speed limits in whole KB/s, so a value that is not a multiple of 1024 does not survive a save/load; fixed by
   the JSON/Config work in 5.3/5.4.
 
+## Batch 5.2 — DownloadCoordinator deleted (commit `PENDING-5.2`)
+
+- **Was:** `core/DownloadCoordinator` (246 lines) was never constructed by production code; `TorrentSession` has its own
+  receive/verify/upload path.
+- **Behaviour it had that `TorrentSession` lacked, now moved:**
+  - a hash-verification failure counter (`TorrentSession.getVerificationFailures()`),
+  - `PieceCompletedEvent` publishing for every verified and every failed piece.
+  Tests: `TorrentSessionPieceEventsTest` (valid pieces announced with hash/length/index and zero failures; a corrupted piece is
+  counted, announced as invalid and requested again). RED: `ConditionTimeoutException` (nothing was counted or published).
+- **Behaviour it already shared:** write/verify/reset (covered by session download tests), bandwidth limiting (now in
+  `BandwidthLimiter` + `PeerConnection`, `BandwidthLimiterTest`, `PeerConnectionBandwidthTest`), upload counters and rate
+  (`TorrentSessionSeedingTest`).
+- **Recheck:** the coordinator's recheck test had no `TorrentSession` equivalent (`forceRecheck` had no test at all), so
+  `TorrentSessionRecheckTest` was added. It found two real bugs, fixed: `forceRecheck` left a damaged piece recorded complete in the saved
+  state (new `DownloadState.markPieceMissing`; RED `Expecting value to be false but was true`), and it left the files open after
+  reading them (temp dir could not be deleted on Windows).
+- **Tests dropped:** all 14 tests of `DownloadCoordinatorTest` were deleted with the class: write/complete/hash-failure/failure
+  counting → `TorrentSessionPieceEventsTest`; limiter tests → the limiter tests above; upload counting → seeding test; recheck →
+  `TorrentSessionRecheckTest`; "works without a limiter" and "null for an incomplete piece" had no production counterpart left.
+
 ## Not started
 
 P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20,
@@ -458,5 +478,5 @@ final test counts / coverage before-after / README change list.
 
 ## Test counts so far
 
-Last full run: 1243 run (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
+Last full run: 1233 run (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
 16 % branch); before/after coverage figures will be added in the final report.
