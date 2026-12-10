@@ -44,6 +44,10 @@ public class DhtNode implements AutoCloseable {
   private final Map<String, List<InetSocketAddress>> peerStorage;
   private final Map<String, PendingRequest> pendingRequests;
   private final AtomicInteger transactionCounter;
+  private static final long TOKEN_ROTATION_MILLIS = 5 * 60 * 1000L;
+  private byte[] secretCurrent;
+  private byte[] secretPrevious;
+  private long lastSecretRotation;
   private final java.util.concurrent.CountDownLatch closed = new java.util.concurrent.CountDownLatch(1);
   private final AtomicBoolean running;
   private final Thread receiveThread;
@@ -72,6 +76,9 @@ public class DhtNode implements AutoCloseable {
     this.peerStorage = new ConcurrentHashMap<>();
     this.pendingRequests = new ConcurrentHashMap<>();
     this.transactionCounter = new AtomicInteger(settings.random().nextInt());
+    this.secretCurrent = newSecret();
+    this.secretPrevious = newSecret();
+    this.lastSecretRotation = settings.clock().getAsLong();
     this.running = new AtomicBoolean(true);
     this.receiveThread = new Thread(this::receiveLoop, "DHT-Receive");
     this.receiveThread.setDaemon(true);
@@ -258,11 +265,29 @@ public class DhtNode implements AutoCloseable {
 
     for (DhtPeer node : closestNodes) {
       try {
-        sendAnnouncePeer(node.address, infoHash, port);
+        announceTo(node.address, infoHash, port);
       } catch (Exception e) {
-        // Node didn't respond, continue
+        LOGGER.debug("announce_peer to %s failed: %s", node.address, e.getMessage());
       }
     }
+  }
+
+  /**
+   * Announce to one node with the token that node handed out in its get_peers reply.
+   */
+  private void announceTo(InetSocketAddress address, byte[] infoHash, int port) throws Exception {
+    Map<String, Object> lookup = new HashMap<>();
+    lookup.put("info_hash", infoHash);
+    Map<String, Object> reply = query(address, "get_peers", lookup).get();
+    Object token = reply.get("token");
+    if (!(token instanceof byte[])) {
+      throw new IOException("node " + address + " returned no token");
+    }
+    Map<String, Object> args = new HashMap<>();
+    args.put("info_hash", infoHash);
+    args.put("port", (long) port);
+    args.put("token", token);
+    query(address, "announce_peer", args).get();
   }
 
   /**
@@ -351,32 +376,6 @@ public class DhtNode implements AutoCloseable {
       return decodePeerList(values);
     }
     return new ArrayList<>();
-  }
-
-  /**
-   * Send announce_peer message.
-   *
-   * @param address  node address
-   * @param infoHash 20-byte info hash
-   * @param port     our listening port
-   */
-  private void sendAnnouncePeer(InetSocketAddress address, byte[] infoHash, int port)
-      throws Exception {
-    Map<String, Object> query = new HashMap<>();
-    query.put("y", "q");
-    query.put("q", "announce_peer");
-    Map<String, Object> args = new HashMap<>();
-    args.put("id", nodeId);
-    args.put("info_hash", infoHash);
-    args.put("port", (long) port);
-    args.put("token", "dummy".getBytes()); // Should use token from get_peers response
-    query.put("a", args);
-
-    query.put("t", nextTransactionId());
-
-    byte[] encoded = BencodeParser.encode(query);
-    DatagramPacket packet = new DatagramPacket(encoded, encoded.length, address);
-    socket.send(packet);
   }
 
   /**
@@ -557,7 +556,7 @@ public class DhtNode implements AutoCloseable {
       response.put("t", txnId);
       Map<String, Object> r = new HashMap<>();
       r.put("id", nodeId);
-      r.put("token", "dummy".getBytes());
+      r.put("token", tokenFor(sender.getAddress()));
 
       // Return peers if we have them
       List<InetSocketAddress> peers = peerStorage.get(infoHashKey);
@@ -583,7 +582,7 @@ public class DhtNode implements AutoCloseable {
   }
 
   /**
-   * Handle announce_peer query.
+   * Handle announce_peer query: the token must be one we issued to this address.
    */
   @SuppressWarnings("unchecked")
   private void handleAnnouncePeerQuery(
@@ -591,14 +590,23 @@ public class DhtNode implements AutoCloseable {
     try {
       Map<String, Object> args = (Map<String, Object>) dict.get("a");
       byte[] infoHash = (byte[]) args.get("info_hash");
-      long port = (Long) args.get("port");
+      Object token = args.get("token");
+      if (infoHash == null || !(token instanceof byte[]) || !validToken(sender.getAddress(), (byte[]) token)) {
+        sendError(sender, txnId, 203, "Bad Token");
+        return;
+      }
 
-      String infoHashKey = bytesToHex(infoHash);
+      long port = args.get("port") instanceof Long p ? p : sender.getPort();
+      if (args.get("implied_port") instanceof Long implied && implied != 0) {
+        port = sender.getPort();
+      }
       InetSocketAddress peerAddress = new InetSocketAddress(sender.getAddress(), (int) port);
+      List<InetSocketAddress> stored = peerStorage.computeIfAbsent(bytesToHex(infoHash),
+          k -> new java.util.concurrent.CopyOnWriteArrayList<>());
+      if (!stored.contains(peerAddress)) {
+        stored.add(peerAddress);
+      }
 
-      peerStorage.computeIfAbsent(infoHashKey, k -> new ArrayList<>()).add(peerAddress);
-
-      // Send acknowledgment
       Map<String, Object> response = new HashMap<>();
       response.put("y", "r");
       response.put("t", txnId);
@@ -607,10 +615,64 @@ public class DhtNode implements AutoCloseable {
       response.put("r", r);
 
       byte[] encoded = BencodeParser.encode(response);
-      DatagramPacket packet = new DatagramPacket(encoded, encoded.length, sender);
-      socket.send(packet);
+      socket.send(new DatagramPacket(encoded, encoded.length, sender));
     } catch (Exception e) {
-      // Ignore
+      LOGGER.debug("Ignoring bad announce_peer from %s: %s", sender, e.getMessage());
+    }
+  }
+
+  private void sendError(InetSocketAddress to, byte[] txnId, long code, String message) throws Exception {
+    Map<String, Object> response = new HashMap<>();
+    response.put("y", "e");
+    response.put("t", txnId);
+    response.put("e", List.of(code, message));
+    byte[] encoded = BencodeParser.encode(response);
+    socket.send(new DatagramPacket(encoded, encoded.length, to));
+  }
+
+  /** Token for a requester: SHA-1 of its IP bytes followed by the current secret. */
+  private synchronized byte[] tokenFor(java.net.InetAddress address) {
+    rotateSecretsIfDue();
+    return hashToken(address, secretCurrent);
+  }
+
+  /** Accept tokens made with the current or the previous secret (up to ten minutes old). */
+  private synchronized boolean validToken(java.net.InetAddress address, byte[] token) {
+    rotateSecretsIfDue();
+    return java.security.MessageDigest.isEqual(token, hashToken(address, secretCurrent))
+        | java.security.MessageDigest.isEqual(token, hashToken(address, secretPrevious));
+  }
+
+  private void rotateSecretsIfDue() {
+    long now = settings.clock().getAsLong();
+    if (now - lastSecretRotation >= 2 * TOKEN_ROTATION_MILLIS) {
+      // both secrets are stale; nothing issued before can still be valid
+      secretPrevious = newSecret();
+      secretCurrent = newSecret();
+      lastSecretRotation = now;
+      return;
+    }
+    while (now - lastSecretRotation >= TOKEN_ROTATION_MILLIS) {
+      secretPrevious = secretCurrent;
+      secretCurrent = newSecret();
+      lastSecretRotation += TOKEN_ROTATION_MILLIS;
+    }
+  }
+
+  private byte[] newSecret() {
+    byte[] secret = new byte[20];
+    settings.random().nextBytes(secret);
+    return secret;
+  }
+
+  private static byte[] hashToken(java.net.InetAddress address, byte[] secret) {
+    try {
+      java.security.MessageDigest sha1 = java.security.MessageDigest.getInstance("SHA-1");
+      sha1.update(address.getAddress());
+      sha1.update(secret);
+      return sha1.digest();
+    } catch (java.security.NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
     }
   }
 

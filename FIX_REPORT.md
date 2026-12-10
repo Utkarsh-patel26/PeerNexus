@@ -207,7 +207,7 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
   settings, i.e. it contacted the public routers and waited out their back-off. It now uses loopback settings and asserts
   `false`. Nothing else in the DHT tests asserted the old behaviour.
 
-## Batch 3.4 / P12 — KRPC errors were dropped (commit `PENDING-P12`)
+## Batch 3.4 / P12 — KRPC errors were dropped (commit `f9d9d41`)
 
 - **Problem:** `handleError` was an empty method, so a node answering `y:"e"` left the caller waiting until its
   timeout and the error code was lost.
@@ -218,6 +218,24 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
 - **Fix:** `handleError` parses the `e` list (code, message) and completes the matching pending future exceptionally
   with the new `KrpcException`.
 
+## Batch 3.5 / P8 — announce_peer tokens were the literal "dummy" (commit `PENDING-P8`)
+
+- **Problem:** every `get_peers` reply carried the 5-byte token `"dummy"`, `announce_peer` never checked it (anybody could
+  plant peers), `implied_port` was ignored, the same peer could be stored twice, and our own `sendAnnouncePeer` sent
+  `"dummy"` instead of the token the remote node had issued.
+- **Tests:** `DhtTokenTest` (loopback, injected clock and seeded random, raw `KrpcTestClient`): a valid token is stored;
+  the token is 20 bytes; a wrong token gets KRPC 203 and is not stored; a token from 6 minutes ago is accepted; one from
+  11 minutes ago is rejected; `implied_port=1` stores the sender's UDP port; announcing twice stores once; and a real
+  `DhtNode` announces to another node using the token that node returned from `get_peers`.
+- **RED:** `expected: "e" but was: "r"` (bad/expired token accepted), `Expected size: 20 but was: 5` (token length),
+  `Expecting actual: ... but some elements were not expected` (implied port, duplicate).
+- **Fix:** token = SHA-1(requester IP bytes + secret); secrets rotate every 5 minutes on the injected clock (lazily, on
+  use), the current and previous secret are accepted, a gap of 10 minutes or more discards both; bad or missing token ->
+  error 203 "Bad Token"; `implied_port`; de-duplicated storage; `announcePeer` asks each node for a token with `get_peers`
+  and announces with it.
+- **Open (until P11):** the nodes `announcePeer` talks to still come from the flat routing table; P11 replaces that with
+  an iterative lookup that collects tokens along the way.
+
 ## Not started
 
 P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20,
@@ -226,5 +244,5 @@ final test counts / coverage before-after / README change list.
 
 ## Test counts so far
 
-Last full run: 1171 run, 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
+Last full run: 1179 run, 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
 16 % branch); before/after coverage figures will be added in the final report.
