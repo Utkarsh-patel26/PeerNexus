@@ -34,7 +34,8 @@ class GuiServicesTest {
         if (services != null) {
             java.util.List<TorrentSession> all = new java.util.ArrayList<>(services.sessions().getAllSessions());
             // a session that is still starting would outlive the stop and keep its files open
-            await().atMost(Duration.ofSeconds(60)).until(() -> all.stream().allMatch(TorrentSession::isRunning));
+            await().atMost(Duration.ofSeconds(60)).until(() -> all.stream().allMatch(
+                    s -> s.isRunning() || !s.getConfig().isAutoStart()));
             services.shutdown();
             await().atMost(Duration.ofSeconds(60)).until(() -> all.stream().noneMatch(TorrentSession::isRunning));
         }
@@ -130,5 +131,55 @@ class GuiServicesTest {
                 assertThat(second.getActivePeersSnapshot()).isEmpty();
             }
         }
+    }
+
+    @Test
+    @Timeout(60)
+    void withAutoStartOffADownloadIsAddedButNotStartedUntilTheUserResumesIt() throws Exception {
+        saveConfig(c -> c.setAutoStart(false));
+        try (FakeHttpTracker tracker = new FakeHttpTracker().withInterval(1800)) {
+            TorrentFixture fixture = TorrentFixture.create(Files.createDirectories(tempDir.resolve("a")), 3, PIECE,
+                    tracker.announceUrl());
+            services = GuiServices.open(configFile());
+
+            TorrentSession session = services.addDownload(fixture.torrentPath.toString(),
+                    tempDir.resolve("dl").toString());
+
+            assertThat(services.sessions().getAllSessions()).containsExactly(session);
+            await().during(Duration.ofSeconds(2)).atMost(Duration.ofSeconds(10)).until(() -> !session.isRunning());
+            assertThat(tracker.events()).as("the tracker was not contacted").isEmpty();
+        }
+    }
+
+    @Test
+    @Timeout(60)
+    void theLogLevelOfTheSavedConfigIsAppliedWhenTheAppOpens() throws Exception {
+        com.example.jtorrent.logging.Logger.LogLevel before = com.example.jtorrent.logging.Logger.getGlobalLevel();
+        java.nio.file.Path fileBefore = com.example.jtorrent.logging.Logger.getLogFile();
+        try {
+            saveConfig(c -> c.setLogLevel("ERROR"));
+
+            services = GuiServices.open(configFile());
+
+            assertThat(com.example.jtorrent.logging.Logger.getGlobalLevel())
+                    .isEqualTo(com.example.jtorrent.logging.Logger.LogLevel.ERROR);
+        } finally {
+            com.example.jtorrent.logging.Logger.setGlobalLevel(before);
+            com.example.jtorrent.logging.Logger.setLogFile(fileBefore);
+        }
+    }
+
+    @Test
+    @Timeout(60)
+    void anImportedBlocklistIsRememberedInTheSavedSettings() throws Exception {
+        saveConfig(c -> { });
+        services = GuiServices.open(configFile());
+        Path list = Files.writeString(tempDir.resolve("list.p2p"), "Bad range:10.1.0.0-10.1.0.255" + System.lineSeparator());
+
+        int entries = services.importBlocklist(list.toFile());
+
+        assertThat(entries).isEqualTo(1);
+        assertThat(new ConfigStore(configFile()).load().getBlocklistPath()).isEqualTo(list.toFile().getAbsolutePath());
+        assertThat(services.sessions().getBanlist().isBanned("10.1.0.77")).isTrue();
     }
 }

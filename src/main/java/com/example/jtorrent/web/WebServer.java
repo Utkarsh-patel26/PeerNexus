@@ -66,6 +66,7 @@ public class WebServer {
         server.createContext("/health", this::handleHealth);
         server.createContext("/api/torrents", new AuthenticatedHandler(this::handleTorrents));
         server.createContext("/api/stats", new AuthenticatedHandler(this::handleStats));
+        server.createContext("/api/settings", new AuthenticatedHandler(this::handleSettings));
         server.createContext("/api/peers", new AuthenticatedHandler(this::handlePeers));
 
         server.start();
@@ -152,6 +153,11 @@ public class WebServer {
             exchange.sendResponseHeaders(500, 0);
         }
 
+        sendResponse(exchange, response);
+    }
+
+    private void handleSettings(HttpExchange exchange) throws IOException {
+        String response = router.route(exchange.getRequestMethod(), exchange.getRequestURI().getPath(), exchange);
         sendResponse(exchange, response);
     }
 

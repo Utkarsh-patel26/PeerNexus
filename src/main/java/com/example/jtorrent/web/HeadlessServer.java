@@ -1,6 +1,8 @@
 package com.example.jtorrent.web;
 
 import com.example.jtorrent.config.Config;
+import com.example.jtorrent.config.ConfigStore;
+import com.example.jtorrent.logging.LoggingSettings;
 import com.example.jtorrent.core.TorrentSessionManager;
 import com.example.jtorrent.logging.Logger;
 import com.example.jtorrent.streaming.StreamingManager;
@@ -16,6 +18,16 @@ public class HeadlessServer {
     private volatile boolean running = false;
 
     public HeadlessServer(Config config) {
+        this(config, new ConfigStore(ConfigStore.DEFAULT_FILE));
+    }
+
+    /**
+     * Create a server whose settings changes made over REST are saved to the given store.
+     *
+     * @param config settings in use
+     * @param store where changed settings are saved
+     */
+    public HeadlessServer(Config config, ConfigStore store) {
         this.config = config;
         this.sessionManager = new TorrentSessionManager(config);
 
@@ -23,7 +35,8 @@ public class HeadlessServer {
         PeerController peerController = new PeerController(sessionManager);
         StatsController statsController = new StatsController(sessionManager);
 
-        RestRouter router = new RestRouter(torrentController, peerController, statsController);
+        RestRouter router = new RestRouter(torrentController, peerController, statsController,
+                new SettingsController(sessionManager, store));
         AuthManager authManager = new AuthManager(config.getWebPassword());
 
         this.streamingManager = new StreamingManager(config.getStreamPort());
@@ -37,6 +50,7 @@ public class HeadlessServer {
         }
 
         running = true;
+        LoggingSettings.apply(config);
         webServer.start();
         streamingManager.start();
 
@@ -82,10 +96,18 @@ public class HeadlessServer {
     }
 
     public static void main(String[] args) throws Exception {
-        Config config = new Config();
+        java.nio.file.Path configFile = ConfigStore.DEFAULT_FILE;
+        for (int i = 0; i < args.length - 1; i++) {
+            if (args[i].equals("--config")) {
+                configFile = java.nio.file.Paths.get(args[i + 1]);
+            }
+        }
+        ConfigStore store = new ConfigStore(configFile);
+        Config config = store.load();
 
         for (int i = 0; i < args.length; i++) {
             switch (args[i]) {
+                case "--config" -> i++;
                 case "--port" -> config.setWebPort(Integer.parseInt(args[++i]));
                 case "--stream-port" -> config.setStreamPort(Integer.parseInt(args[++i]));
                 case "--ws-port" -> config.setWebSocketPort(Integer.parseInt(args[++i]));
@@ -94,6 +116,6 @@ public class HeadlessServer {
             }
         }
 
-        new HeadlessServer(config).start();
+        new HeadlessServer(config, store).start();
     }
 }

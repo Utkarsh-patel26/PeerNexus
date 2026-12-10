@@ -469,7 +469,7 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
   counting → `TorrentSessionPieceEventsTest`; limiter tests → the limiter tests above; upload counting → seeding test; recheck →
   `TorrentSessionRecheckTest`; "works without a limiter" and "null for an incomplete piece" had no production counterpart left.
 
-## Batch 5.3 — P19: one JSON implementation (commit `PENDING-5.3`)
+## Batch 5.3 — P19: one JSON implementation (commit `d0785c7`)
 
 - **Was:** three hand-written readers/writers: `Config` (a comma/colon splitter that fell back to defaults on anything it did not
   understand), `JsonResponse` (a second parser that returned nested values as raw strings and malformed input as an empty map) and
@@ -502,6 +502,42 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
   They still only cover the "no gateway" paths; a fake gateway for the happy path comes with W5.
 - **Open:** speed limits are stored in whole KB/s (`maxUploadKBps`), so a limit that is not a multiple of 1024 is rounded down on save.
 
+## Batch 5.4 — P18: the settings dialog (commit `PENDING-5.4`)
+
+- **Was:** the dialog filled connection timeout, UPnP, auto-start, seed-after-complete, DHT port, bootstrap nodes, log level/file, piece
+  timeout and queue size from hard-coded strings ("TODO: Add to Config"), validated only five fields and saved four of them;
+  `Config.copy()/copyFrom()` dropped the web/stream ports (saving the dialog reset `webPort` to its default).
+- **Config:** new `connectionTimeoutMs`, `upnpEnabled`, `autoStart`; JSON, copy/copyFrom, defaults and `config.example.json` for every setting
+  (`dhtPort`, `dhtBootstrapNodes`, `pieceTimeoutMs`, `requestQueueSize`, `streamPort`, `webPort`, `webSocketPort` included). Defaults
+  equal the values the code used before (connect 5 s, request timeout 15 s, queue 15), so nothing changes for existing users.
+  `ConfigSettingsTest` also checks by reflection that `copy()` and `copyFrom()` carry every field.
+- **Presenter:** `SettingsPresenter` (load / validate every field with its own message / save / apply). Nothing is changed when any field is
+  invalid or the file cannot be written; the stream server moves to the new port first and the old one keeps running if the new port is
+  taken. `SettingsDialog` is now a thin view over it; it gained a stream-port field, and "auto-start" now says what it does.
+- **Each setting takes effect** (test in parentheses):
+  - connection timeout → `PeerConnection.connect` (`SessionSettingsTest`, through a new `TorrentSession.setPeerConnectionFactory` seam);
+  - request queue size and piece timeout → `RequestScheduler`/`BlockRequestTracker`, live (`RequestSchedulerSettingsTest`, `SessionSettingsTest`
+    against a seeder that never answers);
+  - DHT port and bootstrap nodes → `DhtNode` (`SessionSettingsTest`: the fake bootstrap node receives a query from the configured port;
+    this wiring existed already, so it is a characterisation test and was never RED);
+  - log level/file → the logger (`LoggingSettings`, `LoggingSettingsTest`; applied at GUI start, headless start and by the CLI);
+  - speed limits, max peers → shared limiter and connection manager of running torrents (`SettingsPresenterTest`);
+  - auto-start → `GuiServices.addDownload` (`GuiServicesTest`);
+  - stream port → the stream server restarts on the new port (`SettingsPresenterTest`);
+  - UPnP → stored only, as agreed (W5 wires it); the dialog says so.
+- **REST:** `GET|PUT /api/settings/limits` (`SettingsController`): reads/changes the live limiter, saves the config, authenticated, exact
+  errors for bad input (`HeadlessServerSettingsTest`, 7 tests over HTTP). `HeadlessServer` now loads `--config <file>` (default
+  `config.json`) and applies the log settings at start.
+- **RED:** `ConfigSettingsTest` 4 of 5 failed (`expected ... but was` defaults, missing JSON keys); `RequestSchedulerSettingsTest`
+  `expected: 3 but was: 15` and a stale timeout that never elapsed; `LoggingSettingsTest` 3 failures + `NoSuchFile` against a no-op stub;
+  `HeadlessServerSettingsTest` 4 failures against a stub controller. **Not RED:** `SettingsPresenterTest`, `SessionSettingsTest` and the new
+  `GuiServicesTest` cases were written together with their implementation; I checked them afterwards by mutation (presenter without
+  `save` and without `applyRuntimeSettings` fails 5 tests; hard-coding auto-start, queue size, piece timeout or connection timeout each
+  fails the matching test). That check found one weak test (the piece-timeout session test also passed with the 15 s default), now
+  tightened to 10 s.
+- **Open:** a change of the DHT port or bootstrap nodes only applies to torrents started afterwards (the DHT node is created per
+  session); the dialog's max-peers is per torrent (global max is still config-only); UPnP is not active (W5).
+
 ## Not started
 
 P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20,
@@ -510,5 +546,5 @@ final test counts / coverage before-after / README change list.
 
 ## Test counts so far
 
-Last full run: 1257 run (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
+Last full run: 1292 run (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
 16 % branch); before/after coverage figures will be added in the final report.

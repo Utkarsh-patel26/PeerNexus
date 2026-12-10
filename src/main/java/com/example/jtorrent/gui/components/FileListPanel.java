@@ -31,7 +31,13 @@ public class FileListPanel extends BorderPane {
     private TorrentSession session;
     private Timeline refreshTimeline;
     private boolean filesLoaded = false;
-    private StreamingManager streamingManager;
+    private StreamingProvider streamingProvider;
+
+    /** Gives the stream server, starting it if needed (it can move to another port when the settings change). */
+    @FunctionalInterface
+    public interface StreamingProvider {
+        StreamingManager get() throws Exception;
+    }
 
     public FileListPanel() {
         this.files = FXCollections.observableArrayList();
@@ -93,12 +99,12 @@ public class FileListPanel extends BorderPane {
     }
 
     /**
-     * The stream server the Stream action starts files on.
+     * Where the Stream action gets its stream server.
      *
-     * @param streamingManager running stream manager
+     * @param provider stream server provider
      */
-    public void setStreamingManager(StreamingManager streamingManager) {
-        this.streamingManager = streamingManager;
+    public void setStreamingProvider(StreamingProvider provider) {
+        this.streamingProvider = provider;
     }
 
     /** Start streaming the selected file (the largest one if none is selected) and put its URL on the clipboard. */
@@ -106,11 +112,20 @@ public class FileListPanel extends BorderPane {
         TorrentFile torrentFile = session == null ? null : session.getTorrentFile();
         int selected = fileTable.getSelectionModel().getSelectedIndex();
         int index = selected >= 0 ? selected : torrentFile == null ? 0 : StreamActionPresenter.largestFile(torrentFile);
-        int port = streamingManager == null ? -1 : streamingManager.getPort();
-        StreamActionPresenter.Outcome outcome = StreamActionPresenter.describe(torrentFile, index, port);
+        StreamingManager streaming = null;
+        String streamError = null;
+        try {
+            streaming = streamingProvider == null ? null : streamingProvider.get();
+        } catch (Exception ex) {
+            streamError = "The stream server could not start: " + ex.getMessage();
+        }
+        int port = streaming == null ? -1 : streaming.getPort();
+        StreamActionPresenter.Outcome outcome = streamError != null
+                ? new StreamActionPresenter.Outcome(false, streamError, null)
+                : StreamActionPresenter.describe(torrentFile, index, port);
         if (outcome.ok()) {
             try {
-                streamingManager.startStreaming(session, index);
+                streaming.startStreaming(session, index);
             } catch (IllegalStateException ex) {
                 outcome = new StreamActionPresenter.Outcome(false, ex.getMessage(), null);
             }

@@ -5,6 +5,8 @@ import com.example.jtorrent.config.ConfigStore;
 import com.example.jtorrent.core.PeerControl;
 import com.example.jtorrent.core.TorrentSession;
 import com.example.jtorrent.core.TorrentSessionManager;
+import com.example.jtorrent.logging.LoggingSettings;
+import com.example.jtorrent.streaming.StreamingManager;
 import java.io.IOException;
 import java.nio.file.Path;
 
@@ -18,6 +20,7 @@ public final class GuiServices {
   private final ConfigStore store;
   private final Config config;
   private final TorrentSessionManager sessions;
+  private StreamingManager streaming;
 
   private GuiServices(ConfigStore store, Config config) {
     this.store = store;
@@ -34,7 +37,9 @@ public final class GuiServices {
    */
   public static GuiServices open(Path configFile) throws IOException {
     ConfigStore store = new ConfigStore(configFile);
-    return new GuiServices(store, store.load());
+    Config config = store.load();
+    LoggingSettings.apply(config);
+    return new GuiServices(store, config);
   }
 
   public ConfigStore store() {
@@ -64,7 +69,9 @@ public final class GuiServices {
    */
   public TorrentSession addDownload(String input, String outputDir) throws Exception {
     String hash = sessions.addTorrent(input, outputDir);
-    sessions.startTorrent(hash);
+    if (config.isAutoStart()) {
+      sessions.startTorrent(hash);
+    }
     return sessions.getSession(hash);
   }
 
@@ -93,7 +100,66 @@ public final class GuiServices {
     return sessions.peerControl(session);
   }
 
-  public void shutdown() {
+  /**
+   * The stream server for media players, started on the configured port the first time it is asked for.
+   *
+   * @return stream manager
+   * @throws Exception if it cannot listen on the port
+   */
+  public synchronized StreamingManager streaming() throws Exception {
+    if (streaming == null) {
+      StreamingManager created = new StreamingManager(config.getStreamPort());
+      created.start();
+      streaming = created;
+    }
+    return streaming;
+  }
+
+  /**
+   * Load a blocklist into the shared ban list and remember its path in the (saved) settings.
+   *
+   * @param file blocklist file
+   * @return number of entries loaded
+   */
+  public int importBlocklist(java.io.File file) {
+    int entries = sessions.importBlocklist(file);
+    if (entries > 0) {
+      try {
+        store.save(config);
+      } catch (IOException e) {
+        throw new java.io.UncheckedIOException("Imported, but could not save the settings", e);
+      }
+    }
+    return entries;
+  }
+
+  /** Make everything that is already running follow the shared configuration: logging, speed and connection limits. */
+  public void applyRuntimeSettings() {
+    LoggingSettings.apply(config);
+    sessions.applyConfigLimits();
+  }
+
+  /**
+   * Move the stream server to another port (nothing happens if it is not running or already listens there). If the new
+   * port cannot be opened the old server keeps running and the exception is thrown.
+   *
+   * @param port new port; 0 picks a free one
+   * @throws Exception if the port cannot be opened
+   */
+  public synchronized void restartStreaming(int port) throws Exception {
+    if (streaming == null || (port != 0 && streaming.getPort() == port)) {
+      return;
+    }
+    StreamingManager replacement = new StreamingManager(port);
+    replacement.start();
+    streaming.stop();
+    streaming = replacement;
+  }
+
+  public synchronized void shutdown() {
+    if (streaming != null) {
+      streaming.stop();
+    }
     sessions.shutdown();
   }
 }

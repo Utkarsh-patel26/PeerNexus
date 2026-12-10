@@ -1,6 +1,7 @@
 package com.example.jtorrent.gui.components;
 
-import com.example.jtorrent.config.Config;
+import com.example.jtorrent.gui.GuiServices;
+import com.example.jtorrent.gui.presenter.SettingsPresenter;
 import com.example.jtorrent.logging.Logger;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
@@ -24,8 +25,8 @@ public class SettingsDialog extends Stage {
 
     private static final Logger logger = Logger.getLogger(SettingsDialog.class);
 
-    private final Config config;
-    private Config workingConfig; // Working copy for editing
+    private final GuiServices services;
+    private final SettingsPresenter presenter;
 
     // Network Tab
     private TextField portField;
@@ -57,12 +58,11 @@ public class SettingsDialog extends Stage {
 
     private boolean configChanged = false;
 
-    private final com.example.jtorrent.config.ConfigStore store;
+    private TextField streamPortField;
 
-    public SettingsDialog(Stage owner, Config config, com.example.jtorrent.config.ConfigStore store) {
-        this.config = config;
-        this.store = store;
-        this.workingConfig = config.copy(); // Make a working copy
+    public SettingsDialog(Stage owner, GuiServices services) {
+        this.services = services;
+        this.presenter = new SettingsPresenter(services);
 
         initModality(Modality.APPLICATION_MODAL);
         initOwner(owner);
@@ -156,20 +156,29 @@ public class SettingsDialog extends Stage {
         grid.add(new Label("Timeout in seconds for peer connections"), 2, row);
         row++;
 
+        // Stream port
+        Label streamLabel = new Label("Stream Port:");
+        streamPortField = new TextField();
+        streamPortField.setPromptText("8082");
+        grid.add(streamLabel, 0, row);
+        grid.add(streamPortField, 1, row);
+        grid.add(new Label("Local port media players connect to (0 = any free port)"), 2, row);
+        row++;
+
         // Enable UPnP
         enableUpnpCheckBox = new CheckBox("Enable UPnP/NAT-PMP");
         grid.add(enableUpnpCheckBox, 0, row, 3, 1);
         row++;
 
-        Label upnpNote = new Label("Note: UPnP support coming in Phase 3");
+        Label upnpNote = new Label("Saved with the settings; automatic port mapping on the router is not active yet.");
         upnpNote.setStyle("-fx-font-style: italic; -fx-text-fill: gray;");
         grid.add(upnpNote, 0, row, 3, 1);
         row++;
 
         // IP blocklist (P2P plaintext or eMule .dat)
         Button importBlocklistButton = new Button("Import blocklist...");
-        Label blocklistStatus = new Label(workingConfig.getBlocklistPath().isEmpty()
-                ? "No blocklist imported" : "Blocklist: " + workingConfig.getBlocklistPath());
+        Label blocklistStatus = new Label(services.config().getBlocklistPath().isEmpty()
+                ? "No blocklist imported" : "Blocklist: " + services.config().getBlocklistPath());
         importBlocklistButton.setOnAction(e -> importBlocklist(blocklistStatus));
         grid.add(importBlocklistButton, 0, row);
         grid.add(blocklistStatus, 1, row, 2, 1);
@@ -185,14 +194,8 @@ public class SettingsDialog extends Stage {
         chooser.getExtensionFilters().add(new javafx.stage.FileChooser.ExtensionFilter(
                 "Blocklists (P2P plaintext, eMule .dat)", "*.txt", "*.dat", "*.p2p", "*.*"));
         File chosen = chooser.showOpenDialog(this);
-        var presenter = new com.example.jtorrent.gui.presenter.BlocklistPresenter(file -> {
-            int entries = com.example.jtorrent.core.IPBanlistManager.forConfig(workingConfig).loadBlocklist(file);
-            if (entries > 0) {
-                workingConfig.setBlocklistPath(file.getAbsolutePath());
-            }
-            return entries;
-        });
-        var outcome = presenter.importFrom(chosen);
+        var importer = new com.example.jtorrent.gui.presenter.BlocklistPresenter(services::importBlocklist);
+        var outcome = importer.importFrom(chosen);
         status.setText(outcome.message());
         if (outcome.ok()) {
             configChanged = true;
@@ -332,7 +335,7 @@ public class SettingsDialog extends Stage {
         stateDirBox.getChildren().addAll(stateLabel, stateDirField, browseStateButton);
 
         // Options
-        autoStartCheckBox = new CheckBox("Auto-start downloads on application launch");
+        autoStartCheckBox = new CheckBox("Start downloads as soon as they are added");
         seedAfterCompleteCheckBox = new CheckBox("Continue seeding after download completes");
 
         vbox.getChildren().addAll(
@@ -411,99 +414,52 @@ public class SettingsDialog extends Stage {
     }
 
     /**
-     * Loads current settings from config into UI fields.
+     * Loads current settings from the shared configuration into the UI fields.
      */
     private void loadSettings() {
-        // Network
-        portField.setText(String.valueOf(workingConfig.getPort()));
-        maxPeersField.setText(String.valueOf(workingConfig.getMaxPeers()));
-        connectionTimeoutField.setText("30"); // TODO: Add to Config
-        enableUpnpCheckBox.setSelected(false); // TODO: Add to Config
-
-        // Bandwidth
-        maxUploadField.setText(String.valueOf(workingConfig.getMaxUploadBytesPerSec() / 1024));
-        maxDownloadField.setText(String.valueOf(workingConfig.getMaxDownloadBytesPerSec() / 1024));
-        uploadSlotsField.setText(String.valueOf(workingConfig.getUploadSlots()));
-
-        // DHT
-        enableDhtCheckBox.setSelected(workingConfig.isDhtEnabled());
-        dhtPortField.setText(String.valueOf(workingConfig.getPort()));
-        bootstrapNodesArea.setText("router.bittorrent.com:6881\ndht.transmissionbt.com:6881");
-
-        // Downloads
-        downloadDirField.setText(workingConfig.getDownloadDirectory());
-        stateDirField.setText(workingConfig.getStateDirectory());
-        autoStartCheckBox.setSelected(false); // TODO: Add to Config
-        seedAfterCompleteCheckBox.setSelected(true); // TODO: Add to Config
-
-        // Advanced
-        logLevelCombo.setValue("INFO");
-        logFileField.setText("logs/jtorrent.log");
-        pieceTimeoutField.setText("30");
-        requestQueueSizeField.setText("50");
+        SettingsPresenter.Form form = presenter.load();
+        portField.setText(form.port());
+        maxPeersField.setText(form.maxPeers());
+        connectionTimeoutField.setText(form.connectionTimeoutSeconds());
+        enableUpnpCheckBox.setSelected(form.upnpEnabled());
+        streamPortField.setText(form.streamPort());
+        maxUploadField.setText(form.maxUploadKBps());
+        maxDownloadField.setText(form.maxDownloadKBps());
+        uploadSlotsField.setText(form.uploadSlots());
+        enableDhtCheckBox.setSelected(form.dhtEnabled());
+        dhtPortField.setText(form.dhtPort());
+        bootstrapNodesArea.setText(form.bootstrapNodes());
+        downloadDirField.setText(form.downloadDirectory());
+        stateDirField.setText(form.stateDirectory());
+        autoStartCheckBox.setSelected(form.autoStart());
+        seedAfterCompleteCheckBox.setSelected(form.seedAfterComplete());
+        logLevelCombo.setValue(form.logLevel());
+        logFileField.setText(form.logFile());
+        pieceTimeoutField.setText(form.pieceTimeoutSeconds());
+        requestQueueSizeField.setText(form.requestQueueSize());
     }
 
     /**
-     * Applies settings from UI fields to config.
+     * Validates the fields; if all are valid the settings are saved, applied to the running application and stored.
      */
     private boolean applySettings() {
-        try {
-            // Validate and apply Network settings
-            int port = parseInt(portField.getText(), "Port", 1024, 65535);
-            int maxPeers = parseInt(maxPeersField.getText(), "Max Peers", 1, 1000);
-
-            // Validate and apply Bandwidth settings
-            int maxUpload = parseInt(maxUploadField.getText(), "Max Upload", 0, Integer.MAX_VALUE) * 1024;
-            int maxDownload = parseInt(maxDownloadField.getText(), "Max Download", 0, Integer.MAX_VALUE) * 1024;
-            int uploadSlots = parseInt(uploadSlotsField.getText(), "Upload Slots", 1, 100);
-
-            // Apply to working config
-            workingConfig.setPort(port);
-            workingConfig.setMaxPeers(maxPeers);
-            workingConfig.setMaxUploadBytesPerSec(maxUpload);
-            workingConfig.setMaxDownloadBytesPerSec(maxDownload);
-            workingConfig.setUploadSlots(uploadSlots);
-            workingConfig.setDhtEnabled(enableDhtCheckBox.isSelected());
-            workingConfig.setDownloadDirectory(downloadDirField.getText());
-            workingConfig.setStateDirectory(stateDirField.getText());
-
-            // Copy working config back to main config
-            config.copyFrom(workingConfig);
-
-            // Save to file
-            saveConfigToFile();
-
-            configChanged = true;
-
-            showInfo("Settings Applied", "Settings have been applied successfully.");
-            logger.info("Settings applied and saved");
-
-            return true;
-
-        } catch (ValidationException e) {
-            showError("Validation Error", e.getMessage());
-            return false;
-        } catch (Exception e) {
-            showError("Error", "Failed to apply settings: " + e.getMessage());
-            logger.error("Failed to apply settings: " + e.getMessage());
+        SettingsPresenter.Form form = new SettingsPresenter.Form(portField.getText(), maxPeersField.getText(),
+                connectionTimeoutField.getText(), enableUpnpCheckBox.isSelected(), maxUploadField.getText(),
+                maxDownloadField.getText(), uploadSlotsField.getText(), enableDhtCheckBox.isSelected(),
+                dhtPortField.getText(), bootstrapNodesArea.getText(), downloadDirField.getText(),
+                stateDirField.getText(), autoStartCheckBox.isSelected(), seedAfterCompleteCheckBox.isSelected(),
+                logLevelCombo.getValue(), logFileField.getText(), pieceTimeoutField.getText(),
+                requestQueueSizeField.getText(), streamPortField.getText());
+        SettingsPresenter.Result result = presenter.apply(form);
+        if (!result.ok()) {
+            String details = String.join("\n", result.errors().values());
+            showError("Settings not applied", details.isEmpty() ? result.message() : details);
             return false;
         }
-    }
-
-    /**
-     * Parses an integer from text field with validation.
-     */
-    private int parseInt(String value, String fieldName, int min, int max) throws ValidationException {
-        try {
-            int result = Integer.parseInt(value.trim());
-            if (result < min || result > max) {
-                throw new ValidationException(
-                        fieldName + " must be between " + min + " and " + max);
-            }
-            return result;
-        } catch (NumberFormatException e) {
-            throw new ValidationException(fieldName + " must be a valid number");
-        }
+        configChanged = true;
+        showInfo("Settings Applied", result.message());
+        logger.info("Settings applied and saved");
+        return true;
     }
 
     /**
@@ -524,19 +480,6 @@ public class SettingsDialog extends Stage {
         File selectedDir = chooser.showDialog(this);
         if (selectedDir != null) {
             textField.setText(selectedDir.getAbsolutePath());
-        }
-    }
-
-    /**
-     * Saves config to file.
-     */
-    private void saveConfigToFile() {
-        try {
-            store.save(config);
-            logger.info("Configuration saved to " + store.file().toAbsolutePath());
-        } catch (IOException e) {
-            logger.error("Failed to save configuration: " + e.getMessage());
-            throw new RuntimeException("Failed to save configuration", e);
         }
     }
 
@@ -567,14 +510,5 @@ public class SettingsDialog extends Stage {
      */
     public boolean isConfigChanged() {
         return configChanged;
-    }
-
-    /**
-     * Custom exception for validation errors.
-     */
-    private static class ValidationException extends Exception {
-        public ValidationException(String message) {
-            super(message);
-        }
     }
 }

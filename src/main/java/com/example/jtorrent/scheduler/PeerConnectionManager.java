@@ -302,6 +302,14 @@ public class PeerConnectionManager {
      *
      * @param max most connections
      */
+    public int getMaxPeersPerTorrent(String torrentId) {
+        return maxPeersByTorrent.getOrDefault(torrentId, MAX_PEERS_PER_TORRENT);
+    }
+
+    public int getMaxGlobalPeers() {
+        return maxGlobalPeers;
+    }
+
     public void setMaxGlobalPeers(int max) {
         this.maxGlobalPeers = Math.max(0, max);
     }

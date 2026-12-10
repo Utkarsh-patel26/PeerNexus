@@ -1,15 +1,36 @@
 {
   "port": 6881,
   "maxPeers": 50,
+  "maxGlobalPeers": 200,
   "listenAddress": "0.0.0.0",
   "uploadSlots": 4,
   "maxUploadKBps": 0,
   "maxDownloadKBps": 0,
   "downloadDirectory": "./downloads",
   "stateDirectory": "./state",
+  "seedAfterComplete": true,
   "dhtEnabled": true,
   "pexEnabled": true,
   "logLevel": "INFO",
   "logFile": "./logs/jtorrent.log",
-  "encryptionEnabled": false
+  "blocklistPath": "",
+  "encryptionEnabled": false,
+  "metadataConnectTimeoutMs": 15000,
+  "metadataConnectRetries": 3,
+  "metadataParallelPeers": 20,
+  "metadataPieceTimeoutMs": 10000,
+  "connectionTimeoutMs": 5000,
+  "upnpEnabled": false,
+  "autoStart": true,
+  "dhtPort": 6881,
+  "dhtBootstrapNodes": [
+    "router.bittorrent.com:6881",
+    "dht.transmissionbt.com:6881",
+    "router.utorrent.com:6881"
+  ],
+  "pieceTimeoutMs": 15000,
+  "requestQueueSize": 15,
+  "webPort": 8080,
+  "webSocketPort": 8081,
+  "streamPort": 8082
 }

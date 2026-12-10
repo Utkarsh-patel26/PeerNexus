@@ -159,6 +159,15 @@ public class TorrentSessionManager {
         return sessions.values();
     }
 
+    /**
+     * The configuration this manager and its sessions run with.
+     *
+     * @return config
+     */
+    public Config getConfig() {
+        return config;
+    }
+
     public String getDownloadDirectory() {
         return config.getDownloadDirectory();
     }
@@ -192,6 +201,20 @@ public class TorrentSessionManager {
         config.setMaxDownloadBytesPerSec(downloadBytesPerSec);
         bandwidthLimiter.setGlobalUploadLimit(uploadBytesPerSec);
         bandwidthLimiter.setGlobalDownloadLimit(downloadBytesPerSec);
+    }
+
+    /**
+     * Apply the limits of the configuration to everything that is running: the speed caps and the connection limits of the
+     * torrents already started (new torrents read the configuration themselves).
+     */
+    public void applyConfigLimits() {
+        setSpeedLimits(config.getMaxUploadBytesPerSec(), config.getMaxDownloadBytesPerSec());
+        connectionManager.setMaxGlobalPeers(config.getMaxGlobalPeers());
+        for (TorrentSession session : sessions.values()) {
+            if (session.getTorrentFile() != null) {
+                connectionManager.setMaxPeersPerTorrent(session.getTorrentFile().infoHashHex(), config.getMaxPeers());
+            }
+        }
     }
 
     /**

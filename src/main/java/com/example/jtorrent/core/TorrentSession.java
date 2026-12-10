@@ -78,6 +78,7 @@ public class TorrentSession implements PeerControl, TransferView {
   private PeerConnectionManager connectionManager;
   /** True when the limiter and connection manager belong to the application and are shared by all torrents. */
   private boolean sharedLimits;
+  private java.util.function.BiFunction<byte[], byte[], PeerConnection> peerConnectionFactory = PeerConnection::new;
   private final java.util.concurrent.atomic.AtomicInteger verificationFailures =
       new java.util.concurrent.atomic.AtomicInteger();
   /** Peers turned away because a connection limit was reached; retried when a slot frees up. */
@@ -747,6 +748,15 @@ public class TorrentSession implements PeerControl, TransferView {
             torrentFile.infoHash(), pieceIndex, pieceManager.getPieceLength(pieceIndex), hashValid));
   }
 
+  /**
+   * How outgoing peer connections are created (tests substitute one that records how it was called).
+   *
+   * @param factory creates a connection from the info hash and our peer id
+   */
+  public void setPeerConnectionFactory(java.util.function.BiFunction<byte[], byte[], PeerConnection> factory) {
+    this.peerConnectionFactory = factory;
+  }
+
   public void useSharedLimits(BandwidthLimiter limiter, PeerConnectionManager manager) {
     this.bandwidthLimiter = limiter;
     this.connectionManager = manager;
@@ -834,7 +844,7 @@ public class TorrentSession implements PeerControl, TransferView {
     connectionManager.setMaxPeersPerTorrent(bytesToHex(torrentFile.infoHash()), config.getMaxPeers());
 
     // Block request tracker for pipelining
-    requestTracker = new BlockRequestTracker();
+    requestTracker = new BlockRequestTracker(() -> config.getPieceTimeout());
 
     // Transfer statistics aggregator
     transferStats = new TransferStats(logger, "Download");
@@ -843,7 +853,8 @@ public class TorrentSession implements PeerControl, TransferView {
     }
 
     // Request scheduler for pipeline management
-    requestScheduler = new RequestScheduler(requestTracker, pieceManager, transferStats, logger);
+    requestScheduler = new RequestScheduler(requestTracker, pieceManager, transferStats, logger,
+        config::getRequestQueueSize);
 
     // Upload handler for sending pieces
     uploadHandler = new UploadHandler(diskManager, pieceManager, transferStats, logger);
@@ -1813,11 +1824,11 @@ public class TorrentSession implements PeerControl, TransferView {
       }
       halfOpen.set(true);
 
-      peer = new PeerConnection(torrentFile.infoHash(), getPeerId());
+      peer = peerConnectionFactory.apply(torrentFile.infoHash(), getPeerId());
       peer.setBandwidthLimiter(bandwidthLimiter, torrentId);
       stats = new PeerStats(peerAddress.toString(), peerAddress);
 
-      peer.connect(peerAddress, 5000);
+      peer.connect(peerAddress, config.getConnectionTimeoutMs());
       logger.info("Connected to peer: %s", peerAddress);
 
       // Perform handshake

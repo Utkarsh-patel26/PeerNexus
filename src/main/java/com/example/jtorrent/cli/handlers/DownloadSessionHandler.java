@@ -84,12 +84,7 @@ public final class DownloadSessionHandler implements CommandHandler {
 
   private static Logger initializeLogger(Config config) {
     Logger logger = Logger.getLogger(DownloadSessionHandler.class);
-    if (config.getLogLevel() != null) {
-      Logger.setGlobalLevel(config.getLogLevel());
-    }
-    if (config.getLogFile() != null) {
-      Logger.setLogFile(Path.of(config.getLogFile()));
-    }
+    com.example.jtorrent.logging.LoggingSettings.apply(config);
     return logger;
   }
 

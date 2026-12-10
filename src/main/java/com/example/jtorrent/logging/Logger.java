@@ -70,6 +70,14 @@ public class Logger {
     globalLevel = LogLevel.fromString(level);
   }
 
+  public static LogLevel getGlobalLevel() {
+    return globalLevel;
+  }
+
+  public static Path getLogFile() {
+    return logFile;
+  }
+
   public static void setLogFile(Path path) {
     logFile = path;
     // Create parent directories if needed

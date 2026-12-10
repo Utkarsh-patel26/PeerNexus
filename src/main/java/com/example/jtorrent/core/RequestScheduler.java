@@ -19,6 +19,7 @@ public class RequestScheduler {
     private static final int PIPELINE_GOAL = 200; // Increased from 50 for better throughput
     private static final int MAX_REQUESTS_PER_PEER = 15; // Increased from 5 for better pipelining
 
+    private final java.util.function.IntSupplier requestQueueSize;
     private final BlockRequestTracker requestTracker;
     private final PieceManager pieceManager;
     private final TransferStats transferStats;
@@ -26,6 +27,17 @@ public class RequestScheduler {
 
     public RequestScheduler(BlockRequestTracker requestTracker, PieceManager pieceManager,
             TransferStats transferStats, Logger logger) {
+        this(requestTracker, pieceManager, transferStats, logger, () -> MAX_REQUESTS_PER_PEER);
+    }
+
+    /**
+     * Create a scheduler whose per-peer request queue length can change while it runs.
+     *
+     * @param requestQueueSize block requests kept in flight to each peer
+     */
+    public RequestScheduler(BlockRequestTracker requestTracker, PieceManager pieceManager,
+            TransferStats transferStats, Logger logger, java.util.function.IntSupplier requestQueueSize) {
+        this.requestQueueSize = requestQueueSize;
         this.requestTracker = requestTracker;
         this.pieceManager = pieceManager;
         this.transferStats = transferStats;
@@ -97,14 +109,15 @@ public class RequestScheduler {
             }
 
             int peerRequestCount = requestTracker.getRequestCount(activePeer.getAddress());
-            if (peerRequestCount >= MAX_REQUESTS_PER_PEER) {
+            int queueSize = Math.max(1, requestQueueSize.getAsInt());
+            if (peerRequestCount >= queueSize) {
                 logger.debug("[SCHEDULER] Peer %s has max requests (%d)",
                         activePeer.getAddress(), peerRequestCount);
                 continue; // Peer has enough pending requests
             }
 
             // Issue up to MAX_REQUESTS_PER_PEER per peer
-            int requestsToIssue = MAX_REQUESTS_PER_PEER - peerRequestCount;
+            int requestsToIssue = queueSize - peerRequestCount;
             logger.debug("[SCHEDULER] Issuing up to %d requests to peer %s (current: %d)",
                     requestsToIssue, activePeer.getAddress(), peerRequestCount);
 
@@ -264,7 +277,7 @@ public class RequestScheduler {
             }
 
             int peerRequestCount = requestTracker.getRequestCount(activePeer.getAddress());
-            if (peerRequestCount < MAX_REQUESTS_PER_PEER) {
+            if (peerRequestCount < Math.max(1, requestQueueSize.getAsInt())) {
                 issueRequestToPeer(activePeer);
             }
         }

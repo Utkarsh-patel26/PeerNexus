@@ -27,6 +27,12 @@ public class Config {
   private static final boolean DEFAULT_DHT_ENABLED = true;
   private static final boolean DEFAULT_PEX_ENABLED = true;
   private static final int DEFAULT_DHT_PORT = 6881;
+  /** How long a requested block may stay unanswered before it is asked for again. */
+  public static final int DEFAULT_PIECE_TIMEOUT_MS = 15000;
+  /** Block requests kept in flight to one peer. */
+  public static final int DEFAULT_REQUEST_QUEUE_SIZE = 15;
+  /** How long to wait for an outgoing peer connection to be established. */
+  public static final int DEFAULT_CONNECTION_TIMEOUT_MS = 5000;
   private static final int DEFAULT_METADATA_CONNECT_TIMEOUT_MS = 15000;
   private static final int DEFAULT_METADATA_CONNECT_RETRIES = 3;
   private static final int DEFAULT_METADATA_PARALLEL_PEERS = 20;
@@ -60,8 +66,11 @@ public class Config {
   private String blocklistPath = "";
 
   // Advanced settings
-  private int pieceTimeout = 30000; // 30 seconds
-  private int requestQueueSize = 5;
+  private int pieceTimeout = DEFAULT_PIECE_TIMEOUT_MS;
+  private int requestQueueSize = DEFAULT_REQUEST_QUEUE_SIZE;
+  private int connectionTimeoutMs = DEFAULT_CONNECTION_TIMEOUT_MS;
+  private boolean upnpEnabled = false;
+  private boolean autoStart = true;
   private boolean encryptionEnabled = false;
   private List<String> trackerBlacklist = new ArrayList<>();
 
@@ -116,6 +125,16 @@ public class Config {
     config.metadataConnectRetries = intValue(map, "metadataConnectRetries", config.metadataConnectRetries);
     config.metadataParallelPeers = intValue(map, "metadataParallelPeers", config.metadataParallelPeers);
     config.metadataPieceTimeoutMs = intValue(map, "metadataPieceTimeoutMs", config.metadataPieceTimeoutMs);
+    config.connectionTimeoutMs = intValue(map, "connectionTimeoutMs", config.connectionTimeoutMs);
+    config.upnpEnabled = booleanValue(map, "upnpEnabled", config.upnpEnabled);
+    config.autoStart = booleanValue(map, "autoStart", config.autoStart);
+    config.dhtPort = intValue(map, "dhtPort", config.dhtPort);
+    config.dhtBootstrapNodes = textListValue(map, "dhtBootstrapNodes", config.dhtBootstrapNodes);
+    config.pieceTimeout = intValue(map, "pieceTimeoutMs", config.pieceTimeout);
+    config.requestQueueSize = intValue(map, "requestQueueSize", config.requestQueueSize);
+    config.webPort = intValue(map, "webPort", config.webPort);
+    config.webSocketPort = intValue(map, "webSocketPort", config.webSocketPort);
+    config.streamPort = intValue(map, "streamPort", config.streamPort);
     return config;
   }
 
@@ -152,6 +171,19 @@ public class Config {
       throw wrongType(key, "true or false", value);
     }
     return flag;
+  }
+
+  private static List<String> textListValue(Map<String, Object> map, String key, List<String> fallback) {
+    if (!map.containsKey(key)) {
+      return fallback;
+    }
+    Object value = map.get(key);
+    if (value instanceof List<?> items && items.stream().allMatch(String.class::isInstance)) {
+      List<String> texts = new ArrayList<>();
+      items.forEach(item -> texts.add((String) item));
+      return texts;
+    }
+    throw wrongType(key, "a list of text", value);
   }
 
   private static String textValue(Map<String, Object> map, String key, String fallback) {
@@ -196,6 +228,16 @@ public class Config {
     map.put("metadataConnectRetries", metadataConnectRetries);
     map.put("metadataParallelPeers", metadataParallelPeers);
     map.put("metadataPieceTimeoutMs", metadataPieceTimeoutMs);
+    map.put("connectionTimeoutMs", connectionTimeoutMs);
+    map.put("upnpEnabled", upnpEnabled);
+    map.put("autoStart", autoStart);
+    map.put("dhtPort", dhtPort);
+    map.put("dhtBootstrapNodes", dhtBootstrapNodes);
+    map.put("pieceTimeoutMs", pieceTimeout);
+    map.put("requestQueueSize", requestQueueSize);
+    map.put("webPort", webPort);
+    map.put("webSocketPort", webSocketPort);
+    map.put("streamPort", streamPort);
     return Json.writePretty(map);
   }
 
@@ -391,6 +433,45 @@ public class Config {
     this.requestQueueSize = requestQueueSize;
   }
 
+  /**
+   * How long an outgoing peer connection may take to be established.
+   *
+   * @return milliseconds
+   */
+  public int getConnectionTimeoutMs() {
+    return connectionTimeoutMs;
+  }
+
+  public void setConnectionTimeoutMs(int connectionTimeoutMs) {
+    this.connectionTimeoutMs = connectionTimeoutMs;
+  }
+
+  /**
+   * Whether to ask the router for a port mapping (stored; the mapping itself is wired separately).
+   *
+   * @return true if enabled
+   */
+  public boolean isUpnpEnabled() {
+    return upnpEnabled;
+  }
+
+  public void setUpnpEnabled(boolean upnpEnabled) {
+    this.upnpEnabled = upnpEnabled;
+  }
+
+  /**
+   * Whether a newly added download starts at once (otherwise it waits until the user resumes it).
+   *
+   * @return true if downloads start automatically
+   */
+  public boolean isAutoStart() {
+    return autoStart;
+  }
+
+  public void setAutoStart(boolean autoStart) {
+    this.autoStart = autoStart;
+  }
+
   public boolean isEncryptionEnabled() {
     return encryptionEnabled;
   }
@@ -508,6 +589,13 @@ public class Config {
     copy.metadataConnectRetries = this.metadataConnectRetries;
     copy.metadataParallelPeers = this.metadataParallelPeers;
     copy.metadataPieceTimeoutMs = this.metadataPieceTimeoutMs;
+    copy.connectionTimeoutMs = this.connectionTimeoutMs;
+    copy.upnpEnabled = this.upnpEnabled;
+    copy.autoStart = this.autoStart;
+    copy.webPort = this.webPort;
+    copy.webSocketPort = this.webSocketPort;
+    copy.streamPort = this.streamPort;
+    copy.webPassword = this.webPassword;
     return copy;
   }
 
@@ -542,6 +630,13 @@ public class Config {
     this.metadataConnectRetries = other.metadataConnectRetries;
     this.metadataParallelPeers = other.metadataParallelPeers;
     this.metadataPieceTimeoutMs = other.metadataPieceTimeoutMs;
+    this.connectionTimeoutMs = other.connectionTimeoutMs;
+    this.upnpEnabled = other.upnpEnabled;
+    this.autoStart = other.autoStart;
+    this.webPort = other.webPort;
+    this.webSocketPort = other.webSocketPort;
+    this.streamPort = other.streamPort;
+    this.webPassword = other.webPassword;
   }
 
   @Override

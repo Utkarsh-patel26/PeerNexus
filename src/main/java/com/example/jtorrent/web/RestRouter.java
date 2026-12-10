@@ -19,9 +19,16 @@ public class RestRouter {
     private final TorrentController torrentController;
     private final PeerController peerController;
     private final StatsController statsController;
+    private final SettingsController settingsController;
 
     public RestRouter(TorrentController torrentController, PeerController peerController,
             StatsController statsController) {
+        this(torrentController, peerController, statsController, null);
+    }
+
+    public RestRouter(TorrentController torrentController, PeerController peerController,
+            StatsController statsController, SettingsController settingsController) {
+        this.settingsController = settingsController;
         this.torrentController = torrentController;
         this.peerController = peerController;
         this.statsController = statsController;
@@ -41,6 +48,10 @@ public class RestRouter {
         register("GET", "/api/torrents/([a-fA-F0-9]+)/peers",
                 (ex, params) -> peerController.getPeers(params.get("hash")));
         register("GET", "/api/stats", (ex, params) -> statsController.getStats());
+        if (settingsController != null) {
+            register("GET", "/api/settings/limits", (ex, params) -> settingsController.getLimits());
+            register("PUT", "/api/settings/limits", (ex, params) -> settingsController.putLimits(readBody(ex)));
+        }
     }
 
     private void register(String method, String pattern,
