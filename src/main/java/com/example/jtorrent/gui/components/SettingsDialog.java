@@ -57,8 +57,11 @@ public class SettingsDialog extends Stage {
 
     private boolean configChanged = false;
 
-    public SettingsDialog(Stage owner, Config config) {
+    private final com.example.jtorrent.config.ConfigStore store;
+
+    public SettingsDialog(Stage owner, Config config, com.example.jtorrent.config.ConfigStore store) {
         this.config = config;
+        this.store = store;
         this.workingConfig = config.copy(); // Make a working copy
 
         initModality(Modality.APPLICATION_MODAL);
@@ -529,11 +532,8 @@ public class SettingsDialog extends Stage {
      */
     private void saveConfigToFile() {
         try {
-            File configFile = new File("config.json");
-            try (FileWriter writer = new FileWriter(configFile)) {
-                writer.write(config.toJson());
-            }
-            logger.info("Configuration saved to " + configFile.getAbsolutePath());
+            store.save(config);
+            logger.info("Configuration saved to " + store.file().toAbsolutePath());
         } catch (IOException e) {
             logger.error("Failed to save configuration: " + e.getMessage());
             throw new RuntimeException("Failed to save configuration", e);

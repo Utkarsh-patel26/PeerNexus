@@ -39,6 +39,7 @@ public class MainWindowController {
   private static final Logger logger = Logger.getLogger(MainWindowController.class);
 
   private Config config;
+  private GuiServices services;
   private MenuBarController menuBarController;
   private DownloadManagerPanel downloadManagerPanel;
   private StatisticsPanel statisticsPanel;
@@ -78,18 +79,22 @@ public class MainWindowController {
    */
   private void loadConfiguration() {
     try {
-      Path configPath = Paths.get("config.json");
-      if (configPath.toFile().exists()) {
-        config = Config.fromFile(configPath);
-        logger.info("Loaded configuration from config.json");
-      } else {
-        config = new Config();
-        logger.info("Using default configuration");
-      }
-    } catch (Exception e) {
-      logger.error("Failed to load configuration, using defaults: " + e.getMessage());
-      config = new Config();
+      services = GuiServices.open(com.example.jtorrent.config.ConfigStore.DEFAULT_FILE);
+      config = services.config();
+      logger.info("Configuration: %s", services.store().file().toAbsolutePath());
+    } catch (java.io.IOException e) {
+      throw new IllegalStateException("Cannot read " + com.example.jtorrent.config.ConfigStore.DEFAULT_FILE
+          .toAbsolutePath() + ": " + e.getMessage() + " (fix or delete the file)", e);
     }
+  }
+
+  /**
+   * The services (config, session manager) shared by every panel.
+   *
+   * @return services
+   */
+  public GuiServices getServices() {
+    return services;
   }
 
   /**
@@ -184,6 +189,7 @@ public class MainWindowController {
     Tab peersTab = new Tab("Peers");
     peersTab.setClosable(false);
     peerListPanel = new PeerListPanel();
+    peerListPanel.setPeerControlFactory(services::peerControl);
     peersTab.setContent(peerListPanel);
     tabPane.getTabs().add(peersTab);
 
@@ -449,6 +455,9 @@ public class MainWindowController {
   public void shutdown() {
     if (streamingManager != null) {
       streamingManager.stop();
+    }
+    if (services != null) {
+      services.shutdown();
     }
     if (downloadManagerPanel != null) {
       downloadManagerPanel.shutdown();

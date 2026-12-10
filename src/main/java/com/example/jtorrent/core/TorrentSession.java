@@ -300,7 +300,9 @@ public class TorrentSession implements PeerControl, TransferView {
       // Shutdown connection manager (closes all peer connections)
       if (connectionManager != null) {
         if (sharedLimits) {
-          connectionManager.removeTorrent(bytesToHex(torrentFile.infoHash()));
+          if (torrentFile != null) {
+            connectionManager.removeTorrent(bytesToHex(torrentFile.infoHash()));
+          }
         } else {
           connectionManager.shutdown();
         }
@@ -714,6 +716,15 @@ public class TorrentSession implements PeerControl, TransferView {
   public BitSet getPriorityPieces() {
     PieceManager manager = pieceManager;
     return manager == null ? new BitSet() : manager.getPriorityPieces();
+  }
+
+  /**
+   * The configuration this session runs with.
+   *
+   * @return config
+   */
+  public Config getConfig() {
+    return config;
   }
 
   public void useSharedLimits(BandwidthLimiter limiter, PeerConnectionManager manager) {

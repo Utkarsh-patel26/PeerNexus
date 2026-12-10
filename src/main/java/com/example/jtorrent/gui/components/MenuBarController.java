@@ -64,7 +64,8 @@ public class MenuBarController {
   private void showSettings() {
     SettingsDialog dialog = new SettingsDialog(
         (Stage) menuBar.getScene().getWindow(),
-        mainController.getConfig());
+        mainController.getConfig(),
+        mainController.getServices().store());
     dialog.showAndWait();
 
     // If config changed, apply to running sessions

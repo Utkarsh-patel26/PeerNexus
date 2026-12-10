@@ -115,6 +115,42 @@ public class TorrentSessionManager {
         session.stop();
     }
 
+    /**
+     * Info hash under which a session is registered.
+     *
+     * @param session session
+     * @return hash (hex), or null if the manager does not own it
+     */
+    public String hashOf(TorrentSession session) {
+        for (Map.Entry<String, TorrentSession> entry : sessions.entrySet()) {
+            if (entry.getValue() == session) {
+                return entry.getKey();
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Peer actions for one torrent's peer list: disconnecting acts on that torrent only, banning an IP acts on every
+     * torrent (and on the shared, saved ban list).
+     *
+     * @param session the torrent whose peers are shown
+     * @return control
+     */
+    public PeerControl peerControl(TorrentSession session) {
+        return new PeerControl() {
+            @Override
+            public boolean disconnectPeer(java.net.InetSocketAddress address) {
+                return session.disconnectPeer(address);
+            }
+
+            @Override
+            public int banPeer(String ip) {
+                return TorrentSessionManager.this.banPeer(ip);
+            }
+        };
+    }
+
     public TorrentSession getSession(String hash) {
         return sessions.get(hash);
     }

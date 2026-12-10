@@ -325,21 +325,7 @@ public class DownloadManagerPanel {
     // Start download in background
     Thread downloadThread = new Thread(() -> {
       try {
-        URI inputUri;
-        if (input.startsWith("magnet:")) {
-          inputUri = new URI(input);
-        } else {
-          inputUri = new File(input).toURI();
-        }
-
-        Config config = new Config();
-        Logger log = Logger.getLogger(DownloadManagerPanel.class);
-
-        TorrentSession session = new TorrentSession(
-            inputUri,
-            Paths.get(outputDirectory),
-            config,
-            log);
+        TorrentSession session = mainController.getServices().addDownload(input, outputDirectory);
         item.setSession(session);
 
         Platform.runLater(() -> {
@@ -353,28 +339,6 @@ public class DownloadManagerPanel {
             mainController.updateBottomPanelsForSelection(item);
           }
         });
-
-        // Start session in separate thread
-        Thread sessionThread = new Thread(() -> {
-          try {
-            session.start();
-          } catch (Exception e) {
-            logger.error("Download failed: %s", e.getMessage());
-            Platform.runLater(() -> item.setStatus("Error: " + e.getMessage()));
-          }
-        });
-        sessionThread.setDaemon(true);
-        sessionThread.start();
-
-        // Wait for initialization
-        long startTime = System.currentTimeMillis();
-        while (sessionThread.isAlive() && System.currentTimeMillis() - startTime < 60000) {
-          Thread.sleep(500);
-        }
-
-        if (session.getDownloadState() != null) {
-          Platform.runLater(() -> item.updateFromSession());
-        }
 
       } catch (Exception e) {
         Platform.runLater(() -> item.setStatus("Error: " + e.getMessage()));
@@ -466,6 +430,9 @@ public class DownloadManagerPanel {
         TorrentSession session = selected.getSession();
         if (session != null && session.isRunning()) {
           session.stop();
+        }
+        if (session != null) {
+          mainController.getServices().removeDownload(session);
         }
       } catch (Exception e) {
         logger.warn("Error stopping session: %s", e.getMessage());

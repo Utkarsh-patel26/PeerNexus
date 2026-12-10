@@ -36,6 +36,17 @@ public class PeerListPanel extends BorderPane {
 
     private final List<ActivePeer> activePeers;
     private volatile TorrentSession session;
+    private java.util.function.Function<TorrentSession, com.example.jtorrent.core.PeerControl> controlFactory;
+
+    /**
+     * How peer actions reach the sessions: bans must act on every torrent, not just the one shown.
+     *
+     * @param factory builds the control for the selected torrent
+     */
+    public void setPeerControlFactory(
+            java.util.function.Function<TorrentSession, com.example.jtorrent.core.PeerControl> factory) {
+        this.controlFactory = factory;
+    }
     private TableView<PeerInfo> peerTable;
     private ObservableList<PeerInfo> peers;
     private Label statusLabel;
@@ -326,7 +337,8 @@ public class PeerListPanel extends BorderPane {
             statusLabel.setText("No torrent selected");
             return;
         }
-        var outcome = action.apply(new com.example.jtorrent.gui.presenter.PeerActionsPresenter(current));
+        com.example.jtorrent.core.PeerControl control = controlFactory == null ? current : controlFactory.apply(current);
+        var outcome = action.apply(new com.example.jtorrent.gui.presenter.PeerActionsPresenter(control));
         logger.info(outcome.message());
         refreshPeerList();
         statusLabel.setText(outcome.message());
