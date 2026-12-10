@@ -352,6 +352,16 @@ public class DhtNode implements AutoCloseable {
     return query(address, method, args);
   }
 
+  /**
+   * Put a node in the routing table (package-private seam for tests and the join procedure).
+   *
+   * @param id      node id
+   * @param address node address
+   */
+  void addNode(byte[] id, InetSocketAddress address) {
+    addToRoutingTable(id, address);
+  }
+
   private byte[] nextTransactionId() {
     int value = transactionCounter.incrementAndGet();
     return new byte[] {(byte) (value >> 24), (byte) (value >> 16), (byte) (value >> 8), (byte) value};
@@ -465,7 +475,11 @@ public class DhtNode implements AutoCloseable {
         case "announce_peer":
           handleAnnouncePeerQuery(dict, sender, txnId);
           break;
+        case "find_node":
+          handleFindNodeQuery(dict, sender, txnId);
+          break;
         default:
+          sendError(sender, txnId, 204, "Method Unknown");
           break;
       }
     } catch (Exception e) {
@@ -567,8 +581,8 @@ public class DhtNode implements AutoCloseable {
         }
         r.put("values", values);
       } else {
-        // Return closest nodes (simplified - just return empty for now)
-        r.put("nodes", new byte[0]);
+        // No peers known: hand back the K closest nodes so the requester can keep walking
+        r.put("nodes", encodeCompactNodes(getClosestNodes(infoHash, K)));
       }
 
       response.put("r", r);
@@ -579,6 +593,52 @@ public class DhtNode implements AutoCloseable {
     } catch (Exception e) {
       // Ignore
     }
+  }
+
+  /**
+   * Handle find_node query: answer with the K closest nodes we know.
+   */
+  @SuppressWarnings("unchecked")
+  private void handleFindNodeQuery(
+      Map<String, Object> dict, InetSocketAddress sender, byte[] txnId) {
+    try {
+      Map<String, Object> args = (Map<String, Object>) dict.get("a");
+      Object target = args == null ? null : args.get("target");
+      if (!(target instanceof byte[]) || ((byte[]) target).length != 20) {
+        sendError(sender, txnId, 203, "Protocol Error: invalid target");
+        return;
+      }
+      Map<String, Object> r = new HashMap<>();
+      r.put("id", nodeId);
+      r.put("nodes", encodeCompactNodes(getClosestNodes((byte[]) target, K)));
+      Map<String, Object> response = new HashMap<>();
+      response.put("y", "r");
+      response.put("t", txnId);
+      response.put("r", r);
+      byte[] encoded = BencodeParser.encode(response);
+      socket.send(new DatagramPacket(encoded, encoded.length, sender));
+    } catch (Exception e) {
+      LOGGER.debug("Ignoring bad find_node from %s: %s", sender, e.getMessage());
+    }
+  }
+
+  /**
+   * Compact node info: 20-byte id, 4-byte IPv4 address, 2-byte port (26 bytes per node).
+   * Nodes with IPv6 addresses are skipped.
+   */
+  private static byte[] encodeCompactNodes(List<DhtPeer> nodes) {
+    java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+    for (DhtPeer node : nodes) {
+      byte[] ip = node.address.getAddress() == null ? null : node.address.getAddress().getAddress();
+      if (ip == null || ip.length != 4) {
+        continue;
+      }
+      out.writeBytes(node.nodeId);
+      out.writeBytes(ip);
+      out.write(node.address.getPort() >> 8);
+      out.write(node.address.getPort());
+    }
+    return out.toByteArray();
   }
 
   /**

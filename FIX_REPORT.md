@@ -218,7 +218,7 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
 - **Fix:** `handleError` parses the `e` list (code, message) and completes the matching pending future exceptionally
   with the new `KrpcException`.
 
-## Batch 3.5 / P8 — announce_peer tokens were the literal "dummy" (commit `PENDING-P8`)
+## Batch 3.5 / P8 — announce_peer tokens were the literal "dummy" (commit `f411c38`)
 
 - **Problem:** every `get_peers` reply carried the 5-byte token `"dummy"`, `announce_peer` never checked it (anybody could
   plant peers), `implied_port` was ignored, the same peer could be stored twice, and our own `sendAnnouncePeer` sent
@@ -236,6 +236,20 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
 - **Open (until P11):** the nodes `announcePeer` talks to still come from the flat routing table; P11 replaces that with
   an iterative lookup that collects tokens along the way.
 
+## Batch 3.6 / P9 — get_peers returned no nodes, find_node did not exist (commit `PENDING-P9`)
+
+- **Problem:** with no peers stored, `get_peers` answered `nodes: ""` ("simplified - just return empty for now"), so no
+  requester could ever walk towards a target; `find_node` was missing from `handleQuery` (silently dropped, like every
+  unknown query).
+- **Tests:** `DhtClosestNodesTest`: 20 nodes seeded into the routing table (each in its own bucket, so the test stays valid
+  when P11 adds real buckets); both `get_peers` and `find_node` return exactly the 8 XOR-closest ids, nearest first,
+  208 bytes of 26-byte compact node info with the right IPs and ports; `find_node` without a target gets KRPC 203;
+  an unknown query gets 204 Method Unknown.
+- **RED:** `Expected size: 208 but was: 0` (get_peers); `SocketTimeoutException: Receive timed out` (find_node and unknown
+  query were never answered).
+- **Fix:** `encodeCompactNodes` (IPv4 only; IPv6 nodes are skipped until `nodes6` is added), `find_node` handler, 204 for
+  unknown methods, `addNode` seam for tests.
+
 ## Not started
 
 P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20,
@@ -244,5 +258,5 @@ final test counts / coverage before-after / README change list.
 
 ## Test counts so far
 
-Last full run: 1179 run, 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
+Last full run: 1183 run, 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
 16 % branch); before/after coverage figures will be added in the final report.
