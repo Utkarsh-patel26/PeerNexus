@@ -11,6 +11,7 @@ import java.net.URI;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -216,6 +217,85 @@ public class TorrentSessionManager {
     }
 
     /** Open the one listener for every torrent if it is not open yet. */
+    private com.example.jtorrent.network.PortMappingService.Endpoints mappingEndpoints =
+            com.example.jtorrent.network.PortMappingService.Endpoints.system();
+    private PeriodicRunner mappingRunner = PeriodicRunner.system();
+
+    /**
+     * Where the router is and how renewals are scheduled (the real network by default; tests use fakes). Call before
+     * the first torrent starts.
+     *
+     * @param endpoints gateway addresses
+     * @param runner schedules the renewals
+     */
+    public synchronized void usePortMapping(com.example.jtorrent.network.PortMappingService.Endpoints endpoints,
+            PeriodicRunner runner) {
+        this.mappingEndpoints = endpoints;
+        this.mappingRunner = runner;
+    }
+
+    private final java.util.concurrent.ExecutorService mappingExecutor = java.util.concurrent.Executors
+            .newSingleThreadExecutor(r -> {
+                Thread thread = new Thread(r, "Port-Mapping");
+                thread.setDaemon(true);
+                return thread;
+            });
+    // touched only on the mapping thread
+    private com.example.jtorrent.network.PortMappingService portMapping;
+    private List<com.example.jtorrent.network.PortMappingService.Mapping> mappedPorts = List.of();
+
+    /** The ports that should be open on the router now: the listen port and the DHT port, when UPnP is enabled. */
+    private List<com.example.jtorrent.network.PortMappingService.Mapping> wantedMappings() {
+        if (!config.isUpnpEnabled() || listener == null) {
+            return List.of();
+        }
+        List<com.example.jtorrent.network.PortMappingService.Mapping> wanted = new java.util.ArrayList<>();
+        wanted.add(new com.example.jtorrent.network.PortMappingService.Mapping(listener.getPort(),
+                com.example.jtorrent.network.PortMappingService.Protocol.TCP));
+        if (config.isDhtEnabled() && config.getDhtPort() > 0) {
+            wanted.add(new com.example.jtorrent.network.PortMappingService.Mapping(config.getDhtPort(),
+                    com.example.jtorrent.network.PortMappingService.Protocol.UDP));
+        }
+        return wanted;
+    }
+
+    /** Bring the router's mappings in line with the configuration, in the background (discovery can take seconds). */
+    private synchronized void refreshPortMapping() {
+        List<com.example.jtorrent.network.PortMappingService.Mapping> wanted = wantedMappings();
+        com.example.jtorrent.network.PortMappingService.Endpoints endpoints = mappingEndpoints;
+        PeriodicRunner runner = mappingRunner;
+        try {
+            mappingExecutor.submit(() -> applyMappings(wanted, endpoints, runner));
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            // shutting down
+        }
+    }
+
+    private void applyMappings(List<com.example.jtorrent.network.PortMappingService.Mapping> wanted,
+            com.example.jtorrent.network.PortMappingService.Endpoints endpoints, PeriodicRunner runner) {
+        if (wanted.equals(mappedPorts)) {
+            return;
+        }
+        if (portMapping != null) {
+            portMapping.close();
+            portMapping = null;
+            mappedPorts = List.of();
+        }
+        if (wanted.isEmpty()) {
+            return;
+        }
+        com.example.jtorrent.network.PortMappingService service = new com.example.jtorrent.network.PortMappingService(
+                endpoints, runner, java.time.Duration.ofHours(1));
+        com.example.jtorrent.network.PortMappingService.MappingResult result = service.start(wanted);
+        if (result.success()) {
+            portMapping = service;
+            mappedPorts = wanted;
+        } else {
+            logger.warn("Could not open the ports on the router: %s", result.error());
+            service.close();
+        }
+    }
+
     private synchronized void ensureListener() {
         if (listener != null) {
             return;
@@ -227,6 +307,7 @@ public class TorrentSessionManager {
         } catch (java.io.IOException e) {
             logger.error("Could not listen for incoming peers on port %d: %s", port, e.getMessage());
         }
+        refreshPortMapping();
     }
 
     private java.util.Collection<byte[]> servedInfoHashes() {
@@ -303,6 +384,7 @@ public class TorrentSessionManager {
         setSpeedLimits(config.getMaxUploadBytesPerSec(), config.getMaxDownloadBytesPerSec());
         connectionManager.setMaxGlobalPeers(config.getMaxGlobalPeers());
         rebindListener();
+        refreshPortMapping();
         for (TorrentSession session : sessions.values()) {
             if (session.getTorrentFile() != null) {
                 connectionManager.setMaxPeersPerTorrent(session.getTorrentFile().infoHashHex(), config.getMaxPeers());
@@ -369,6 +451,13 @@ public class TorrentSessionManager {
                 listener = null;
             }
         }
+        try {
+            mappingExecutor.submit(() -> applyMappings(List.of(), mappingEndpoints, mappingRunner)).get(15,
+                    java.util.concurrent.TimeUnit.SECONDS);
+        } catch (Exception e) {
+            logger.warn("Could not delete the router mappings: %s", e.getMessage());
+        }
+        mappingExecutor.shutdown();
         executor.shutdown();
     }
 

@@ -1,4 +1,4 @@
-package com.example.jtorrent.core;
+package com.example.jtorrent.network;
 
 import com.example.jtorrent.logging.Logger;
 
@@ -40,8 +40,6 @@ public class UPnPManager {
     private String gatewayLocation;
     private String controlUrl;
     private String serviceType;
-    @SuppressWarnings("unused") // Reserved for future local network detection
-    private InetAddress localAddress;
 
     /** Discover on the real network: the SSDP multicast group, 3 s for an answer, 5 s for the gateway. */
     public UPnPManager() {
@@ -112,7 +110,6 @@ public class UPnPManager {
 
                 if (gatewayLocation != null) {
                     logger.info("Found UPnP gateway at: %s", gatewayLocation);
-                    localAddress = socket.getLocalAddress();
 
                     // Get control URL
                     if (fetchControlUrl()) {
@@ -223,7 +220,7 @@ public class UPnPManager {
         logger.info("Adding UPnP port mapping: %d -> %d (%s)", externalPort, internalPort, protocol);
 
         try {
-            String localIp = InetAddress.getLocalHost().getHostAddress();
+            String localIp = localAddressTowards(controlUrl);
 
             String soapBody = "<?xml version=\"1.0\"?>\r\n" +
                     "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" " +
@@ -257,6 +254,16 @@ public class UPnPManager {
         }
 
         return 0;
+    }
+
+    /** The address of this machine on the network the gateway is on (what the gateway should forward to). */
+    private String localAddressTowards(String url) throws IOException {
+        URL target = URI.create(url).toURL();
+        int port = target.getPort() > 0 ? target.getPort() : 80;
+        try (DatagramSocket probe = new DatagramSocket()) {
+            probe.connect(InetAddress.getByName(target.getHost()), port);
+            return probe.getLocalAddress().getHostAddress();
+        }
     }
 
     /**

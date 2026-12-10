@@ -108,6 +108,24 @@ class SharedInboundListenerTest {
     }
 
     @Test
+    void anIpv6ConnectionOnTheLoopbackReachesTheSessionThatOwnsTheTorrent() throws Exception {
+        InetSocketAddress target = new InetSocketAddress(java.net.InetAddress.getByName("::1"), port);
+        try (FakeLeecher leecher = new FakeLeecher(fixtures[1].torrent.infoHash(), target)) {
+            await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> {
+                assertThat(manager.getSession(hashes[1]).getConnectedPeerCount()).isEqualTo(1);
+                assertThat(manager.getSession(hashes[0]).getConnectedPeerCount()).isZero();
+                assertThat(manager.getSession(hashes[2]).getConnectedPeerCount()).isZero();
+            });
+            assertThat(manager.getSession(hashes[1]).getActivePeersSnapshot())
+                    .extracting(p -> p.getAddress().getAddress().getHostAddress()).containsExactly("0:0:0:0:0:0:0:1");
+            leecher.sendInterested();
+            await().atMost(Duration.ofSeconds(60)).until(leecher::isUnchoked);
+            leecher.request(0, 0, PIECE);
+            await().atMost(Duration.ofSeconds(30)).until(() -> leecher.bytesReceived() >= PIECE);
+        }
+    }
+
+    @Test
     void eachInboundPeerCanDownloadItsOwnTorrentFromTheSharedPort() throws Exception {
         try (FakeLeecher leecher = new FakeLeecher(fixtures[2].torrent.infoHash(), port)) {
             leecher.sendInterested();

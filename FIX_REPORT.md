@@ -632,7 +632,7 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
   always prefers RC4), so it has no test; we send no IA (the BitTorrent handshake follows the negotiation, one more round trip);
   `disabled` remains the default.
 
-## Batch 6.3 — W3: peer exchange, ut_pex (commit `PENDING-6.3`)
+## Batch 6.3 — W3: peer exchange, ut_pex (commit `f41c523`)
 
 - `peer/UtPex` codec (BEP 11): added/added.f/dropped, IPv4 and IPv6 keys, partial entries refused, port 0 skipped.
 - `TorrentSession`: ut_pex advertised in the extended handshake together with our listen port; one round per 60 s on the
@@ -649,6 +649,31 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
   `FakePexPeer` is test code, `UtPex` was written to its tests.
 - Open: PEX flags 0x01 (encryption) are not set; `dropped` is not sent for peers we never announced.
 
+## Batch 6.4 — W5: port mapping and IPv6 (commit `PENDING-6.4`)
+
+- `network/PortMappingService` rewritten: UPnP IGD first, then NAT-PMP, then PCP; the stub "UPnP fallback not in this class"
+  is gone. `UPnPManager` moved from `core` to `network` and is used by the service. Gateway addresses and ports are
+  injectable (`Endpoints`), `NatPmpManager`/`PcpManager` take a port and a request timeout. Renewal at half the lease on the
+  injected `PeriodicRunner`; every mapping is deleted on `close()`.
+- `TorrentSessionManager`: when `upnpEnabled`, the shared listen port (TCP) and, with DHT on, the DHT port (UDP) are mapped on a
+  background thread; a port change or turning UPnP off in the settings moves/removes the mappings; `shutdown()` deletes them.
+  The settings dialog note no longer says "not active yet".
+- `HttpTrackerClient`: `peers6` (18 bytes per peer) is parsed next to `peers`.
+- Real bugs found by the fakes (each fixed):
+  - `PcpManager.parseMapResponse` skipped 4 of the 16 bytes before the ports and read them from the nonce.
+  - `NatPmpManager.close()`/`PcpManager.close()` shut the executor down before deleting mappings (RejectedExecutionException).
+  - UPnP sent `InetAddress.getLocalHost()` as the internal client; it now uses the local address that routes to the gateway.
+  - `TorrentSession.handlePieceData` verified and announced a piece again when a duplicate block of an already complete piece
+    arrived (flaky `TorrentSessionPieceEventsTest`). RED: new test with `FakeSeeder.duplicatingBlocks()` (extra events), then fixed.
+- Tests: `PortMappingServiceTest` (8, RED: 7 assertion failures against a stub, e.g. `[not implemented]`; replaces the old
+  tests, which only checked empty initial state), `PortMappingWiringTest` (4, RED: 3 condition timeouts, the mapping never
+  happened), `HttpTrackerPeers6Test` (3, RED: 2 assertion failures), `SharedInboundListenerTest` +1 (IPv6 on `::1`),
+  `TorrentSessionPieceEventsTest` +1. Support: `FakeIgdGateway` (SSDP + description + SOAP), `FakePortMapServer` (NAT-PMP/PCP).
+- Disclosure: the `::1` inbound test passed without a code change (no RED run): the JDK wildcard `ServerSocket` is already
+  dual-stack, so `IPv6Support` is not needed for the listener and stays unused. `nodes6` decoding was already implemented and
+  covered by `CompactNodesTest`; no new DHT test was added.
+- Open: UDP trackers have no IPv6 peers (the protocol has none); `IPv6Support` remains unused; no real-router test.
+
 ## Not started
 
 P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20,
@@ -657,5 +682,5 @@ final test counts / coverage before-after / README change list.
 
 ## Test counts so far
 
-Last full run: 1370 run (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
+Last full run: 1376 run (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
 16 % branch); before/after coverage figures will be added in the final report.

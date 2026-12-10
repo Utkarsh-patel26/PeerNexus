@@ -35,6 +35,32 @@ class TorrentSessionPieceEventsTest {
 
     @Test
     @Timeout(120)
+    void aBlockThatArrivesTwiceDoesNotAnnounceTheSamePieceTwice() throws Exception {
+        EventBus.getInstance().subscribe(PieceCompletedEvent.class, listener);
+        try (FakeHttpTracker tracker = new FakeHttpTracker().withInterval(1800)) {
+            TorrentFixture fixture = TorrentFixture.create(Files.createDirectories(tempDir.resolve("src")), 3, PIECE,
+                    tracker.announceUrl());
+            try (FakeSeeder seeder = new FakeSeeder(fixture.torrent.infoHash(), fixture.content, PIECE)
+                    .duplicatingBlocks()) {
+                tracker.returningPeers(seeder.address());
+                TorrentSession session = session(fixture);
+                Thread runner = start(session);
+
+                await().atMost(Duration.ofSeconds(60)).until(() -> events.size() >= 3);
+                await().during(Duration.ofSeconds(2)).atMost(Duration.ofSeconds(10)).until(() -> events.size() == 3);
+                session.stop();
+                runner.join(15_000);
+
+                assertThat(events).extracting(PieceCompletedEvent::getPieceIndex).containsExactlyInAnyOrder(0, 1, 2);
+                assertThat(session.getVerificationFailures()).isZero();
+            }
+        } finally {
+            EventBus.getInstance().unsubscribe(PieceCompletedEvent.class, listener);
+        }
+    }
+
+    @Test
+    @Timeout(120)
     void everyVerifiedPieceIsAnnouncedAsValidAndNothingIsCountedAsFailed() throws Exception {
         EventBus.getInstance().subscribe(PieceCompletedEvent.class, listener);
         try (FakeHttpTracker tracker = new FakeHttpTracker().withInterval(1800)) {

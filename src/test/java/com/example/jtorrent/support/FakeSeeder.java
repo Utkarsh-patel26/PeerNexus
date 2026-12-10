@@ -41,6 +41,7 @@ public final class FakeSeeder implements AutoCloseable {
     private final java.util.concurrent.CountDownLatch firstDisconnect = new java.util.concurrent.CountDownLatch(1);
     private volatile boolean serving = true;
     private boolean gated = false;
+    private volatile boolean duplicateBlocks;
     private final List<Integer> requestedPieces = new CopyOnWriteArrayList<>();
     private final List<Runnable> pendingReplies = new java.util.ArrayList<>();
     private volatile com.example.jtorrent.encryption.EncryptionMode encryption =
@@ -97,6 +98,12 @@ public final class FakeSeeder implements AutoCloseable {
 
     public int refusedConnections() {
         return refusedConnections.get();
+    }
+
+    /** Answer every block request twice, like a peer whose reply crosses a retransmitted request. */
+    public FakeSeeder duplicatingBlocks() {
+        duplicateBlocks = true;
+        return this;
     }
 
     /** Keep the connection open but never answer block requests (a peer that stalls). */
@@ -206,6 +213,9 @@ public final class FakeSeeder implements AutoCloseable {
                         try {
                             synchronized (connection) {
                                 connection.send(Message.piece(index, begin, block));
+                                if (duplicateBlocks) {
+                                    connection.send(Message.piece(index, begin, block));
+                                }
                             }
                             bytesServed.addAndGet(block.length);
                         } catch (Exception e) {

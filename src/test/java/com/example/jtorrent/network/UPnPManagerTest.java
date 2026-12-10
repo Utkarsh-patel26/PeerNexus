@@ -1,4 +1,4 @@
-package com.example.jtorrent.core;
+package com.example.jtorrent.network;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;

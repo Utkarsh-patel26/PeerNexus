@@ -2599,6 +2599,11 @@ public class TorrentSession implements PeerControl, TransferView {
     if (index != pieceIndex)
       return;
 
+    // A duplicate block of a piece that is already verified must not be verified and announced again
+    if (pieceManager.getPieceState(pieceIndex) == PieceState.COMPLETE) {
+      return;
+    }
+
     // Extract block data
     byte[] blockData = new byte[payload.length - 8];
     System.arraycopy(payload, 8, blockData, 0, blockData.length);

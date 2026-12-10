@@ -210,6 +210,11 @@ public class HttpTrackerClient implements TrackerClient {
       }
     }
 
+    if (dict.get("peers6") instanceof byte[] peers6) {
+      peers = new ArrayList<>(peers);
+      peers.addAll(parseCompactPeers6(peers6));
+    }
+
     // Check for warning
     String warning = null;
     if (dict.containsKey("warning message")) {
@@ -247,6 +252,29 @@ public class HttpTrackerClient implements TrackerClient {
       }
     }
 
+    return peers;
+  }
+
+  /**
+   * Parse the compact IPv6 peer format of BEP 7 (18 bytes per peer: 16 address + 2 port).
+   *
+   * @param data the compact peer data
+   * @return list of peer endpoints (none when the length is not a multiple of 18)
+   */
+  List<PeerEndpoint> parseCompactPeers6(byte[] data) {
+    List<PeerEndpoint> peers = new ArrayList<>();
+    if (data.length % 18 != 0) {
+      return peers;
+    }
+    for (int i = 0; i < data.length; i += 18) {
+      try {
+        InetAddress ip = InetAddress.getByAddress(java.util.Arrays.copyOfRange(data, i, i + 16));
+        int port = ((data[i + 16] & 0xFF) << 8) | (data[i + 17] & 0xFF);
+        peers.add(new PeerEndpoint(new InetSocketAddress(ip, port)));
+      } catch (Exception e) {
+        // Skip invalid peer
+      }
+    }
     return peers;
   }
 

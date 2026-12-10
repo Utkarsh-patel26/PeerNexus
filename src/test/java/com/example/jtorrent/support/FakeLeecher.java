@@ -40,6 +40,16 @@ public final class FakeLeecher implements AutoCloseable {
         reader.start();
     }
 
+    /** Connect to any address, for example the IPv6 loopback {@code ::1}. */
+    public FakeLeecher(byte[] infoHash, InetSocketAddress target) throws IOException {
+        connection = new PeerConnection(infoHash, LEECHER_PEER_ID);
+        connection.connect(target, 5_000);
+        connection.handshake();
+        reader = new Thread(this::readLoop, "fake-leecher");
+        reader.setDaemon(true);
+        reader.start();
+    }
+
     public boolean isEncrypted() {
         return connection.isEncrypted();
     }

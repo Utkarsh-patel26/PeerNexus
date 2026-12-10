@@ -180,7 +180,7 @@ public class SettingsDialog extends Stage {
         grid.add(enableUpnpCheckBox, 0, row, 3, 1);
         row++;
 
-        Label upnpNote = new Label("Saved with the settings; automatic port mapping on the router is not active yet.");
+        Label upnpNote = new Label("Opens the listen port and the DHT port on the router (UPnP, then NAT-PMP, then PCP).");
         upnpNote.setStyle("-fx-font-style: italic; -fx-text-fill: gray;");
         grid.add(upnpNote, 0, row, 3, 1);
         row++;
