@@ -45,6 +45,17 @@ class SystemTrayManagerTest {
     }
 
     @Test
+    void theManagerReportsWhetherTheIconIsInTheTray() {
+        assertThat(trayManager.isInstalled()).isFalse();
+
+        trayManager.start();
+        assertThat(trayManager.isInstalled()).isTrue();
+
+        trayManager.stop();
+        assertThat(trayManager.isInstalled()).isFalse();
+    }
+
+    @Test
     void pauseAllCallsTheManagerAndSaysSo() {
         when(manager.pauseAll()).thenReturn(3);
         trayManager.start();

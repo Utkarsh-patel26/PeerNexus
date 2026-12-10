@@ -385,6 +385,11 @@ public class TorrentSessionManager {
         connectionManager.setMaxGlobalPeers(config.getMaxGlobalPeers());
         rebindListener();
         refreshPortMapping();
+        // the DHT node may take a while to bootstrap: do not hold up the caller (the settings dialog)
+        List<TorrentSession> running = new java.util.ArrayList<>(sessions.values());
+        Thread dht = new Thread(() -> running.forEach(TorrentSession::applyDhtSettings), "Dht-Settings");
+        dht.setDaemon(true);
+        dht.start();
         for (TorrentSession session : sessions.values()) {
             if (session.getTorrentFile() != null) {
                 connectionManager.setMaxPeersPerTorrent(session.getTorrentFile().infoHashHex(), config.getMaxPeers());

@@ -48,6 +48,7 @@ public class SettingsDialog extends Stage {
     private TextField downloadDirField;
     private TextField stateDirField;
     private CheckBox autoStartCheckBox;
+    private CheckBox closeToTrayCheckBox;
     private CheckBox seedAfterCompleteCheckBox;
 
     // Advanced Tab
@@ -347,13 +348,15 @@ public class SettingsDialog extends Stage {
         // Options
         autoStartCheckBox = new CheckBox("Start downloads as soon as they are added");
         seedAfterCompleteCheckBox = new CheckBox("Continue seeding after download completes");
+        closeToTrayCheckBox = new CheckBox("Closing the window keeps PeerNexus running in the system tray");
 
         vbox.getChildren().addAll(
                 downloadDirBox,
                 stateDirBox,
                 new Separator(),
                 autoStartCheckBox,
-                seedAfterCompleteCheckBox);
+                seedAfterCompleteCheckBox,
+                closeToTrayCheckBox);
 
         tab.setContent(vbox);
         return tab;
@@ -444,6 +447,7 @@ public class SettingsDialog extends Stage {
         stateDirField.setText(form.stateDirectory());
         autoStartCheckBox.setSelected(form.autoStart());
         seedAfterCompleteCheckBox.setSelected(form.seedAfterComplete());
+        closeToTrayCheckBox.setSelected(form.closeToTray());
         logLevelCombo.setValue(form.logLevel());
         logFileField.setText(form.logFile());
         pieceTimeoutField.setText(form.pieceTimeoutSeconds());
@@ -460,7 +464,8 @@ public class SettingsDialog extends Stage {
                 dhtPortField.getText(), bootstrapNodesArea.getText(), downloadDirField.getText(),
                 stateDirField.getText(), autoStartCheckBox.isSelected(), seedAfterCompleteCheckBox.isSelected(),
                 logLevelCombo.getValue(), logFileField.getText(), pieceTimeoutField.getText(),
-                requestQueueSizeField.getText(), streamPortField.getText(), encryptionCombo.getValue());
+                requestQueueSizeField.getText(), streamPortField.getText(), encryptionCombo.getValue(),
+                closeToTrayCheckBox.isSelected());
         SettingsPresenter.Result result = presenter.apply(form);
         if (!result.ok()) {
             String details = String.join("\n", result.errors().values());

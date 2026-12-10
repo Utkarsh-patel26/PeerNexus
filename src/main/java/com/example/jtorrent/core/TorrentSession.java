@@ -89,6 +89,7 @@ public class TorrentSession implements PeerControl, TransferView {
   private RequestScheduler requestScheduler;
   private UploadHandler uploadHandler;
   private DhtNode dhtNode;
+  private final java.util.concurrent.atomic.AtomicInteger dhtGeneration = new java.util.concurrent.atomic.AtomicInteger();
   private DownloadState downloadState;
   private DownloadTui tui;
   private Thread stateSaverThread;
@@ -226,12 +227,7 @@ public class TorrentSession implements PeerControl, TransferView {
       // Start DHT if enabled
       if (config.isDhtEnabled() && dhtNode != null) {
         logger.info("Starting DHT node on port %d", config.getDhtPort());
-        List<InetSocketAddress> bootstrapNodes = new ArrayList<>();
-        for (String node : config.getDhtBootstrapNodes()) {
-          String[] parts = node.split(":");
-          bootstrapNodes.add(new InetSocketAddress(parts[0], Integer.parseInt(parts[1])));
-        }
-        dhtNode.bootstrap(bootstrapNodes);
+        bootstrapDht(dhtNode);
       }
 
       // Start TUI
@@ -262,6 +258,90 @@ public class TorrentSession implements PeerControl, TransferView {
 
     } finally {
       stop();
+    }
+  }
+
+  /**
+   * The UDP port the DHT node is bound to.
+   *
+   * @return the port, 0 when this session has no DHT node
+   */
+  public int getDhtPort() {
+    DhtNode node = dhtNode;
+    return node == null ? 0 : node.getPort();
+  }
+
+  /**
+   * How many DHT nodes this session has created (1 after start, more after each restart).
+   *
+   * @return the count
+   */
+  public int getDhtGeneration() {
+    return dhtGeneration.get();
+  }
+
+  /**
+   * Addresses the DHT node has heard from (its working routing nodes).
+   *
+   * @return nodes, empty without a DHT node
+   */
+  public List<InetSocketAddress> getDhtWorkingNodes() {
+    DhtNode node = dhtNode;
+    return node == null ? List.of() : node.getWorkingNodes();
+  }
+
+  private volatile List<String> dhtBootstrapUsed = List.of();
+
+  private void bootstrapDht(DhtNode node) {
+    List<String> configured = config.getDhtBootstrapNodes();
+    List<InetSocketAddress> bootstrapNodes = new ArrayList<>();
+    for (String entry : configured) {
+      try {
+        int colon = entry.lastIndexOf(':');
+        bootstrapNodes.add(new InetSocketAddress(entry.substring(0, colon),
+            Integer.parseInt(entry.substring(colon + 1).trim())));
+      } catch (RuntimeException e) {
+        logger.warn("Ignoring DHT bootstrap node '%s': %s", entry, e.getMessage());
+      }
+    }
+    dhtBootstrapUsed = configured;
+    node.bootstrap(bootstrapNodes);
+  }
+
+  /**
+   * Follow the DHT settings of the configuration: close the node when DHT is switched off, start one when it is switched
+   * on, and restart it (new port, new bootstrap nodes) when the port or the bootstrap nodes changed. Does nothing when
+   * nothing changed.
+   */
+  public synchronized void applyDhtSettings() {
+    if (!running.get() || pieceManager == null) {
+      return;
+    }
+    DhtNode current = dhtNode;
+    if (!config.isDhtEnabled()) {
+      if (current != null) {
+        dhtNode = null;
+        current.close();
+        logger.info("DHT switched off");
+      }
+      return;
+    }
+    if (current != null && current.getPort() == config.getDhtPort()
+        && dhtBootstrapUsed.equals(config.getDhtBootstrapNodes())) {
+      return;
+    }
+    if (current != null) {
+      dhtNode = null;
+      current.close();
+    }
+    try {
+      DhtNode replacement = new DhtNode(dhtSettings());
+      dhtNode = replacement;
+      dhtGeneration.incrementAndGet();
+      logger.info("Restarted the DHT node on port %d", replacement.getPort());
+      bootstrapDht(replacement);
+    } catch (Exception e) {
+      logger.warn("Failed to restart the DHT node: %s", e.getMessage());
     }
   }
 
@@ -1102,6 +1182,7 @@ public class TorrentSession implements PeerControl, TransferView {
     if (config.isDhtEnabled()) {
       try {
         dhtNode = new DhtNode(dhtSettings());
+        dhtGeneration.incrementAndGet();
       } catch (Exception e) {
         logger.warn("Failed to start DHT node: %s", e.getMessage());
       }

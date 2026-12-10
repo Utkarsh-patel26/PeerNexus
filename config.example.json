@@ -22,6 +22,7 @@
   "connectionTimeoutMs": 5000,
   "upnpEnabled": false,
   "autoStart": true,
+  "closeToTray": true,
   "dhtPort": 6881,
   "dhtBootstrapNodes": [
     "router.bittorrent.com:6881",

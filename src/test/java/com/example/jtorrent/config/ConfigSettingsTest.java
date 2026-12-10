@@ -40,6 +40,7 @@ class ConfigSettingsTest {
         c.setConnectionTimeoutMs(2500);
         c.setUpnpEnabled(true);
         c.setAutoStart(false);
+        c.setCloseToTray(false);
         c.setEncryption(com.example.jtorrent.encryption.EncryptionMode.FORCED);
         c.setStreamPort(40002);
         c.setWebPort(40003);
@@ -55,6 +56,7 @@ class ConfigSettingsTest {
         assertThat(c.getPieceTimeout()).isEqualTo(15000);
         assertThat(c.getRequestQueueSize()).isEqualTo(15);
         assertThat(c.isAutoStart()).isTrue();
+        assertThat(c.isCloseToTray()).as("closing the window keeps the app in the tray by default").isTrue();
         assertThat(c.isSeedAfterComplete()).isTrue();
         assertThat(c.isUpnpEnabled()).isFalse();
         assertThat(c.getStreamPort()).isEqualTo(8082);
@@ -70,6 +72,7 @@ class ConfigSettingsTest {
         assertThat(loaded.getConnectionTimeoutMs()).isEqualTo(2500);
         assertThat(loaded.isUpnpEnabled()).isTrue();
         assertThat(loaded.isAutoStart()).isFalse();
+        assertThat(loaded.isCloseToTray()).isFalse();
         assertThat(loaded.isSeedAfterComplete()).isFalse();
         assertThat(loaded.getDhtPort()).isEqualTo(40001);
         assertThat(loaded.getDhtBootstrapNodes()).containsExactly("a.example:6881", "b.example:1234");

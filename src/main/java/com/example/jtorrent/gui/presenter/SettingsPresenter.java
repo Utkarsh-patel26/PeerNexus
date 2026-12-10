@@ -20,7 +20,7 @@ public final class SettingsPresenter {
       String maxUploadKBps, String maxDownloadKBps, String uploadSlots, boolean dhtEnabled, String dhtPort,
       String bootstrapNodes, String downloadDirectory, String stateDirectory, boolean autoStart,
       boolean seedAfterComplete, String logLevel, String logFile, String pieceTimeoutSeconds,
-      String requestQueueSize, String streamPort, String encryption) {
+      String requestQueueSize, String streamPort, String encryption, boolean closeToTray) {
   }
 
   /**
@@ -53,7 +53,7 @@ public final class SettingsPresenter {
         String.join("\n", c.getDhtBootstrapNodes()), c.getDownloadDirectory(), c.getStateDirectory(), c.isAutoStart(),
         c.isSeedAfterComplete(), c.getLogLevel(), c.getLogFile() == null ? "" : c.getLogFile(),
         String.valueOf(c.getPieceTimeout() / 1000), String.valueOf(c.getRequestQueueSize()),
-        String.valueOf(c.getStreamPort()), c.getEncryption().id());
+        String.valueOf(c.getStreamPort()), c.getEncryption().id(), c.isCloseToTray());
   }
 
   /**
@@ -89,6 +89,7 @@ public final class SettingsPresenter {
     updated.setStateDirectory(required(errors, "stateDirectory", "State directory", form.stateDirectory(),
         updated.getStateDirectory()));
     updated.setAutoStart(form.autoStart());
+    updated.setCloseToTray(form.closeToTray());
     updated.setSeedAfterComplete(form.seedAfterComplete());
     try {
       updated.setLogLevel(LoggingSettings.parseLevel(form.logLevel()).name());

@@ -57,7 +57,15 @@ public class JTorrentApplication extends Application {
       }
 
       // Handle window close
+      com.example.jtorrent.gui.presenter.CloseRequestPresenter closing =
+          new com.example.jtorrent.gui.presenter.CloseRequestPresenter(mainController.getServices().config());
       primaryStage.setOnCloseRequest(event -> {
+        if (closing.onCloseRequested(trayManager != null && trayManager.isInstalled())
+            == com.example.jtorrent.gui.presenter.CloseRequestPresenter.Action.HIDE_TO_TRAY) {
+          event.consume();
+          primaryStage.hide();
+          return;
+        }
         if (trayManager != null) {
           trayManager.stop();
         }
@@ -101,7 +109,10 @@ public class JTorrentApplication extends Application {
           mainController.shutdown();
           javafx.application.Platform.exit();
         }));
-    trayManager.start();
+    if (trayManager.start()) {
+      // the window may now be hidden while the tray keeps the application alive
+      javafx.application.Platform.setImplicitExit(false);
+    }
   }
 
   /**

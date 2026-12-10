@@ -71,6 +71,7 @@ public class Config {
   private int connectionTimeoutMs = DEFAULT_CONNECTION_TIMEOUT_MS;
   private boolean upnpEnabled = false;
   private boolean autoStart = true;
+  private boolean closeToTray = true;
   private com.example.jtorrent.encryption.EncryptionMode encryption = com.example.jtorrent.encryption.EncryptionMode.DISABLED;
   private List<String> trackerBlacklist = new ArrayList<>();
 
@@ -138,6 +139,7 @@ public class Config {
     config.connectionTimeoutMs = intValue(map, "connectionTimeoutMs", config.connectionTimeoutMs);
     config.upnpEnabled = booleanValue(map, "upnpEnabled", config.upnpEnabled);
     config.autoStart = booleanValue(map, "autoStart", config.autoStart);
+    config.closeToTray = booleanValue(map, "closeToTray", config.closeToTray);
     config.dhtPort = intValue(map, "dhtPort", config.dhtPort);
     config.dhtBootstrapNodes = textListValue(map, "dhtBootstrapNodes", config.dhtBootstrapNodes);
     config.pieceTimeout = intValue(map, "pieceTimeoutMs", config.pieceTimeout);
@@ -241,6 +243,7 @@ public class Config {
     map.put("connectionTimeoutMs", connectionTimeoutMs);
     map.put("upnpEnabled", upnpEnabled);
     map.put("autoStart", autoStart);
+    map.put("closeToTray", closeToTray);
     map.put("dhtPort", dhtPort);
     map.put("dhtBootstrapNodes", dhtBootstrapNodes);
     map.put("pieceTimeoutMs", pieceTimeout);
@@ -474,6 +477,15 @@ public class Config {
    *
    * @return true if downloads start automatically
    */
+  /** Closing the main window hides it in the tray (when there is a tray) instead of quitting. */
+  public boolean isCloseToTray() {
+    return closeToTray;
+  }
+
+  public void setCloseToTray(boolean closeToTray) {
+    this.closeToTray = closeToTray;
+  }
+
   public boolean isAutoStart() {
     return autoStart;
   }
@@ -611,6 +623,7 @@ public class Config {
     copy.connectionTimeoutMs = this.connectionTimeoutMs;
     copy.upnpEnabled = this.upnpEnabled;
     copy.autoStart = this.autoStart;
+    copy.closeToTray = this.closeToTray;
     copy.webPort = this.webPort;
     copy.webSocketPort = this.webSocketPort;
     copy.streamPort = this.streamPort;
@@ -652,6 +665,7 @@ public class Config {
     this.connectionTimeoutMs = other.connectionTimeoutMs;
     this.upnpEnabled = other.upnpEnabled;
     this.autoStart = other.autoStart;
+    this.closeToTray = other.closeToTray;
     this.webPort = other.webPort;
     this.webSocketPort = other.webSocketPort;
     this.streamPort = other.streamPort;

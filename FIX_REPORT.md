@@ -649,7 +649,7 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
   `FakePexPeer` is test code, `UtPex` was written to its tests.
 - Open: PEX flags 0x01 (encryption) are not set; `dropped` is not sent for peers we never announced.
 
-## Batch 6.4 — W5: port mapping and IPv6 (commit `PENDING-6.4`)
+## Batch 6.4 — W5: port mapping and IPv6 (commit `ff13d1c`)
 
 - `network/PortMappingService` rewritten: UPnP IGD first, then NAT-PMP, then PCP; the stub "UPnP fallback not in this class"
   is gone. `UPnPManager` moved from `core` to `network` and is used by the service. Gateway addresses and ports are
@@ -674,6 +674,23 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
   covered by `CompactNodesTest`; no new DHT test was added.
 - Open: UDP trackers have no IPv6 peers (the protocol has none); `IPv6Support` remains unused; no real-router test.
 
+## Batch 6.5 — close to tray, DHT restart at runtime (commit `PENDING-6.5`)
+
+- Config `closeToTray` (default true, JSON key `closeToTray`, in `config.example.json`, a checkbox in the settings dialog and a
+  field of `SettingsPresenter.Form`). `gui/presenter/CloseRequestPresenter.onCloseRequested(trayInstalled)` returns
+  `HIDE_TO_TRAY` only when the tray icon is installed and the option is on; otherwise `QUIT`. `JTorrentApplication` consumes the
+  close event and hides the stage for `HIDE_TO_TRAY` and sets `Platform.setImplicitExit(false)` once the tray is up;
+  `SystemTrayManager.isInstalled()` is new.
+- `TorrentSession.applyDhtSettings()`: closes the node when DHT is switched off, starts one when switched on, restarts it
+  when the DHT port or the bootstrap nodes changed, does nothing when unchanged. `TorrentSessionManager.applyConfigLimits()`
+  calls it for every session on a background thread (bootstrapping can be slow). Accessors `getDhtPort()`,
+  `getDhtWorkingNodes()`, `getDhtGeneration()`.
+- Tests: `CloseRequestPresenterTest` (4, RED: 2 assertion failures against a stub that always quit), `ConfigSettingsTest` and
+  `SettingsPresenterTest` extended (RED: 2 assertion failures, from a stub setter), `DhtRestartTest` (5; RED: 3 condition
+  timeouts, the node never moved), `SystemTrayManagerTest` +1 (written with the code, no RED run).
+- Open: the stage hide/show on close is JavaFX code and is exercised only through the presenter; there is no TestFX run of the
+  real window. Each session still owns its own DHT node, so several sessions on one DHT port fight over it (pre-existing).
+
 ## Not started
 
 P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20,
@@ -682,5 +699,5 @@ final test counts / coverage before-after / README change list.
 
 ## Test counts so far
 
-Last full run: 1376 run (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
+Last full run: 1386 run (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
 16 % branch); before/after coverage figures will be added in the final report.

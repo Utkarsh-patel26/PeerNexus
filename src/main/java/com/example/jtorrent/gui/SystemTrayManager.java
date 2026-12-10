@@ -32,6 +32,7 @@ public class SystemTrayManager {
   private final Runnable addTorrent;
   private final Runnable exit;
   private volatile Runnable cancelRefresh = () -> { };
+  private volatile boolean installed;
 
   /**
    * Create the manager.
@@ -66,9 +67,19 @@ public class SystemTrayManager {
     if (!port.install(this::onCommand, showWindow)) {
       return false;
     }
+    installed = true;
     refresh();
     cancelRefresh = timer.schedule(REFRESH_MILLIS, this::refresh);
     return true;
+  }
+
+  /**
+   * Whether the icon is in the tray.
+   *
+   * @return true after a successful {@link #start()} and before {@link #stop()}
+   */
+  public boolean isInstalled() {
+    return installed;
   }
 
   /** Recompute the tooltip and icon from the live sessions. */
@@ -141,6 +152,7 @@ public class SystemTrayManager {
   public void stop() {
     cancelRefresh.run();
     cancelRefresh = () -> { };
+    installed = false;
     port.remove();
   }
 }
