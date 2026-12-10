@@ -21,6 +21,7 @@ public class JTorrentApplication extends Application {
   private static final int WINDOW_HEIGHT = 800;
 
   private MainWindowController mainController;
+  private SystemTrayManager trayManager;
 
   /**
    * Start the application.
@@ -57,16 +58,50 @@ public class JTorrentApplication extends Application {
 
       // Handle window close
       primaryStage.setOnCloseRequest(event -> {
+        if (trayManager != null) {
+          trayManager.stop();
+        }
         mainController.shutdown();
       });
 
       primaryStage.show();
+      startTray(primaryStage);
     } catch (Exception e) {
       e.printStackTrace();
       // Avoid forcing a non-zero process exit for recoverable UI errors.
       // Let JavaFX tear down normally.
       javafx.application.Platform.exit();
     }
+  }
+
+  /** Show the tray icon if this desktop has a tray. */
+  private void startTray(Stage stage) {
+    if (!com.example.jtorrent.gui.tray.AwtTrayPort.isAvailable()) {
+      return;
+    }
+    GuiServices services = mainController.getServices();
+    Runnable showWindow = () -> javafx.application.Platform.runLater(() -> {
+      stage.show();
+      stage.setIconified(false);
+      stage.toFront();
+    });
+    trayManager = new SystemTrayManager(new com.example.jtorrent.gui.tray.AwtTrayPort(), services.sessions(),
+        () -> java.nio.file.Paths.get(services.config().getDownloadDirectory()).toAbsolutePath(),
+        folder -> {
+          java.nio.file.Files.createDirectories(folder);
+          java.awt.Desktop.getDesktop().open(folder.toFile());
+        },
+        com.example.jtorrent.core.PeriodicRunner.system(), showWindow,
+        () -> javafx.application.Platform.runLater(() -> {
+          stage.show();
+          stage.toFront();
+          mainController.getDownloadManager().showAddTorrentDialog();
+        }),
+        () -> javafx.application.Platform.runLater(() -> {
+          mainController.shutdown();
+          javafx.application.Platform.exit();
+        }));
+    trayManager.start();
   }
 
   /**

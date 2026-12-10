@@ -116,6 +116,42 @@ public class TorrentSessionManager {
     }
 
     /**
+     * Stop every torrent that is running (they stay in the list and can be resumed).
+     *
+     * @return how many were stopped
+     */
+    public int pauseAll() {
+        int paused = 0;
+        for (TorrentSession session : sessions.values()) {
+            if (session.isRunning()) {
+                session.stop();
+                paused++;
+            }
+        }
+        return paused;
+    }
+
+    /**
+     * Start every torrent that is not running.
+     *
+     * @return how many were started
+     */
+    public int resumeAll() {
+        int resumed = 0;
+        for (Map.Entry<String, TorrentSession> entry : sessions.entrySet()) {
+            if (!entry.getValue().isRunning()) {
+                try {
+                    startTorrent(entry.getKey());
+                    resumed++;
+                } catch (Exception e) {
+                    logger.error("Failed to resume torrent %s: %s", entry.getKey(), e.getMessage());
+                }
+            }
+        }
+        return resumed;
+    }
+
+    /**
      * Info hash under which a session is registered.
      *
      * @param session session

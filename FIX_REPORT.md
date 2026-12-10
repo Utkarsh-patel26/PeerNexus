@@ -538,7 +538,7 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
 - **Open:** a change of the DHT port or bootstrap nodes only applies to torrents started afterwards (the DHT node is created per
   session); the dialog's max-peers is per torrent (global max is still config-only); UPnP is not active (W5).
 
-## Batch 5.5 — P16 + W12: properties dialog and per-file priorities (commit `PENDING-5.5`)
+## Batch 5.5 — P16 + W12: properties dialog and per-file priorities (commit `058a34e`)
 
 - **Was:** `showPropertiesForSelected` was a `TODO`; `TorrentInfoPanel` existed but nothing opened it, its file tab had checkboxes
   that did nothing and its tracker tab showed made-up "Unknown / 0 / 0" status columns. `DownloadState` stored `filePriorities`
@@ -560,6 +560,23 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
   until the torrent is resumed; the properties dialog is not covered by a scene test (its logic is in the presenter, as agreed);
   the Peers and Piece Map tabs of `TorrentInfoPanel` were not touched.
 
+## Batch 5.6 — P17: system tray (commit `PENDING-5.6`)
+
+- **Was:** `SystemTrayManager` was never instantiated; its pause/resume/add handlers were `TODO`s, its status fields were
+  "reserved", and "Open Downloads Folder" opened `~/Downloads` regardless of the settings.
+- **Now:** `java.awt.SystemTray` sits behind `TrayPort` (`AwtTrayPort` is the only class that touches AWT).
+  `SystemTrayManager` is AWT/JavaFX-free: Pause All / Resume All call the new `TorrentSessionManager.pauseAll()/resumeAll()`
+  (stop every running torrent / start every stopped one, returning the count), Add Torrent runs the add dialog, Open Downloads
+  Folder opens the configured download directory (a failure is shown as a balloon instead of swallowed), Show and double-click
+  show the window, Exit removes the icon and quits. The tooltip is recomputed every 2 s from the live sessions: downloading and
+  seeding counts, peers, real download and upload rates; the icon follows. `JTorrentApplication` starts it only when
+  `AwtTrayPort.isAvailable()`.
+- **RED:** `SystemTrayManagerTest` 11 of 12 failed on assertions (the stub installed the tray but did nothing; the twelfth, "tray
+  cannot be used", passed against the stub because `false` was its answer); `TorrentSessionManagerPauseResumeTest` failed with
+  `expected 1 but was 0`.
+- **Open:** `AwtTrayPort` itself is not unit-tested (it needs a desktop with a tray; the logic above it is); closing the window
+  still quits the application, it does not minimise to the tray.
+
 ## Not started
 
 P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20,
@@ -568,5 +585,5 @@ final test counts / coverage before-after / README change list.
 
 ## Test counts so far
 
-Last full run: 1292 run (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
+Last full run: 1325 run (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
 16 % branch); before/after coverage figures will be added in the final report.
