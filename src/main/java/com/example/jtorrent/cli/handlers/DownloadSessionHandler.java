@@ -67,7 +67,7 @@ public final class DownloadSessionHandler implements CommandHandler {
     }
   }
 
-  private static void applyCommandLineOverrides(Config config, CliArgs args) {
+  static void applyCommandLineOverrides(Config config, CliArgs args) {
     if (args.maxUpload != null) {
       config.setMaxUploadBytesPerSec(args.maxUpload * (long) KB_TO_BYTES);
     }

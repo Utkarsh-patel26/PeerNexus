@@ -76,6 +76,10 @@ public class TorrentSession implements TransferView {
   @SuppressWarnings("unused") // TODO: Integrate bandwidth limiting
   private BandwidthLimiter bandwidthLimiter;
   private PeerConnectionManager connectionManager;
+  /** True when the limiter and connection manager belong to the application and are shared by all torrents. */
+  private boolean sharedLimits;
+  /** Peers turned away because a connection limit was reached; retried when a slot frees up. */
+  private final java.util.Queue<InetSocketAddress> deferredPeers = new java.util.concurrent.ConcurrentLinkedQueue<>();
   private BlockRequestTracker requestTracker;
   private TransferStats transferStats;
   private RequestScheduler requestScheduler;
@@ -294,7 +298,11 @@ public class TorrentSession implements TransferView {
 
       // Shutdown connection manager (closes all peer connections)
       if (connectionManager != null) {
-        connectionManager.shutdown();
+        if (sharedLimits) {
+          connectionManager.removeTorrent(bytesToHex(torrentFile.infoHash()));
+        } else {
+          connectionManager.shutdown();
+        }
       }
 
       // Save state
@@ -540,6 +548,28 @@ public class TorrentSession implements TransferView {
   /**
    * Initialize download components.
    */
+  /**
+   * Use the application-wide bandwidth limiter and connection manager, so caps and connection limits apply across
+   * every torrent. Call before {@link #start()}.
+   *
+   * @param limiter shared bandwidth limiter
+   * @param manager shared connection manager
+   */
+  /**
+   * The limiter applied to this session's peer connections (created from the config unless shared).
+   *
+   * @return limiter, or null before the session has been initialised
+   */
+  public BandwidthLimiter getBandwidthLimiter() {
+    return bandwidthLimiter;
+  }
+
+  public void useSharedLimits(BandwidthLimiter limiter, PeerConnectionManager manager) {
+    this.bandwidthLimiter = limiter;
+    this.connectionManager = manager;
+    this.sharedLimits = true;
+  }
+
   private void initializeComponents() throws IOException {
     logger.debug("Initializing components");
 
@@ -607,14 +637,18 @@ public class TorrentSession implements TransferView {
     choker = new Choker(config.getUploadSlots(), logger);
 
     // Bandwidth limiter
-    bandwidthLimiter = new BandwidthLimiter(
-        config.getMaxUploadBytesPerSec(),
-        config.getMaxDownloadBytesPerSec(),
-        0 // No per-socket limit
-    );
+    if (bandwidthLimiter == null) {
+      bandwidthLimiter = new BandwidthLimiter(
+          config.getMaxUploadBytesPerSec(),
+          config.getMaxDownloadBytesPerSec());
+    }
 
-    // Peer connection manager
-    connectionManager = new PeerConnectionManager();
+    // Peer connection manager (shared across torrents when the application provides one)
+    if (connectionManager == null) {
+      connectionManager = new PeerConnectionManager();
+      connectionManager.setMaxGlobalPeers(config.getMaxGlobalPeers());
+    }
+    connectionManager.setMaxPeersPerTorrent(bytesToHex(torrentFile.infoHash()), config.getMaxPeers());
 
     // Block request tracker for pipelining
     requestTracker = new BlockRequestTracker();
@@ -1164,10 +1198,22 @@ public class TorrentSession implements TransferView {
   private void handleIncomingPeer(Socket clientSocket, InetSocketAddress remoteAddress) {
     PeerConnection peer = null;
     String peerIdStr = remoteAddress.toString();
+    String torrentId = bytesToHex(torrentFile.infoHash());
+    boolean halfOpen = false;
+    boolean registered = false;
 
     try {
+      // Respect the connection limits for inbound peers too
+      if (!connectionManager.beginConnect(torrentId)) {
+        logger.debug("[UPLOAD] Connection limit reached, refusing incoming peer %s", remoteAddress);
+        clientSocket.close();
+        return;
+      }
+      halfOpen = true;
+
       // Create peer connection and accept the socket
       peer = new PeerConnection(torrentFile.infoHash(), getPeerId());
+      peer.setBandwidthLimiter(bandwidthLimiter, torrentId);
       peer.accept(clientSocket, 30000); // 30 second timeout
 
       // Wait for and complete handshake
@@ -1175,6 +1221,16 @@ public class TorrentSession implements TransferView {
 
       if (!peer.isHandshakeComplete()) {
         logger.debug("[UPLOAD] Handshake failed with incoming peer %s", remoteAddress);
+        peer.close();
+        return;
+      }
+
+      registered = connectionManager.registerPeer(remoteAddress, peer,
+          new PeerStats(peerIdStr, remoteAddress), torrentId);
+      connectionManager.endConnect(torrentId);
+      halfOpen = false;
+      if (!registered) {
+        logger.debug("[UPLOAD] Could not register incoming peer %s (limits reached)", remoteAddress);
         peer.close();
         return;
       }
@@ -1285,6 +1341,12 @@ public class TorrentSession implements TransferView {
       logger.debug("[UPLOAD] Error handling incoming peer %s: %s", remoteAddress, e.getMessage());
     } finally {
       // Cleanup
+      if (halfOpen) {
+        connectionManager.endConnect(torrentId);
+      }
+      if (registered) {
+        connectionManager.removePeer(remoteAddress, "incoming peer finished");
+      }
       onPeerDisconnected(remoteAddress);
       inboundPeers.remove(remoteAddress);
       peerIdToConnection.remove(peerIdStr);
@@ -1378,6 +1440,7 @@ public class TorrentSession implements TransferView {
     while (running.get() && !pieceManager.isComplete()) {
       try {
         Thread.sleep(1000);
+        startDeferredPeers(executor, workers);
 
         // Update state periodically
         long now = System.currentTimeMillis();
@@ -1514,6 +1577,24 @@ public class TorrentSession implements TransferView {
     }
   }
 
+  private void deferPeer(InetSocketAddress peerAddress) {
+    if (running.get() && !deferredPeers.contains(peerAddress)) {
+      deferredPeers.add(peerAddress);
+    }
+  }
+
+  /** Give peers that were turned away at a connection limit another try now that slots may have freed up. */
+  private void startDeferredPeers(ExecutorService executor, List<Future<?>> workers) {
+    String torrentId = bytesToHex(torrentFile.infoHash());
+    while (!deferredPeers.isEmpty() && connectionManager.canAcceptMorePeers(torrentId)) {
+      InetSocketAddress next = deferredPeers.poll();
+      if (next == null) {
+        break;
+      }
+      workers.add(executor.submit(() -> downloadFromPeer(next)));
+    }
+  }
+
   /**
    * Download pieces from a single peer.
    */
@@ -1522,18 +1603,22 @@ public class TorrentSession implements TransferView {
     PeerStats stats = null;
     boolean isPeerSeeder = false;
     String torrentId = bytesToHex(torrentFile.infoHash());
+    java.util.concurrent.atomic.AtomicBoolean halfOpen = new java.util.concurrent.atomic.AtomicBoolean();
     long connectionStartTime = System.currentTimeMillis();
 
     try {
       logger.info("Attempting to connect to peer: %s", peerAddress);
 
-      // Check if we can accept more peers
-      if (!connectionManager.canAcceptMorePeers(torrentId)) {
-        logger.debug("Peer limit reached for torrent, skipping %s", peerAddress);
+      // Reserve a connection slot (global, per-torrent and half-open limits); retried later when none is free
+      if (!connectionManager.beginConnect(torrentId)) {
+        logger.debug("Peer limit reached for torrent, deferring %s", peerAddress);
+        deferPeer(peerAddress);
         return;
       }
+      halfOpen.set(true);
 
       peer = new PeerConnection(torrentFile.infoHash(), getPeerId());
+      peer.setBandwidthLimiter(bandwidthLimiter, torrentId);
       stats = new PeerStats(peerAddress.toString(), peerAddress);
 
       peer.connect(peerAddress, 5000);
@@ -1574,8 +1659,13 @@ public class TorrentSession implements TransferView {
           peer.amChoking(), peer.peerChoking());
 
       // Register peer with connection manager
-      if (!connectionManager.registerPeer(peerAddress, peer, stats, torrentId)) {
+      boolean registered = connectionManager.registerPeer(peerAddress, peer, stats, torrentId);
+      if (halfOpen.getAndSet(false)) {
+        connectionManager.endConnect(torrentId);
+      }
+      if (!registered) {
         logger.debug("Failed to register peer %s (limits reached)", peerAddress);
+        deferPeer(peerAddress);
         try {
           peer.close();
         } catch (Exception ignored) {
@@ -2002,6 +2092,9 @@ public class TorrentSession implements TransferView {
       // Clean shutdown - remove from connection manager
       String peerIdStr = peerAddress.toString();
       if (connectionManager != null) {
+        if (halfOpen.getAndSet(false)) {
+          connectionManager.endConnect(torrentId);
+        }
         connectionManager.removePeer(peerAddress, "worker finished");
       }
 

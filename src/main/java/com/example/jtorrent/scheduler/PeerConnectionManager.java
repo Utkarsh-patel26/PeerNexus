@@ -34,6 +34,7 @@ public class PeerConnectionManager {
     // Connection limits
     private static final int MAX_GLOBAL_PEERS = 150;
     private static final int MAX_PEERS_PER_TORRENT = 80;
+    private static final int MAX_HALF_OPEN = 30;
     private static final int MIN_DOWNLOAD_RATE_BYTES_PER_SEC = 1024; // 1 KB/s minimum
     private static final long IDLE_TIMEOUT_MS = 60000; // 60 seconds
     private static final long CLEANUP_INTERVAL_MS = 30000; // 30 seconds
@@ -43,6 +44,13 @@ public class PeerConnectionManager {
     private final Map<String, List<ManagedPeerConnection>> peersByTorrent;
     private final PriorityBlockingQueue<ManagedPeerConnection> peerQueue;
     private final AtomicInteger totalConnections;
+
+    // Configurable limits and connections being established
+    private volatile int maxGlobalPeers = MAX_GLOBAL_PEERS;
+    private volatile int maxHalfOpen = MAX_HALF_OPEN;
+    private final Map<String, Integer> maxPeersByTorrent = new ConcurrentHashMap<>();
+    private final Map<String, AtomicInteger> halfOpenByTorrent = new ConcurrentHashMap<>();
+    private final AtomicInteger halfOpenTotal = new AtomicInteger();
 
     // Peer behavior scoring (misbehavior tracking)
     private PeerScoring peerScoring;
@@ -161,9 +169,9 @@ public class PeerConnectionManager {
         }
 
         // Check global limit
-        if (totalConnections.get() >= MAX_GLOBAL_PEERS) {
+        if (totalConnections.get() >= maxGlobalPeers) {
             logger.debug("Global peer limit reached (%d), rejecting peer %s",
-                    MAX_GLOBAL_PEERS, address);
+                    maxGlobalPeers, address);
             return false;
         }
 
@@ -175,7 +183,7 @@ public class PeerConnectionManager {
             // Calculate combined score for new peer
             double newPeerScore = calculateCombinedScore(address, stats);
 
-            if (torrentPeers.size() >= MAX_PEERS_PER_TORRENT) {
+            if (torrentPeers.size() >= maxPeersFor(torrentId)) {
                 // Try to evict worst peer
                 ManagedPeerConnection worstPeer = findWorstPeer(torrentPeers);
                 if (worstPeer != null && worstPeer.getCombinedScore() < newPeerScore) {
@@ -185,7 +193,7 @@ public class PeerConnectionManager {
                     removePeer(worstPeer.address, "replaced by better peer");
                 } else {
                     logger.debug("Per-torrent peer limit reached (%d) for %s, rejecting peer %s",
-                            MAX_PEERS_PER_TORRENT, torrentId, address);
+                            maxPeersFor(torrentId), torrentId, address);
                     return false;
                 }
             }
@@ -279,12 +287,117 @@ public class PeerConnectionManager {
      * @param torrentId torrent identifier
      * @return true if can accept more
      */
-    public boolean canAcceptMorePeers(String torrentId) {
-        if (totalConnections.get() >= MAX_GLOBAL_PEERS) {
+    /**
+     * Limit one torrent's connections (default {@value #MAX_PEERS_PER_TORRENT}).
+     *
+     * @param torrentId torrent id
+     * @param max       most connections
+     */
+    public void setMaxPeersPerTorrent(String torrentId, int max) {
+        maxPeersByTorrent.put(torrentId, Math.max(0, max));
+    }
+
+    /**
+     * Limit the connections of all torrents together (default {@value #MAX_GLOBAL_PEERS}).
+     *
+     * @param max most connections
+     */
+    public void setMaxGlobalPeers(int max) {
+        this.maxGlobalPeers = Math.max(0, max);
+    }
+
+    /**
+     * Limit connections that are being established (default {@value #MAX_HALF_OPEN}).
+     *
+     * @param max most connections in progress
+     */
+    public void setMaxHalfOpen(int max) {
+        this.maxHalfOpen = Math.max(0, max);
+    }
+
+    /**
+     * Connections being established right now.
+     *
+     * @return count
+     */
+    public int getHalfOpenCount() {
+        return halfOpenTotal.get();
+    }
+
+    /**
+     * Reserve a slot before dialling or accepting. Connections still being established count against the global and
+     * per-torrent limits, so concurrent connects cannot overshoot them. Pair with {@link #endConnect(String)}.
+     *
+     * @param torrentId torrent the connection is for
+     * @return true if the connection may proceed
+     */
+    public synchronized boolean beginConnect(String torrentId) {
+        AtomicInteger torrentHalfOpen = halfOpenByTorrent.computeIfAbsent(torrentId, k -> new AtomicInteger());
+        if (halfOpenTotal.get() >= maxHalfOpen) {
             return false;
         }
+        if (totalConnections.get() + halfOpenTotal.get() >= maxGlobalPeers) {
+            return false;
+        }
+        if (registeredFor(torrentId) + torrentHalfOpen.get() >= maxPeersFor(torrentId)) {
+            return false;
+        }
+        halfOpenTotal.incrementAndGet();
+        torrentHalfOpen.incrementAndGet();
+        return true;
+    }
+
+    /**
+     * Release the reservation taken by {@link #beginConnect(String)}, whether the connection was registered or failed.
+     *
+     * @param torrentId torrent the connection was for
+     */
+    public synchronized void endConnect(String torrentId) {
+        AtomicInteger torrentHalfOpen = halfOpenByTorrent.get(torrentId);
+        if (torrentHalfOpen != null && torrentHalfOpen.get() > 0) {
+            torrentHalfOpen.decrementAndGet();
+            halfOpenTotal.decrementAndGet();
+        }
+    }
+
+    /**
+     * Drop every connection of a torrent and forget its limits (used when a session sharing this manager stops).
+     *
+     * @param torrentId torrent id
+     */
+    public void removeTorrent(String torrentId) {
         List<ManagedPeerConnection> peers = peersByTorrent.get(torrentId);
-        return peers == null || peers.size() < MAX_PEERS_PER_TORRENT;
+        if (peers != null) {
+            List<InetSocketAddress> addresses;
+            synchronized (peers) {
+                addresses = peers.stream().map(p -> p.address).collect(Collectors.toList());
+            }
+            addresses.forEach(a -> removePeer(a, "torrent removed"));
+        }
+        peersByTorrent.remove(torrentId);
+        maxPeersByTorrent.remove(torrentId);
+        halfOpenByTorrent.remove(torrentId);
+    }
+
+    private int maxPeersFor(String torrentId) {
+        return maxPeersByTorrent.getOrDefault(torrentId, MAX_PEERS_PER_TORRENT);
+    }
+
+    private int registeredFor(String torrentId) {
+        List<ManagedPeerConnection> peers = peersByTorrent.get(torrentId);
+        if (peers == null) {
+            return 0;
+        }
+        synchronized (peers) {
+            return peers.size();
+        }
+    }
+
+    public boolean canAcceptMorePeers(String torrentId) {
+        if (totalConnections.get() >= maxGlobalPeers) {
+            return false;
+        }
+        return registeredFor(torrentId) < maxPeersFor(torrentId);
     }
 
     /**

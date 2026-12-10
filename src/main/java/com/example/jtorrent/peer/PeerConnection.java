@@ -281,29 +281,20 @@ public class PeerConnection implements AutoCloseable {
 
     byte[] data = message.serialize();
 
-    // Apply bandwidth limiting if configured
+    // Apply the upload cap: write in the chunks the limiter allows, waiting for tokens between them
     if (bandwidthLimiter != null && socketId != null) {
-      long bytesToSend = data.length;
-      long allowed = bandwidthLimiter.requestUpload(socketId, bytesToSend);
-
-      // If bandwidth is limited, we need to send in chunks
       int offset = 0;
       while (offset < data.length) {
-        if (allowed <= 0) {
-          // No tokens available - wait a bit and retry
-          try {
-            Thread.sleep(10); // 10ms wait
-          } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IOException("Interrupted while waiting for bandwidth", e);
-          }
-          allowed = bandwidthLimiter.requestUpload(socketId, bytesToSend - offset);
+        long allowed;
+        try {
+          allowed = bandwidthLimiter.acquireUpload(socketId, data.length - offset);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          throw new IOException("Interrupted while waiting for bandwidth", e);
         }
-
         int chunkSize = (int) Math.min(allowed, data.length - offset);
         out.write(data, offset, chunkSize);
         offset += chunkSize;
-        allowed = 0; // Request more tokens on next iteration
       }
     } else {
       // No bandwidth limiting - send directly
@@ -414,22 +405,15 @@ public class PeerConnection implements AutoCloseable {
     while (totalRead < length) {
       int remaining = length - totalRead;
 
-      // Apply bandwidth limiting if configured
+      // Apply the download cap: read no more than the limiter allows, waiting for tokens when it is empty
       if (bandwidthLimiter != null && socketId != null) {
-        long allowed = bandwidthLimiter.requestDownload(socketId, remaining);
-
-        if (allowed <= 0) {
-          // No tokens available - wait and retry
-          try {
-            Thread.sleep(10); // 10ms wait
-          } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IOException("Interrupted while waiting for bandwidth", e);
-          }
-          continue;
+        long allowed;
+        try {
+          allowed = bandwidthLimiter.acquireDownload(socketId, remaining);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          throw new IOException("Interrupted while waiting for bandwidth", e);
         }
-
-        // Read up to allowed bytes
         int toRead = (int) Math.min(allowed, remaining);
         int bytesRead = in.read(buffer, offset + totalRead, toRead);
 
@@ -724,11 +708,6 @@ public class PeerConnection implements AutoCloseable {
   @Override
   public void close() {
     connected.set(false);
-
-    // Clean up bandwidth limiter tracking
-    if (bandwidthLimiter != null && socketId != null) {
-      bandwidthLimiter.removeSocket(socketId);
-    }
 
     if (socket != null) {
       try {

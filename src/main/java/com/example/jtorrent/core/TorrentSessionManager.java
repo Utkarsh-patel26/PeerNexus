@@ -5,6 +5,8 @@ import com.example.jtorrent.events.EventBus;
 import com.example.jtorrent.events.TorrentAddedEvent;
 import com.example.jtorrent.events.TorrentRemovedEvent;
 import com.example.jtorrent.logging.Logger;
+import com.example.jtorrent.scheduler.BandwidthLimiter;
+import com.example.jtorrent.scheduler.PeerConnectionManager;
 import java.net.URI;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -22,9 +24,15 @@ public class TorrentSessionManager {
     private final Map<String, TorrentSession> sessions = new ConcurrentHashMap<>();
     private final ExecutorService executor;
     private final EventBus eventBus;
+    private final BandwidthLimiter bandwidthLimiter;
+    private final PeerConnectionManager connectionManager;
 
     public TorrentSessionManager(Config config) {
         this.config = config;
+        this.bandwidthLimiter = new BandwidthLimiter(config.getMaxUploadBytesPerSec(),
+                config.getMaxDownloadBytesPerSec());
+        this.connectionManager = new PeerConnectionManager();
+        this.connectionManager.setMaxGlobalPeers(config.getMaxGlobalPeers());
         this.executor = Executors.newCachedThreadPool(r -> {
             Thread t = new Thread(r, "TorrentSession-Worker");
             t.setDaemon(true);
@@ -38,9 +46,15 @@ public class TorrentSessionManager {
         Path output = Paths.get(outputDir);
 
         TorrentSession session = new TorrentSession(uri, output, config, Logger.getLogger("TorrentSession"));
+        session.useSharedLimits(bandwidthLimiter, connectionManager);
 
         String hash = null;
-        if (session.getTorrentFile() != null) {
+        com.example.jtorrent.parser.TorrentFile parsed = null;
+        if (!input.startsWith("magnet:")) {
+            // The session only parses the file when it starts, so read the info hash from the file here
+            parsed = com.example.jtorrent.parser.TorrentFile.parse(Paths.get(input).toFile());
+            hash = parsed.infoHashHex();
+        } else if (session.getTorrentFile() != null) {
             hash = session.getTorrentFile().infoHashHex();
         }
         if (hash == null || hash.isEmpty()) {
@@ -57,8 +71,9 @@ public class TorrentSessionManager {
 
         sessions.put(hash, session);
         byte[] infoHashBytes = hexToBytes(hash);
-        String name = session.getName() != null ? session.getName() : hash;
-        long size = session.getTorrentFile() != null ? session.getTorrentFile().totalLength() : 0;
+        String name = session.getName() != null ? session.getName() : (parsed != null ? parsed.name() : hash);
+        long size = parsed != null ? parsed.totalLength()
+                : session.getTorrentFile() != null ? session.getTorrentFile().totalLength() : 0;
         eventBus.publish(new TorrentAddedEvent(infoHashBytes, name, size));
         logger.info("Added torrent: %s", hash);
 
@@ -110,6 +125,48 @@ public class TorrentSessionManager {
 
     public String getDownloadDirectory() {
         return config.getDownloadDirectory();
+    }
+
+    /**
+     * The limiter shared by every torrent.
+     *
+     * @return limiter
+     */
+    public BandwidthLimiter getBandwidthLimiter() {
+        return bandwidthLimiter;
+    }
+
+    /**
+     * The connection budget shared by every torrent.
+     *
+     * @return connection manager
+     */
+    public PeerConnectionManager getConnectionManager() {
+        return connectionManager;
+    }
+
+    /**
+     * Change the global speed caps while torrents run; also stored in the config.
+     *
+     * @param uploadBytesPerSec   upload cap, 0 = unlimited
+     * @param downloadBytesPerSec download cap, 0 = unlimited
+     */
+    public void setSpeedLimits(long uploadBytesPerSec, long downloadBytesPerSec) {
+        config.setMaxUploadBytesPerSec(uploadBytesPerSec);
+        config.setMaxDownloadBytesPerSec(downloadBytesPerSec);
+        bandwidthLimiter.setGlobalUploadLimit(uploadBytesPerSec);
+        bandwidthLimiter.setGlobalDownloadLimit(downloadBytesPerSec);
+    }
+
+    /**
+     * Cap one torrent in addition to the global caps.
+     *
+     * @param hash                info hash (hex)
+     * @param uploadBytesPerSec   upload cap, 0 = unlimited
+     * @param downloadBytesPerSec download cap, 0 = unlimited
+     */
+    public void setTorrentSpeedLimits(String hash, long uploadBytesPerSec, long downloadBytesPerSec) {
+        bandwidthLimiter.setTorrentLimits(hash, uploadBytesPerSec, downloadBytesPerSec);
     }
 
     public void shutdown() {

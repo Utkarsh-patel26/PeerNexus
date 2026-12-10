@@ -16,6 +16,7 @@ public class Config {
 
   private static final int DEFAULT_PORT = 6881;
   private static final int DEFAULT_MAX_PEERS = 50;
+  private static final int DEFAULT_MAX_GLOBAL_PEERS = 200;
   private static final int DEFAULT_UPLOAD_SLOTS = 4;
   private static final long DEFAULT_MAX_UPLOAD_BPS = 0; // unlimited
   private static final long DEFAULT_MAX_DOWNLOAD_BPS = 0; // unlimited
@@ -32,6 +33,7 @@ public class Config {
   // Network settings
   private int port = DEFAULT_PORT;
   private int maxPeers = DEFAULT_MAX_PEERS;
+  private int maxGlobalPeers = DEFAULT_MAX_GLOBAL_PEERS;
   private String listenAddress = "0.0.0.0";
 
   // Transfer settings
@@ -85,6 +87,9 @@ public class Config {
 
       if (map.containsKey("port")) {
         config.port = ((Number) map.get("port")).intValue();
+      }
+      if (map.containsKey("maxGlobalPeers")) {
+        config.maxGlobalPeers = ((Number) map.get("maxGlobalPeers")).intValue();
       }
       if (map.containsKey("maxPeers")) {
         config.maxPeers = ((Number) map.get("maxPeers")).intValue();
@@ -198,6 +203,7 @@ public class Config {
     sb.append("{\n");
     sb.append("  \"port\": ").append(port).append(",\n");
     sb.append("  \"maxPeers\": ").append(maxPeers).append(",\n");
+    sb.append("  \"maxGlobalPeers\": ").append(maxGlobalPeers).append(",\n");
     sb.append("  \"listenAddress\": \"").append(listenAddress).append("\",\n");
     sb.append("  \"uploadSlots\": ").append(uploadSlots).append(",\n");
     sb.append("  \"maxUploadKBps\": ").append(maxUploadBytesPerSec / 1024).append(",\n");
@@ -255,6 +261,19 @@ public class Config {
 
   public void setMaxPeers(int maxPeers) {
     this.maxPeers = maxPeers;
+  }
+
+  /**
+   * Most peer connections across all torrents together.
+   *
+   * @return limit
+   */
+  public int getMaxGlobalPeers() {
+    return maxGlobalPeers;
+  }
+
+  public void setMaxGlobalPeers(int maxGlobalPeers) {
+    this.maxGlobalPeers = maxGlobalPeers;
   }
 
   public String getListenAddress() {
@@ -463,6 +482,7 @@ public class Config {
     Config copy = new Config();
     copy.port = this.port;
     copy.maxPeers = this.maxPeers;
+    copy.maxGlobalPeers = this.maxGlobalPeers;
     copy.listenAddress = this.listenAddress;
     copy.uploadSlots = this.uploadSlots;
     copy.maxUploadBytesPerSec = this.maxUploadBytesPerSec;
@@ -495,6 +515,7 @@ public class Config {
   public void copyFrom(Config other) {
     this.port = other.port;
     this.maxPeers = other.maxPeers;
+    this.maxGlobalPeers = other.maxGlobalPeers;
     this.listenAddress = other.listenAddress;
     this.uploadSlots = other.uploadSlots;
     this.maxUploadBytesPerSec = other.maxUploadBytesPerSec;

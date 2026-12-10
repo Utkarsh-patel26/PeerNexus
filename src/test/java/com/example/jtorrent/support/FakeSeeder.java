@@ -37,6 +37,7 @@ public final class FakeSeeder implements AutoCloseable {
     private final List<byte[]> remotePeerIds = new CopyOnWriteArrayList<>();
     private final CountDownLatch firstHandshake = new CountDownLatch(1);
     private final AtomicLong bytesServed = new AtomicLong();
+    private final List<Socket> sockets = new CopyOnWriteArrayList<>();
     private volatile boolean serving = true;
 
     public FakeSeeder(byte[] infoHash, byte[] content, int pieceLength) throws IOException {
@@ -74,6 +75,7 @@ public final class FakeSeeder implements AutoCloseable {
         while (!server.isClosed()) {
             try {
                 Socket socket = server.accept();
+                sockets.add(socket);
                 pool.submit(() -> serve(socket));
             } catch (IOException e) {
                 return;
@@ -120,6 +122,13 @@ public final class FakeSeeder implements AutoCloseable {
             server.close();
         } catch (IOException ignored) {
             // closing
+        }
+        for (Socket socket : sockets) {
+            try {
+                socket.close();
+            } catch (IOException ignored) {
+                // closing
+            }
         }
         pool.shutdownNow();
     }

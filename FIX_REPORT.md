@@ -303,7 +303,7 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
   language server was re-importing the project after my pom edit (CPU starvation); both pass alone and the full rerun
   was green.
 
-## Batch 4.1 — P11 follow-up: DHT timer on the injected runner, persisted routing table (commit `PENDING-4.1`)
+## Batch 4.1 — P11 follow-up: DHT timer on the injected runner, persisted routing table (commit `9db6ea2`)
 
 - **Problem:** the bucket refresh ran on its own real-time `ScheduledExecutorService`, the routing table and node id were
   lost on every restart (full bootstrap each time).
@@ -319,6 +319,52 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
 - **Test adjusted:** the seeding test asserted the *last* scheduled period was 10 000 ms; it now asserts the list of periods
   contains it (the DHT may share the runner).
 
+## Batch 4.2 — P14 + W6: bandwidth and connection limits (commit `PENDING-4.2`)
+
+- **Problem:** `TorrentSession` built a `BandwidthLimiter` from the config but never attached it to a `PeerConnection`, so
+  `maxUpload`/`maxDownload` (and `--max-upload/--max-download`) did nothing. Three limiter classes existed
+  (`BandwidthLimiter`, `RateLimiter`, `PerTorrentBandwidthLimiter`) plus an unused `ConnectionLimiter`; none ran on an
+  injectable clock. `PeerConnectionManager` limits were fixed constants (150 / 80), per session, and peers turned
+  away at the limit were never retried. Inbound peers bypassed all limits.
+- **Real bug found on the way:** `TorrentSessionManager.addTorrent` of a `.torrent` file always threw "Cannot determine info
+  hash" (the session parses the file only in `start()`), so the REST add path worked for magnets only. Failing tests:
+  the three `TorrentSessionManagerLimitsTest` tests errored with exactly that message. Fixed by reading the hash from the file.
+- **Tests (all on simulated time):**
+  - `BandwidthLimiterTest` (12): 100 KB/s download and upload caps grant 1000 KB +/-5% over 10 s; independent directions;
+    0 = uncapped (also after a cap was removed); a runtime change is in force after one 100 ms refill interval
+    (lowered and raised); per-torrent plus global caps; bytes taken from a torrent bucket are given back when the global cap
+    grants less; `acquire*` waits on the injected sleeper (500 KB at 100 KB/s = ~5 simulated s); concurrent callers never
+    exceed the bucket.
+  - `PeerConnectionBandwidthTest` (3): over a real loopback socket pair, 992 KB read under a 100 KB/s download cap
+    advances the simulated clock by 9-10.5 s, the same for writes under an upload cap, none without a limiter.
+  - `PeerConnectionManagerLimitsTest` (5): per-torrent, global (across torrents) and half-open limits, connections still
+    being established count against the limits, a freed slot can be taken again.
+  - `TorrentSessionMaxPeersTest` (1): maxPeers=5, 10 stalling loopback seeders offered: never more than 5 connected over a
+    4 s window, and after one connected seeder is closed the count returns to 5 with a peer that had been turned away.
+  - `TorrentSessionManagerLimitsTest` (4), `SpeedLimitFlagsTest` (3): the flags -> Config (KB -> bytes) -> limiter of a
+    running session; one shared limiter for all sessions; runtime `setSpeedLimits`/`setTorrentSpeedLimits`; the shared
+    connection budget uses `Config.maxGlobalPeers`.
+- **RED:** limiter tests against a grant-everything stub: 7 of 10 failed on assertions (e.g. `Expecting actual: 1024000+ to
+  be between 972800 and 1075200`); `PeerConnectionManagerLimitsTest`: 5 of 5 `Expecting value to be false but was true`;
+  `TorrentSessionMaxPeersTest`: `expected: 5` (all 10 peers connected, the limit was a fixed 80);
+  `TorrentSessionManagerLimitsTest`: `IllegalStateException: Cannot determine info hash` and `Expecting value to be false
+  but was true`.
+- **Fix:** one `scheduler.BandwidthLimiter` (token buckets, 100 ms refill, injected clock + sleeper, global and per-torrent,
+  0 = unlimited, runtime-changeable, refund on partial grant); `PeerConnection` writes/reads in the chunks it allows;
+  `PeerConnectionManager` has configurable global/per-torrent/half-open limits with a `beginConnect/endConnect` reservation
+  that counts connections in progress; `TorrentSession` reserves a slot for outbound **and inbound** peers, registers
+  inbound peers with the manager, defers peers turned away and retries them every second when a slot frees up;
+  `TorrentSessionManager` owns the shared limiter and manager. `Config.maxGlobalPeers` (default 200) added.
+- **Deleted:** `core/RateLimiter` + `RateLimiterTest` (its limit/zero/concurrency tests are covered by the new
+  `BandwidthLimiterTest`), `scheduler/PerTorrentBandwidthLimiter`, `core/ConnectionLimiter` + `ConnectionLimiterTest`
+  (`PeerConnectionManager` already did the job; its half-open/global/per-torrent cases are now in
+  `PeerConnectionManagerLimitsTest`), and the old `BandwidthLimiterTest` cases (its per-socket limit is gone with the feature).
+  Test count goes from 1221 to 1172 because of these deletions.
+- **Open:** the GUI (`DownloadManagerPanel`) still creates sessions with its own `new Config()` and no shared limiter, so GUI
+  torrents are not capped by the application's limits; `DownloadCoordinator` (uses the limiter but is not used by any
+  production code) is left as is; Config names are `maxUploadBytesPerSec`/`maxDownloadBytesPerSec` (bytes, not KBps as
+  in the batch text) and the CLI flags take KB/s; no REST endpoint for changing limits at runtime yet (W-items).
+
 ## Not started
 
 P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20,
@@ -327,5 +373,5 @@ final test counts / coverage before-after / README change list.
 
 ## Test counts so far
 
-Last full run: 1221 run (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
+Last full run: 1172 run (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
 16 % branch); before/after coverage figures will be added in the final report.
