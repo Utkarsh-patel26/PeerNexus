@@ -158,6 +158,20 @@ public class TorrentSession implements PeerControl, TransferView {
 
   private final Map<Integer, com.example.jtorrent.storage.FilePriority> filePriorities =
       new java.util.concurrent.ConcurrentHashMap<>();
+  private static final long PEX_ROUND_MILLIS = 60_000;
+  private static final int LOCAL_PEX_ID = 1;
+  private static final int MAX_PEX_PEERS = 50;
+  private volatile Runnable cancelPexTimer = () -> { };
+  private final java.util.Map<PeerConnection, PexPeer> pexPeers = new ConcurrentHashMap<>();
+  private final Set<InetSocketAddress> pexQueued = ConcurrentHashMap.newKeySet();
+
+  /** What we know of a peer's peer exchange: the id it wants ut_pex under, its listening address and what we told it. */
+  private static final class PexPeer {
+    volatile int remoteId;
+    volatile InetSocketAddress listenAddress;
+    final Set<InetSocketAddress> sent = ConcurrentHashMap.newKeySet();
+  }
+
   private final PeriodicRunner chokeTimer;
   private volatile Runnable cancelChokeTimer = () -> { };
   private static final long CHOKE_ROUND_MILLIS = 10_000;
@@ -281,6 +295,7 @@ public class TorrentSession implements PeerControl, TransferView {
     if (running.compareAndSet(true, false)) {
       logger.info("Stopping torrent session");
       cancelChokeTimer.run();
+      cancelPexTimer.run();
       stopSignal.countDown();
 
       // Stop TUI
@@ -811,6 +826,146 @@ public class TorrentSession implements PeerControl, TransferView {
     return verificationFailures.get();
   }
 
+  private boolean pexAllowed() {
+    TorrentFile torrent = torrentFile;
+    return config.isPexEnabled() && torrent != null && !torrent.isPrivate();
+  }
+
+  /**
+   * Start the extension protocol with a peer that supports it: tell it which extensions we speak (ut_pex unless the
+   * torrent is private or peer exchange is switched off) and the port we listen on.
+   *
+   * @param peer the connection
+   * @param listenAddress where the peer listens, if we dialled it; null for an incoming connection
+   */
+  private void beginExtensions(PeerConnection peer, InetSocketAddress listenAddress) {
+    if (!peer.peerSupportsExtensions()) {
+      return;
+    }
+    PexPeer state = pexPeers.computeIfAbsent(peer, p -> new PexPeer());
+    if (listenAddress != null) {
+      state.listenAddress = listenAddress;
+    }
+    java.util.Map<String, Integer> extensions = pexAllowed()
+        ? java.util.Map.of(com.example.jtorrent.peer.UtPex.NAME, LOCAL_PEX_ID) : java.util.Map.of();
+    try {
+      peer.send(com.example.jtorrent.peer.ExtendedMessage
+          .createHandshake(extensions, 0, config.getPort() > 0 ? config.getPort() : 6881).toMessage());
+    } catch (IOException e) {
+      logger.warn("Could not send the extended handshake: %s", e.getMessage());
+    }
+  }
+
+  /** React to an extension message: the peer's extended handshake or a ut_pex message. */
+  private void handleExtended(PeerConnection peer, InetSocketAddress remote,
+      Message message) {
+    com.example.jtorrent.peer.ExtendedMessage extended;
+    try {
+      extended = com.example.jtorrent.peer.ExtendedMessage.fromMessage(message);
+    } catch (IllegalArgumentException e) {
+      return;
+    }
+    PexPeer state = pexPeers.computeIfAbsent(peer, p -> new PexPeer());
+    try {
+      if (extended.getExtensionId() == com.example.jtorrent.peer.ExtendedMessage.HANDSHAKE_ID) {
+        java.util.Map<String, Object> handshake = extended.parseHandshake();
+        if (handshake.get("m") instanceof java.util.Map<?, ?> m
+            && m.get(com.example.jtorrent.peer.UtPex.NAME) instanceof Long id && id > 0 && id < 256) {
+          state.remoteId = id.intValue();
+        }
+        if (state.listenAddress == null && handshake.get("p") instanceof Long port && port > 0 && port < 65536
+            && remote.getAddress() != null) {
+          state.listenAddress = new InetSocketAddress(remote.getAddress(), port.intValue());
+        }
+      } else if (extended.getExtensionId() == LOCAL_PEX_ID && pexAllowed()) {
+        onPexPeers(com.example.jtorrent.peer.UtPex.decode(extended.getPayload()), remote);
+      }
+    } catch (Exception e) {
+      logger.warn("Ignoring a bad extension message from %s: %s", remote, e.getMessage());
+    }
+  }
+
+  /** Peers a neighbour told us about go through the same checks as tracker peers before they are dialled. */
+  private void onPexPeers(com.example.jtorrent.peer.UtPex.Message message, InetSocketAddress from) {
+    int accepted = 0;
+    for (InetSocketAddress candidate : message.added()) {
+      if (accepted >= MAX_PEX_PEERS) {
+        break;
+      }
+      if (isBanned(candidate) || isOwnListener(candidate) || activePeers.containsKey(candidate)
+          || inboundPeers.containsKey(candidate) || !pexQueued.add(candidate)) {
+        continue;
+      }
+      accepted++;
+      deferPeer(candidate);
+    }
+    logger.info("Peer exchange from %s: %d new peer(s) of %d", from, accepted, message.added().size());
+  }
+
+  private boolean isOwnListener(InetSocketAddress candidate) {
+    int port = config.getPort() > 0 ? config.getPort() : 6881;
+    java.net.InetAddress address = candidate.getAddress();
+    if (candidate.getPort() != port || address == null) {
+      return false;
+    }
+    try {
+      return address.isLoopbackAddress() || address.isAnyLocalAddress()
+          || java.net.NetworkInterface.getByInetAddress(address) != null;
+    } catch (java.net.SocketException e) {
+      return false;
+    }
+  }
+
+  /** One peer exchange round (once a minute): tell each peer that speaks ut_pex what changed since the last one. */
+  private void runPexRound() {
+    if (!running.get() || !pexAllowed()) {
+      return;
+    }
+    java.util.Map<InetSocketAddress, Integer> current = new java.util.LinkedHashMap<>();
+    for (ActivePeer active : activePeers.values()) {
+      if (active.isConnected() && !isBanned(active.getAddress())) {
+        current.put(active.getAddress(), 0x10 | (active.getConnection().isPeerSeeder() ? 0x02 : 0));
+      }
+    }
+    for (java.util.Map.Entry<PeerConnection, PexPeer> entry : pexPeers.entrySet()) {
+      PeerConnection connection = entry.getKey();
+      PexPeer state = entry.getValue();
+      if (!connection.isConnected()) {
+        pexPeers.remove(connection);
+        continue;
+      }
+      if (state.remoteId == 0) {
+        continue;
+      }
+      List<InetSocketAddress> added = new ArrayList<>();
+      List<Integer> flags = new ArrayList<>();
+      for (java.util.Map.Entry<InetSocketAddress, Integer> candidate : current.entrySet()) {
+        if (added.size() < MAX_PEX_PEERS && !candidate.getKey().equals(state.listenAddress)
+            && !state.sent.contains(candidate.getKey())) {
+          added.add(candidate.getKey());
+          flags.add(candidate.getValue());
+        }
+      }
+      List<InetSocketAddress> dropped = new ArrayList<>();
+      for (InetSocketAddress known : state.sent) {
+        if (!current.containsKey(known) && dropped.size() < MAX_PEX_PEERS) {
+          dropped.add(known);
+        }
+      }
+      if (added.isEmpty() && dropped.isEmpty()) {
+        continue;
+      }
+      try {
+        connection.send(new com.example.jtorrent.peer.ExtendedMessage(state.remoteId,
+            com.example.jtorrent.peer.UtPex.encode(added, flags, dropped)).toMessage());
+        state.sent.addAll(added);
+        state.sent.removeAll(dropped);
+      } catch (Exception e) {
+        logger.warn("Could not send peer exchange: %s", e.getMessage());
+      }
+    }
+  }
+
   private void announcePiece(int pieceIndex, boolean hashValid) {
     if (torrentFile == null) {
       return;
@@ -1302,6 +1457,9 @@ public class TorrentSession implements PeerControl, TransferView {
    */
   private void startChokingThread() {
     cancelChokeTimer = chokeTimer.schedule(CHOKE_ROUND_MILLIS, this::runChokeRound);
+    if (pexAllowed()) {
+      cancelPexTimer = chokeTimer.schedule(PEX_ROUND_MILLIS, this::runPexRound);
+    }
     logger.info("Started choking rounds (6 regular + 1 optimistic unchoke)");
   }
 
@@ -1498,6 +1656,7 @@ public class TorrentSession implements PeerControl, TransferView {
 
       logger.info("[UPLOAD] Handshake complete with incoming peer %s", remoteAddress);
       onPeerHandshakeComplete(remoteAddress);
+      beginExtensions(peer, null);
 
       // Register with choker
       PeerStats chokerStats = choker.addPeer(peerIdStr);
@@ -1580,6 +1739,10 @@ public class TorrentSession implements PeerControl, TransferView {
 
             case Message.KEEP_ALIVE:
               // Ignore
+              break;
+
+            case Message.EXTENDED:
+              handleExtended(finalPeer, remoteAddress, msg);
               break;
 
             case Message.CHOKE:
@@ -1674,7 +1837,8 @@ public class TorrentSession implements PeerControl, TransferView {
     logger.info("Starting %d peer download worker(s) (limit: %d)", initialPeerCount, MAX_CONCURRENT_WORKERS);
 
     // Create executor for peer workers with controlled pool size
-    int poolSize = Math.max(1, Math.min(initialPeerCount, MAX_CONCURRENT_WORKERS));
+    // Sized to the limit, not to the first batch: peers found later (peer exchange, deferred) need free threads
+    int poolSize = MAX_CONCURRENT_WORKERS;
     ExecutorService executor = Executors.newFixedThreadPool(poolSize);
     List<Future<?>> workers = new ArrayList<>();
 
@@ -1946,6 +2110,7 @@ public class TorrentSession implements PeerControl, TransferView {
 
       // *** CRITICAL: Register peer connection for UNCHOKE/CHOKE wire messages ***
       peerIdToConnection.put(peerIdStr, peer);
+      beginExtensions(peer, peerAddress);
 
       stats.recordSuccess(System.currentTimeMillis() - connectionStartTime);
 
@@ -1983,6 +2148,7 @@ public class TorrentSession implements PeerControl, TransferView {
                 break; // Got bitfield, can proceed
               } else if (msg.type() == Message.EXTENDED) {
                 logger.debug("Peer %s sent EXTENDED handshake", peerAddress);
+                handleExtended(peer, peerAddress, msg);
                 // Continue receiving to get BITFIELD
               } else if (msg.type() == Message.HAVE) {
                 // Some peers send HAVE instead of BITFIELD
@@ -2079,7 +2245,7 @@ public class TorrentSession implements PeerControl, TransferView {
                   peerAddress, pieceManager.getPieceCount());
             }
           } else if (msg.type() == Message.EXTENDED) {
-            // Ignore; extension handshake often arrives before/after unchoke
+            handleExtended(peer, peerAddress, msg);
           }
         } catch (java.net.SocketTimeoutException e) {
           // Timeout is normal; keep waiting a bit
@@ -2284,6 +2450,9 @@ public class TorrentSession implements PeerControl, TransferView {
                     }
                   }
                 }
+
+              } else if (incomingMsg.type() == Message.EXTENDED) {
+                handleExtended(peer, peerAddress, incomingMsg);
 
               } else if (incomingMsg.type() == Message.KEEP_ALIVE) {
                 // Ignore keep-alive

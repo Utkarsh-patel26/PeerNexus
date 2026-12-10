@@ -595,7 +595,7 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
   rebinding, was written with the listener and has no RED run.
 - **Open:** IPv6 listening is item 6.4; encryption detection on the same socket is item 6.2.
 
-## Batch 6.2 — W4: Message Stream Encryption (commit `PENDING-6.2`)
+## Batch 6.2 — W4: Message Stream Encryption (commit `bd856d6`)
 
 - **Was:** `MessageStreamEncryption` (Javadoc "BEP 7"; MSE has no BEP) had the right group and RC4 discard but its "handshake" methods
   (`createInitialPayload`, `verifyHandshake`) were not the protocol (no pads, no req2/req3, no VC, no crypto_provide/select) and
@@ -632,6 +632,23 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
   always prefers RC4), so it has no test; we send no IA (the BitTorrent handshake follows the negotiation, one more round trip);
   `disabled` remains the default.
 
+## Batch 6.3 — W3: peer exchange, ut_pex (commit `PENDING-6.3`)
+
+- `peer/UtPex` codec (BEP 11): added/added.f/dropped, IPv4 and IPv6 keys, partial entries refused, port 0 skipped.
+- `TorrentSession`: ut_pex advertised in the extended handshake together with our listen port; one round per 60 s on the
+  injected `PeriodicRunner` sends added/dropped per peer, only when something changed; received peers pass the ban list,
+  an own-listener check, and de-duplication before `deferPeer` (connection limits apply there). Private torrents and
+  `pexEnabled=false` advertise nothing, schedule no round and ignore incoming ut_pex.
+- Real bug found by the three-session test: the worker pool was sized to the first batch of peers, so any peer found
+  later (PEX, deferred) queued behind a blocked worker and never connected. The pool now has `MAX_CONCURRENT_WORKERS` threads.
+- Tests: `UtPexTest` (7, RED against a stub: 5 assertion failures, 2 "Unexpected end of data"), `PexSessionTest` (7: handshake
+  advert, off switch, private torrent, round contents and drops, banned address never dialled, own listener not dialled,
+  A reaches C through B on three loopback sessions). Support: `FakePexPeer`.
+- Disclosure: the first RED run of `PexSessionTest` failed with timeouts because `FakePexPeer` used a 19-byte peer id (a test
+  bug, fixed). A clean RED against the old session code was run afterwards: all 7 failed (timeouts/assertions).
+  `FakePexPeer` is test code, `UtPex` was written to its tests.
+- Open: PEX flags 0x01 (encryption) are not set; `dropped` is not sent for peers we never announced.
+
 ## Not started
 
 P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20,
@@ -640,5 +657,5 @@ final test counts / coverage before-after / README change list.
 
 ## Test counts so far
 
-Last full run: 1356 run (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
+Last full run: 1370 run (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
 16 % branch); before/after coverage figures will be added in the final report.
