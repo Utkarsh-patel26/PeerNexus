@@ -55,6 +55,7 @@ public class Config {
   // Logging settings
   private String logLevel = "INFO";
   private String logFile = null;
+  private String blocklistPath = "";
 
   // Advanced settings
   private int pieceTimeout = 30000; // 30 seconds
@@ -124,6 +125,9 @@ public class Config {
       if (map.containsKey("logLevel")) {
         config.logLevel = (String) map.get("logLevel");
       }
+      if (map.containsKey("blocklistPath")) {
+        config.blocklistPath = (String) map.get("blocklistPath");
+      }
       if (map.containsKey("logFile")) {
         config.logFile = (String) map.get("logFile");
       }
@@ -147,6 +151,65 @@ public class Config {
   }
 
   /** Simple JSON parser for configuration (use proper library in production). */
+  /** A JSON string literal: quoted, with backslashes and quotes escaped (so Windows paths survive). */
+  private static String jsonString(String value) {
+    String text = String.valueOf(value);
+    return "\"" + text.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
+  }
+
+  /** Reverse of {@link #jsonString}; other backslash sequences (legacy unescaped Windows paths) are kept as written. */
+  private static String unescapeJson(String value) {
+    StringBuilder out = new StringBuilder();
+    for (int i = 0; i < value.length(); i++) {
+      char c = value.charAt(i);
+      if (c == '\\' && i + 1 < value.length() && (value.charAt(i + 1) == '\\' || value.charAt(i + 1) == '"')) {
+        out.append(value.charAt(++i));
+      } else {
+        out.append(c);
+      }
+    }
+    return out.toString();
+  }
+
+  private static List<String> splitOutsideQuotes(String json) {
+    List<String> parts = new ArrayList<>();
+    StringBuilder current = new StringBuilder();
+    boolean inString = false;
+    for (int i = 0; i < json.length(); i++) {
+      char c = json.charAt(i);
+      if (inString && c == '\\' && i + 1 < json.length()) {
+        current.append(c).append(json.charAt(++i));
+        continue;
+      }
+      if (c == '"') {
+        inString = !inString;
+      }
+      if (c == ',' && !inString) {
+        parts.add(current.toString());
+        current.setLength(0);
+      } else {
+        current.append(c);
+      }
+    }
+    parts.add(current.toString());
+    return parts;
+  }
+
+  private static int firstColonOutsideQuotes(String pair) {
+    boolean inString = false;
+    for (int i = 0; i < pair.length(); i++) {
+      char c = pair.charAt(i);
+      if (inString && c == '\\') {
+        i++;
+      } else if (c == '"') {
+        inString = !inString;
+      } else if (c == ':' && !inString) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
   private static Map<String, Object> parseSimpleJson(String json) {
     Map<String, Object> result = new HashMap<>();
     json = json.trim();
@@ -156,13 +219,12 @@ public class Config {
     }
 
     json = json.substring(1, json.length() - 1).trim();
-    String[] pairs = json.split(",");
-
-    for (String pair : pairs) {
-      String[] kv = pair.split(":", 2);
-      if (kv.length != 2) {
+    for (String pair : splitOutsideQuotes(json)) {
+      int colon = firstColonOutsideQuotes(pair);
+      if (colon < 0) {
         continue;
       }
+      String[] kv = {pair.substring(0, colon), pair.substring(colon + 1)};
 
       String key = kv[0].trim().replace("\"", "");
       String value = kv[1].trim();
@@ -174,7 +236,7 @@ public class Config {
       } else if (value.equals("false")) {
         parsedValue = false;
       } else if (value.startsWith("\"") && value.endsWith("\"")) {
-        parsedValue = value.substring(1, value.length() - 1);
+        parsedValue = unescapeJson(value.substring(1, value.length() - 1));
       } else {
         try {
           if (value.contains(".")) {
@@ -204,18 +266,21 @@ public class Config {
     sb.append("  \"port\": ").append(port).append(",\n");
     sb.append("  \"maxPeers\": ").append(maxPeers).append(",\n");
     sb.append("  \"maxGlobalPeers\": ").append(maxGlobalPeers).append(",\n");
-    sb.append("  \"listenAddress\": \"").append(listenAddress).append("\",\n");
+    sb.append("  \"listenAddress\": ").append(jsonString(listenAddress)).append(",\n");
     sb.append("  \"uploadSlots\": ").append(uploadSlots).append(",\n");
     sb.append("  \"maxUploadKBps\": ").append(maxUploadBytesPerSec / 1024).append(",\n");
     sb.append("  \"maxDownloadKBps\": ").append(maxDownloadBytesPerSec / 1024).append(",\n");
-    sb.append("  \"downloadDirectory\": \"").append(downloadDirectory).append("\",\n");
-    sb.append("  \"stateDirectory\": \"").append(stateDirectory).append("\",\n");
+    sb.append("  \"downloadDirectory\": ").append(jsonString(downloadDirectory)).append(",\n");
+    sb.append("  \"stateDirectory\": ").append(jsonString(stateDirectory)).append(",\n");
     sb.append("  \"seedAfterComplete\": ").append(seedAfterComplete).append(",\n");
     sb.append("  \"dhtEnabled\": ").append(dhtEnabled).append(",\n");
     sb.append("  \"pexEnabled\": ").append(pexEnabled).append(",\n");
-    sb.append("  \"logLevel\": \"").append(logLevel).append("\",\n");
+    sb.append("  \"logLevel\": ").append(jsonString(logLevel)).append(",\n");
     if (logFile != null) {
-      sb.append("  \"logFile\": \"").append(logFile).append("\",\n");
+      sb.append("  \"logFile\": ").append(jsonString(logFile)).append(",\n");
+    }
+    if (!blocklistPath.isEmpty()) {
+      sb.append("  \"blocklistPath\": ").append(jsonString(blocklistPath)).append(",\n");
     }
     sb.append("  \"encryptionEnabled\": ").append(encryptionEnabled).append("\n");
     sb.append("}");
@@ -381,6 +446,19 @@ public class Config {
     return logFile;
   }
 
+  /**
+   * Path of the imported blocklist (P2P plaintext or eMule .dat), reloaded at start; empty if none.
+   *
+   * @return path or empty string
+   */
+  public String getBlocklistPath() {
+    return blocklistPath;
+  }
+
+  public void setBlocklistPath(String blocklistPath) {
+    this.blocklistPath = blocklistPath == null ? "" : blocklistPath;
+  }
+
   public void setLogFile(String logFile) {
     this.logFile = logFile;
   }
@@ -496,6 +574,7 @@ public class Config {
     copy.dhtBootstrapNodes = new ArrayList<>(this.dhtBootstrapNodes);
     copy.logLevel = this.logLevel;
     copy.logFile = this.logFile;
+    copy.blocklistPath = this.blocklistPath;
     copy.pieceTimeout = this.pieceTimeout;
     copy.requestQueueSize = this.requestQueueSize;
     copy.encryptionEnabled = this.encryptionEnabled;
@@ -529,6 +608,7 @@ public class Config {
     this.dhtBootstrapNodes = new ArrayList<>(other.dhtBootstrapNodes);
     this.logLevel = other.logLevel;
     this.logFile = other.logFile;
+    this.blocklistPath = other.blocklistPath;
     this.pieceTimeout = other.pieceTimeout;
     this.requestQueueSize = other.requestQueueSize;
     this.encryptionEnabled = other.encryptionEnabled;

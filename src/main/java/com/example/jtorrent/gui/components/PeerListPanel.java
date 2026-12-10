@@ -308,18 +308,28 @@ public class PeerListPanel extends BorderPane {
      * Disconnect a peer.
      */
     private void disconnectPeer(PeerInfo peer) {
-        logger.info("Disconnecting peer: " + peer.getAddress());
-        // TODO: Implement disconnect in TorrentSession
-        refreshPeerList();
+        runPeerAction(peer, presenter -> presenter.disconnect(peer.getAddress()));
     }
 
     /**
      * Ban a peer (add to blacklist).
      */
     private void banPeer(PeerInfo peer) {
-        logger.info("Banning peer: " + peer.getAddress());
-        // TODO: Implement ban in TorrentSession
+        runPeerAction(peer, presenter -> presenter.ban(peer.getAddress()));
+    }
+
+    private void runPeerAction(PeerInfo peer,
+            java.util.function.Function<com.example.jtorrent.gui.presenter.PeerActionsPresenter,
+                    com.example.jtorrent.gui.presenter.PeerActionsPresenter.Outcome> action) {
+        TorrentSession current = session;
+        if (current == null) {
+            statusLabel.setText("No torrent selected");
+            return;
+        }
+        var outcome = action.apply(new com.example.jtorrent.gui.presenter.PeerActionsPresenter(current));
+        logger.info(outcome.message());
         refreshPeerList();
+        statusLabel.setText(outcome.message());
     }
 
     /**

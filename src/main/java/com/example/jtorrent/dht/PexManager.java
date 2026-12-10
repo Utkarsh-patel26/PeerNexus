@@ -13,6 +13,8 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public class PexManager {
 
+  private volatile com.example.jtorrent.core.IPBanlistManager banlist;
+
   /** Maximum peers to send in a single PEX message. */
   private static final int MAX_PEERS_PER_MESSAGE = 50;
 
@@ -120,11 +122,23 @@ public class PexManager {
    * @param message the PEX message
    * @return list of new peers to try connecting to
    */
+  /**
+   * Drop banned addresses from peer-exchange results.
+   *
+   * @param banlist the ban list, or null for none
+   */
+  public void setBanlist(com.example.jtorrent.core.IPBanlistManager banlist) {
+    this.banlist = banlist;
+  }
+
   public List<InetSocketAddress> handlePexMessage(PexMessage message) {
     List<InetSocketAddress> newPeers = new ArrayList<>();
 
     // Add new peers (but don't share them back - they came from PEX)
     for (InetSocketAddress peer : message.getAdded()) {
+      if (banlist != null && peer.getAddress() != null && banlist.isBanned(peer.getAddress())) {
+        continue;
+      }
       if (knownPeers.add(peer)) {
         newPeers.add(peer);
       }

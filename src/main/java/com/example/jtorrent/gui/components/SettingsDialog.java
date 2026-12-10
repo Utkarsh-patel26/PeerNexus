@@ -161,9 +161,39 @@ public class SettingsDialog extends Stage {
         Label upnpNote = new Label("Note: UPnP support coming in Phase 3");
         upnpNote.setStyle("-fx-font-style: italic; -fx-text-fill: gray;");
         grid.add(upnpNote, 0, row, 3, 1);
+        row++;
+
+        // IP blocklist (P2P plaintext or eMule .dat)
+        Button importBlocklistButton = new Button("Import blocklist...");
+        Label blocklistStatus = new Label(workingConfig.getBlocklistPath().isEmpty()
+                ? "No blocklist imported" : "Blocklist: " + workingConfig.getBlocklistPath());
+        importBlocklistButton.setOnAction(e -> importBlocklist(blocklistStatus));
+        grid.add(importBlocklistButton, 0, row);
+        grid.add(blocklistStatus, 1, row, 2, 1);
 
         tab.setContent(grid);
         return tab;
+    }
+
+    /** Let the user pick a blocklist and load it into the shared ban list (the path is kept in the settings). */
+    private void importBlocklist(Label status) {
+        javafx.stage.FileChooser chooser = new javafx.stage.FileChooser();
+        chooser.setTitle("Import IP blocklist");
+        chooser.getExtensionFilters().add(new javafx.stage.FileChooser.ExtensionFilter(
+                "Blocklists (P2P plaintext, eMule .dat)", "*.txt", "*.dat", "*.p2p", "*.*"));
+        File chosen = chooser.showOpenDialog(this);
+        var presenter = new com.example.jtorrent.gui.presenter.BlocklistPresenter(file -> {
+            int entries = com.example.jtorrent.core.IPBanlistManager.forConfig(workingConfig).loadBlocklist(file);
+            if (entries > 0) {
+                workingConfig.setBlocklistPath(file.getAbsolutePath());
+            }
+            return entries;
+        });
+        var outcome = presenter.importFrom(chosen);
+        status.setText(outcome.message());
+        if (outcome.ok()) {
+            configChanged = true;
+        }
     }
 
     /**

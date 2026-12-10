@@ -319,7 +319,7 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
 - **Test adjusted:** the seeding test asserted the *last* scheduled period was 10 000 ms; it now asserts the list of periods
   contains it (the DHT may share the runner).
 
-## Batch 4.2 — P14 + W6: bandwidth and connection limits (commit `PENDING-4.2`)
+## Batch 4.2 — P14 + W6: bandwidth and connection limits (commit `dd1225e`)
 
 - **Problem:** `TorrentSession` built a `BandwidthLimiter` from the config but never attached it to a `PeerConnection`, so
   `maxUpload`/`maxDownload` (and `--max-upload/--max-download`) did nothing. Three limiter classes existed
@@ -362,8 +362,46 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
   Test count goes from 1221 to 1172 because of these deletions.
 - **Open:** the GUI (`DownloadManagerPanel`) still creates sessions with its own `new Config()` and no shared limiter, so GUI
   torrents are not capped by the application's limits; `DownloadCoordinator` (uses the limiter but is not used by any
-  production code) is left as is; Config names are `maxUploadBytesPerSec`/`maxDownloadBytesPerSec` (bytes, not KBps as
-  in the batch text) and the CLI flags take KB/s; no REST endpoint for changing limits at runtime yet (W-items).
+  production code) is left as is; the Config getters are in bytes per second while its JSON keys
+  (`maxUploadKBps`/`maxDownloadKBps`) and the CLI flags are in KB/s; no REST endpoint for changing limits at runtime yet (W-items).
+
+## Batch 4.3 — P15 + W9: disconnect and ban (commit `PENDING-4.3`)
+
+- **Problem:** the peer table's Disconnect and Ban menu items only logged (`// TODO: Implement ... in TorrentSession`);
+  `IPBanlistManager` was used by nothing in production code, handled IPv4 only (an `InetAddress` was matched by its host
+  string, so IPv6 never matched), had no eMule `.dat` support and no persistence.
+- **Tests:**
+  - `IPBanlistFormatsTest` (7, files in `src/test/resources/blocklists/`): P2P plaintext incl. names containing colons and
+    range edges; eMule `.dat` (zero-padded octets, access level < 128 is filtered, 128 and above is not); IPv6 CIDR, IPv6
+    range, IPv4 CIDR in a mixed list, IPv4-mapped addresses both ways; matching by bytes with no name lookup; manual
+    bans/ranges/unbans survive a reload; a corrupt or missing file; `clear()` is saved.
+  - `TorrentSessionBanTest` (6): `disconnectPeer` closes the fake seeder's socket and `BlockRequestTracker` shows the
+    block that was pending is no longer requested (so another peer can be asked); unknown peer returns false; after
+    `banPeer("127.0.0.2")` the connected leecher is closed, a new inbound connection from 127.0.0.2 is refused while
+    127.0.0.1 is still welcome; a tracker result on 127.0.0.2 is never dialled while the allowed peer is; discovery
+    results (tracker/DHT/PEX style lists) lose banned single IPs and ranges; the list is saved to disk.
+  - `IPBanlistSharingTest` (6): one list per state directory shared by all sessions, the blocklist from the settings is
+    loaded once, `blocklistPath` survives the config JSON round trip with Windows backslashes, PEX results drop banned
+    addresses, the session manager bans across torrents and imports a list.
+  - `PeerActionsPresenterTest` (6), `BlocklistPresenterTest` (5): the table/settings actions without JavaFX.
+- **RED:** `IPBanlistFormatsTest`: `Expecting value to be true but was false` (IPv6, persistence), `expected: 2` (eMule),
+  `expected: 4` (IPv6 list); `TorrentSessionBanTest`: disconnect returned false (`Expecting value to be true but was
+  false`), `Expecting empty but was: [[45, 80, 78, ...]]` (the banned seeder had been dialled), withoutBanned `but the
+  following elements were unexpected`; sharing + presenters: 17 of 17 assertion failures against stubs.
+- **Fix:** `IPBanlistManager` rewritten on 128-bit numbers (IPv4 as mapped), P2P / eMule / CIDR / range / single parsing, atomic
+  save of manual bans, `forConfig(config)` shared per state directory; `TorrentSession.disconnectPeer`/`banPeer`
+  (`PeerControl`), banned peers refused inbound, never dialled, and dropped from tracker/DHT results (also in the magnet
+  path); `PexManager.setBanlist`; `TorrentSessionManager.banPeer/importBlocklist/getBanlist`; `PeerActionsPresenter` and
+  `BlocklistPresenter` wired to `PeerListPanel` and a new "Import blocklist..." button in the settings dialog.
+- **Also fixed:** `Config` wrote string fields unescaped and parsed JSON by splitting on every comma, so a Windows path
+  (backslashes) produced invalid JSON and a comma in any string broke the parse. Strings are now escaped on write, and the
+  parser splits outside quotes and un-escapes `\` and `\"` only (other backslash sequences in legacy files are kept as written).
+  Limitation: a legacy config whose path ends in a lone backslash followed by the closing quote cannot be told from an
+  escaped quote.
+- **Open:** `PexManager` is still not connected to any session (peer exchange itself is a later item), so the PEX filter is
+  covered at `PexManager` level only; the GUI's Ban closes connections of the selected torrent only (GUI sessions are not
+  in a shared registry), the ban itself is shared by all sessions in the process and refuses the others at their next
+  connection; imported blocklist entries are re-read from the file at start rather than saved in `banlist.txt`.
 
 ## Not started
 
@@ -373,5 +411,5 @@ final test counts / coverage before-after / README change list.
 
 ## Test counts so far
 
-Last full run: 1172 run (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
+Last full run: 1202 run (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
 16 % branch); before/after coverage figures will be added in the final report.

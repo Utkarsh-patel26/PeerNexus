@@ -19,10 +19,26 @@ public final class FakeLeecher implements AutoCloseable {
     private final AtomicBoolean unchoked = new AtomicBoolean();
     private final AtomicLong bytesReceived = new AtomicLong();
     private final Thread reader;
+    private final java.util.concurrent.CountDownLatch closed = new java.util.concurrent.CountDownLatch(1);
 
     public FakeLeecher(byte[] infoHash, int port) throws IOException {
+        this(infoHash, port, null);
+    }
+
+    /**
+     * Connect from a chosen loopback source address (for example 127.0.0.2), so a test can ban this leecher without
+     * also banning the 127.0.0.1 seeder.
+     */
+    public FakeLeecher(byte[] infoHash, int port, String sourceAddress) throws IOException {
         connection = new PeerConnection(infoHash, LEECHER_PEER_ID);
-        connection.connect(new InetSocketAddress("127.0.0.1", port), 5_000);
+        if (sourceAddress == null) {
+            connection.connect(new InetSocketAddress("127.0.0.1", port), 5_000);
+        } else {
+            java.net.Socket socket = new java.net.Socket();
+            socket.bind(new InetSocketAddress(sourceAddress, 0));
+            socket.connect(new InetSocketAddress("127.0.0.1", port), 5_000);
+            connection.accept(socket, 30_000);
+        }
         connection.handshake();
         reader = new Thread(this::readLoop, "fake-leecher");
         reader.setDaemon(true);
@@ -46,7 +62,14 @@ public final class FakeLeecher implements AutoCloseable {
             }
         } catch (Exception e) {
             // connection closed by the seeder or the test
+        } finally {
+            closed.countDown();
         }
+    }
+
+    /** Wait until the other side (or this test) has closed the connection. */
+    public boolean awaitClosed(long timeout, java.util.concurrent.TimeUnit unit) throws InterruptedException {
+        return closed.await(timeout, unit);
     }
 
     public void sendInterested() throws IOException {

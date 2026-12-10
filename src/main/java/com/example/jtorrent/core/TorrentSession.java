@@ -57,7 +57,7 @@ import java.util.BitSet;
  * Main orchestrator for BitTorrent download sessions.
  * Coordinates all components: trackers, DHT, peers, storage, scheduling.
  */
-public class TorrentSession implements TransferView {
+public class TorrentSession implements PeerControl, TransferView {
 
   private static final int STATE_SAVE_INTERVAL_MS = 15000; // 15 seconds
 
@@ -81,6 +81,7 @@ public class TorrentSession implements TransferView {
   /** Peers turned away because a connection limit was reached; retried when a slot frees up. */
   private final java.util.Queue<InetSocketAddress> deferredPeers = new java.util.concurrent.ConcurrentLinkedQueue<>();
   private BlockRequestTracker requestTracker;
+  private IPBanlistManager banlist;
   private TransferStats transferStats;
   private RequestScheduler requestScheduler;
   private UploadHandler uploadHandler;
@@ -481,6 +482,7 @@ public class TorrentSession implements TransferView {
       }
     }
 
+    peers = withoutBanned(peers);
     if (peers.isEmpty()) {
       throw new IOException("No peers found for metadata exchange. "
           + "Cannot download magnet link without peers.");
@@ -562,6 +564,105 @@ public class TorrentSession implements TransferView {
    */
   public BandwidthLimiter getBandwidthLimiter() {
     return bandwidthLimiter;
+  }
+
+  /**
+   * Close the connection to one peer (outbound or inbound) and return its outstanding block requests to the pool, so
+   * other peers can be asked for those blocks. The peer may be dialled again later unless it is banned.
+   *
+   * @param address the peer's address as listed in the peer table
+   * @return true if a connection to that address existed
+   */
+  public boolean disconnectPeer(InetSocketAddress address) {
+    ActivePeer peer = activePeers.get(address);
+    if (peer == null) {
+      peer = inboundPeers.get(address);
+    }
+    if (peer == null) {
+      return false;
+    }
+    try {
+      peer.getConnection().close();
+    } catch (Exception e) {
+      logger.debug("Error closing peer %s: %s", address, e.getMessage());
+    }
+    if (requestTracker != null) {
+      int returned = requestTracker.cancelPeerRequests(address);
+      logger.info("Disconnected peer %s, %d outstanding block request(s) returned to the pool", address, returned);
+    }
+    return true;
+  }
+
+  /**
+   * Ban an IP address: add it to the ban list (which every session sharing the list honours and which is saved to
+   * disk), then disconnect every connection of this session from that address.
+   *
+   * @param ip IPv4 or IPv6 literal
+   * @return number of connections closed
+   */
+  public int banPeer(String ip) {
+    banlist().banIP(ip);
+    java.net.InetAddress banned;
+    try {
+      banned = java.net.InetAddress.getByName(ip);
+    } catch (java.net.UnknownHostException e) {
+      return 0;
+    }
+    List<InetSocketAddress> matching = new ArrayList<>();
+    for (InetSocketAddress address : activePeers.keySet()) {
+      if (banned.equals(address.getAddress())) {
+        matching.add(address);
+      }
+    }
+    for (InetSocketAddress address : inboundPeers.keySet()) {
+      if (banned.equals(address.getAddress())) {
+        matching.add(address);
+      }
+    }
+    int closed = 0;
+    for (InetSocketAddress address : matching) {
+      if (disconnectPeer(address)) {
+        closed++;
+      }
+    }
+    return closed;
+  }
+
+  /**
+   * Use a specific ban list (default: the one shared by everything with this state directory). Call before start.
+   *
+   * @param banlist the ban list
+   */
+  public void setBanlist(IPBanlistManager banlist) {
+    this.banlist = banlist;
+  }
+
+  private synchronized IPBanlistManager banlist() {
+    if (banlist == null) {
+      banlist = IPBanlistManager.forConfig(config);
+    }
+    return banlist;
+  }
+
+  private boolean isBanned(InetSocketAddress address) {
+    return address.getAddress() != null && banlist().isBanned(address.getAddress());
+  }
+
+  /** Drop banned addresses from tracker, DHT or peer-exchange results. */
+  Set<InetSocketAddress> withoutBanned(java.util.Collection<InetSocketAddress> peers) {
+    Set<InetSocketAddress> kept = new LinkedHashSet<>();
+    for (InetSocketAddress peer : peers) {
+      if (isBanned(peer)) {
+        logger.debug("Dropping banned peer %s from discovery results", peer);
+      } else {
+        kept.add(peer);
+      }
+    }
+    return kept;
+  }
+
+  BlockRequestTracker requestTracker() {
+    return requestTracker;
   }
 
   public void useSharedLimits(BandwidthLimiter limiter, PeerConnectionManager manager) {
@@ -866,8 +967,10 @@ public class TorrentSession implements TransferView {
       logger.info("DHT disabled or not initialized");
     }
 
-    logger.info("Peer discovery complete: found %d total peer(s)", peers.size());
-    return peers;
+    Set<InetSocketAddress> allowed = withoutBanned(peers);
+    logger.info("Peer discovery complete: found %d total peer(s), %d after removing banned addresses",
+        peers.size(), allowed.size());
+    return allowed;
   }
 
   /**
@@ -1203,6 +1306,12 @@ public class TorrentSession implements TransferView {
     boolean registered = false;
 
     try {
+      if (isBanned(remoteAddress)) {
+        logger.info("[UPLOAD] Refusing incoming connection from banned address %s", remoteAddress);
+        clientSocket.close();
+        return;
+      }
+
       // Respect the connection limits for inbound peers too
       if (!connectionManager.beginConnect(torrentId)) {
         logger.debug("[UPLOAD] Connection limit reached, refusing incoming peer %s", remoteAddress);
@@ -1608,6 +1717,11 @@ public class TorrentSession implements TransferView {
 
     try {
       logger.info("Attempting to connect to peer: %s", peerAddress);
+
+      if (isBanned(peerAddress)) {
+        logger.debug("Not connecting to banned peer %s", peerAddress);
+        return;
+      }
 
       // Reserve a connection slot (global, per-torrent and half-open limits); retried later when none is free
       if (!connectionManager.beginConnect(torrentId)) {

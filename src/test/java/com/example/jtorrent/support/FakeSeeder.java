@@ -38,18 +38,24 @@ public final class FakeSeeder implements AutoCloseable {
     private final CountDownLatch firstHandshake = new CountDownLatch(1);
     private final AtomicLong bytesServed = new AtomicLong();
     private final List<Socket> sockets = new CopyOnWriteArrayList<>();
+    private final java.util.concurrent.CountDownLatch firstDisconnect = new java.util.concurrent.CountDownLatch(1);
     private volatile boolean serving = true;
 
     public FakeSeeder(byte[] infoHash, byte[] content, int pieceLength) throws IOException {
+        this(infoHash, content, pieceLength, "127.0.0.1");
+    }
+
+    /** Seeder listening on a chosen loopback address (for example 127.0.0.2). */
+    public FakeSeeder(byte[] infoHash, byte[] content, int pieceLength, String bindAddress) throws IOException {
         this.infoHash = infoHash.clone();
         this.content = content.clone();
         this.pieceLength = pieceLength;
-        this.server = new ServerSocket(0, 20, InetAddress.getByName("127.0.0.1"));
+        this.server = new ServerSocket(0, 20, InetAddress.getByName(bindAddress));
         pool.submit(this::acceptLoop);
     }
 
     public InetSocketAddress address() {
-        return new InetSocketAddress("127.0.0.1", server.getLocalPort());
+        return new InetSocketAddress(server.getInetAddress(), server.getLocalPort());
     }
 
     /** Peer IDs seen in handshakes received from clients. */
@@ -65,6 +71,11 @@ public final class FakeSeeder implements AutoCloseable {
     public FakeSeeder stalling() {
         serving = false;
         return this;
+    }
+
+    /** Wait until a client connection has ended (closed by the client or by an error). */
+    public boolean awaitDisconnect(long timeout, TimeUnit unit) throws InterruptedException {
+        return firstDisconnect.await(timeout, unit);
     }
 
     public long bytesServed() {
@@ -113,6 +124,8 @@ public final class FakeSeeder implements AutoCloseable {
             }
         } catch (Exception e) {
             // connection ended; nothing to report in a test double
+        } finally {
+            firstDisconnect.countDown();
         }
     }
 

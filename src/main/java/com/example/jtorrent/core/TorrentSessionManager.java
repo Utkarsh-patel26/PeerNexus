@@ -169,6 +169,45 @@ public class TorrentSessionManager {
         bandwidthLimiter.setTorrentLimits(hash, uploadBytesPerSec, downloadBytesPerSec);
     }
 
+    /**
+     * Ban an address for every torrent: it is added to the shared (saved) ban list and closed on every session.
+     *
+     * @param ip IPv4 or IPv6 literal
+     * @return number of connections closed
+     */
+    public int banPeer(String ip) {
+        getBanlist().banIP(ip);
+        int closed = 0;
+        for (TorrentSession session : sessions.values()) {
+            closed += session.banPeer(ip);
+        }
+        return closed;
+    }
+
+    /**
+     * Import a blocklist (P2P plaintext, eMule .dat, CIDR, ranges); its path is kept in the settings and reloaded at
+     * the next start.
+     *
+     * @param file blocklist file
+     * @return number of entries loaded
+     */
+    public int importBlocklist(java.io.File file) {
+        int entries = getBanlist().loadBlocklist(file);
+        if (entries > 0) {
+            config.setBlocklistPath(file.getAbsolutePath());
+        }
+        return entries;
+    }
+
+    /**
+     * The ban list shared by all torrents (saved in the state directory).
+     *
+     * @return ban list
+     */
+    public IPBanlistManager getBanlist() {
+        return IPBanlistManager.forConfig(config);
+    }
+
     public void shutdown() {
         sessions.values().forEach(TorrentSession::stop);
         sessions.clear();
