@@ -29,6 +29,11 @@ public class UPnPManager {
     private static final String SSDP_ADDRESS = "239.255.255.250";
     private static final int DISCOVERY_TIMEOUT_MS = 3000;
 
+    private final String ssdpAddress;
+    private final int ssdpPort;
+    private final int discoveryTimeoutMs;
+    private final int httpTimeoutMs;
+
     private final AtomicBoolean initialized = new AtomicBoolean(false);
     private final AtomicInteger mappedPort = new AtomicInteger(0);
 
@@ -37,6 +42,26 @@ public class UPnPManager {
     private String serviceType;
     @SuppressWarnings("unused") // Reserved for future local network detection
     private InetAddress localAddress;
+
+    /** Discover on the real network: the SSDP multicast group, 3 s for an answer, 5 s for the gateway. */
+    public UPnPManager() {
+        this(SSDP_ADDRESS, SSDP_PORT, DISCOVERY_TIMEOUT_MS, 5000);
+    }
+
+    /**
+     * Discover somewhere else (a fake gateway on loopback in tests) and with other timeouts.
+     *
+     * @param ssdpAddress address the search is sent to
+     * @param ssdpPort port the search is sent to
+     * @param discoveryTimeoutMs how long to wait for an answer
+     * @param httpTimeoutMs connect and read timeout for every request to the gateway
+     */
+    public UPnPManager(String ssdpAddress, int ssdpPort, int discoveryTimeoutMs, int httpTimeoutMs) {
+        this.ssdpAddress = ssdpAddress;
+        this.ssdpPort = ssdpPort;
+        this.discoveryTimeoutMs = discoveryTimeoutMs;
+        this.httpTimeoutMs = httpTimeoutMs;
+    }
 
     /**
      * Discover UPnP gateway on the network.
@@ -51,21 +76,21 @@ public class UPnPManager {
         logger.info("Discovering UPnP gateway...");
 
         try (DatagramSocket socket = new DatagramSocket()) {
-            socket.setSoTimeout(DISCOVERY_TIMEOUT_MS);
+            socket.setSoTimeout(discoveryTimeoutMs);
             socket.setBroadcast(true);
 
             // SSDP M-SEARCH request
             String searchRequest = "M-SEARCH * HTTP/1.1\r\n" +
-                    "HOST: " + SSDP_ADDRESS + ":" + SSDP_PORT + "\r\n" +
+                    "HOST: " + ssdpAddress + ":" + ssdpPort + "\r\n" +
                     "MAN: \"ssdp:discover\"\r\n" +
                     "MX: 2\r\n" +
                     "ST: urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\n" +
                     "\r\n";
 
             byte[] requestBytes = searchRequest.getBytes(StandardCharsets.UTF_8);
-            InetAddress ssdpAddr = InetAddress.getByName(SSDP_ADDRESS);
+            InetAddress ssdpAddr = InetAddress.getByName(ssdpAddress);
             DatagramPacket request = new DatagramPacket(
-                    requestBytes, requestBytes.length, ssdpAddr, SSDP_PORT);
+                    requestBytes, requestBytes.length, ssdpAddr, ssdpPort);
 
             socket.send(request);
 
@@ -116,8 +141,8 @@ public class UPnPManager {
         try {
             URL url = URI.create(gatewayLocation).toURL();
             HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-            conn.setConnectTimeout(5000);
-            conn.setReadTimeout(5000);
+            conn.setConnectTimeout(httpTimeoutMs);
+            conn.setReadTimeout(httpTimeoutMs);
 
             StringBuilder response = new StringBuilder();
             try (BufferedReader reader = new BufferedReader(
@@ -304,8 +329,8 @@ public class UPnPManager {
             HttpURLConnection conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("POST");
             conn.setDoOutput(true);
-            conn.setConnectTimeout(5000);
-            conn.setReadTimeout(5000);
+            conn.setConnectTimeout(httpTimeoutMs);
+            conn.setReadTimeout(httpTimeoutMs);
             conn.setRequestProperty("Content-Type", "text/xml; charset=utf-8");
             conn.setRequestProperty("SOAPAction", "\"" + serviceType + "#GetExternalIPAddress\"");
 
@@ -346,8 +371,8 @@ public class UPnPManager {
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
         conn.setRequestMethod("POST");
         conn.setDoOutput(true);
-        conn.setConnectTimeout(5000);
-        conn.setReadTimeout(5000);
+        conn.setConnectTimeout(httpTimeoutMs);
+        conn.setReadTimeout(httpTimeoutMs);
         conn.setRequestProperty("Content-Type", "text/xml; charset=utf-8");
         conn.setRequestProperty("SOAPAction", "\"" + serviceType + "#" + action + "\"");
 

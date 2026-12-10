@@ -109,7 +109,7 @@ public class WebServer {
     }
 
     private void handleHealth(HttpExchange exchange) throws IOException {
-        byte[] bytes = "{\"status\":\"ok\"}".getBytes(StandardCharsets.UTF_8);
+        byte[] bytes = com.example.jtorrent.util.Json.write(java.util.Map.of("status", "ok")).getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().set("Content-Type", "application/json");
         exchange.sendResponseHeaders(200, bytes.length);
         try (OutputStream os = exchange.getResponseBody()) {

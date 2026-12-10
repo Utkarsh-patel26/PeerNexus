@@ -191,19 +191,24 @@ public class WebSocketStatsPublisher {
     }
 
     private void onTransferStats(TransferStatsEvent event) {
-        String json = String.format(java.util.Locale.ROOT,
-                "{\"type\":\"stats\",\"hash\":\"%s\",\"downloadRate\":%d,\"uploadRate\":%d,"
-                        + "\"downloaded\":%d,\"uploaded\":%d,\"peers\":%d,\"progress\":%s}",
-                bytesToHex(event.getInfoHash()), event.getDownloadRate(), event.getUploadRate(),
-                event.getDownloadedBytes(), event.getUploadedBytes(), event.getActivePeers(),
-                Double.toString(event.getProgress()));
-        broadcast(json);
+        java.util.Map<String, Object> message = new java.util.LinkedHashMap<>();
+        message.put("type", "stats");
+        message.put("hash", bytesToHex(event.getInfoHash()));
+        message.put("downloadRate", event.getDownloadRate());
+        message.put("uploadRate", event.getUploadRate());
+        message.put("downloaded", event.getDownloadedBytes());
+        message.put("uploaded", event.getUploadedBytes());
+        message.put("peers", event.getActivePeers());
+        message.put("progress", event.getProgress());
+        broadcast(com.example.jtorrent.util.Json.write(message));
     }
 
     private void onTorrentEvent(TorrentEvent event) {
-        String json = String.format("{\"type\":\"torrent\",\"event\":\"%s\",\"hash\":\"%s\"}",
-                event.getClass().getSimpleName(), bytesToHex(event.getInfoHash()));
-        broadcast(json);
+        java.util.Map<String, Object> message = new java.util.LinkedHashMap<>();
+        message.put("type", "torrent");
+        message.put("event", event.getClass().getSimpleName());
+        message.put("hash", bytesToHex(event.getInfoHash()));
+        broadcast(com.example.jtorrent.util.Json.write(message));
     }
 
     private static String bytesToHex(byte[] bytes) {

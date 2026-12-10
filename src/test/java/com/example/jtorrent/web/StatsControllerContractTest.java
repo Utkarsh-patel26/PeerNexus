@@ -36,7 +36,7 @@ class StatsControllerContractTest {
         when(manager.getDownloadDirectory()).thenReturn(System.getProperty("java.io.tmpdir"));
         Map<String, Object> envelope = JsonResponse.parse(new StatsController(manager).getStats());
         assertThat(envelope.get("success")).isEqualTo(true);
-        return JsonResponse.parse((String) envelope.get("data"));
+        return (Map<String, Object>) envelope.get("data");
     }
 
     @Test

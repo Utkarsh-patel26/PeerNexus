@@ -29,11 +29,17 @@ class JsonResponseTest {
     }
 
     @Test
-    @DisplayName("Should parse invalid payload as empty map")
-    void shouldParseInvalidPayloadAsEmptyMap() {
+    @DisplayName("No body is an empty request, a malformed body is an error that says where")
+    void noBodyIsEmptyAndMalformedBodyIsAnError() {
         assertTrue(JsonResponse.parse(null).isEmpty());
         assertTrue(JsonResponse.parse("").isEmpty());
-        assertTrue(JsonResponse.parse("not-json").isEmpty());
+        assertTrue(JsonResponse.parse("  \n ").isEmpty());
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> JsonResponse.parse("not-json"))
+                .isInstanceOf(com.example.jtorrent.util.JsonException.class)
+                .hasMessage("Invalid JSON at line 1, column 1 (at $): expected a value but found 'n'");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> JsonResponse.parse("[1]"))
+                .isInstanceOf(com.example.jtorrent.util.JsonException.class)
+                .hasMessage("The request body must be a JSON object");
     }
 
     @Test
@@ -57,12 +63,12 @@ class JsonResponseTest {
     }
 
     @Test
-    @DisplayName("Should parse nested object and array tokens as raw strings")
-    void shouldParseNestedObjectAndArrayTokensAsRawStrings() {
+    @DisplayName("Should parse nested objects and arrays into maps and lists")
+    void shouldParseNestedObjectsAndArrays() {
         Map<String, Object> parsed = JsonResponse.parse("{\"obj\":{\"x\":1},\"arr\":[1,2,3]}");
 
-        assertEquals("{\"x\":1}", parsed.get("obj"));
-        assertEquals("[1,2,3]", parsed.get("arr"));
+        assertEquals(Map.of("x", 1L), parsed.get("obj"));
+        assertEquals(java.util.List.of(1L, 2L, 3L), parsed.get("arr"));
     }
 
     @Test

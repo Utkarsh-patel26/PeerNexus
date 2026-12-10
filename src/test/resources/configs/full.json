@@ -1,0 +1,22 @@
+{
+  "port": 51413,
+  "maxPeers": 80,
+  "maxGlobalPeers": 300,
+  "listenAddress": "127.0.0.1",
+  "uploadSlots": 6,
+  "maxUploadKBps": 512,
+  "maxDownloadKBps": 4096,
+  "downloadDirectory": "D:\\Downloads\\torrents\\",
+  "stateDirectory": "./state",
+  "seedAfterComplete": false,
+  "dhtEnabled": false,
+  "pexEnabled": true,
+  "logLevel": "DEBUG",
+  "logFile": "./logs/jtorrent.log",
+  "blocklistPath": "C:\\lists\\p2p, \"best\".txt",
+  "encryptionEnabled": true,
+  "metadataConnectTimeoutMs": 4000,
+  "metadataConnectRetries": 2,
+  "metadataParallelPeers": 5,
+  "metadataPieceTimeoutMs": 7000
+}

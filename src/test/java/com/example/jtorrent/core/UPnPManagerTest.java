@@ -17,7 +17,8 @@ class UPnPManagerTest {
 
     @BeforeEach
     void setUp() {
-        upnpManager = new UPnPManager();
+        // a search sent to loopback where nobody listens: no gateway, answered by the timeout, never touching the LAN
+        upnpManager = new UPnPManager("127.0.0.1", 9, 300, 300);
     }
 
     @Nested

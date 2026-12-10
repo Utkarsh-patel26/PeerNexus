@@ -37,8 +37,8 @@ class TorrentControllerContractTest {
         when(manager.getAllSessions()).thenReturn(List.of(session));
 
         Map<String, Object> envelope = JsonResponse.parse(new TorrentController(manager).list());
-        String array = (String) envelope.get("data");
-        Map<String, Object> row = JsonResponse.parse(array.substring(1, array.length() - 1));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> row = (Map<String, Object>) ((List<?>) envelope.get("data")).get(0);
 
         assertThat(row.keySet()).containsExactlyInAnyOrder("hash", "name", "size", "downloaded",
                 "uploaded", "downloadRate", "uploadRate", "progress", "state", "peers");

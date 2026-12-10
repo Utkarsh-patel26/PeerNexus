@@ -1,5 +1,7 @@
 package com.example.jtorrent.config;
 
+import com.example.jtorrent.util.Json;
+import com.example.jtorrent.util.JsonException;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -81,179 +83,86 @@ public class Config {
   }
 
   public static Config fromJson(String json) {
+    Object parsed;
+    try {
+      parsed = Json.parse(json);
+    } catch (JsonException e) {
+      throw new IllegalArgumentException("Invalid configuration: " + e.getMessage(), e);
+    }
+    if (!(parsed instanceof Map<?, ?> raw)) {
+      throw new IllegalArgumentException("Invalid configuration: the top level must be a JSON object");
+    }
+    @SuppressWarnings("unchecked")
+    Map<String, Object> map = (Map<String, Object>) raw;
     Config config = new Config();
 
-    try {
-      // Simple JSON parsing (would use a library in production)
-      Map<String, Object> map = parseSimpleJson(json);
-
-      if (map.containsKey("port")) {
-        config.port = ((Number) map.get("port")).intValue();
-      }
-      if (map.containsKey("maxGlobalPeers")) {
-        config.maxGlobalPeers = ((Number) map.get("maxGlobalPeers")).intValue();
-      }
-      if (map.containsKey("maxPeers")) {
-        config.maxPeers = ((Number) map.get("maxPeers")).intValue();
-      }
-      if (map.containsKey("listenAddress")) {
-        config.listenAddress = (String) map.get("listenAddress");
-      }
-      if (map.containsKey("uploadSlots")) {
-        config.uploadSlots = ((Number) map.get("uploadSlots")).intValue();
-      }
-      if (map.containsKey("maxUploadKBps")) {
-        config.maxUploadBytesPerSec = ((Number) map.get("maxUploadKBps")).longValue() * 1024;
-      }
-      if (map.containsKey("maxDownloadKBps")) {
-        config.maxDownloadBytesPerSec = ((Number) map.get("maxDownloadKBps")).longValue() * 1024;
-      }
-      if (map.containsKey("downloadDirectory")) {
-        config.downloadDirectory = (String) map.get("downloadDirectory");
-      }
-      if (map.containsKey("stateDirectory")) {
-        config.stateDirectory = (String) map.get("stateDirectory");
-      }
-      if (map.containsKey("seedAfterComplete")) {
-        config.seedAfterComplete = (Boolean) map.get("seedAfterComplete");
-      }
-      if (map.containsKey("dhtEnabled")) {
-        config.dhtEnabled = (Boolean) map.get("dhtEnabled");
-      }
-      if (map.containsKey("pexEnabled")) {
-        config.pexEnabled = (Boolean) map.get("pexEnabled");
-      }
-      if (map.containsKey("logLevel")) {
-        config.logLevel = (String) map.get("logLevel");
-      }
-      if (map.containsKey("blocklistPath")) {
-        config.blocklistPath = (String) map.get("blocklistPath");
-      }
-      if (map.containsKey("logFile")) {
-        config.logFile = (String) map.get("logFile");
-      }
-      if (map.containsKey("metadataConnectTimeoutMs")) {
-        config.metadataConnectTimeoutMs = ((Number) map.get("metadataConnectTimeoutMs")).intValue();
-      }
-      if (map.containsKey("metadataConnectRetries")) {
-        config.metadataConnectRetries = ((Number) map.get("metadataConnectRetries")).intValue();
-      }
-      if (map.containsKey("metadataParallelPeers")) {
-        config.metadataParallelPeers = ((Number) map.get("metadataParallelPeers")).intValue();
-      }
-      if (map.containsKey("metadataPieceTimeoutMs")) {
-        config.metadataPieceTimeoutMs = ((Number) map.get("metadataPieceTimeoutMs")).intValue();
-      }
-    } catch (Exception e) {
-      throw new IllegalArgumentException("Invalid JSON configuration: " + e.getMessage(), e);
-    }
-
+    config.port = intValue(map, "port", config.port);
+    config.maxGlobalPeers = intValue(map, "maxGlobalPeers", config.maxGlobalPeers);
+    config.maxPeers = intValue(map, "maxPeers", config.maxPeers);
+    config.listenAddress = textValue(map, "listenAddress", config.listenAddress);
+    config.uploadSlots = intValue(map, "uploadSlots", config.uploadSlots);
+    config.maxUploadBytesPerSec = longValue(map, "maxUploadKBps", config.maxUploadBytesPerSec / 1024) * 1024;
+    config.maxDownloadBytesPerSec = longValue(map, "maxDownloadKBps", config.maxDownloadBytesPerSec / 1024) * 1024;
+    config.downloadDirectory = textValue(map, "downloadDirectory", config.downloadDirectory);
+    config.stateDirectory = textValue(map, "stateDirectory", config.stateDirectory);
+    config.seedAfterComplete = booleanValue(map, "seedAfterComplete", config.seedAfterComplete);
+    config.dhtEnabled = booleanValue(map, "dhtEnabled", config.dhtEnabled);
+    config.pexEnabled = booleanValue(map, "pexEnabled", config.pexEnabled);
+    config.logLevel = textValue(map, "logLevel", config.logLevel);
+    config.blocklistPath = textValue(map, "blocklistPath", config.blocklistPath);
+    config.logFile = textValue(map, "logFile", config.logFile);
+    config.encryptionEnabled = booleanValue(map, "encryptionEnabled", config.encryptionEnabled);
+    config.metadataConnectTimeoutMs = intValue(map, "metadataConnectTimeoutMs", config.metadataConnectTimeoutMs);
+    config.metadataConnectRetries = intValue(map, "metadataConnectRetries", config.metadataConnectRetries);
+    config.metadataParallelPeers = intValue(map, "metadataParallelPeers", config.metadataParallelPeers);
+    config.metadataPieceTimeoutMs = intValue(map, "metadataPieceTimeoutMs", config.metadataPieceTimeoutMs);
     return config;
   }
 
-  /** Simple JSON parser for configuration (use proper library in production). */
-  /** A JSON string literal: quoted, with backslashes and quotes escaped (so Windows paths survive). */
-  private static String jsonString(String value) {
-    String text = String.valueOf(value);
-    return "\"" + text.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
+  private static IllegalArgumentException wrongType(String key, String expected, Object found) {
+    return new IllegalArgumentException(
+        "Invalid configuration: \"" + key + "\" must be " + expected + " but is " + Json.write(found));
   }
 
-  /** Reverse of {@link #jsonString}; other backslash sequences (legacy unescaped Windows paths) are kept as written. */
-  private static String unescapeJson(String value) {
-    StringBuilder out = new StringBuilder();
-    for (int i = 0; i < value.length(); i++) {
-      char c = value.charAt(i);
-      if (c == '\\' && i + 1 < value.length() && (value.charAt(i + 1) == '\\' || value.charAt(i + 1) == '"')) {
-        out.append(value.charAt(++i));
-      } else {
-        out.append(c);
-      }
+  private static long longValue(Map<String, Object> map, String key, long fallback) {
+    if (!map.containsKey(key)) {
+      return fallback;
     }
-    return out.toString();
+    Object value = map.get(key);
+    if (!(value instanceof Long number)) {
+      throw wrongType(key, "a whole number", value);
+    }
+    return number;
   }
 
-  private static List<String> splitOutsideQuotes(String json) {
-    List<String> parts = new ArrayList<>();
-    StringBuilder current = new StringBuilder();
-    boolean inString = false;
-    for (int i = 0; i < json.length(); i++) {
-      char c = json.charAt(i);
-      if (inString && c == '\\' && i + 1 < json.length()) {
-        current.append(c).append(json.charAt(++i));
-        continue;
-      }
-      if (c == '"') {
-        inString = !inString;
-      }
-      if (c == ',' && !inString) {
-        parts.add(current.toString());
-        current.setLength(0);
-      } else {
-        current.append(c);
-      }
+  private static int intValue(Map<String, Object> map, String key, int fallback) {
+    long value = longValue(map, key, fallback);
+    if (value < Integer.MIN_VALUE || value > Integer.MAX_VALUE) {
+      throw new IllegalArgumentException("Invalid configuration: \"" + key + "\" is out of range: " + value);
     }
-    parts.add(current.toString());
-    return parts;
+    return (int) value;
   }
 
-  private static int firstColonOutsideQuotes(String pair) {
-    boolean inString = false;
-    for (int i = 0; i < pair.length(); i++) {
-      char c = pair.charAt(i);
-      if (inString && c == '\\') {
-        i++;
-      } else if (c == '"') {
-        inString = !inString;
-      } else if (c == ':' && !inString) {
-        return i;
-      }
+  private static boolean booleanValue(Map<String, Object> map, String key, boolean fallback) {
+    if (!map.containsKey(key)) {
+      return fallback;
     }
-    return -1;
+    Object value = map.get(key);
+    if (!(value instanceof Boolean flag)) {
+      throw wrongType(key, "true or false", value);
+    }
+    return flag;
   }
 
-  private static Map<String, Object> parseSimpleJson(String json) {
-    Map<String, Object> result = new HashMap<>();
-    json = json.trim();
-
-    if (!json.startsWith("{") || !json.endsWith("}")) {
-      return result;
+  private static String textValue(Map<String, Object> map, String key, String fallback) {
+    if (!map.containsKey(key)) {
+      return fallback;
     }
-
-    json = json.substring(1, json.length() - 1).trim();
-    for (String pair : splitOutsideQuotes(json)) {
-      int colon = firstColonOutsideQuotes(pair);
-      if (colon < 0) {
-        continue;
-      }
-      String[] kv = {pair.substring(0, colon), pair.substring(colon + 1)};
-
-      String key = kv[0].trim().replace("\"", "");
-      String value = kv[1].trim();
-
-      // Parse value
-      Object parsedValue;
-      if (value.equals("true")) {
-        parsedValue = true;
-      } else if (value.equals("false")) {
-        parsedValue = false;
-      } else if (value.startsWith("\"") && value.endsWith("\"")) {
-        parsedValue = unescapeJson(value.substring(1, value.length() - 1));
-      } else {
-        try {
-          if (value.contains(".")) {
-            parsedValue = Double.parseDouble(value);
-          } else {
-            parsedValue = Long.parseLong(value);
-          }
-        } catch (NumberFormatException e) {
-          parsedValue = value;
-        }
-      }
-
-      result.put(key, parsedValue);
+    Object value = map.get(key);
+    if (!(value instanceof String text)) {
+      throw wrongType(key, "text", value);
     }
-
-    return result;
+    return text;
   }
 
   /**
@@ -262,30 +171,32 @@ public class Config {
    * @return JSON string
    */
   public String toJson() {
-    StringBuilder sb = new StringBuilder();
-    sb.append("{\n");
-    sb.append("  \"port\": ").append(port).append(",\n");
-    sb.append("  \"maxPeers\": ").append(maxPeers).append(",\n");
-    sb.append("  \"maxGlobalPeers\": ").append(maxGlobalPeers).append(",\n");
-    sb.append("  \"listenAddress\": ").append(jsonString(listenAddress)).append(",\n");
-    sb.append("  \"uploadSlots\": ").append(uploadSlots).append(",\n");
-    sb.append("  \"maxUploadKBps\": ").append(maxUploadBytesPerSec / 1024).append(",\n");
-    sb.append("  \"maxDownloadKBps\": ").append(maxDownloadBytesPerSec / 1024).append(",\n");
-    sb.append("  \"downloadDirectory\": ").append(jsonString(downloadDirectory)).append(",\n");
-    sb.append("  \"stateDirectory\": ").append(jsonString(stateDirectory)).append(",\n");
-    sb.append("  \"seedAfterComplete\": ").append(seedAfterComplete).append(",\n");
-    sb.append("  \"dhtEnabled\": ").append(dhtEnabled).append(",\n");
-    sb.append("  \"pexEnabled\": ").append(pexEnabled).append(",\n");
-    sb.append("  \"logLevel\": ").append(jsonString(logLevel)).append(",\n");
+    Map<String, Object> map = new java.util.LinkedHashMap<>();
+    map.put("port", port);
+    map.put("maxPeers", maxPeers);
+    map.put("maxGlobalPeers", maxGlobalPeers);
+    map.put("listenAddress", listenAddress);
+    map.put("uploadSlots", uploadSlots);
+    map.put("maxUploadKBps", maxUploadBytesPerSec / 1024);
+    map.put("maxDownloadKBps", maxDownloadBytesPerSec / 1024);
+    map.put("downloadDirectory", downloadDirectory);
+    map.put("stateDirectory", stateDirectory);
+    map.put("seedAfterComplete", seedAfterComplete);
+    map.put("dhtEnabled", dhtEnabled);
+    map.put("pexEnabled", pexEnabled);
+    map.put("logLevel", logLevel);
     if (logFile != null) {
-      sb.append("  \"logFile\": ").append(jsonString(logFile)).append(",\n");
+      map.put("logFile", logFile);
     }
     if (!blocklistPath.isEmpty()) {
-      sb.append("  \"blocklistPath\": ").append(jsonString(blocklistPath)).append(",\n");
+      map.put("blocklistPath", blocklistPath);
     }
-    sb.append("  \"encryptionEnabled\": ").append(encryptionEnabled).append("\n");
-    sb.append("}");
-    return sb.toString();
+    map.put("encryptionEnabled", encryptionEnabled);
+    map.put("metadataConnectTimeoutMs", metadataConnectTimeoutMs);
+    map.put("metadataConnectRetries", metadataConnectRetries);
+    map.put("metadataParallelPeers", metadataParallelPeers);
+    map.put("metadataPieceTimeoutMs", metadataPieceTimeoutMs);
+    return Json.writePretty(map);
   }
 
   /**

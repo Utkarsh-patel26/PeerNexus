@@ -447,10 +447,9 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
 - **Open:** every session still opens its own listening `ServerSocket` on `config.getPort()`, so with several torrents only the
   first can accept inbound peers (the others log "Failed to start incoming peer listener"). Needs one shared listener that routes
   by info hash; not done here.
-- **Note:** `Config` stores speed limits in whole KB/s, so a value that is not a multiple of 1024 does not survive a save/load; fixed by
-  the JSON/Config work in 5.3/5.4.
+- **Note:** `Config` stores speed limits in whole KB/s (see 5.3).
 
-## Batch 5.2 — DownloadCoordinator deleted (commit `PENDING-5.2`)
+## Batch 5.2 — DownloadCoordinator deleted (commit `0b3ce49`)
 
 - **Was:** `core/DownloadCoordinator` (246 lines) was never constructed by production code; `TorrentSession` has its own
   receive/verify/upload path.
@@ -470,6 +469,39 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
   counting → `TorrentSessionPieceEventsTest`; limiter tests → the limiter tests above; upload counting → seeding test; recheck →
   `TorrentSessionRecheckTest`; "works without a limiter" and "null for an incomplete piece" had no production counterpart left.
 
+## Batch 5.3 — P19: one JSON implementation (commit `PENDING-5.3`)
+
+- **Was:** three hand-written readers/writers: `Config` (a comma/colon splitter that fell back to defaults on anything it did not
+  understand), `JsonResponse` (a second parser that returned nested values as raw strings and malformed input as an empty map) and
+  string-formatted JSON in `WebSocketStatsPublisher` and `WebServer`'s health endpoint.
+- **Now:** `util/Json` (+ `JsonException`), RFC 8259, no dependency: `parse` (maps, lists, strings, `Long`/`Double`, booleans,
+  null; unknown keys kept), `write`, `writePretty`. Errors give line, column and the key/index path, e.g.
+  `Invalid JSON at line 1, column 14 (at $.maxPeers): expected a value but found end of input`. Nesting beyond 256 and duplicate keys
+  are errors. `Config.fromJson/toJson`, `JsonResponse`, the WebSocket publisher and `/health` all use it.
+- **Config is strict:** a type error names the key (`"maxPeers" must be a whole number but is "many"`), out-of-range ints are errors,
+  an empty or truncated file is an error. Unknown keys are ignored. `ConfigStore.load` therefore never silently replaces a broken
+  file by defaults.
+- **Fixed open item:** a path ending in a backslash before the closing quote is now unambiguous (`"C:\data\\"`); a legacy file with an
+  unescaped single backslash (`"C:\data"`) is rejected at the bad escape instead of guessed at. This is a behaviour change for
+  hand-edited legacy files; the error says where.
+- **Tests:** `JsonTest` (16: nesting, every escape incl. `\"`, `\`, `A`, surrogate pairs, longs/negatives/decimals/exponents,
+  booleans/null/unknown keys, 20 malformed inputs with exact messages, depth limit, writer escapes/pretty/NaN, round trip),
+  `ConfigJsonTest` (8: exact errors, type errors, trailing backslash, unicode escapes, every file in `src/test/resources/configs/`
+  and `config.example.json` round-trips), `JsonResponseTest` updated.
+- **RED:** `JsonTest` 13 failures + 3 errors against the stub (`expected: ... but was: null`, `Expecting code to raise a throwable`);
+  `ConfigJsonTest` 4 failures (`Expecting code to raise a throwable`), `JsonResponseTest` 1.
+- **Tests changed (not weakened):** `JsonResponseTest` used to assert that malformed input parses to an empty map and that nested
+  values are raw strings; both now assert the strict behaviour. `StatsControllerContractTest`/`TorrentControllerContractTest`
+  read nested data as real maps/lists instead of re-parsing strings.
+- **Not JSON:** `DownloadState` (state files) is bencoded, the DHT state and `banlist.txt` are plain formats, so there was nothing to
+  convert there; the only config-like files in test resources are the new `configs/*.json`.
+- **Environment-dependent test fixed on the way:** `UPnPManagerTest` sent a real SSDP search to the LAN. When this machine's router
+  (192.168.0.1) started answering, its description fetch timed out after 5 s and the test (5 s join) failed on HEAD as well as on
+  this change. `UPnPManager` now takes the search address/port and the timeouts (`new UPnPManager(addr, port, discoveryMs,
+  httpMs)`, default unchanged) and the tests send the search to loopback, so they no longer depend on or touch the network.
+  They still only cover the "no gateway" paths; a fake gateway for the happy path comes with W5.
+- **Open:** speed limits are stored in whole KB/s (`maxUploadKBps`), so a limit that is not a multiple of 1024 is rounded down on save.
+
 ## Not started
 
 P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20,
@@ -478,5 +510,5 @@ final test counts / coverage before-after / README change list.
 
 ## Test counts so far
 
-Last full run: 1233 run (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
+Last full run: 1257 run (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
 16 % branch); before/after coverage figures will be added in the final report.
