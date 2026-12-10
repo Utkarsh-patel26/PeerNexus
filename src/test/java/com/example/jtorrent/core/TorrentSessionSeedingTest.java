@@ -66,7 +66,7 @@ class TorrentSessionSeedingTest {
                 await().atMost(Duration.ofSeconds(60)).until(() -> tracker.events().contains("completed"));
                 assertThat(runner.isAlive()).as("session keeps running after completion").isTrue();
                 assertThat(session.isRunning()).isTrue();
-                assertThat(chokeTimer.lastPeriodMillis()).as("unchoke round period").isEqualTo(10_000);
+                assertThat(chokeTimer.periods()).as("unchoke round period").contains(10_000L);
 
                 long served = (long) PIECES * PIECE;
                 try (FakeLeecher leecher = new FakeLeecher(fixture.torrent.infoHash(), config.getPort())) {

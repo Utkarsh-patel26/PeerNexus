@@ -287,7 +287,7 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
   tested; the socket opener decides whether the node listens on IPv6); the refresh timer period (1 minute) is real time,
   only the staleness decision uses the injected clock.
 
-## Batch 4.0 — Build hygiene: who wrote ECJ classes into target/
+## Batch 4.0 — Build hygiene: who wrote ECJ classes into target/ (commit `48e4deb`)
 
 - **Finding:** the Red Hat Java extension (`redhat.java` 1.59, the Eclipse JDT language server, i.e. ECJ) is running with this
   folder as a workspace (`workspaceStorage/60556d9a.../redhat.java/jdt_ws`, project `com.example-jtorrent-cli`). Its
@@ -303,6 +303,22 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
   language server was re-importing the project after my pom edit (CPU starvation); both pass alone and the full rerun
   was green.
 
+## Batch 4.1 — P11 follow-up: DHT timer on the injected runner, persisted routing table (commit `PENDING-4.1`)
+
+- **Problem:** the bucket refresh ran on its own real-time `ScheduledExecutorService`, the routing table and node id were
+  lost on every restart (full bootstrap each time).
+- **Tests:** `DhtRefreshTest` (refresh is scheduled on the injected runner every 60 s, nothing happens at minute 0, after
+  16 simulated minutes firing the runner by hand sends find_node for a random id in the stale bucket),
+  `DhtPersistenceTest` (node id + 6 contacts incl. an IPv6 one survive close/start; corrupt file ignored; missing file
+  created on close; no state file configured means nothing is written).
+- **RED (javac classes):** `Expecting path ... to exist` (nothing written on stop); `refresh is scheduled on the injected
+  runner` (nothing scheduled there).
+- **Fix:** `DhtSettings.timer(PeriodicRunner)` (loopback default never fires) and `stateFile(Path)`; `DhtNode` loads id and
+  contacts on start, saves atomically on close, and schedules the refresh on the runner; `TorrentSession` passes its own
+  `PeriodicRunner` and `<stateDir>/dht.state`, so tests that drive the session's runner also drive the DHT.
+- **Test adjusted:** the seeding test asserted the *last* scheduled period was 10 000 ms; it now asserts the list of periods
+  contains it (the DHT may share the runner).
+
 ## Not started
 
 P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20,
@@ -311,5 +327,5 @@ final test counts / coverage before-after / README change list.
 
 ## Test counts so far
 
-Last full run: 1216 run, 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
+Last full run: 1221 run (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
 16 % branch); before/after coverage figures will be added in the final report.

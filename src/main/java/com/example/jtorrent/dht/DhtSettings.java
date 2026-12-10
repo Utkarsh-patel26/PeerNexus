@@ -1,5 +1,6 @@
 package com.example.jtorrent.dht;
 
+import com.example.jtorrent.core.PeriodicRunner;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -30,6 +31,8 @@ public final class DhtSettings {
     private long requestTimeoutMillis = DEFAULT_REQUEST_TIMEOUT_MILLIS;
     private List<InetSocketAddress> fallbackBootstrap = DhtNode.getFallbackBootstrapNodes();
     private long[] bootstrapBackoffMillis = DEFAULT_BOOTSTRAP_BACKOFF_MILLIS.clone();
+    private PeriodicRunner timer = PeriodicRunner.system();
+    private java.nio.file.Path stateFile;
 
     private DhtSettings(SocketOpener socketOpener) {
         this.socketOpener = socketOpener;
@@ -52,7 +55,38 @@ public final class DhtSettings {
      */
     public static DhtSettings loopback() {
         return new DhtSettings(() -> new DatagramSocket(new InetSocketAddress(
-                InetAddress.getLoopbackAddress(), 0))).fallbackBootstrap(List.of());
+                InetAddress.getLoopbackAddress(), 0))).fallbackBootstrap(List.of())
+                .timer((periodMillis, task) -> () -> { });
+    }
+
+    /**
+     * Runner for the periodic bucket refresh (inject the session's runner, or a manual one in tests).
+     *
+     * @param timer periodic runner
+     * @return this
+     */
+    public DhtSettings timer(PeriodicRunner timer) {
+        this.timer = timer;
+        return this;
+    }
+
+    /**
+     * File the node id and routing table are saved to on close and loaded from on start.
+     *
+     * @param stateFile state file (its directory is created on save)
+     * @return this
+     */
+    public DhtSettings stateFile(java.nio.file.Path stateFile) {
+        this.stateFile = stateFile;
+        return this;
+    }
+
+    PeriodicRunner timer() {
+        return timer;
+    }
+
+    java.nio.file.Path stateFile() {
+        return stateFile;
     }
 
     public DhtSettings clock(LongSupplier clock) {

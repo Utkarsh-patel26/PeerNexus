@@ -243,6 +243,13 @@ public class TorrentSession implements TransferView {
     }
   }
 
+  /** DHT environment: the session's periodic runner and a state file next to the download state. */
+  private com.example.jtorrent.dht.DhtSettings dhtSettings() {
+    return com.example.jtorrent.dht.DhtSettings.onPort(config.getDhtPort())
+        .timer(chokeTimer)
+        .stateFile(Paths.get(config.getStateDirectory(), "dht.state"));
+  }
+
   /**
    * Keep the listener and upload path running until the session is stopped. Requests have
    * stopped (the download workers are gone); the choking round now unchokes by upload rate.
@@ -351,7 +358,7 @@ public class TorrentSession implements TransferView {
     // Start DHT if enabled
     if (config.isDhtEnabled()) {
       logger.info("Starting DHT for peer discovery...");
-      dhtNode = new DhtNode(config.getDhtPort());
+      dhtNode = new DhtNode(dhtSettings());
       dhtNode.bootstrap(Arrays.asList(
           new InetSocketAddress("router.bittorrent.com", 6881),
           new InetSocketAddress("dht.transmissionbt.com", 6881),
@@ -636,7 +643,7 @@ public class TorrentSession implements TransferView {
     // DHT node
     if (config.isDhtEnabled()) {
       try {
-        dhtNode = new DhtNode(config.getDhtPort());
+        dhtNode = new DhtNode(dhtSettings());
       } catch (Exception e) {
         logger.warn("Failed to start DHT node: %s", e.getMessage());
       }

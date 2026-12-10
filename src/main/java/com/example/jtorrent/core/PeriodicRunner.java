@@ -28,7 +28,7 @@ public interface PeriodicRunner {
     static PeriodicRunner system() {
         return (periodMillis, task) -> {
             ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(r -> {
-                Thread t = new Thread(r, "Choking-Algorithm");
+                Thread t = new Thread(r, "Periodic-Task");
                 t.setDaemon(true);
                 return t;
             });

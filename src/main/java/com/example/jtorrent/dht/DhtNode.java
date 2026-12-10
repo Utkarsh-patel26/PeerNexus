@@ -12,8 +12,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -29,6 +27,7 @@ public class DhtNode implements AutoCloseable {
   private static final int ALPHA = 3; // Parallel lookup count
   private static final int DHT_PORT = 6881;
   private static final int MAX_PACKET_SIZE = 8192;
+  private static final long REFRESH_CHECK_MILLIS = 60_000;
 
   // Fallback bootstrap nodes (public DHT routers)
   private static final List<String> FALLBACK_BOOTSTRAP_NODES = List.of(
@@ -53,7 +52,7 @@ public class DhtNode implements AutoCloseable {
   private final java.util.concurrent.CountDownLatch closed = new java.util.concurrent.CountDownLatch(1);
   private final AtomicBoolean running;
   private final Thread receiveThread;
-  private final ScheduledExecutorService maintenance;
+  private final Runnable cancelMaintenance;
 
   /**
    * Create a DHT node.
@@ -73,7 +72,8 @@ public class DhtNode implements AutoCloseable {
    */
   public DhtNode(DhtSettings settings) throws SocketException {
     this.settings = settings;
-    this.nodeId = generateNodeId(settings);
+    LoadedState saved = loadState(settings.stateFile());
+    this.nodeId = saved != null ? saved.id : generateNodeId(settings);
     this.socket = settings.socketOpener().open();
     this.peerStorage = new ConcurrentHashMap<>();
     this.pendingRequests = new ConcurrentHashMap<>();
@@ -88,12 +88,63 @@ public class DhtNode implements AutoCloseable {
     this.receiveThread = new Thread(this::receiveLoop, "DHT-Receive");
     this.receiveThread.setDaemon(true);
     this.receiveThread.start();
-    this.maintenance = Executors.newSingleThreadScheduledExecutor(r -> {
-      Thread t = new Thread(r, "DHT-Maintenance");
-      t.setDaemon(true);
-      return t;
-    });
-    this.maintenance.scheduleWithFixedDelay(this::refreshStaleBucketsQuietly, 1, 1, TimeUnit.MINUTES);
+    if (saved != null) {
+      saved.contacts.forEach(c -> routingTable.seen(c.id, c.address));
+    }
+    this.cancelMaintenance = settings.timer().schedule(REFRESH_CHECK_MILLIS, this::refreshStaleBucketsQuietly);
+  }
+
+  /** The persisted identity and good nodes of an earlier run. */
+  private record LoadedState(byte[] id, List<Contact> contacts) {
+  }
+
+  /** Read the state file; a missing, unreadable or corrupt file means a fresh start. */
+  private static LoadedState loadState(java.nio.file.Path file) {
+    if (file == null || !java.nio.file.Files.isRegularFile(file)) {
+      return null;
+    }
+    try {
+      Object parsed = new BencodeParser(java.nio.file.Files.readAllBytes(file)).parse();
+      if (parsed instanceof Map<?, ?> map && map.get("id") instanceof byte[] id && id.length == 20) {
+        List<Contact> contacts = new ArrayList<>();
+        if (map.get("nodes") instanceof byte[] nodes) {
+          contacts.addAll(CompactNodes.decode4(nodes));
+        }
+        if (map.get("nodes6") instanceof byte[] nodes6) {
+          contacts.addAll(CompactNodes.decode6(nodes6));
+        }
+        return new LoadedState(id.clone(), contacts);
+      }
+    } catch (Exception e) {
+      LOGGER.warn("Ignoring unreadable DHT state %s: %s", file, e.getMessage());
+    }
+    return null;
+  }
+
+  /**
+   * Save the node id and the routing table to the configured state file (no-op without one).
+   * Called when the node is closed; written to a temporary file first so a crash cannot corrupt it.
+   */
+  void saveState() {
+    java.nio.file.Path file = settings.stateFile();
+    if (file == null) {
+      return;
+    }
+    try {
+      List<Contact> contacts = routingTable.all();
+      Map<String, Object> state = new HashMap<>();
+      state.put("id", nodeId);
+      state.put("nodes", CompactNodes.encode4(contacts));
+      state.put("nodes6", CompactNodes.encode6(contacts));
+      java.nio.file.Path parent = file.toAbsolutePath().getParent();
+      java.nio.file.Files.createDirectories(parent);
+      java.nio.file.Path temp = java.nio.file.Files.createTempFile(parent, "dht", ".tmp");
+      java.nio.file.Files.write(temp, BencodeParser.encode(state));
+      java.nio.file.Files.move(temp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+          java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+    } catch (Exception e) {
+      LOGGER.warn("Could not save DHT state to %s: %s", file, e.getMessage());
+    }
   }
 
   /**
@@ -788,7 +839,8 @@ public class DhtNode implements AutoCloseable {
   public void close() {
     running.set(false);
     closed.countDown();
-    maintenance.shutdownNow();
+    cancelMaintenance.run();
+    saveState();
     socket.close();
     for (PendingRequest pending : pendingRequests.values()) {
       pending.future.completeExceptionally(new IOException("DHT node closed"));

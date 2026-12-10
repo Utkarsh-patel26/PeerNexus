@@ -11,10 +11,12 @@ public final class ManualPeriodic implements PeriodicRunner {
 
     private final List<Runnable> tasks = new CopyOnWriteArrayList<>();
     private volatile long lastPeriodMillis = -1;
+    private final List<Long> periods = new CopyOnWriteArrayList<>();
 
     @Override
     public Runnable schedule(long periodMillis, Runnable task) {
         lastPeriodMillis = periodMillis;
+        periods.add(periodMillis);
         tasks.add(task);
         return () -> tasks.remove(task);
     }
@@ -24,6 +26,11 @@ public final class ManualPeriodic implements PeriodicRunner {
         for (Runnable task : tasks) {
             task.run();
         }
+    }
+
+    /** Every period a task was scheduled with, in order. */
+    public List<Long> periods() {
+        return periods;
     }
 
     public long lastPeriodMillis() {

@@ -80,4 +80,29 @@ class DhtRefreshTest {
             assertThat(node.refreshStaleBuckets()).as("refreshing made it fresh again").isZero();
         }
     }
+
+    @Test
+    void refreshFiresWhenTheInjectedTimerIsDrivenByHandAndNoRealTimerRuns() throws Exception {
+        AtomicLong now = new AtomicLong(1_000_000);
+        com.example.jtorrent.support.ManualPeriodic timer = new com.example.jtorrent.support.ManualPeriodic();
+        try (DatagramSocket fake = new DatagramSocket(0, InetAddress.getLoopbackAddress());
+                DhtNode node = new DhtNode(DhtSettings.loopback().clock(now::get).random(new Random(8))
+                        .requestTimeoutMillis(2_000).timer(timer))) {
+            assertThat(timer.periods()).as("refresh is scheduled on the injected runner, every minute")
+                    .containsExactly(60_000L);
+            int bucket = 77;
+            byte[] fakeId = RoutingTable.randomIdInBucket(node.getNodeId(), bucket, new Random(1));
+            CompletableFuture<byte[]> target = listen(fake, fakeId);
+            node.addNode(fakeId, new InetSocketAddress(InetAddress.getLoopbackAddress(), fake.getLocalPort()));
+
+            timer.fire();
+            assertThat(target.isDone()).as("nothing stale after 0 minutes").isFalse();
+
+            now.addAndGet(16 * MINUTE);
+            timer.fire();
+
+            byte[] asked = target.get(5, TimeUnit.SECONDS);
+            assertThat(RoutingTable.bucketIndex(node.getNodeId(), asked)).isEqualTo(bucket);
+        }
+    }
 }
