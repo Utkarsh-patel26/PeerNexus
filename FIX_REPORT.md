@@ -887,7 +887,7 @@ A2 text: `IPv6Support` is not used, see 6.4.
 - **Docker**: not verified here. The Docker daemon is not running on this machine (named pipe missing). The build and health check are done in E6 or recorded as open.
 - Open: no REST endpoint for pause/ban history or per-torrent speed limits, because the window has neither. The torrent list is not restored after a restart in either the window or the server (downloads resume from their saved state when the torrent is added again).
 
-## D2: integration scenarios and the existing-files fix (commit `PENDING-D2`)
+## D2: integration scenarios and the existing-files fix (commit `215b252`)
 
 **A real bug found by the first scenario.** A torrent started over files that were already on disk (content that was just made into a torrent, or downloaded by another program), with no saved state, was treated as a fresh download: it announced `left` = the full size, never became a seed and could not serve what it already had.
 - RED (`ExistingFilesTest`, 2 tests): `completeFilesAreRecognisedAtStartAndServedToALeecher...` failed with `ConditionTimeoutException: Condition with Lambda expression in ExistingFilesTest was not fulfilled within 30 seconds` (`isComplete` never true); `aDamagedPieceIsDownloadedAgainAndTheGoodPiecesAreKept` failed with `Expecting all elements of: [...] to match 'only the damaged piece was requested'` (every piece was requested again).
@@ -919,6 +919,19 @@ A2 text: `IPv6Support` is not used, see 6.4.
 - Scenario 9 runs `Main.main`, which calls `System.exit` on a non-zero code. If the download failed, the exit would kill the Failsafe JVM (reported as a crashed fork, which still fails the build).
 - `TorrentSession.java` also carries the E1 edits (placeholder comments, the unused `selectNextPieceForPeer`, the stale `@SuppressWarnings`), because both items touch that one file; they are listed under E1.
 - Found while writing scenario 1: a multi-file torrent is written directly into the output directory (`out/a.bin`), not under a folder named after the torrent (`out/album/a.bin`) as other clients do. Open item (changing it would move users' existing files).
+
+## D3: stress tests (commit `PENDING-D3`)
+
+Three `*StressTest` classes, run by Failsafe with `-Pstress` (the nightly workflow runs them; they are not part of the default build):
+
+| Test | What it does | What it asserts |
+|------|--------------|-----------------|
+| `stress/FiftyPeersStressTest` | One session, 200 pieces, tracker returns 50 `FakeSeeder`s, `maxPeers` 50 | file byte-identical, no verification failure, total served >= file size, more than one seeder contributed |
+| `stress/TwentyTorrentsOneListenerStressTest` | 20 torrents seeded by one `TorrentSessionManager` through its single listen port, 20 `FakeLeecher`s each asking for its own torrent | each leecher receives exactly its piece, and each torrent uploaded exactly one piece (nothing crossed over) |
+| `dht/DhtHundredNodesStressTest` | 100 real `DhtNode`s joined in a chain, 5 hashes announced at one end | every announced peer is found by a lookup from the other end |
+
+Result: `mvn clean test-compile failsafe:integration-test failsafe:verify -Pstress`: 3 run, 0 failed, 0 skipped.
+RED: none observed. These tests exercise behaviour that already existed and passed on their first run (the only fix was a call to a method that does not exist, found at compile time). Not proven by mutation, which is an open item for D3.
 
 ## Not started
 
