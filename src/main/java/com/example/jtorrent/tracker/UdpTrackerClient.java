@@ -37,7 +37,6 @@ public class UdpTrackerClient implements TrackerClient {
 
   private long connectionId;
   private long connectionExpiry;
-  @SuppressWarnings("unused") // Used by setConnectTimeout() required by interface
   private int connectTimeout = INITIAL_TIMEOUT_MS;
   private int readTimeout = INITIAL_TIMEOUT_MS;
 
@@ -109,7 +108,7 @@ public class UdpTrackerClient implements TrackerClient {
     request.putInt(transactionId);
 
     byte[] responseData = sendWithRetry(socket, address, port, request.array(),
-        CONNECT_RESPONSE_SIZE);
+        CONNECT_RESPONSE_SIZE, connectTimeout);
 
     // Parse connect response
     ByteBuffer response = ByteBuffer.wrap(responseData);
@@ -167,7 +166,7 @@ public class UdpTrackerClient implements TrackerClient {
     buffer.putShort((short) request.port());
 
     byte[] responseData = sendWithRetry(socket, address, port, buffer.array(),
-        ANNOUNCE_RESPONSE_MIN_SIZE);
+        ANNOUNCE_RESPONSE_MIN_SIZE, readTimeout);
 
     // Parse announce response
     return parseAnnounceResponse(responseData, transactionId);
@@ -181,11 +180,13 @@ public class UdpTrackerClient implements TrackerClient {
    * @param port            tracker port
    * @param requestData     the request data
    * @param expectedMinSize minimum expected response size
+   * @param timeoutMs       how long to wait for each answer
    * @return the response data
    * @throws TrackerException if all retries fail
    */
   private byte[] sendWithRetry(
-      DatagramSocket socket, InetAddress address, int port, byte[] requestData, int expectedMinSize)
+      DatagramSocket socket, InetAddress address, int port, byte[] requestData, int expectedMinSize,
+      int timeoutMs)
       throws TrackerException, IOException {
 
     DatagramPacket requestPacket = new DatagramPacket(requestData, requestData.length, address, port);
@@ -194,8 +195,7 @@ public class UdpTrackerClient implements TrackerClient {
     DatagramPacket responsePacket = new DatagramPacket(responseBuffer, responseBuffer.length);
 
     for (int n = 0; n < MAX_RETRIES; n++) {
-      // Use configured timeout
-      socket.setSoTimeout(readTimeout);
+      socket.setSoTimeout(timeoutMs);
 
       try {
         socket.send(requestPacket);

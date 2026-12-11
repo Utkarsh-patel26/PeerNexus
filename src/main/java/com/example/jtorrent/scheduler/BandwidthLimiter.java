@@ -7,7 +7,7 @@ import java.util.function.LongSupplier;
 /**
  * The application's one bandwidth limiter: token buckets for a global cap and an optional cap per torrent, separately
  * for upload and download. A limit of 0 means unlimited, limits can change at any time, and all timing comes from an
- * injected clock and sleeper so tests run on simulated time.
+ * injected clock and sleeper so tests can run on a clock they control.
  *
  * <p>
  * A bucket holds at most {@link #REFILL_INTERVAL_MS} worth of bytes (but never less than {@link #MIN_BURST} bytes), so a

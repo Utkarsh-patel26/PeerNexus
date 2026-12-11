@@ -258,7 +258,7 @@ public class DownloadManagerPanel {
   }
 
   /**
-   * Create empty state placeholder.
+   * Create the view shown while the list has no torrents.
    */
   private VBox createEmptyState() {
     VBox emptyState = new VBox(8);

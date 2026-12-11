@@ -25,7 +25,7 @@ public class AboutDialog extends Stage {
     private static final String APP_NAME = "JTorrent";
     private static final String VERSION = com.example.jtorrent.util.BuildInfo.version();
     private static final String DESCRIPTION = "A modern BitTorrent client with JavaFX GUI";
-    private static final String GITHUB_URL = "https://github.com/yourusername/jtorrent";
+    private static final String GITHUB_URL = "https://github.com/Utkarsh-patel26/PeerNexus";
     private static final String LICENSE = "MIT License";
 
     public AboutDialog(Stage owner) {

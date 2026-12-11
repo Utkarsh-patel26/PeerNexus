@@ -90,7 +90,7 @@ public class RestRouter {
             BiFunction<HttpExchange, Map<String, String>, String> handler) {
     }
 
-    private static final Pattern PLACEHOLDER = Pattern.compile("[{]([a-z]+)[}]");
+    private static final Pattern PATH_PARAMETER = Pattern.compile("[{]([a-z]+)[}]");
 
     /**
      * Register a route. A path may hold {@code {hash}} (an info hash in hex) and {@code {index}} (a number).
@@ -99,7 +99,7 @@ public class RestRouter {
             BiFunction<HttpExchange, Map<String, String>, String> handler) {
         List<String> names = new ArrayList<>();
         StringBuilder regex = new StringBuilder("^");
-        Matcher matcher = PLACEHOLDER.matcher(path);
+        Matcher matcher = PATH_PARAMETER.matcher(path);
         int last = 0;
         while (matcher.find()) {
             regex.append(Pattern.quote(path.substring(last, matcher.start())));
@@ -115,7 +115,7 @@ public class RestRouter {
     /**
      * Every route this router serves, as {@code METHOD /path}.
      *
-     * @return sorted list, placeholders written as {@code {hash}} and {@code {index}}
+     * @return sorted list, parameters written as {@code {hash}} and {@code {index}}
      */
     public List<String> endpoints() {
         List<String> all = new ArrayList<>();

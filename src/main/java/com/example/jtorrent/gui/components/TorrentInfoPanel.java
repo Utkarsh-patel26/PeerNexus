@@ -278,18 +278,6 @@ public class TorrentInfoPanel extends TabPane {
     }
 
     /**
-     * Helper: Convert bytes to hex string.
-     */
-    @SuppressWarnings("unused") // Reserved for future use
-    private String bytesToHex(byte[] bytes) {
-        StringBuilder sb = new StringBuilder();
-        for (byte b : bytes) {
-            sb.append(String.format("%02x", b));
-        }
-        return sb.toString();
-    }
-
-    /**
      * Helper: Format size in human-readable format.
      */
     private String formatSize(long bytes) {

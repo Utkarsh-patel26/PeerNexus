@@ -933,7 +933,7 @@ Three `*StressTest` classes, run by Failsafe with `-Pstress` (the nightly workfl
 Result: `mvn clean test-compile failsafe:integration-test failsafe:verify -Pstress`: 3 run, 0 failed, 0 skipped.
 RED: none observed. These tests exercise behaviour that already existed and passed on their first run (the only fix was a call to a method that does not exist, found at compile time). Not proven by mutation, which is an open item for D3.
 
-## D4: CI runs what the tests are (commit `PENDING-D4`)
+## D4: CI runs what the tests are (commit `50de45b`)
 
 - RED (`BuildConfigurationGuardTest`, 5 tests; 3 failed): `noBuildFileSkipsTestsOrToleratesAnEmptyRun`: `Expecting empty but was: [".github\workflows\ci.yml:148 -> failIfNoTests=false", "ci.yml:146 -> failIfNoSpecifiedTests=false", "ci.yml:147 -> failIfNoSpecifiedTests=false", "ci.yml:144 -> -Dtest.integration", "nightly.yml:63 -> failIfNoTests=false", "nightly.yml:97 -> failIfNoTests=false", "nightly.yml:63 -> -Dtest.integration"]`; `everyMavenStepThatRunsTestsIsFollowedByTheReportCheck`: `["ci.yml: Run integration tests", "ci.yml: Build fat JAR", "nightly.yml: Run full verify (unit + integration)", "nightly.yml: Run stress test profile", "release.yml: Build and test"]`; and the pom-excludes test while my first version also saw the shade filters.
 - **Workflows**: all three flags are gone from `ci.yml` and `nightly.yml`, as is the meaningless `-Dtest.integration`. `ci.yml`: Build & Test runs `mvn clean test` (unit tests, then the JaCoCo gate); the Integration job runs `mvn clean test-compile failsafe:integration-test failsafe:verify` (the ten D2 scenarios) with no Transmission service; the artifact job and `release.yml` get the report check too. `nightly.yml`: the full suite is `mvn clean verify`, the stress job is the same failsafe command with `-Pstress`, and its benchmark steps read `failsafe-reports`. Every Maven step that runs tests is followed by `check-test-reports.sh`, which reads surefire and failsafe reports (it now honours `BUILD_DIR`).
@@ -941,6 +941,17 @@ RED: none observed. These tests exercise behaviour that already existed and pass
 - **`test-integration/` deleted** (docker-compose Transmission seeder, runner scripts, test data). Decision: D2 covers the same round trips on loopback with no external service, so the Docker folder was a second, slower, untested implementation of the same job; the README no longer describes it.
 - **README**: Testing section rewritten (ten scenarios, stress, how it is tested), CI diagram line, project-structure listing.
 - Open: `docker/Dockerfile` builds the jar with `-DskipTests` inside the image build (the tests have run in the CI job before the image is built). The guard does not scan the Dockerfile.
+
+## E1: no placeholders in production code (commit `PENDING-E1`)
+
+- RED (`NoPlaceholdersGuardTest.noProductionSourceContainsPlaceholderOrUnfinishedWording`, written first): `Expecting empty but was:` 18 hits in 9 files: TorrentSession:75 and :77 (`TODO`), :250 (`simplif`, `in production`), :2816 (`Reserved for future`, `@SuppressWarnings("unused")`); AboutDialog:28 (`yourusername`); DownloadManagerPanel:261 (`placeholder`); TorrentInfoPanel:283 (`Reserved for future`, `@SuppressWarnings("unused")`); PcpManager:19 (same); BandwidthLimiter:10 (`simulat`); UdpTrackerClient:40 (`@SuppressWarnings("unused")`); RestRouter:93, :102, :118 (my own `PLACEHOLDER` constant and a comment). The guard bans TODO, FIXME, XXX, HACK, simplif, "for now", placeholder (except JavaFX `setPlaceholder`/`getPlaceholder`), dummy, "in production", "would normally/be", "reserved for future", "actual implementation", "not implemented", simulat, `yourusername` and `@SuppressWarnings("unused")`; a second test proves the patterns match what they should and that `setPlaceholder` stays allowed.
+- Fixes, each a decision rather than a reword:
+  - `UdpTrackerClient`: the `@SuppressWarnings("unused")` hid a real defect: `setConnectTimeout` stored a value nothing read. RED (`UdpTrackerTimeoutsTest`): `TimeoutException: ... timed out after 20 seconds` in `announce` against a tracker that never answers, with connect timeout 100 ms and read timeout 10 minutes (the connect exchange waited the read timeout). Fix: the connect request uses `connectTimeout`, announce uses `readTimeout`.
+  - Dead code deleted instead of annotated: `TorrentSession.selectNextPieceForPeer` (unused private method), `TorrentInfoPanel.bytesToHex`, `PcpManager.OP_PEER`.
+  - `TorrentSession`: removed the stale `TODO` comments (the verifier and the limiter are used) and the "simplified, in production would" comment. These edits are in the D2 commit (same file).
+  - `AboutDialog`: the GitHub URL is now the repository's real address (`https://github.com/Utkarsh-patel26/PeerNexus`).
+  - Wording only: `DownloadManagerPanel` doc comment, `BandwidthLimiter` ("a clock they control"), `RestRouter` (`PATH_PARAMETER`).
+- Consolidation: none needed.
 
 ## Not started
 
