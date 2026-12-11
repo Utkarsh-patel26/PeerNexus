@@ -153,6 +153,9 @@ public class MainWindowController {
   /**
    * Create the details tab pane with card-style tabs.
    */
+  private com.example.jtorrent.gui.components.SpeedGraph speedGraph;
+  private com.example.jtorrent.gui.components.LogViewerPanel logViewer;
+
   private TabPane createDetailsTabPane() {
     TabPane tabPane = new TabPane();
     tabPane.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
@@ -194,6 +197,23 @@ public class MainWindowController {
     pieceMapPanel = new PieceMapPanel();
     piecesTab.setContent(pieceMapPanel);
     tabPane.getTabs().add(piecesTab);
+
+    // Speed tab: total rates of every torrent
+    Tab speedTab = new Tab("Speed");
+    speedTab.setClosable(false);
+    speedGraph = new com.example.jtorrent.gui.components.SpeedGraph(
+        () -> com.example.jtorrent.gui.presenter.SpeedHistory.totalDownload(services.sessions().getAllSessions()),
+        () -> com.example.jtorrent.gui.presenter.SpeedHistory.totalUpload(services.sessions().getAllSessions()));
+    speedTab.setContent(speedGraph);
+    tabPane.getTabs().add(speedTab);
+
+    // Log tab: follows the log file
+    Tab logTab = new Tab("Log");
+    logTab.setClosable(false);
+    logViewer = new com.example.jtorrent.gui.components.LogViewerPanel(
+        com.example.jtorrent.logging.Logger::getLogFile);
+    logTab.setContent(logViewer);
+    tabPane.getTabs().add(logTab);
 
     return tabPane;
   }
@@ -456,6 +476,12 @@ public class MainWindowController {
     }
     if (statisticsPanel != null) {
       statisticsPanel.shutdown();
+    }
+    if (speedGraph != null) {
+      speedGraph.stopAutoUpdate();
+    }
+    if (logViewer != null) {
+      logViewer.dispose();
     }
   }
 

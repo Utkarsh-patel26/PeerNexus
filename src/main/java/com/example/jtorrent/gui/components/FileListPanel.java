@@ -162,32 +162,40 @@ public class FileListPanel extends BorderPane {
                 return;
             }
 
-            // Only reload files if not already loaded
-            if (filesLoaded) {
-                return;
-            }
-
-            files.clear();
             List<FileEntry> fileEntries = torrentFile.files();
+            List<String> paths = new java.util.ArrayList<>();
+            List<Long> sizes = new java.util.ArrayList<>();
             if (fileEntries == null || fileEntries.isEmpty()) {
-                // Single file torrent
-                files.add(new FileInfo(
-                        torrentFile.name(),
-                        formatSize(torrentFile.totalLength()),
-                        0.0,
-                        "Normal"));
+                paths.add(torrentFile.name());
+                sizes.add(torrentFile.totalLength());
             } else {
-                // Multi-file torrent
                 for (FileEntry entry : fileEntries) {
-                    files.add(new FileInfo(
-                            String.join("/", entry.path()),
-                            formatSize(entry.length()),
-                            0.0,
-                            "Normal"));
+                    paths.add(String.join("/", entry.path()));
+                    sizes.add(entry.length());
                 }
             }
-            filesLoaded = true;
+            java.util.List<com.example.jtorrent.gui.presenter.FileProgressPresenter.FileProgress> progress =
+                    com.example.jtorrent.gui.presenter.FileProgressPresenter.compute(paths, sizes,
+                            torrentFile.pieceLength(), session.getCompletedPiecesSnapshot());
+
+            if (!filesLoaded || files.size() != progress.size()) {
+                files.clear();
+                for (int i = 0; i < progress.size(); i++) {
+                    files.add(new FileInfo(progress.get(i).path(), formatSize(progress.get(i).size()),
+                            progress.get(i).progress(), priorityLabel(i)));
+                }
+                filesLoaded = true;
+                return;
+            }
+            for (int i = 0; i < progress.size(); i++) {
+                files.get(i).progressProperty().set(progress.get(i).progress());
+                files.get(i).priorityProperty().set(priorityLabel(i));
+            }
         });
+    }
+
+    private String priorityLabel(int fileIndex) {
+        return com.example.jtorrent.gui.presenter.PropertiesPresenter.label(session.getFilePriority(fileIndex));
     }
 
     /**
@@ -195,7 +203,7 @@ public class FileListPanel extends BorderPane {
      */
     private void startAutoRefresh() {
         refreshTimeline = new Timeline(new KeyFrame(Duration.seconds(2), e -> {
-            if (session != null && !filesLoaded) {
+            if (session != null) {
                 updateFileList();
             }
         }));

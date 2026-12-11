@@ -810,7 +810,7 @@ A2 text: `IPv6Support` is not used, see 6.4.
 - Dockerfile unchanged: it starts `HeadlessServer` directly (`--port 8080 --ws-port 8081` are still accepted); `serve` is the
   same code path. Verified for real in D1/E6.
 
-## C2: delete the low-value modules (commit `PENDING-C2`)
+## C2: delete the low-value modules (commit `fa6c087`)
 
 - Deleted, none of it reachable from `Main`, the GUI or `HeadlessServer`: `automation/` (RuleEngine, rules, RuleAction,
   ScheduleManager, BandwidthSchedule, its own `Label`/`LabelManager`), `core/LabelManager` (nothing reachable uses labels, so
@@ -837,6 +837,19 @@ A2 text: `IPv6Support` is not used, see 6.4.
   pending list, which only looked reachable earlier through the deleted `PexManager`); after adding it, the guard tests
   were run on their own and pass; nothing else changed.
 
+## C8: GUI panels show live data (commit `PENDING-C8`)
+
+- **Speed tab**: `SpeedGraph` is now built from two rate suppliers and a new `gui/presenter/SpeedHistory` (samples in KB/s, window, current/average/peak). The main window feeds it the summed `TransferView` rates of every session. Tests `SpeedHistoryTest` (5). RED: 4 assertion failures against a stub.
+- **Log tab**: `LogViewerPanel` follows the logger's file through `gui/presenter/LogTailer` (appends, partial lines, truncation/rotation, stack-trace continuation lines, level and text filter). Tests `LogTailerTest` (7). RED: 7 assertion failures against a stub. Consolidation: `LogStore` and `LogEntry` (an in-memory copy nothing fed) deleted with their tests; the file is the single source.
+- **Trackers tab**: `TrackerStatus` and `TrackerAnnouncer.statuses`, `TrackerRowPresenter`, `TorrentSession.getTrackerStatuses`. Tests `TrackerStatusTest`, `TrackerRowPresenterTest`, `TorrentSessionTrackerStatusTest` (mutation-proven: an empty status list errors both session tests).
+- **Files tab**: every row showed 0 % and "Normal". `FileProgressPresenter` computes per-file progress from completed pieces (pieces shared by files, short last piece); priorities come from the session; the table refreshes every 2 s. Tests `FileProgressPresenterTest` (4); RED: 1 failure and 2 errors against a stub.
+- **Pieces / Info tabs**: already read the live bitfield and session; unchanged.
+- **Create torrent**: logic moved to `TorrentCreationPresenter` (validation, tracker parsing, piece sizes, info hash). Tests `TorrentCreationPresenterTest` (4) include running the produced file through `validate-torrent`. RED: 2 failures and 2 errors against a stub.
+- **About** shows `BuildInfo.version()`, not the hard-coded 1.0.0.
+- **TestFX + Monocle** (`testfx-junit5` 4.0.18, `openjfx-monocle` 21.0.2, test scope): `MainWindowSmokeTest` builds the real main window headless with a temp config, asserts the Speed, Log, Trackers, Files and Pieces tabs exist and that About shows the build version. Pure wiring, so proven by breaking it: renaming the Speed tab made it fail. This closes the earlier "no TestFX run" open item.
+- Reachability: `SpeedGraph`, `LogViewerPanel`, `LogStore`, `LogEntry` removed from the pending list.
+- Open: the `AboutDialog` GitHub URL still reads `yourusername`; E1 will force a decision.
+
 ## Not started
 
 P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20,
@@ -845,5 +858,5 @@ final test counts / coverage before-after / README change list.
 
 ## Test counts so far
 
-Last full run: 1321 run (C2 deletes about 80 tests of removed code) (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
+Last full run: 1225 run (C8 adds 24 tests and deletes the unused log store tests) (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
 16 % branch); before/after coverage figures will be added in the final report.

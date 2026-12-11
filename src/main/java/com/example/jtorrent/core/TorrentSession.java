@@ -1534,6 +1534,25 @@ public class TorrentSession implements PeerControl, TransferView {
     return new ArrayList<>(result.peers());
   }
 
+  /**
+   * What is known about each tracker of this torrent: contacted or not, the last answer and any error.
+   *
+   * @return one entry per tracker
+   */
+  public List<TrackerStatus> getTrackerStatuses() {
+    List<String> urls = trackerUrls();
+    TrackerAnnouncer announcer;
+    synchronized (this) {
+      announcer = trackerAnnouncer;
+    }
+    if (announcer == null) {
+      List<TrackerStatus> statuses = new ArrayList<>();
+      urls.forEach(url -> statuses.add(TrackerStatus.notContacted(url)));
+      return statuses;
+    }
+    return announcer.statuses(urls);
+  }
+
   private synchronized TrackerAnnouncer announcerFor(byte[] infoHash) {
     if (trackerAnnouncer == null) {
       trackerAnnouncer = new TrackerAnnouncer(infoHash, getPeerId(), config::getPort,

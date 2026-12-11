@@ -43,11 +43,7 @@ class ReachabilityGuardTest {
             Map.entry("com.example.jtorrent.events.PeerDisconnectedEvent", "C10"),
             Map.entry("com.example.jtorrent.events.TorrentStateChangedEvent", "C10"),
             Map.entry("com.example.jtorrent.events.TrackerResponseEvent", "C10"),
-            Map.entry("com.example.jtorrent.gui.components.LogViewerPanel", "C8"),
-            Map.entry("com.example.jtorrent.gui.components.SpeedGraph", "C8"),
             Map.entry("com.example.jtorrent.logging.DiagnosticDump", "C9"),
-            Map.entry("com.example.jtorrent.logging.LogEntry", "C9"),
-            Map.entry("com.example.jtorrent.logging.LogStore", "C9"),
             Map.entry("com.example.jtorrent.logging.PerformanceMetrics", "C9"),
             Map.entry("com.example.jtorrent.logging.RotatingFileLogger", "C9"));
 

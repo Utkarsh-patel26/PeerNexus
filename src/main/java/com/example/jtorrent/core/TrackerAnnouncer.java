@@ -49,6 +49,12 @@ public final class TrackerAnnouncer {
         long lastAttemptMs = -1;
         long intervalSeconds = DEFAULT_INTERVAL_SECONDS;
         long minIntervalSeconds;
+        TrackerStatus.State status = TrackerStatus.State.NOT_CONTACTED;
+        int seeders;
+        int leechers;
+        int peers;
+        int announces;
+        String message = "";
     }
 
     private final byte[] infoHash;
@@ -112,11 +118,26 @@ public final class TrackerAnnouncer {
             AnnounceRequest.Event event = state.started
                     ? AnnounceRequest.Event.NONE : AnnounceRequest.Event.STARTED;
             state.lastAttemptMs = now;
-            AnnounceResponse response = transport.announce(trackerUrl, request(event));
+            state.announces++;
+            AnnounceResponse response;
+            try {
+                response = transport.announce(trackerUrl, request(event));
+            } catch (Exception e) {
+                state.status = TrackerStatus.State.FAILED;
+                state.message = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                throw e;
+            }
             if (response == null || response.isFailure()) {
                 LOGGER.warn("Tracker %s rejected announce", trackerUrl);
+                state.status = TrackerStatus.State.FAILED;
+                state.message = response == null ? "No answer" : response.failureReason();
                 return new Result(true, List.of(), 0, 0);
             }
+            state.status = TrackerStatus.State.OK;
+            state.message = response.warningMessage() == null ? "" : response.warningMessage();
+            state.seeders = response.seeders();
+            state.leechers = response.leechers();
+            state.peers = response.peers().size();
             state.started = true;
             state.intervalSeconds = response.interval() > 0
                     ? response.interval() : DEFAULT_INTERVAL_SECONDS;
@@ -188,6 +209,28 @@ public final class TrackerAnnouncer {
                 }
             }
         }
+    }
+
+    /**
+     * What is known about each of the given trackers.
+     *
+     * @param trackerUrls the torrent's trackers
+     * @return one status per URL, in the given order
+     */
+    public List<TrackerStatus> statuses(Collection<String> trackerUrls) {
+        List<TrackerStatus> statuses = new java.util.ArrayList<>();
+        for (String url : trackerUrls) {
+            State state = states.get(url);
+            if (state == null) {
+                statuses.add(TrackerStatus.notContacted(url));
+                continue;
+            }
+            synchronized (state) {
+                statuses.add(new TrackerStatus(url, state.status, state.seeders, state.leechers, state.peers,
+                        state.lastAttemptMs, state.announces, state.message));
+            }
+        }
+        return statuses;
     }
 
     private AnnounceRequest request(AnnounceRequest.Event event) {

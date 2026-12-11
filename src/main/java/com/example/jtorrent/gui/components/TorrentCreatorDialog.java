@@ -1,6 +1,6 @@
 package com.example.jtorrent.gui.components;
 
-import com.example.jtorrent.metadata.TorrentCreator;
+import com.example.jtorrent.gui.presenter.TorrentCreationPresenter;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -240,102 +240,35 @@ public class TorrentCreatorDialog extends Stage {
     }
 
     private void createTorrent() {
-        // Validate inputs
-        if (selectedInput == null || inputField.getText().isEmpty()) {
-            showError("Please select an input file or directory");
-            return;
-        }
+        TorrentCreationPresenter.Form form = new TorrentCreationPresenter.Form(inputField.getText(),
+                outputField.getText(), trackersField.getText(), commentField.getText(), creatorField.getText(),
+                privateCheckBox.isSelected(), pieceSizeCombo.getValue());
 
-        String outputPath = outputField.getText().trim();
-        if (outputPath.isEmpty()) {
-            showError("Please specify an output file path");
-            return;
-        }
-
-        // Parse trackers
-        List<String> trackers = new ArrayList<>();
-        String trackersText = trackersField.getText().trim();
-        if (!trackersText.isEmpty()) {
-            for (String line : trackersText.split("\n")) {
-                String tracker = line.trim();
-                if (!tracker.isEmpty()) {
-                    trackers.add(tracker);
-                }
-            }
-        }
-
-        // Parse piece size
-        int pieceSize = parsePieceSize(pieceSizeCombo.getValue());
-
-        // Build TorrentCreator
-        TorrentCreator.Builder builder = new TorrentCreator.Builder();
-        builder.addTrackers(trackers);
-        builder.setComment(commentField.getText().trim());
-        builder.setCreatedBy(creatorField.getText().trim());
-        builder.setPrivate(privateCheckBox.isSelected());
-        builder.setPieceSize(pieceSize);
-
-        TorrentCreator creator = builder.build();
-
-        // Disable UI during creation
         createButton.setDisable(true);
         progressBar.setVisible(true);
         progressBar.setProgress(0);
         statusLabel.setText("Starting...");
 
-        // Create torrent in background thread
         new Thread(() -> {
-            try {
-                Path input = selectedInput.toPath();
-                Path output = new File(outputPath).toPath();
-
-                creator.createTorrent(input, output, (current, total, status) -> {
+            TorrentCreationPresenter.Result result = TorrentCreationPresenter.create(form, (current, total, status) ->
                     Platform.runLater(() -> {
-                        double progress = (double) current / total;
-                        progressBar.setProgress(progress);
+                        progressBar.setProgress(total == 0 ? 0 : (double) current / total);
                         statusLabel.setText(status);
-                    });
-                });
-
-                // Calculate info hash for verification
-                byte[] infoHash = TorrentCreator.calculateInfoHash(output);
-                String infoHashHex = bytesToHex(infoHash);
-
-                Platform.runLater(() -> {
+                    }));
+            Platform.runLater(() -> {
+                if (result.ok()) {
                     progressBar.setProgress(1.0);
                     statusLabel.setText("Torrent created successfully!");
-                    showSuccess("Torrent created successfully!\n\nOutput: " + outputPath
-                            + "\n\nInfo Hash: " + infoHashHex);
+                    showSuccess(result.message() + "\n\nInfo Hash: " + result.infoHash());
                     close();
-                });
-
-            } catch (IOException e) {
-                Platform.runLater(() -> {
+                } else {
                     progressBar.setVisible(false);
                     createButton.setDisable(false);
-                    statusLabel.setText("Failed: " + e.getMessage());
-                    showError("Failed to create torrent: " + e.getMessage());
-                });
-            }
+                    statusLabel.setText(result.message());
+                    showError(result.message());
+                }
+            });
         }, "TorrentCreator").start();
-    }
-
-    private int parsePieceSize(String value) {
-        if (value.equals("Auto (recommended)")) {
-            return 0; // Auto-calculate
-        }
-
-        String[] parts = value.split(" ");
-        int size = Integer.parseInt(parts[0]);
-        String unit = parts[1];
-
-        if (unit.equals("KB")) {
-            return size * 1024;
-        } else if (unit.equals("MB")) {
-            return size * 1024 * 1024;
-        }
-
-        return 0;
     }
 
     private void showError(String message) {
@@ -352,13 +285,5 @@ public class TorrentCreatorDialog extends Stage {
         alert.setHeaderText(null);
         alert.setContentText(message);
         alert.showAndWait();
-    }
-
-    private String bytesToHex(byte[] bytes) {
-        StringBuilder sb = new StringBuilder();
-        for (byte b : bytes) {
-            sb.append(String.format("%02X", b));
-        }
-        return sb.toString();
     }
 }
