@@ -1,344 +1,303 @@
 package com.example.jtorrent.core;
 
 import com.example.jtorrent.logging.Logger;
-import java.util.*;
-import java.util.concurrent.*;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.IntSupplier;
+import java.util.function.LongSupplier;
 
 /**
- * Manages torrent queue with download/seed limits and auto-start rules.
- * 
- * Features:
- * - Maximum active downloads limit
- * - Maximum active seeds limit
- * - Priority queue ordering
- * - Auto-start when slots available
- * - Seeding goals (ratio-based, time-based)
+ * Decides which torrents run. At most {@code maxDownloads} unfinished torrents, {@code maxSeeds} finished ones and
+ * {@code maxTotal} in all are active at once (0 means no limit); the others wait in priority order, which the user can
+ * change. A torrent that is waiting is "queued"; one the user stopped is not queued and never started by the queue.
+ * Running torrents are never preempted by reordering; they are only stopped when a limit is lowered.
  */
 public class TorrentQueueManager {
 
     private static final Logger logger = Logger.getLogger(TorrentQueueManager.class);
 
-    /** Default limits. */
-    private static final int DEFAULT_MAX_ACTIVE_DOWNLOADS = 3;
-    private static final int DEFAULT_MAX_ACTIVE_SEEDS = 5;
+    /** How long a started torrent counts as active before it has to be seen running. */
+    private static final long STARTUP_GRACE_MS = 15_000;
 
-    private int maxActiveDownloads = DEFAULT_MAX_ACTIVE_DOWNLOADS;
-    private int maxActiveSeeds = DEFAULT_MAX_ACTIVE_SEEDS;
+    /** A torrent the queue can start and stop. */
+    public interface Queueable {
+        boolean isRunning();
 
-    /** Seeding goals. */
-    private double targetSeedRatio = 1.0; // 1:1 ratio by default
-    private long targetSeedTimeMs = 0; // No time limit by default
+        boolean isComplete();
 
-    /** Queue of managed torrents. */
-    private final List<QueuedTorrent> queue = new CopyOnWriteArrayList<>();
+        void start();
 
-    /** Active download count. */
-    private final AtomicInteger activeDownloads = new AtomicInteger(0);
+        void stop();
+    }
 
-    /** Active seed count. */
-    private final AtomicInteger activeSeeds = new AtomicInteger(0);
+    private static final class Entry {
+        final Queueable torrent;
+        /** The user wants it running (it may be waiting for a slot). */
+        boolean wanted;
+        /** The queue has started it and has not stopped it since. */
+        boolean started;
+        long startedAt;
 
-    /** Queue processing enabled. */
-    private final AtomicBoolean enabled = new AtomicBoolean(true);
+        Entry(Queueable torrent) {
+            this.torrent = torrent;
+        }
+    }
 
-    /** Queue processor thread. */
-    private ScheduledExecutorService scheduler;
+    private final IntSupplier maxDownloads;
+    private final IntSupplier maxSeeds;
+    private final IntSupplier maxTotal;
+    private final LongSupplier clock;
+    /** In priority order, first is highest. */
+    private final Map<String, Entry> entries = new LinkedHashMap<>();
 
     /**
-     * Start the queue manager.
+     * Create a queue.
+     *
+     * @param maxDownloads active unfinished torrents allowed (0 = unlimited), read at every decision
+     * @param maxSeeds active finished torrents allowed (0 = unlimited)
+     * @param maxTotal active torrents allowed in all (0 = unlimited)
+     * @param clock millisecond time source
      */
-    public void start() {
-        if (scheduler != null && !scheduler.isShutdown()) {
+    public TorrentQueueManager(IntSupplier maxDownloads, IntSupplier maxSeeds, IntSupplier maxTotal, LongSupplier clock) {
+        this.maxDownloads = maxDownloads;
+        this.maxSeeds = maxSeeds;
+        this.maxTotal = maxTotal;
+        this.clock = clock;
+    }
+
+    /**
+     * Put a torrent at the bottom of the queue. It does not run until {@link #request} is called.
+     *
+     * @param hash its id
+     * @param torrent how to start and stop it
+     */
+    public synchronized void add(String hash, Queueable torrent) {
+        entries.putIfAbsent(hash, new Entry(torrent));
+    }
+
+    /**
+     * Take a torrent out of the queue, stopping it if it runs.
+     *
+     * @param hash its id
+     */
+    public void remove(String hash) {
+        synchronized (this) {
+            Entry entry = entries.remove(hash);
+            if (entry != null && (entry.started || entry.torrent.isRunning())) {
+                entry.torrent.stop();
+            }
+        }
+        process();
+    }
+
+    /**
+     * The user wants the torrent running: it starts now or waits for a free slot.
+     *
+     * @param hash its id
+     */
+    public void request(String hash) {
+        synchronized (this) {
+            Entry entry = entries.get(hash);
+            if (entry == null) {
+                return;
+            }
+            entry.wanted = true;
+        }
+        process();
+    }
+
+    /**
+     * The user stopped the torrent: it stops now and is left alone.
+     *
+     * @param hash its id
+     */
+    public void release(String hash) {
+        synchronized (this) {
+            Entry entry = entries.get(hash);
+            if (entry == null) {
+                return;
+            }
+            entry.wanted = false;
+            if (entry.started || entry.torrent.isRunning()) {
+                entry.torrent.stop();
+            }
+            entry.started = false;
+        }
+        process();
+    }
+
+    private boolean isActive(Entry entry, long now) {
+        return entry.started && (entry.torrent.isRunning() || now - entry.startedAt < STARTUP_GRACE_MS);
+    }
+
+    /** Apply the limits: forget torrents that ended, stop the excess, start waiting ones in priority order. */
+    public synchronized void process() {
+        long now = clock.getAsLong();
+        for (Entry entry : entries.values()) {
+            if (entry.started && !isActive(entry, now)) {
+                entry.started = false;
+                entry.wanted = false; // it ended on its own (finished without seeding, or failed)
+            }
+        }
+        enforceLimits(now);
+        for (Map.Entry<String, Entry> item : entries.entrySet()) {
+            Entry entry = item.getValue();
+            if (!entry.wanted || isActive(entry, now)) {
+                continue;
+            }
+            boolean seed = entry.torrent.isComplete();
+            if (!hasRoomFor(seed, now)) {
+                continue;
+            }
+            logger.info("Starting %s from the queue", item.getKey());
+            entry.torrent.start();
+            entry.started = true;
+            entry.startedAt = now;
+        }
+    }
+
+    private void enforceLimits(long now) {
+        List<Map.Entry<String, Entry>> lowestFirst = new ArrayList<>(entries.entrySet());
+        java.util.Collections.reverse(lowestFirst);
+        stopWhile(lowestFirst, now, true, maxDownloads.getAsInt());
+        stopWhile(lowestFirst, now, false, maxSeeds.getAsInt());
+        stopWhile(lowestFirst, now, null, maxTotal.getAsInt());
+    }
+
+    /** Stop the lowest-priority active torrents of a kind (null = any) while there are more than {@code limit}. */
+    private void stopWhile(List<Map.Entry<String, Entry>> lowestFirst, long now, Boolean downloads, int limit) {
+        if (limit <= 0) {
             return;
         }
+        for (Map.Entry<String, Entry> item : lowestFirst) {
+            if (count(now, downloads) <= limit) {
+                return;
+            }
+            Entry entry = item.getValue();
+            if (isActive(entry, now) && (downloads == null || downloads != entry.torrent.isComplete())) {
+                logger.info("Stopping %s: over the active torrent limit", item.getKey());
+                entry.torrent.stop();
+                entry.started = false;
+            }
+        }
+    }
 
-        scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread t = new Thread(r, "TorrentQueueManager");
-            t.setDaemon(true);
-            return t;
+    private int count(long now, Boolean downloads) {
+        int count = 0;
+        for (Entry entry : entries.values()) {
+            if (isActive(entry, now) && (downloads == null || downloads != entry.torrent.isComplete())) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private boolean hasRoomFor(boolean seed, long now) {
+        int limit = seed ? maxSeeds.getAsInt() : maxDownloads.getAsInt();
+        if (limit > 0 && count(now, !seed) >= limit) {
+            return false;
+        }
+        int total = maxTotal.getAsInt();
+        return total <= 0 || count(now, null) < total;
+    }
+
+    /**
+     * Whether the user still wants the torrent running (it was requested and not released or removed).
+     *
+     * @param hash its id
+     * @return true if wanted
+     */
+    public synchronized boolean isWanted(String hash) {
+        Entry entry = entries.get(hash);
+        return entry != null && entry.wanted;
+    }
+
+    /**
+     * Whether the torrent is waiting for a free slot.
+     *
+     * @param hash its id
+     * @return true if the user wants it running but the queue has not started it
+     */
+    public synchronized boolean isQueued(String hash) {
+        Entry entry = entries.get(hash);
+        return entry != null && entry.wanted && !isActive(entry, clock.getAsLong());
+    }
+
+    /**
+     * The torrents in priority order.
+     *
+     * @return ids, highest priority first
+     */
+    public synchronized List<String> order() {
+        return new ArrayList<>(entries.keySet());
+    }
+
+    private void reorder(String hash, java.util.function.Consumer<List<String>> change) {
+        synchronized (this) {
+            if (!entries.containsKey(hash)) {
+                return;
+            }
+            List<String> keys = new ArrayList<>(entries.keySet());
+            change.accept(keys);
+            Map<String, Entry> reordered = new LinkedHashMap<>();
+            keys.forEach(key -> reordered.put(key, entries.get(key)));
+            entries.clear();
+            entries.putAll(reordered);
+        }
+        process();
+    }
+
+    /**
+     * Give a torrent the highest priority.
+     *
+     * @param hash its id
+     */
+    public void moveToTop(String hash) {
+        reorder(hash, keys -> {
+            keys.remove(hash);
+            keys.add(0, hash);
         });
-
-        // Process queue every 5 seconds
-        scheduler.scheduleWithFixedDelay(this::processQueue, 1, 5, TimeUnit.SECONDS);
-
-        logger.info("TorrentQueueManager started (maxDownloads=%d, maxSeeds=%d)",
-                maxActiveDownloads, maxActiveSeeds);
     }
 
     /**
-     * Stop the queue manager.
-     */
-    public void stop() {
-        if (scheduler != null) {
-            scheduler.shutdown();
-            try {
-                scheduler.awaitTermination(5, TimeUnit.SECONDS);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-        }
-        logger.info("TorrentQueueManager stopped");
-    }
-
-    /**
-     * Add a torrent to the queue.
+     * Give a torrent the lowest priority.
      *
-     * @param torrent  the torrent to add
-     * @param priority priority (higher = started sooner)
+     * @param hash its id
      */
-    public void addTorrent(TorrentSession torrent, int priority) {
-        QueuedTorrent qt = new QueuedTorrent(torrent, priority);
-        queue.add(qt);
-        sortQueue();
-        logger.info("Added torrent to queue: %s (priority=%d)", torrent.getName(), priority);
-        processQueue();
+    public void moveToBottom(String hash) {
+        reorder(hash, keys -> {
+            keys.remove(hash);
+            keys.add(hash);
+        });
     }
 
     /**
-     * Remove a torrent from the queue.
+     * Raise a torrent's priority by one place.
      *
-     * @param torrent the torrent to remove
+     * @param hash its id
      */
-    public void removeTorrent(TorrentSession torrent) {
-        queue.removeIf(qt -> qt.session == torrent);
-        logger.info("Removed torrent from queue: %s", torrent.getName());
+    public void moveUp(String hash) {
+        reorder(hash, keys -> {
+            int index = keys.indexOf(hash);
+            if (index > 0) {
+                java.util.Collections.swap(keys, index, index - 1);
+            }
+        });
     }
 
     /**
-     * Set torrent priority.
+     * Lower a torrent's priority by one place.
      *
-     * @param torrent  the torrent
-     * @param priority new priority
+     * @param hash its id
      */
-    public void setPriority(TorrentSession torrent, int priority) {
-        for (QueuedTorrent qt : queue) {
-            if (qt.session == torrent) {
-                qt.priority = priority;
-                break;
+    public void moveDown(String hash) {
+        reorder(hash, keys -> {
+            int index = keys.indexOf(hash);
+            if (index >= 0 && index < keys.size() - 1) {
+                java.util.Collections.swap(keys, index, index + 1);
             }
-        }
-        sortQueue();
-    }
-
-    /**
-     * Process the queue - start/stop torrents based on limits.
-     */
-    private void processQueue() {
-        if (!enabled.get()) {
-            return;
-        }
-
-        // Count current active
-        int currentDownloads = 0;
-        int currentSeeds = 0;
-
-        for (QueuedTorrent qt : queue) {
-            if (qt.state == QueuedTorrent.State.DOWNLOADING) {
-                currentDownloads++;
-            } else if (qt.state == QueuedTorrent.State.SEEDING) {
-                currentSeeds++;
-            }
-        }
-
-        activeDownloads.set(currentDownloads);
-        activeSeeds.set(currentSeeds);
-
-        // Check seeding goals and stop completed seeds
-        for (QueuedTorrent qt : queue) {
-            if (qt.state == QueuedTorrent.State.SEEDING) {
-                if (shouldStopSeeding(qt)) {
-                    stopTorrent(qt);
-                }
-            }
-        }
-
-        // Start queued torrents if slots available
-        for (QueuedTorrent qt : queue) {
-            if (qt.state == QueuedTorrent.State.QUEUED) {
-                if (qt.isDownload && activeDownloads.get() < maxActiveDownloads) {
-                    startTorrent(qt);
-                } else if (!qt.isDownload && activeSeeds.get() < maxActiveSeeds) {
-                    startTorrent(qt);
-                }
-            }
-        }
-    }
-
-    /**
-     * Check if a seeding torrent should be stopped based on goals.
-     */
-    private boolean shouldStopSeeding(QueuedTorrent qt) {
-        // Check ratio goal
-        if (targetSeedRatio > 0) {
-            double ratio = qt.session.getSeedRatio();
-            if (ratio >= targetSeedRatio) {
-                logger.info("Torrent %s reached seed ratio %.2f (target: %.2f)",
-                        qt.session.getName(), ratio, targetSeedRatio);
-                return true;
-            }
-        }
-
-        // Check time goal
-        if (targetSeedTimeMs > 0) {
-            long seedTime = qt.session.getSeedingTime();
-            if (seedTime >= targetSeedTimeMs) {
-                logger.info("Torrent %s reached seed time %d ms (target: %d)",
-                        qt.session.getName(), seedTime, targetSeedTimeMs);
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * Start a queued torrent.
-     */
-    private void startTorrent(QueuedTorrent qt) {
-        try {
-            qt.state = qt.isDownload ? QueuedTorrent.State.DOWNLOADING : QueuedTorrent.State.SEEDING;
-
-            if (qt.isDownload) {
-                activeDownloads.incrementAndGet();
-            } else {
-                activeSeeds.incrementAndGet();
-            }
-
-            // Start the session in a separate thread
-            new Thread(() -> {
-                try {
-                    qt.session.start();
-                } catch (Exception e) {
-                    logger.error("Failed to start torrent: %s", e, qt.session.getName());
-                    qt.state = QueuedTorrent.State.ERROR;
-                }
-            }, "Torrent-" + qt.session.getName()).start();
-
-            logger.info("Started torrent: %s", qt.session.getName());
-        } catch (Exception e) {
-            logger.error("Error starting torrent", e);
-            qt.state = QueuedTorrent.State.ERROR;
-        }
-    }
-
-    /**
-     * Stop a torrent.
-     */
-    private void stopTorrent(QueuedTorrent qt) {
-        try {
-            qt.session.stop();
-            qt.state = QueuedTorrent.State.STOPPED;
-
-            if (qt.isDownload) {
-                activeDownloads.decrementAndGet();
-            } else {
-                activeSeeds.decrementAndGet();
-            }
-
-            logger.info("Stopped torrent: %s", qt.session.getName());
-        } catch (Exception e) {
-            logger.error("Error stopping torrent", e);
-        }
-    }
-
-    /**
-     * Sort queue by priority (higher first).
-     */
-    private void sortQueue() {
-        queue.sort((a, b) -> Integer.compare(b.priority, a.priority));
-    }
-
-    // Configuration methods
-
-    public void setMaxActiveDownloads(int max) {
-        this.maxActiveDownloads = max;
-        processQueue();
-    }
-
-    public int getMaxActiveDownloads() {
-        return maxActiveDownloads;
-    }
-
-    public void setMaxActiveSeeds(int max) {
-        this.maxActiveSeeds = max;
-        processQueue();
-    }
-
-    public int getMaxActiveSeeds() {
-        return maxActiveSeeds;
-    }
-
-    public void setTargetSeedRatio(double ratio) {
-        this.targetSeedRatio = ratio;
-    }
-
-    public double getTargetSeedRatio() {
-        return targetSeedRatio;
-    }
-
-    public void setTargetSeedTimeMinutes(int minutes) {
-        this.targetSeedTimeMs = minutes * 60 * 1000L;
-    }
-
-    public void setEnabled(boolean enabled) {
-        this.enabled.set(enabled);
-    }
-
-    /**
-     * Get queue statistics.
-     */
-    public Map<String, Object> getStatistics() {
-        Map<String, Object> stats = new LinkedHashMap<>();
-        stats.put("queueSize", queue.size());
-        stats.put("activeDownloads", activeDownloads.get());
-        stats.put("activeSeeds", activeSeeds.get());
-        stats.put("maxActiveDownloads", maxActiveDownloads);
-        stats.put("maxActiveSeeds", maxActiveSeeds);
-        stats.put("targetSeedRatio", targetSeedRatio);
-        stats.put("enabled", enabled.get());
-        return stats;
-    }
-
-    /**
-     * Get list of queued torrents with their states.
-     */
-    public List<Map<String, Object>> getQueueList() {
-        List<Map<String, Object>> list = new ArrayList<>();
-        for (QueuedTorrent qt : queue) {
-            Map<String, Object> info = new LinkedHashMap<>();
-            info.put("name", qt.session.getName());
-            info.put("priority", qt.priority);
-            info.put("state", qt.state.name());
-            info.put("isDownload", qt.isDownload);
-            list.add(info);
-        }
-        return list;
-    }
-
-    /**
-     * Queued torrent wrapper.
-     */
-    private static class QueuedTorrent {
-        final TorrentSession session;
-        int priority;
-        State state;
-        boolean isDownload;
-
-        enum State {
-            QUEUED,
-            DOWNLOADING,
-            SEEDING,
-            STOPPED,
-            ERROR
-        }
-
-        QueuedTorrent(TorrentSession session, int priority) {
-            this.session = session;
-            this.priority = priority;
-            this.state = State.QUEUED;
-            this.isDownload = !session.isComplete();
-        }
+        });
     }
 }

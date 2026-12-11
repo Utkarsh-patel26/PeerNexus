@@ -2,20 +2,33 @@ package com.example.jtorrent.streaming;
 
 import com.example.jtorrent.core.TorrentSession;
 import com.example.jtorrent.logging.Logger;
+import com.example.jtorrent.parser.TorrentFile;
+import java.io.IOException;
+import java.util.ArrayList;
 import java.util.BitSet;
+import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.CompletableFuture;
 
+/**
+ * Serves bytes of files that are still downloading: each read waits only for the pieces it needs, asks the downloader to
+ * fetch them first, and returns the real bytes from disk.
+ */
 public class StreamingManager {
 
     private static final Logger logger = Logger.getLogger(StreamingManager.class);
 
-    private static final long DEFAULT_BUFFER_SIZE = 50 * 1024 * 1024;
-    @SuppressWarnings("unused") // Reserved for future preload implementation
-    private static final int PRELOAD_PIECES = 10;
+    /** Pieces after the ones being read that are fetched next, so playback does not stall at every piece boundary. */
+    static final int LOOKAHEAD_PIECES = 8;
+    private static final long DEFAULT_READ_TIMEOUT_MILLIS = 60_000;
 
     private final ConcurrentHashMap<String, StreamingSession> sessions = new ConcurrentHashMap<>();
     private final HttpStreamServer streamServer;
+    private volatile long readTimeoutMillis = DEFAULT_READ_TIMEOUT_MILLIS;
 
     public StreamingManager(int port) {
         this.streamServer = new HttpStreamServer(port, this);
@@ -33,28 +46,68 @@ public class StreamingManager {
         logger.info("Streaming manager stopped");
     }
 
-    public StreamingSession startStreaming(TorrentSession torrentSession, int fileIndex) {
-        String name = torrentSession.getName();
-        String key = (name != null ? name : "unknown") + ":" + fileIndex;
+    /**
+     * The port the HTTP stream server listens on (useful when it was started on port 0).
+     *
+     * @return port, or -1 if not started
+     */
+    public int getPort() {
+        return streamServer.getPort();
+    }
 
-        return sessions.computeIfAbsent(key, k -> {
-            StreamingSession session = new StreamingSession(torrentSession, fileIndex, DEFAULT_BUFFER_SIZE);
-            session.start();
-            logger.info("Started streaming session: %s file %d", name, fileIndex);
+    /**
+     * How long a read waits for the pieces it needs before giving up.
+     *
+     * @param millis timeout in milliseconds
+     */
+    public void setReadTimeoutMillis(long millis) {
+        this.readTimeoutMillis = millis;
+    }
+
+    private static String key(String hash, int fileIndex) {
+        return hash.toLowerCase(Locale.ROOT) + ":" + fileIndex;
+    }
+
+    /**
+     * Start (or reuse) streaming of one file of a running session.
+     *
+     * @param torrentSession a session whose metadata is loaded
+     * @param fileIndex index of the file in the torrent
+     * @return the streaming session
+     */
+    public StreamingSession startStreaming(TorrentSession torrentSession, int fileIndex) {
+        TorrentFile torrentFile = torrentSession.getTorrentFile();
+        if (torrentFile == null) {
+            throw new IllegalStateException("Torrent metadata not loaded yet");
+        }
+        return startStreaming(torrentFile.infoHashHex(), torrentSession.asStreamSource(), fileIndex);
+    }
+
+    /**
+     * Start (or reuse) streaming of one file from a source.
+     *
+     * @param hash info hash (hex) used to look the stream up
+     * @param source the download to read from
+     * @param fileIndex index of the file in the torrent
+     * @return the streaming session
+     */
+    public StreamingSession startStreaming(String hash, StreamSource source, int fileIndex) {
+        return sessions.computeIfAbsent(key(hash, fileIndex), k -> {
+            StreamingSession session = new StreamingSession(source, fileIndex, this);
+            logger.info("Started streaming session: %s file %d", hash, fileIndex);
             return session;
         });
     }
 
     public void stopStreaming(String hash, int fileIndex) {
-        String key = hash + ":" + fileIndex;
-        StreamingSession session = sessions.remove(key);
+        StreamingSession session = sessions.remove(key(hash, fileIndex));
         if (session != null) {
             session.stop();
         }
     }
 
     public StreamingSession getSession(String hash, int fileIndex) {
-        return sessions.get(hash + ":" + fileIndex);
+        return sessions.get(key(hash, fileIndex));
     }
 
     public byte[] readData(String hash, int fileIndex, long offset, int length) throws Exception {
@@ -65,92 +118,136 @@ public class StreamingManager {
         return session.readData(offset, length);
     }
 
+    /**
+     * Name of the file (last path component), for the content type.
+     *
+     * @param hash info hash
+     * @param fileIndex file index
+     * @return file name, or null if unknown
+     */
+    public String getFileName(String hash, int fileIndex) {
+        StreamingSession session = getSession(hash, fileIndex);
+        return session != null ? session.getFileName() : null;
+    }
+
     public long getFileSize(String hash, int fileIndex) {
         StreamingSession session = getSession(hash, fileIndex);
         return session != null ? session.getFileSize() : -1;
     }
 
+    /** Reads one file of a torrent while it downloads. */
     public static class StreamingSession {
-        private final TorrentSession torrentSession;
-        @SuppressWarnings("unused") // Reserved for file selection in streaming
+        private final StreamSource source;
         private final int fileIndex;
-        @SuppressWarnings("unused") // Reserved for buffer management
-        private final long bufferSize;
-        private final AtomicBoolean running = new AtomicBoolean(false);
-        @SuppressWarnings("unused") // Updated by readData for tracking
-        private long currentPosition = 0;
+        private final StreamingManager owner;
+        private final AtomicBoolean running = new AtomicBoolean(true);
+        private StreamingPieceSelector selector;
 
-        StreamingSession(TorrentSession torrentSession, int fileIndex, long bufferSize) {
-            this.torrentSession = torrentSession;
+        StreamingSession(StreamSource source, int fileIndex, StreamingManager owner) {
+            this.source = source;
             this.fileIndex = fileIndex;
-            this.bufferSize = bufferSize;
-        }
-
-        void start() {
-            running.set(true);
+            this.owner = owner;
         }
 
         void stop() {
-            running.set(false);
+            if (running.getAndSet(false)) {
+                source.prioritize(new BitSet());
+            }
         }
 
+        /**
+         * Read bytes of the file. Asks the downloader for the pieces holding them (plus a short lookahead) before any
+         * others, waits for just those pieces, then reads the real bytes from disk, crossing piece boundaries.
+         *
+         * @param offset position in the file
+         * @param length number of bytes wanted (clamped at the end of the file)
+         * @return the bytes (empty at or past the end of the file)
+         * @throws TimeoutException if the pieces do not arrive in time
+         * @throws Exception if the read fails
+         */
         public byte[] readData(long offset, int length) throws Exception {
-            currentPosition = offset;
-            waitForData(offset, length);
-            // Return empty data for now - actual implementation would read from disk
-            return new byte[length];
-        }
-
-        private void waitForData(long offset, int length) throws InterruptedException {
-            var torrentFile = torrentSession.getTorrentFile();
-            if (torrentFile == null) {
+            if (offset < 0 || length < 0) {
+                throw new IllegalArgumentException("offset and length must not be negative");
+            }
+            if (!running.get()) {
+                throw new IllegalStateException("Streaming session stopped");
+            }
+            long fileSize = getFileSize();
+            if (fileSize < 0) {
                 throw new IllegalStateException("Torrent metadata not loaded");
             }
-            int pieceLength = torrentFile.pieceLength();
-            BitSet completed = torrentSession.getCompletedPiecesSnapshot();
-
-            int startPiece = (int) (offset / pieceLength);
-            int endPiece = (int) ((offset + length - 1) / pieceLength);
-
-            long deadline = System.currentTimeMillis() + 30000;
-
-            while (System.currentTimeMillis() < deadline) {
-                boolean allReady = true;
-                for (int i = startPiece; i <= endPiece; i++) {
-                    if (!completed.get(i)) {
-                        allReady = false;
-                        break;
-                    }
-                }
-                if (allReady)
-                    return;
-                Thread.sleep(100);
-                completed = torrentSession.getCompletedPiecesSnapshot();
+            if (offset >= fileSize || length == 0) {
+                return new byte[0];
             }
+            int wanted = (int) Math.min(length, fileSize - offset);
+            StreamingPieceSelector selector = selector();
 
-            throw new InterruptedException("Timeout waiting for streaming data");
+            source.prioritize(selector.priorityFor(offset, wanted));
+            awaitPieces(selector.piecesFor(offset, wanted));
+
+            int pieceLength = source.torrentFile().pieceLength();
+            byte[] result = new byte[wanted];
+            long position = selector.fileStart() + offset;
+            int copied = 0;
+            while (copied < wanted) {
+                int piece = (int) (position / pieceLength);
+                int inPiece = (int) (position % pieceLength);
+                int chunk = Math.min(wanted - copied, pieceLength - inPiece);
+                byte[] bytes = source.readBlock(piece, inPiece, chunk);
+                if (bytes == null || bytes.length != chunk) {
+                    throw new IOException("Short read of piece " + piece + " at " + inPiece);
+                }
+                System.arraycopy(bytes, 0, result, copied, chunk);
+                copied += chunk;
+                position += chunk;
+            }
+            return result;
+        }
+
+        private synchronized StreamingPieceSelector selector() {
+            if (selector == null) {
+                selector = new StreamingPieceSelector(source.torrentFile(), fileIndex, LOOKAHEAD_PIECES);
+            }
+            return selector;
+        }
+
+        private void awaitPieces(BitSet pieces) throws Exception {
+            List<CompletableFuture<Void>> futures = new ArrayList<>();
+            for (int piece = pieces.nextSetBit(0); piece >= 0; piece = pieces.nextSetBit(piece + 1)) {
+                futures.add(source.whenPieceComplete(piece));
+            }
+            try {
+                CompletableFuture.allOf(futures.toArray(new CompletableFuture[0]))
+                        .get(owner.readTimeoutMillis, TimeUnit.MILLISECONDS);
+            } catch (java.util.concurrent.ExecutionException e) {
+                if (e.getCause() instanceof Exception cause) {
+                    throw cause;
+                }
+                throw e;
+            }
+        }
+
+        /**
+         * Name of the file.
+         *
+         * @return last path component, or null if the metadata is not loaded
+         */
+        public String getFileName() {
+            TorrentFile torrentFile = source.torrentFile();
+            if (torrentFile == null || fileIndex < 0 || fileIndex >= torrentFile.files().size()) {
+                return null;
+            }
+            java.util.List<String> parts = torrentFile.files().get(fileIndex).pathComponents();
+            return parts.isEmpty() ? null : parts.get(parts.size() - 1);
         }
 
         public long getFileSize() {
-            var torrentFile = torrentSession.getTorrentFile();
-            if (torrentFile == null || torrentFile.files() == null ||
-                    fileIndex >= torrentFile.files().size()) {
+            TorrentFile torrentFile = source.torrentFile();
+            if (torrentFile == null || torrentFile.files() == null || fileIndex < 0
+                    || fileIndex >= torrentFile.files().size()) {
                 return -1;
             }
             return torrentFile.files().get(fileIndex).length();
-        }
-
-        public double getBufferProgress() {
-            var torrentFile = torrentSession.getTorrentFile();
-            if (torrentFile == null) {
-                return 0.0;
-            }
-            BitSet completed = torrentSession.getCompletedPiecesSnapshot();
-            int totalPieces = torrentFile.pieces().size();
-            if (totalPieces == 0) {
-                return 0.0;
-            }
-            return (double) completed.cardinality() / totalPieces;
         }
     }
 }

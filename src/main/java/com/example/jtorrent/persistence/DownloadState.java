@@ -80,6 +80,15 @@ public class DownloadState {
   }
 
   /**
+   * Forget that a piece was completed (its data on disk turned out to be damaged or missing).
+   *
+   * @param pieceIndex piece index
+   */
+  public void markPieceMissing(int pieceIndex) {
+    completedPieces.clear(pieceIndex);
+  }
+
+  /**
    * Check if a piece is complete.
    *
    * @param pieceIndex piece index

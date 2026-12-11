@@ -1,5 +1,6 @@
 package com.example.jtorrent.gui.components;
 
+import com.example.jtorrent.gui.presenter.TransferSummaryPresenter;
 import com.example.jtorrent.config.Config;
 import com.example.jtorrent.core.TorrentSession;
 import com.example.jtorrent.gui.MainWindowController;
@@ -166,6 +167,14 @@ public class DownloadManagerPanel {
     var policy = TableView.CONSTRAINED_RESIZE_POLICY;
     table.setColumnResizePolicy(policy);
     table.setPlaceholder(createEmptyState());
+    javafx.scene.control.ContextMenu queueMenu = new javafx.scene.control.ContextMenu();
+    for (String[] entry : new String[][] { { "Move to top", "top" }, { "Move up", "up" }, { "Move down", "down" },
+        { "Move to bottom", "bottom" } }) {
+      javafx.scene.control.MenuItem menuItem = new javafx.scene.control.MenuItem(entry[0]);
+      menuItem.setOnAction(e -> moveSelected(entry[1]));
+      queueMenu.getItems().add(menuItem);
+    }
+    table.setContextMenu(queueMenu);
 
     // Name column (40% width)
     TableColumn<DownloadItem, String> nameCol = new TableColumn<>("NAME");
@@ -249,7 +258,7 @@ public class DownloadManagerPanel {
   }
 
   /**
-   * Create empty state placeholder.
+   * Create the view shown while the list has no torrents.
    */
   private VBox createEmptyState() {
     VBox emptyState = new VBox(8);
@@ -324,21 +333,7 @@ public class DownloadManagerPanel {
     // Start download in background
     Thread downloadThread = new Thread(() -> {
       try {
-        URI inputUri;
-        if (input.startsWith("magnet:")) {
-          inputUri = new URI(input);
-        } else {
-          inputUri = new File(input).toURI();
-        }
-
-        Config config = new Config();
-        Logger log = Logger.getLogger(DownloadManagerPanel.class);
-
-        TorrentSession session = new TorrentSession(
-            inputUri,
-            Paths.get(outputDirectory),
-            config,
-            log);
+        TorrentSession session = mainController.getServices().addDownload(input, outputDirectory);
         item.setSession(session);
 
         Platform.runLater(() -> {
@@ -352,28 +347,6 @@ public class DownloadManagerPanel {
             mainController.updateBottomPanelsForSelection(item);
           }
         });
-
-        // Start session in separate thread
-        Thread sessionThread = new Thread(() -> {
-          try {
-            session.start();
-          } catch (Exception e) {
-            logger.error("Download failed: %s", e.getMessage());
-            Platform.runLater(() -> item.setStatus("Error: " + e.getMessage()));
-          }
-        });
-        sessionThread.setDaemon(true);
-        sessionThread.start();
-
-        // Wait for initialization
-        long startTime = System.currentTimeMillis();
-        while (sessionThread.isAlive() && System.currentTimeMillis() - startTime < 60000) {
-          Thread.sleep(500);
-        }
-
-        if (session.getDownloadState() != null) {
-          Platform.runLater(() -> item.updateFromSession());
-        }
 
       } catch (Exception e) {
         Platform.runLater(() -> item.setStatus("Error: " + e.getMessage()));
@@ -392,6 +365,9 @@ public class DownloadManagerPanel {
 
           Platform.runLater(() -> {
             item.updateFromSession();
+            if (!item.getStatus().startsWith("Error")) {
+              item.setStatus(queue().status(sess));
+            }
             downloadTable.refresh();
             updateButtonStates(downloadTable.getSelectionModel().getSelectedItem());
           });
@@ -418,13 +394,28 @@ public class DownloadManagerPanel {
     progressThread.start();
   }
 
+  private com.example.jtorrent.gui.presenter.QueuePresenter queue() {
+    return new com.example.jtorrent.gui.presenter.QueuePresenter(mainController.getServices().sessions());
+  }
+
+  private void moveSelected(String move) {
+    DownloadItem selected = downloadTable.getSelectionModel().getSelectedItem();
+    if (selected != null && selected.getSession() != null) {
+      try {
+        queue().move(selected.getSession(), move);
+      } catch (Exception e) {
+        logger.error("Failed to move in queue: %s", e.getMessage());
+      }
+    }
+  }
+
   private void pauseSelected() {
     DownloadItem selected = downloadTable.getSelectionModel().getSelectedItem();
     if (selected != null && selected.getSession() != null) {
       try {
         TorrentSession session = selected.getSession();
-        if (session.isRunning()) {
-          session.stop();
+        if (session.isRunning() || queue().status(session).equals("Queued")) {
+          queue().pause(session);
           selected.setStatus("Paused");
           updateButtonStates(selected);
         }
@@ -440,16 +431,8 @@ public class DownloadManagerPanel {
       try {
         TorrentSession session = selected.getSession();
         if (!session.isRunning() && !session.isCompleted()) {
-          Thread resumeThread = new Thread(() -> {
-            try {
-              session.start();
-            } catch (Exception e) {
-              Platform.runLater(() -> selected.setStatus("Error: " + e.getMessage()));
-            }
-          });
-          resumeThread.setDaemon(true);
-          resumeThread.start();
-          selected.setStatus("Resuming...");
+          queue().resume(session);
+          selected.setStatus(queue().status(session));
           updateButtonStates(selected);
         }
       } catch (Exception e) {
@@ -465,6 +448,9 @@ public class DownloadManagerPanel {
         TorrentSession session = selected.getSession();
         if (session != null && session.isRunning()) {
           session.stop();
+        }
+        if (session != null) {
+          mainController.getServices().removeDownload(session);
         }
       } catch (Exception e) {
         logger.warn("Error stopping session: %s", e.getMessage());
@@ -494,8 +480,8 @@ public class DownloadManagerPanel {
         long uploadSpeed = 0;
         if (sess != null && sess.getDownloadState() != null) {
           downloadedBytes = sess.getDownloadState().getDownloadedBytes();
-          uploadedBytes = sess.getTotalSimulatedUpload();
-          uploadSpeed = sess.getSimulatedUploadSpeed();
+          uploadedBytes = sess.getTotalUploadedBytes();
+          uploadSpeed = sess.getUploadRateBytesPerSec();
         }
 
         mainController.getStatisticsPanel().setDownloadSpeed(
@@ -517,13 +503,7 @@ public class DownloadManagerPanel {
   }
 
   private static String formatBytes(long bytes) {
-    if (bytes <= 0) {
-      return "0 B";
-    }
-    final String[] units = { "B", "KB", "MB", "GB" };
-    int digitGroups = (int) (Math.log10(bytes) / Math.log10(1024));
-    digitGroups = Math.min(digitGroups, units.length - 1);
-    return String.format("%.1f %s", bytes / Math.pow(1024, digitGroups), units[digitGroups]);
+    return TransferSummaryPresenter.formatBytes(bytes);
   }
 
   // Public methods for external access
@@ -544,7 +524,21 @@ public class DownloadManagerPanel {
   }
 
   public void showPropertiesForSelected() {
-    // TODO: Implement properties dialog
+    DownloadItem selected = downloadTable.getSelectionModel().getSelectedItem();
+    if (selected == null || selected.getSession() == null) {
+      return;
+    }
+    TorrentSession session = selected.getSession();
+    javafx.stage.Stage dialog = new javafx.stage.Stage();
+    try {
+      TorrentInfoPanel panel = new TorrentInfoPanel(session);
+      dialog.setTitle("Properties - " + session.getTorrentFile().name());
+      dialog.setScene(new javafx.scene.Scene(panel, 720, 520));
+      dialog.setOnHidden(e -> panel.cleanup());
+      dialog.show();
+    } catch (IllegalStateException e) {
+      new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.INFORMATION, e.getMessage()).showAndWait();
+    }
   }
 
   public void recheckSelected() {

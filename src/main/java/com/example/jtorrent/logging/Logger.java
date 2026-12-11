@@ -21,6 +21,7 @@ public class Logger {
   private static final ConcurrentMap<String, Logger> LOGGERS = new ConcurrentHashMap<>();
   private static volatile LogLevel globalLevel = LogLevel.INFO;
   private static volatile Path logFile = null;
+  private static volatile RotatingFileLogger fileSink = null;
   private static volatile boolean consoleEnabled = true;
 
   private final String name;
@@ -70,15 +71,45 @@ public class Logger {
     globalLevel = LogLevel.fromString(level);
   }
 
+  public static LogLevel getGlobalLevel() {
+    return globalLevel;
+  }
+
+  public static Path getLogFile() {
+    return logFile;
+  }
+
+  /**
+   * Write to a log file with the default rotation (10 MB, 5 files); null switches file logging off.
+   *
+   * @param path the live file
+   */
   public static void setLogFile(Path path) {
-    logFile = path;
-    // Create parent directories if needed
+    setLogFile(path, 10L * 1024 * 1024, 5);
+  }
+
+  /**
+   * Write to a rotating log file; null switches file logging off.
+   *
+   * @param path the live file
+   * @param maxFileBytes size at which it is rotated
+   * @param backupCount rotated files kept
+   */
+  public static synchronized void setLogFile(Path path, long maxFileBytes, int backupCount) {
+    RotatingFileLogger old = fileSink;
+    fileSink = null;
+    logFile = null;
+    if (old != null) {
+      old.close();
+    }
+    if (path == null) {
+      return;
+    }
     try {
-      if (path != null && path.getParent() != null) {
-        Files.createDirectories(path.getParent());
-      }
+      fileSink = new RotatingFileLogger(path, maxFileBytes, backupCount);
+      logFile = path;
     } catch (IOException e) {
-      System.err.println("Failed to create log directory: " + e.getMessage());
+      System.err.println("Cannot open log file " + path + ": " + e.getMessage());
     }
   }
 
@@ -152,8 +183,9 @@ public class Logger {
     }
 
     // Write to file
-    if (logFile != null) {
-      writeToFile(logEntry);
+    RotatingFileLogger sink = fileSink;
+    if (sink != null) {
+      sink.log(level, name, formattedMessage, throwable);
     }
   }
 
@@ -209,19 +241,6 @@ public class Logger {
     PrintWriter pw = new PrintWriter(sw);
     throwable.printStackTrace(pw);
     return sw.toString();
-  }
-
-  /**
-   * Write log entry to file.
-   */
-  private void writeToFile(String logEntry) {
-    try {
-      Files.writeString(logFile, logEntry + "\n",
-          StandardOpenOption.CREATE,
-          StandardOpenOption.APPEND);
-    } catch (IOException e) {
-      System.err.println("Failed to write to log file: " + e.getMessage());
-    }
   }
 
   /**

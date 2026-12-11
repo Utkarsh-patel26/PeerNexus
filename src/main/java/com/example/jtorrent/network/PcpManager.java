@@ -12,16 +12,17 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class PcpManager implements AutoCloseable {
-    private static final int PCP_PORT = 5351;
+    /** Port PCP servers listen on. */
+    public static final int PCP_PORT = 5351;
     private static final byte VERSION = 2;
     private static final byte OP_MAP = 1;
-    @SuppressWarnings("unused") // Reserved for future PEER operations
-    private static final byte OP_PEER = 2;
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(3);
     private static final Duration REFRESH_BEFORE_EXPIRY = Duration.ofMinutes(5);
     private static final int MAX_RETRIES = 3;
 
     private final InetAddress pcpServer;
+    private final int serverPort;
+    private final Duration requestTimeout;
     private final InetAddress clientAddress;
     private final DatagramChannel channel;
     private final Map<MappingKey, ActiveMapping> activeMappings = new ConcurrentHashMap<>();
@@ -30,6 +31,22 @@ public final class PcpManager implements AutoCloseable {
     private final byte[] nonce = new byte[12];
 
     public PcpManager(InetAddress pcpServer, InetAddress clientAddress) throws IOException {
+        this(pcpServer, clientAddress, PCP_PORT, REQUEST_TIMEOUT);
+    }
+
+    /**
+     * Talk to a server on another port, and wait a different time for each of the three tries.
+     *
+     * @param pcpServer the PCP server (the gateway)
+     * @param clientAddress our address as the gateway sees it
+     * @param serverPort UDP port it listens on
+     * @param requestTimeout how long to wait for an answer before sending the request again
+     * @throws IOException if the socket cannot be opened
+     */
+    public PcpManager(InetAddress pcpServer, InetAddress clientAddress, int serverPort, Duration requestTimeout)
+            throws IOException {
+        this.serverPort = serverPort;
+        this.requestTimeout = requestTimeout;
         this.pcpServer = pcpServer;
         this.clientAddress = clientAddress;
         this.channel = DatagramChannel.open();
@@ -124,10 +141,8 @@ public final class PcpManager implements AutoCloseable {
 
         response.position(response.position() + 12);
 
-        response.get();
-        response.get();
-        response.get();
-        response.get();
+        // MAP opcode: nonce (12), protocol (1), reserved (3), then the ports
+        response.position(response.position() + 12 + 1 + 3);
         int mappedInternalPort = response.getShort() & 0xFFFF;
         int assignedExternalPort = response.getShort() & 0xFFFF;
 
@@ -163,14 +178,14 @@ public final class PcpManager implements AutoCloseable {
     }
 
     private ByteBuffer sendAndReceive(ByteBuffer request, int responseSize) throws IOException {
-        SocketAddress target = new InetSocketAddress(pcpServer, PCP_PORT);
+        SocketAddress target = new InetSocketAddress(pcpServer, serverPort);
         ByteBuffer response = ByteBuffer.allocate(responseSize);
 
         for (int i = 0; i < MAX_RETRIES; i++) {
             request.rewind();
             channel.send(request, target);
 
-            long deadline = System.currentTimeMillis() + REQUEST_TIMEOUT.toMillis();
+            long deadline = System.currentTimeMillis() + requestTimeout.toMillis();
             while (System.currentTimeMillis() < deadline) {
                 response.clear();
                 SocketAddress from = channel.receive(response);
@@ -219,9 +234,10 @@ public final class PcpManager implements AutoCloseable {
     @Override
     public void close() {
         running.set(false);
-        executor.shutdown();
         try {
+            // delete first: the deletions run on the executor
             activeMappings.keySet().forEach(key -> unmapPort(key.protocol(), key.internalPort()).join());
+            executor.shutdown();
             channel.close();
             if (!executor.awaitTermination(5, TimeUnit.SECONDS)) {
                 executor.shutdownNow();

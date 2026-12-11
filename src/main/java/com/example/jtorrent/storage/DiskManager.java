@@ -1,5 +1,6 @@
 package com.example.jtorrent.storage;
 
+import com.example.jtorrent.logging.PerformanceMetrics;
 import com.example.jtorrent.parser.FileEntry;
 import java.io.IOException;
 import java.io.RandomAccessFile;
@@ -58,6 +59,7 @@ public class DiskManager implements AutoCloseable {
     try {
       long globalOffset = (long) pieceIndex * pieceLength + offset;
       writeAtGlobalOffset(globalOffset, data);
+      PerformanceMetrics.shared().incrementCounter(PerformanceMetrics.DISK_WRITES);
 
       // Invalidate cache for this piece since it's being modified
       if (cache != null) {
@@ -115,6 +117,7 @@ public class DiskManager implements AutoCloseable {
     lock.readLock().lock();
     try {
       long globalOffset = (long) pieceIndex * pieceLength + offset;
+      PerformanceMetrics.shared().incrementCounter(PerformanceMetrics.DISK_READS);
       return readAtGlobalOffset(globalOffset, length);
     } finally {
       lock.readLock().unlock();

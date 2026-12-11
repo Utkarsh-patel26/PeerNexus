@@ -1,0 +1,6 @@
+{
+  "downloadDirectory": "/home/us\u00e9r/T\u00f6rrents",
+  "logLevel": "INFO",
+  "somethingFromANewerVersion": {"nested": [1, 2, {"x": null}]},
+  "port": 6881
+}

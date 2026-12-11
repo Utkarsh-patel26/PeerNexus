@@ -1,6 +1,7 @@
 package com.example.jtorrent.gui.components;
 
-import com.example.jtorrent.core.TransferStats;
+import com.example.jtorrent.gui.presenter.SpeedHistory;
+import java.util.function.LongSupplier;
 import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
 import javafx.application.Platform;
@@ -16,9 +17,7 @@ import javafx.scene.layout.HBox;
 import javafx.scene.layout.VBox;
 import javafx.util.Duration;
 
-import java.util.LinkedList;
 import java.util.List;
-import java.util.Queue;
 
 /**
  * Real-time speed graph showing download and upload rates.
@@ -31,18 +30,14 @@ import java.util.Queue;
  */
 public class SpeedGraph extends BorderPane {
 
-    private final TransferStats stats;
+    private final LongSupplier downloadRate;
+    private final LongSupplier uploadRate;
+    private final SpeedHistory history = new SpeedHistory(60);
     private LineChart<Number, Number> chart;
     private XYChart.Series<Number, Number> downloadSeries;
     private XYChart.Series<Number, Number> uploadSeries;
 
-    // Circular buffers for rate history
-    private Queue<SpeedDataPoint> downloadHistory;
-    private Queue<SpeedDataPoint> uploadHistory;
-
     private Timeline updateTimeline;
-    private int timeCounter = 0;
-    private int maxDataPoints = 60; // Default: 1 minute at 1s interval
 
     // Statistics labels
     private Label currentDownloadLabel;
@@ -52,14 +47,6 @@ public class SpeedGraph extends BorderPane {
     private Label peakDownloadLabel;
     private Label peakUploadLabel;
 
-    // Peak tracking
-    private double peakDownloadRate = 0;
-    private double peakUploadRate = 0;
-
-    // Previous byte counts for rate calculation
-    private long lastDownloadBytes = 0;
-    private long lastUploadBytes = 0;
-
     // Time range options
     private static final int RANGE_1MIN = 60;
     private static final int RANGE_5MIN = 300;
@@ -67,23 +54,16 @@ public class SpeedGraph extends BorderPane {
     private static final int RANGE_1HOUR = 3600;
 
     /**
-     * Constructor for SpeedGraph.
+     * Create the graph.
      *
-     * @param stats the transfer statistics tracker
+     * @param downloadRate current download rate in bytes per second (sampled once a second)
+     * @param uploadRate current upload rate in bytes per second (sampled once a second)
      */
-    public SpeedGraph(TransferStats stats) {
-        this.stats = stats;
-        this.downloadHistory = new LinkedList<>();
-        this.uploadHistory = new LinkedList<>();
+    public SpeedGraph(LongSupplier downloadRate, LongSupplier uploadRate) {
+        this.downloadRate = downloadRate;
+        this.uploadRate = uploadRate;
         initializeUI();
         startAutoUpdate();
-    }
-
-    /**
-     * Constructor without stats (for testing).
-     */
-    public SpeedGraph() {
-        this(null);
     }
 
     /**
@@ -148,7 +128,7 @@ public class SpeedGraph extends BorderPane {
         xAxis.setLabel("Time (seconds)");
         xAxis.setAutoRanging(false);
         xAxis.setLowerBound(0);
-        xAxis.setUpperBound(maxDataPoints);
+        xAxis.setUpperBound(60);
         xAxis.setTickUnit(10);
 
         // Y axis (speed in KB/s)
@@ -225,22 +205,13 @@ public class SpeedGraph extends BorderPane {
      * @param seconds number of seconds to display
      */
     private void setTimeRange(int seconds) {
-        maxDataPoints = seconds;
+        history.setWindowSeconds(seconds);
 
         // Update X axis bounds
         NumberAxis xAxis = (NumberAxis) chart.getXAxis();
         xAxis.setUpperBound(seconds);
 
-        // Trim history if needed
-        while (downloadHistory.size() > maxDataPoints) {
-            downloadHistory.poll();
-        }
-        while (uploadHistory.size() > maxDataPoints) {
-            uploadHistory.poll();
-        }
-
-        // Redraw chart
-        updateChart();
+        updateChart(history.downloadKBps(), history.uploadKBps());
     }
 
     /**
@@ -262,126 +233,56 @@ public class SpeedGraph extends BorderPane {
     }
 
     /**
-     * Update data from stats and refresh chart.
+     * Take the current rates from the suppliers, add them to the history and refresh the chart.
      */
     private void updateData() {
-        // Get current byte counts from stats
-        long currentDownloadBytes = stats != null ? stats.getDownloadedBytes() : 0;
-        long currentUploadBytes = stats != null ? stats.getUploadedBytes() : 0;
+        history.add(downloadRate.getAsLong(), uploadRate.getAsLong());
+        double currentDownload = history.currentDownloadKBps();
+        double currentUpload = history.currentUploadKBps();
+        double avgDownload = history.averageDownloadKBps();
+        double avgUpload = history.averageUploadKBps();
+        double peakDownload = history.peakDownloadKBps();
+        double peakUpload = history.peakUploadKBps();
+        List<Double> downloadSamples = history.downloadKBps();
+        List<Double> uploadSamples = history.uploadKBps();
 
-        // Calculate rates (bytes per second)
-        double downloadRate = (currentDownloadBytes - lastDownloadBytes) / 1024.0; // Convert to KB/s
-        double uploadRate = (currentUploadBytes - lastUploadBytes) / 1024.0; // Convert to KB/s
-
-        // Update last byte counts
-        lastDownloadBytes = currentDownloadBytes;
-        lastUploadBytes = currentUploadBytes;
-
-        // Add to history
-        downloadHistory.offer(new SpeedDataPoint(timeCounter, downloadRate));
-        uploadHistory.offer(new SpeedDataPoint(timeCounter, uploadRate));
-
-        // Remove old data if exceeds max
-        while (downloadHistory.size() > maxDataPoints) {
-            downloadHistory.poll();
-        }
-        while (uploadHistory.size() > maxDataPoints) {
-            uploadHistory.poll();
-        }
-
-        // Update peak tracking
-        if (downloadRate > peakDownloadRate) {
-            peakDownloadRate = downloadRate;
-        }
-        if (uploadRate > peakUploadRate) {
-            peakUploadRate = uploadRate;
-        }
-
-        // Calculate averages
-        double avgDownload = calculateAverage(downloadHistory);
-        double avgUpload = calculateAverage(uploadHistory);
-
-        // Update UI on JavaFX thread
         Platform.runLater(() -> {
-            // Update chart
-            updateChart();
-
-            // Update statistics labels
-            currentDownloadLabel.setText(String.format("↓ Current: %.2f KB/s", downloadRate));
-            currentUploadLabel.setText(String.format("↑ Current: %.2f KB/s", uploadRate));
-            avgDownloadLabel.setText(String.format("↓ Average: %.2f KB/s", avgDownload));
-            avgUploadLabel.setText(String.format("↑ Average: %.2f KB/s", avgUpload));
-            peakDownloadLabel.setText(String.format("↓ Peak: %.2f KB/s", peakDownloadRate));
-            peakUploadLabel.setText(String.format("↑ Peak: %.2f KB/s", peakUploadRate));
+            updateChart(downloadSamples, uploadSamples);
+            currentDownloadLabel.setText(String.format("DOWN Current: %.2f KB/s", currentDownload));
+            currentUploadLabel.setText(String.format("UP Current: %.2f KB/s", currentUpload));
+            avgDownloadLabel.setText(String.format("DOWN Average: %.2f KB/s", avgDownload));
+            avgUploadLabel.setText(String.format("UP Average: %.2f KB/s", avgUpload));
+            peakDownloadLabel.setText(String.format("DOWN Peak: %.2f KB/s", peakDownload));
+            peakUploadLabel.setText(String.format("UP Peak: %.2f KB/s", peakUpload));
         });
-
-        timeCounter++;
     }
 
     /**
-     * Update the chart with current data.
+     * Redraw the chart from the samples (oldest first, one per second).
      */
-    private void updateChart() {
+    private void updateChart(List<Double> downloadSamples, List<Double> uploadSamples) {
         downloadSeries.getData().clear();
         uploadSeries.getData().clear();
-
-        // Calculate time offset for X axis
-        int offset = Math.max(0, timeCounter - maxDataPoints);
-
-        // Add download data
-        for (SpeedDataPoint point : downloadHistory) {
-            downloadSeries.getData().add(new XYChart.Data<>(point.time - offset, point.rate));
+        for (int i = 0; i < downloadSamples.size(); i++) {
+            downloadSeries.getData().add(new XYChart.Data<>(i, downloadSamples.get(i)));
         }
-
-        // Add upload data
-        for (SpeedDataPoint point : uploadHistory) {
-            uploadSeries.getData().add(new XYChart.Data<>(point.time - offset, point.rate));
+        for (int i = 0; i < uploadSamples.size(); i++) {
+            uploadSeries.getData().add(new XYChart.Data<>(i, uploadSamples.get(i)));
         }
-    }
-
-    /**
-     * Calculate average rate from history.
-     */
-    private double calculateAverage(Queue<SpeedDataPoint> history) {
-        if (history.isEmpty()) {
-            return 0.0;
-        }
-        double sum = 0;
-        for (SpeedDataPoint point : history) {
-            sum += point.rate;
-        }
-        return sum / history.size();
     }
 
     /**
      * Reset peak statistics.
      */
     public void resetPeaks() {
-        peakDownloadRate = 0;
-        peakUploadRate = 0;
+        history.resetPeaks();
     }
 
     /**
      * Clear all data.
      */
     public void clearData() {
-        downloadHistory.clear();
-        uploadHistory.clear();
-        timeCounter = 0;
-        resetPeaks();
-        Platform.runLater(this::updateChart);
-    }
-
-    /**
-     * Data point for speed history.
-     */
-    private static class SpeedDataPoint {
-        final int time;
-        final double rate;
-
-        SpeedDataPoint(int time, double rate) {
-            this.time = time;
-            this.rate = rate;
-        }
+        history.clear();
+        Platform.runLater(() -> updateChart(List.of(), List.of()));
     }
 }

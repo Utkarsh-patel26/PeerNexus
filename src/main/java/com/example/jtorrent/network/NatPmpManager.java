@@ -11,7 +11,8 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class NatPmpManager implements AutoCloseable {
-    private static final int NAT_PMP_PORT = 5351;
+    /** Port NAT-PMP gateways listen on. */
+    public static final int NAT_PMP_PORT = 5351;
     private static final byte VERSION = 0;
     private static final byte OP_EXTERNAL_IP = 0;
     private static final byte OP_MAP_UDP = 1;
@@ -21,13 +22,29 @@ public final class NatPmpManager implements AutoCloseable {
     private static final int MAX_RETRIES = 3;
 
     private final InetAddress gatewayAddress;
+    private final int gatewayPort;
+    private final Duration requestTimeout;
     private final DatagramChannel channel;
     private final Map<MappingKey, ActiveMapping> activeMappings = new ConcurrentHashMap<>();
     private final ScheduledExecutorService executor;
     private final AtomicBoolean running = new AtomicBoolean(false);
 
     public NatPmpManager(InetAddress gatewayAddress) throws IOException {
+        this(gatewayAddress, NAT_PMP_PORT, REQUEST_TIMEOUT);
+    }
+
+    /**
+     * Talk to a gateway on another port, and wait a different time for each of the three tries.
+     *
+     * @param gatewayAddress the gateway
+     * @param gatewayPort UDP port it listens on
+     * @param requestTimeout how long to wait for an answer before sending the request again
+     * @throws IOException if the socket cannot be opened
+     */
+    public NatPmpManager(InetAddress gatewayAddress, int gatewayPort, Duration requestTimeout) throws IOException {
         this.gatewayAddress = gatewayAddress;
+        this.gatewayPort = gatewayPort;
+        this.requestTimeout = requestTimeout;
         this.channel = DatagramChannel.open(StandardProtocolFamily.INET);
         this.channel.configureBlocking(false);
         this.channel.socket().setSoTimeout((int) REQUEST_TIMEOUT.toMillis());
@@ -36,6 +53,10 @@ public final class NatPmpManager implements AutoCloseable {
             t.setDaemon(true);
             return t;
         });
+    }
+
+    public boolean isRunning() {
+        return running.get();
     }
 
     public void start() {
@@ -143,14 +164,14 @@ public final class NatPmpManager implements AutoCloseable {
     }
 
     private ByteBuffer sendAndReceive(ByteBuffer request, int responseSize) throws IOException {
-        SocketAddress target = new InetSocketAddress(gatewayAddress, NAT_PMP_PORT);
+        SocketAddress target = new InetSocketAddress(gatewayAddress, gatewayPort);
         ByteBuffer response = ByteBuffer.allocate(responseSize);
 
         for (int i = 0; i < MAX_RETRIES; i++) {
             request.rewind();
             channel.send(request, target);
 
-            long deadline = System.currentTimeMillis() + REQUEST_TIMEOUT.toMillis();
+            long deadline = System.currentTimeMillis() + requestTimeout.toMillis();
             while (System.currentTimeMillis() < deadline) {
                 response.clear();
                 SocketAddress from = channel.receive(response);
@@ -172,9 +193,10 @@ public final class NatPmpManager implements AutoCloseable {
     @Override
     public void close() {
         running.set(false);
-        executor.shutdown();
         try {
+            // delete first: the deletions run on the executor
             activeMappings.keySet().forEach(key -> unmapPort(key.protocol(), key.internalPort()).join());
+            executor.shutdown();
             channel.close();
             if (!executor.awaitTermination(5, TimeUnit.SECONDS)) {
                 executor.shutdownNow();

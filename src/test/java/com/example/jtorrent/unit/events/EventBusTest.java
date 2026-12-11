@@ -244,13 +244,15 @@ class EventBusTest {
         void publishAsyncDoesNotBlockCaller() throws InterruptedException {
             CountDownLatch handlerStarted = new CountDownLatch(1);
             CountDownLatch handlerComplete = new CountDownLatch(1);
+            CountDownLatch releaseHandler = new CountDownLatch(1);
             byte[] testHash = new byte[20];
 
             Consumer<PieceCompletedEvent> slowHandler = e -> {
                 handlerStarted.countDown();
                 try {
-                    Thread.sleep(500);
-                } catch (InterruptedException ignored) {
+                    releaseHandler.await();
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
                 }
                 handlerComplete.countDown();
             };
@@ -262,6 +264,8 @@ class EventBusTest {
             long publishTime = System.currentTimeMillis() - startTime;
 
             assertThat(publishTime).isLessThan(100);
+            assertThat(handlerComplete.getCount()).as("handler still blocked").isEqualTo(1);
+            releaseHandler.countDown();
             assertThat(handlerComplete.await(2, TimeUnit.SECONDS)).isTrue();
 
             eventBus.unsubscribe(PieceCompletedEvent.class, slowHandler);
@@ -329,7 +333,6 @@ class EventBusTest {
 
                         if (index % 2 == 0) {
                             eventBus.subscribe(PieceCompletedEvent.class, handler);
-                            Thread.sleep(10);
                             eventBus.unsubscribe(PieceCompletedEvent.class, handler);
                         } else {
                             eventBus.subscribe(PieceCompletedEvent.class, handler);

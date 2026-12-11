@@ -91,7 +91,22 @@ public class ExtendedMessage {
    * @return ExtendedMessage for handshake
    */
   public static ExtendedMessage createHandshake(Map<String, Integer> extensions, int metadataSize) {
+    return createHandshake(extensions, metadataSize, 0);
+  }
+
+  /**
+   * Create an extended handshake message that also tells the peer our listening port ("p").
+   *
+   * @param extensions   map of extension names to local IDs
+   * @param metadataSize metadata size in bytes (0 if not available)
+   * @param listenPort   TCP port we accept connections on (0 to leave it out)
+   * @return ExtendedMessage for handshake
+   */
+  public static ExtendedMessage createHandshake(Map<String, Integer> extensions, int metadataSize, int listenPort) {
     Map<String, Object> handshake = new HashMap<>();
+    if (listenPort > 0) {
+      handshake.put("p", (long) listenPort);
+    }
 
     // Add extensions map
     if (extensions != null && !extensions.isEmpty()) {

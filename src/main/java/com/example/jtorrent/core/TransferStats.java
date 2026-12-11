@@ -1,5 +1,6 @@
 package com.example.jtorrent.core;
 
+import com.example.jtorrent.logging.PerformanceMetrics;
 import com.example.jtorrent.logging.Logger;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -31,13 +32,31 @@ public class TransferStats {
     private final AtomicLong piecesCompleted = new AtomicLong(0);
     private final AtomicLong piecesInProgress = new AtomicLong(0);
 
-    private long lastLogTime = System.currentTimeMillis();
+    private final java.util.function.LongSupplier clock;
+    private long lastLogTime;
+    private final SlidingRate uploadRate;
+    private final SlidingRate downloadRate;
     private long lastDownloadBytes = 0;
     private long lastUploadBytes = 0;
 
     public TransferStats(Logger logger, String context) {
+        this(logger, context, System::currentTimeMillis);
+    }
+
+    /**
+     * Create stats with an injectable millisecond clock.
+     *
+     * @param logger  logger
+     * @param context log context label
+     * @param clock   millisecond time source
+     */
+    public TransferStats(Logger logger, String context, java.util.function.LongSupplier clock) {
         this.logger = logger;
         this.context = context;
+        this.clock = clock;
+        this.lastLogTime = clock.getAsLong();
+        this.uploadRate = new SlidingRate(clock, RATE_WINDOW_MS);
+        this.downloadRate = new SlidingRate(clock, RATE_WINDOW_MS);
     }
 
     /**
@@ -48,6 +67,8 @@ public class TransferStats {
     public void recordDownload(int bytes) {
         downloadedBlocks.incrementAndGet();
         downloadedBytes.addAndGet(bytes);
+        downloadRate.record(bytes);
+    PerformanceMetrics.shared().incrementCounter(PerformanceMetrics.BYTES_DOWNLOADED, bytes);
     }
 
     /**
@@ -65,6 +86,8 @@ public class TransferStats {
     public void recordUpload(int bytes) {
         uploadedBlocks.incrementAndGet();
         uploadedBytes.addAndGet(bytes);
+        uploadRate.record(bytes);
+        PerformanceMetrics.shared().incrementCounter(PerformanceMetrics.BYTES_UPLOADED, bytes);
     }
 
     /**
@@ -79,6 +102,7 @@ public class TransferStats {
      */
     public void recordPeerConnected() {
         peersConnected.incrementAndGet();
+        PerformanceMetrics.shared().incrementCounter(PerformanceMetrics.PEERS_CONNECTED);
     }
 
     /**
@@ -110,6 +134,7 @@ public class TransferStats {
      */
     public void recordPieceCompleted() {
         piecesCompleted.incrementAndGet();
+        PerformanceMetrics.shared().incrementCounter(PerformanceMetrics.PIECES_DOWNLOADED);
     }
 
     /**
@@ -128,7 +153,7 @@ public class TransferStats {
      * @param outstandingRequests number of outstanding block requests
      */
     public void logIfDue(long intervalMs, int outstandingRequests) {
-        long now = System.currentTimeMillis();
+        long now = clock.getAsLong();
         if (now - lastLogTime >= intervalMs) {
             logSummary(outstandingRequests);
             lastLogTime = now;
@@ -141,7 +166,7 @@ public class TransferStats {
      * @param outstandingRequests number of outstanding block requests
      */
     public void logSummary(int outstandingRequests) {
-        long now = System.currentTimeMillis();
+        long now = clock.getAsLong();
         long elapsed = now - lastLogTime;
 
         if (elapsed > 0) {
@@ -174,7 +199,7 @@ public class TransferStats {
      */
     public void forceLog(int outstandingRequests) {
         logSummary(outstandingRequests);
-        lastLogTime = System.currentTimeMillis();
+        lastLogTime = clock.getAsLong();
     }
 
     // Getters
@@ -188,6 +213,47 @@ public class TransferStats {
 
     public long getUploadedBlocks() {
         return uploadedBlocks.get();
+    }
+
+    /** Sliding window used for rate calculation, in milliseconds. */
+    public static final long RATE_WINDOW_MS = 5_000;
+
+    /**
+     * Upload rate over the sliding window.
+     *
+     * @return bytes per second
+     */
+    public long getUploadRateBytesPerSec() {
+        return uploadRate.bytesPerSecond();
+    }
+
+    /**
+     * Download rate over the sliding window.
+     *
+     * @return bytes per second
+     */
+    public long getDownloadRateBytesPerSec() {
+        return downloadRate.bytesPerSecond();
+    }
+
+    /**
+     * Write the current uploaded total into a persisted download state.
+     *
+     * @param state state to update
+     */
+    public void persistInto(com.example.jtorrent.persistence.DownloadState state) {
+        state.setUploadedBytes(uploadedBytes.get());
+    }
+
+    /**
+     * Continue counting from the uploaded total of a persisted state.
+     *
+     * @param state state loaded from disk
+     */
+    public void restoreFrom(com.example.jtorrent.persistence.DownloadState state) {
+        long restored = Math.max(0, state.getUploadedBytes());
+        uploadedBytes.set(restored);
+        lastUploadBytes = restored;
     }
 
     public long getUploadedBytes() {

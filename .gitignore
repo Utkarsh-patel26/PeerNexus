@@ -1,5 +1,6 @@
 # Build artifacts
 target/
+target-cli/
 build/
 dist/
 *.class

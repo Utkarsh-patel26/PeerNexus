@@ -55,7 +55,9 @@ public class MenuBarController {
     Menu helpMenu = new Menu("Help");
     MenuItem about = new MenuItem("About");
     about.setOnAction(e -> showAbout());
-    helpMenu.getItems().add(about);
+    MenuItem diagnostics = new MenuItem("Save diagnostics...");
+    diagnostics.setOnAction(e -> saveDiagnostics(menuBar));
+    helpMenu.getItems().addAll(about, diagnostics);
 
     menuBar.getMenus().addAll(fileMenu, viewMenu, toolsMenu, helpMenu);
     return menuBar;
@@ -64,13 +66,33 @@ public class MenuBarController {
   private void showSettings() {
     SettingsDialog dialog = new SettingsDialog(
         (Stage) menuBar.getScene().getWindow(),
-        mainController.getConfig());
+        mainController.getServices());
     dialog.showAndWait();
 
     // If config changed, apply to running sessions
     if (dialog.isConfigChanged()) {
       mainController.applyConfigChanges();
     }
+  }
+
+  private void saveDiagnostics(MenuBar bar) {
+    javafx.stage.DirectoryChooser chooser = new javafx.stage.DirectoryChooser();
+    chooser.setTitle("Save diagnostics to");
+    java.io.File directory = chooser.showDialog(bar.getScene().getWindow());
+    if (directory == null) {
+      return;
+    }
+    javafx.scene.control.Alert alert;
+    try {
+      java.nio.file.Path file = mainController.saveDiagnostics(directory.toPath());
+      alert = new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.INFORMATION,
+          "Diagnostics saved to " + file);
+    } catch (java.io.IOException e) {
+      alert = new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.ERROR,
+          "Could not save diagnostics: " + e.getMessage());
+    }
+    alert.setHeaderText(null);
+    alert.showAndWait();
   }
 
   private void showAbout() {

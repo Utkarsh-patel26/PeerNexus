@@ -1,6 +1,8 @@
 package com.example.jtorrent.gui.components;
 
 import com.example.jtorrent.core.TorrentSession;
+import com.example.jtorrent.gui.presenter.StreamActionPresenter;
+import com.example.jtorrent.streaming.StreamingManager;
 import com.example.jtorrent.parser.FileEntry;
 import com.example.jtorrent.parser.TorrentFile;
 import javafx.animation.KeyFrame;
@@ -29,6 +31,13 @@ public class FileListPanel extends BorderPane {
     private TorrentSession session;
     private Timeline refreshTimeline;
     private boolean filesLoaded = false;
+    private StreamingProvider streamingProvider;
+
+    /** Gives the stream server, starting it if needed (it can move to another port when the settings change). */
+    @FunctionalInterface
+    public interface StreamingProvider {
+        StreamingManager get() throws Exception;
+    }
 
     public FileListPanel() {
         this.files = FXCollections.observableArrayList();
@@ -80,9 +89,57 @@ public class FileListPanel extends BorderPane {
         fileTable.getColumns().addAll(List.of(nameCol, sizeCol, progressCol, priorityCol));
         fileTable.setItems(files);
 
+        MenuItem stream = new MenuItem("Stream");
+        stream.setOnAction(e -> streamSelected());
+        fileTable.setContextMenu(new ContextMenu(stream));
+
         VBox.setVgrow(fileTable, Priority.ALWAYS);
         setCenter(fileTable);
         setPadding(new Insets(10));
+    }
+
+    /**
+     * Where the Stream action gets its stream server.
+     *
+     * @param provider stream server provider
+     */
+    public void setStreamingProvider(StreamingProvider provider) {
+        this.streamingProvider = provider;
+    }
+
+    /** Start streaming the selected file (the largest one if none is selected) and put its URL on the clipboard. */
+    private void streamSelected() {
+        TorrentFile torrentFile = session == null ? null : session.getTorrentFile();
+        int selected = fileTable.getSelectionModel().getSelectedIndex();
+        int index = selected >= 0 ? selected : torrentFile == null ? 0 : StreamActionPresenter.largestFile(torrentFile);
+        StreamingManager streaming = null;
+        String streamError = null;
+        try {
+            streaming = streamingProvider == null ? null : streamingProvider.get();
+        } catch (Exception ex) {
+            streamError = "The stream server could not start: " + ex.getMessage();
+        }
+        int port = streaming == null ? -1 : streaming.getPort();
+        StreamActionPresenter.Outcome outcome = streamError != null
+                ? new StreamActionPresenter.Outcome(false, streamError, null)
+                : StreamActionPresenter.describe(torrentFile, index, port);
+        if (outcome.ok()) {
+            try {
+                streaming.startStreaming(session, index);
+            } catch (IllegalStateException ex) {
+                outcome = new StreamActionPresenter.Outcome(false, ex.getMessage(), null);
+            }
+        }
+        if (outcome.ok()) {
+            javafx.scene.input.ClipboardContent content = new javafx.scene.input.ClipboardContent();
+            content.putString(outcome.url());
+            javafx.scene.input.Clipboard.getSystemClipboard().setContent(content);
+        }
+        Alert alert = new Alert(outcome.ok() ? Alert.AlertType.INFORMATION : Alert.AlertType.WARNING);
+        alert.setTitle("Stream");
+        alert.setHeaderText(outcome.ok() ? "Stream URL copied to the clipboard" : "Cannot stream");
+        alert.setContentText(outcome.message());
+        alert.show();
     }
 
     public void setSession(TorrentSession session) {
@@ -105,32 +162,40 @@ public class FileListPanel extends BorderPane {
                 return;
             }
 
-            // Only reload files if not already loaded
-            if (filesLoaded) {
-                return;
-            }
-
-            files.clear();
             List<FileEntry> fileEntries = torrentFile.files();
+            List<String> paths = new java.util.ArrayList<>();
+            List<Long> sizes = new java.util.ArrayList<>();
             if (fileEntries == null || fileEntries.isEmpty()) {
-                // Single file torrent
-                files.add(new FileInfo(
-                        torrentFile.name(),
-                        formatSize(torrentFile.totalLength()),
-                        0.0,
-                        "Normal"));
+                paths.add(torrentFile.name());
+                sizes.add(torrentFile.totalLength());
             } else {
-                // Multi-file torrent
                 for (FileEntry entry : fileEntries) {
-                    files.add(new FileInfo(
-                            String.join("/", entry.path()),
-                            formatSize(entry.length()),
-                            0.0,
-                            "Normal"));
+                    paths.add(String.join("/", entry.path()));
+                    sizes.add(entry.length());
                 }
             }
-            filesLoaded = true;
+            java.util.List<com.example.jtorrent.gui.presenter.FileProgressPresenter.FileProgress> progress =
+                    com.example.jtorrent.gui.presenter.FileProgressPresenter.compute(paths, sizes,
+                            torrentFile.pieceLength(), session.getCompletedPiecesSnapshot());
+
+            if (!filesLoaded || files.size() != progress.size()) {
+                files.clear();
+                for (int i = 0; i < progress.size(); i++) {
+                    files.add(new FileInfo(progress.get(i).path(), formatSize(progress.get(i).size()),
+                            progress.get(i).progress(), priorityLabel(i)));
+                }
+                filesLoaded = true;
+                return;
+            }
+            for (int i = 0; i < progress.size(); i++) {
+                files.get(i).progressProperty().set(progress.get(i).progress());
+                files.get(i).priorityProperty().set(priorityLabel(i));
+            }
         });
+    }
+
+    private String priorityLabel(int fileIndex) {
+        return com.example.jtorrent.gui.presenter.PropertiesPresenter.label(session.getFilePriority(fileIndex));
     }
 
     /**
@@ -138,7 +203,7 @@ public class FileListPanel extends BorderPane {
      */
     private void startAutoRefresh() {
         refreshTimeline = new Timeline(new KeyFrame(Duration.seconds(2), e -> {
-            if (session != null && !filesLoaded) {
+            if (session != null) {
                 updateFileList();
             }
         }));

@@ -1,252 +1,241 @@
 package com.example.jtorrent.encryption;
 
 import java.math.BigInteger;
-import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.util.Arrays;
 
 /**
- * Message Stream Encryption (BEP 7) implementation using RC4.
- * Provides encryption for BitTorrent peer wire protocol.
+ * The cryptographic primitives of Message Stream Encryption (MSE, also called Protocol Encryption or PE; the
+ * specification is the "Message Stream Encryption" document of the libtorrent/Vuze/BitComet authors, and it has no BEP
+ * number): a 768-bit Diffie-Hellman exchange and RC4 keyed from the shared secret with the first 1024 bytes of
+ * keystream discarded. {@link MseHandshake} runs the protocol on top of this class.
  */
 public class MessageStreamEncryption {
 
-    // Diffie-Hellman parameters (as per BEP 7)
-    private static final BigInteger DH_P = new BigInteger(
-            "FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD129024E088A67CC74" +
-                    "020BBEA63B139B22514A08798E3404DDEF9519B3CD3A431B302B0A6DF25F1437" +
-                    "4FE1356D6D51C245E485B576625E7EC6F44C42E9A63A36210000000000090563",
-            16);
+  /** The 768-bit safe prime of the specification. */
+  public static final BigInteger DH_P = new BigInteger(
+      "FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD129024E088A67CC74"
+          + "020BBEA63B139B22514A08798E3404DDEF9519B3CD3A431B302B0A6DF25F1437"
+          + "4FE1356D6D51C245E485B576625E7EC6F44C42E9A63A36210000000000090563",
+      16);
 
-    private static final BigInteger DH_G = BigInteger.valueOf(2);
+  /** The generator. */
+  public static final BigInteger DH_G = BigInteger.valueOf(2);
 
-    private final SecureRandom random = new SecureRandom();
-    private BigInteger privateKey;
-    private BigInteger publicKey;
-    private byte[] secret;
-    private RC4State sendCipher;
-    private RC4State receiveCipher;
+  /** Length in bytes of public keys and of the shared secret. */
+  public static final int KEY_BYTES = 96;
 
-    public enum CryptoMode {
-        PLAINTEXT(0x01),
-        RC4(0x02);
+  /** Bytes of RC4 keystream thrown away before use. */
+  public static final int RC4_DISCARD = 1024;
 
-        private final int value;
+  private final SecureRandom random = new SecureRandom();
+  private BigInteger privateKey;
+  private BigInteger publicKey;
+  private byte[] secret;
+  private Rc4 sendCipher;
+  private Rc4 receiveCipher;
 
-        CryptoMode(int value) {
-            this.value = value;
-        }
+  /** The values of the crypto_provide and crypto_select fields. */
+  public enum CryptoMode {
+    PLAINTEXT(0x01),
+    RC4(0x02);
 
-        public int getValue() {
-            return value;
-        }
+    private final int value;
+
+    CryptoMode(int value) {
+      this.value = value;
     }
 
-    /**
-     * Generate DH keypair for handshake.
-     */
-    public void generateKeyPair() {
-        // Generate random private key (160-bit)
-        byte[] privateKeyBytes = new byte[20];
-        random.nextBytes(privateKeyBytes);
-        this.privateKey = new BigInteger(1, privateKeyBytes);
-
-        // Compute public key: g^a mod p
-        this.publicKey = DH_G.modPow(privateKey, DH_P);
+    public int getValue() {
+      return value;
     }
+  }
+
+  /** Generate a random 160-bit private key and its public key. */
+  public void generateKeyPair() {
+    byte[] bytes = new byte[20];
+    random.nextBytes(bytes);
+    generateKeyPair(bytes);
+  }
+
+  /**
+   * Use a chosen private key (known-answer tests).
+   *
+   * @param privateKeyBytes big-endian private exponent
+   */
+  public void generateKeyPair(byte[] privateKeyBytes) {
+    this.privateKey = new BigInteger(1, privateKeyBytes);
+    this.publicKey = DH_G.modPow(privateKey, DH_P);
+  }
+
+  /**
+   * The public key to send to the peer.
+   *
+   * @return 96 bytes, big-endian, zero padded on the left
+   */
+  public byte[] getPublicKey() {
+    return fixedLength(publicKey);
+  }
+
+  /**
+   * Compute the shared secret S.
+   *
+   * @param peerPublicKey the peer's 96-byte public key
+   * @throws IllegalArgumentException if the key is not a valid group element (0, 1, P-1 or larger)
+   */
+  public void computeSecret(byte[] peerPublicKey) {
+    BigInteger peerKey = new BigInteger(1, peerPublicKey);
+    if (peerKey.compareTo(BigInteger.ONE) <= 0 || peerKey.compareTo(DH_P.subtract(BigInteger.ONE)) >= 0) {
+      throw new IllegalArgumentException("The peer's public key is not a valid Diffie-Hellman value");
+    }
+    this.secret = fixedLength(peerKey.modPow(privateKey, DH_P));
+  }
+
+  /**
+   * The shared secret S.
+   *
+   * @return 96 bytes
+   */
+  public byte[] getSecret() {
+    return secret.clone();
+  }
+
+  private static byte[] fixedLength(BigInteger value) {
+    byte[] raw = value.toByteArray();
+    byte[] fixed = new byte[KEY_BYTES];
+    if (raw.length <= KEY_BYTES) {
+      System.arraycopy(raw, 0, fixed, KEY_BYTES - raw.length, raw.length);
+    } else {
+      System.arraycopy(raw, raw.length - KEY_BYTES, fixed, 0, KEY_BYTES);
+    }
+    return fixed;
+  }
+
+  /**
+   * SHA-1 of the concatenation of a label and byte strings, as used for req1, req2, req3, keyA and keyB.
+   *
+   * @param label the text label, for example "req1"
+   * @param parts the byte strings that follow it
+   * @return 20 bytes
+   */
+  public static byte[] hash(String label, byte[]... parts) {
+    try {
+      MessageDigest sha1 = MessageDigest.getInstance("SHA-1");
+      sha1.update(label.getBytes(StandardCharsets.US_ASCII));
+      for (byte[] part : parts) {
+        sha1.update(part);
+      }
+      return sha1.digest();
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException("SHA-1 is not available", e);
+    }
+  }
+
+  /**
+   * Key both RC4 streams: the initiator encrypts with keyA = HASH('keyA', S, SKEY) and decrypts with keyB, the
+   * responder the other way round. Each stream throws away its first 1024 bytes.
+   *
+   * @param infoHash SKEY, the torrent's info hash
+   * @param isInitiator true on the side that opened the connection
+   */
+  public void initializeCiphers(byte[] infoHash, boolean isInitiator) {
+    byte[] keyA = hash("keyA", secret, infoHash);
+    byte[] keyB = hash("keyB", secret, infoHash);
+    sendCipher = new Rc4(isInitiator ? keyA : keyB, RC4_DISCARD);
+    receiveCipher = new Rc4(isInitiator ? keyB : keyA, RC4_DISCARD);
+  }
+
+  /**
+   * Encrypt data for sending.
+   *
+   * @param plaintext plain data
+   * @return encrypted data
+   */
+  public byte[] encrypt(byte[] plaintext) {
+    if (sendCipher == null) {
+      throw new IllegalStateException("Ciphers not initialized");
+    }
+    return sendCipher.update(plaintext);
+  }
+
+  /**
+   * Decrypt received data.
+   *
+   * @param ciphertext encrypted data
+   * @return plain data
+   */
+  public byte[] decrypt(byte[] ciphertext) {
+    if (receiveCipher == null) {
+      throw new IllegalStateException("Ciphers not initialized");
+    }
+    return receiveCipher.update(ciphertext);
+  }
+
+  /** The RC4 stream cipher. */
+  public static final class Rc4 {
+    private final int[] state = new int[256];
+    private int x;
+    private int y;
 
     /**
-     * Get public key for sending to peer.
+     * Key the cipher and throw away the start of the keystream.
      *
-     * @return 96-byte public key (padded to 768 bits)
+     * @param key the key
+     * @param discard number of keystream bytes to drop
      */
-    public byte[] getPublicKey() {
-        byte[] keyBytes = publicKey.toByteArray();
-
-        // Pad to 96 bytes if necessary
-        if (keyBytes.length < 96) {
-            byte[] padded = new byte[96];
-            System.arraycopy(keyBytes, 0, padded, 96 - keyBytes.length, keyBytes.length);
-            return padded;
-        } else if (keyBytes.length > 96) {
-            // Remove leading zero byte if present
-            return Arrays.copyOfRange(keyBytes, keyBytes.length - 96, keyBytes.length);
-        }
-
-        return keyBytes;
+    public Rc4(byte[] key, int discard) {
+      for (int i = 0; i < 256; i++) {
+        state[i] = i;
+      }
+      int j = 0;
+      for (int i = 0; i < 256; i++) {
+        j = (j + state[i] + (key[i % key.length] & 0xFF)) & 0xFF;
+        swap(i, j);
+      }
+      for (int i = 0; i < discard; i++) {
+        next();
+      }
     }
 
     /**
-     * Compute shared secret from peer's public key.
+     * XOR data with the next keystream bytes (encrypts and decrypts alike).
      *
-     * @param peerPublicKey peer's public key
+     * @param data input
+     * @return output of the same length
      */
-    public void computeSecret(byte[] peerPublicKey) {
-        BigInteger peerKey = new BigInteger(1, peerPublicKey);
-
-        // Compute shared secret: (peer_key)^private_key mod p
-        BigInteger sharedSecret = peerKey.modPow(privateKey, DH_P);
-
-        // Convert to bytes (96 bytes)
-        byte[] secretBytes = sharedSecret.toByteArray();
-        this.secret = new byte[96];
-
-        if (secretBytes.length < 96) {
-            System.arraycopy(secretBytes, 0, this.secret, 96 - secretBytes.length, secretBytes.length);
-        } else {
-            System.arraycopy(secretBytes, secretBytes.length - 96, this.secret, 0, 96);
-        }
+    public byte[] update(byte[] data) {
+      byte[] result = Arrays.copyOf(data, data.length);
+      process(result, 0, result.length);
+      return result;
     }
 
     /**
-     * Initialize encryption ciphers.
+     * XOR part of a buffer in place.
      *
-     * @param infoHash    torrent info hash
-     * @param isInitiator true if we initiated connection
-     * @throws Exception if initialization fails
+     * @param buffer buffer
+     * @param offset first byte
+     * @param length number of bytes
      */
-    public void initializeCiphers(byte[] infoHash, boolean isInitiator) throws Exception {
-        // Key derivation as per BEP 7
-        byte[] key1 = deriveKey(infoHash, isInitiator ? "keyA" : "keyB");
-        byte[] key2 = deriveKey(infoHash, isInitiator ? "keyB" : "keyA");
-
-        // Initialize RC4 ciphers
-        sendCipher = new RC4State(key1);
-        receiveCipher = new RC4State(key2);
-
-        // Discard first 1024 bytes (RC4 initialization)
-        byte[] discard = new byte[1024];
-        sendCipher.encrypt(discard);
-        receiveCipher.decrypt(discard);
+    public void process(byte[] buffer, int offset, int length) {
+      for (int i = 0; i < length; i++) {
+        buffer[offset + i] ^= (byte) next();
+      }
     }
 
-    /**
-     * Derive encryption key from shared secret.
-     */
-    private byte[] deriveKey(byte[] infoHash, String keyName) throws Exception {
-        MessageDigest sha1 = MessageDigest.getInstance("SHA-1");
-
-        // Hash: S || SKEY || infoHash
-        sha1.update(keyName.getBytes("UTF-8"));
-        sha1.update(secret);
-        sha1.update(infoHash);
-
-        return sha1.digest(); // 20 bytes
+    private int next() {
+      x = (x + 1) & 0xFF;
+      y = (y + state[x]) & 0xFF;
+      swap(x, y);
+      return state[(state[x] + state[y]) & 0xFF];
     }
 
-    /**
-     * Encrypt data for sending.
-     *
-     * @param plaintext plain data
-     * @return encrypted data
-     */
-    public byte[] encrypt(byte[] plaintext) {
-        if (sendCipher == null) {
-            throw new IllegalStateException("Ciphers not initialized");
-        }
-        return sendCipher.encrypt(plaintext);
+    private void swap(int i, int j) {
+      int temp = state[i];
+      state[i] = state[j];
+      state[j] = temp;
     }
-
-    /**
-     * Decrypt received data.
-     *
-     * @param ciphertext encrypted data
-     * @return plain data
-     */
-    public byte[] decrypt(byte[] ciphertext) {
-        if (receiveCipher == null) {
-            throw new IllegalStateException("Ciphers not initialized");
-        }
-        return receiveCipher.decrypt(ciphertext);
-    }
-
-    /**
-     * Create initial encrypted handshake payload.
-     *
-     * @param infoHash       torrent info hash
-     * @param supportedModes bitmask of supported crypto modes
-     * @return encrypted handshake
-     */
-    public byte[] createInitialPayload(byte[] infoHash, int supportedModes) throws Exception {
-        ByteBuffer buffer = ByteBuffer.allocate(96 + 20 + 4);
-
-        // Public key (96 bytes)
-        buffer.put(getPublicKey());
-
-        // Hash( 'req1', S )
-        MessageDigest sha1 = MessageDigest.getInstance("SHA-1");
-        sha1.update("req1".getBytes("UTF-8"));
-        sha1.update(secret);
-        buffer.put(sha1.digest());
-
-        // Crypto provide (4 bytes)
-        buffer.putInt(supportedModes);
-
-        return buffer.array();
-    }
-
-    /**
-     * Verify received handshake.
-     *
-     * @param payload      received payload
-     * @param expectedHash expected hash value
-     * @return true if valid
-     */
-    public boolean verifyHandshake(byte[] payload, byte[] expectedHash) throws Exception {
-        if (payload.length < 20) {
-            return false;
-        }
-
-        byte[] receivedHash = Arrays.copyOfRange(payload, 0, 20);
-        return Arrays.equals(receivedHash, expectedHash);
-    }
-
-    /**
-     * Simple RC4 cipher implementation.
-     */
-    private static class RC4State {
-        private final int[] state = new int[256];
-        private int x = 0;
-        private int y = 0;
-
-        public RC4State(byte[] key) {
-            // Key scheduling algorithm (KSA)
-            for (int i = 0; i < 256; i++) {
-                state[i] = i;
-            }
-
-            int j = 0;
-            for (int i = 0; i < 256; i++) {
-                j = (j + state[i] + (key[i % key.length] & 0xFF)) % 256;
-                swap(i, j);
-            }
-        }
-
-        public byte[] encrypt(byte[] data) {
-            byte[] result = new byte[data.length];
-            for (int i = 0; i < data.length; i++) {
-                result[i] = (byte) (data[i] ^ nextByte());
-            }
-            return result;
-        }
-
-        public byte[] decrypt(byte[] data) {
-            // RC4 is symmetric
-            return encrypt(data);
-        }
-
-        private int nextByte() {
-            x = (x + 1) % 256;
-            y = (y + state[x]) % 256;
-            swap(x, y);
-            return state[(state[x] + state[y]) % 256];
-        }
-
-        private void swap(int i, int j) {
-            int temp = state[i];
-            state[i] = state[j];
-            state[j] = temp;
-        }
-    }
+  }
 }

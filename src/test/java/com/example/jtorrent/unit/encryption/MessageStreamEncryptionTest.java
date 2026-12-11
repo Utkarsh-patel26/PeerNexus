@@ -91,7 +91,7 @@ class MessageStreamEncryptionTest {
         }
 
         @Test
-        void computeSecretDeterministic() {
+        void computeSecretDeterministic() throws Exception {
             encryption.generateKeyPair();
             byte[] ourPublicKey = encryption.getPublicKey().clone();
 
@@ -102,6 +102,13 @@ class MessageStreamEncryptionTest {
             encryption.computeSecret(peerPublicKey);
             peerEncryption.computeSecret(ourPublicKey);
 
+            byte[] infoHash = new byte[20];
+            java.util.Arrays.fill(infoHash, (byte) 7);
+            encryption.initializeCiphers(infoHash, true);
+            peerEncryption.initializeCiphers(infoHash, false);
+
+            byte[] message = "BitTorrent protocol".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+            assertThat(peerEncryption.decrypt(encryption.encrypt(message))).isEqualTo(message);
         }
 
         @Test
@@ -109,8 +116,9 @@ class MessageStreamEncryptionTest {
             encryption.generateKeyPair();
             byte[] zeroPeerKey = new byte[96];
 
-            assertThatCode(() -> encryption.computeSecret(zeroPeerKey))
-                    .doesNotThrowAnyException();
+            assertThatThrownBy(() -> encryption.computeSecret(zeroPeerKey))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("The peer's public key is not a valid Diffie-Hellman value");
         }
 
         @Test
@@ -119,8 +127,8 @@ class MessageStreamEncryptionTest {
             byte[] maxPeerKey = new byte[96];
             Arrays.fill(maxPeerKey, (byte) 0xFF);
 
-            assertThatCode(() -> encryption.computeSecret(maxPeerKey))
-                    .doesNotThrowAnyException();
+            assertThatThrownBy(() -> encryption.computeSecret(maxPeerKey))
+                    .isInstanceOf(IllegalArgumentException.class);
         }
     }
 
@@ -374,81 +382,6 @@ class MessageStreamEncryptionTest {
         @Test
         void rc4ModeHasCorrectValue() {
             assertThat(MessageStreamEncryption.CryptoMode.RC4.getValue()).isEqualTo(2);
-        }
-    }
-
-    @Nested
-    class InitialPayloadTests {
-
-        @Test
-        void createInitialPayloadIncludesPublicKey() throws Exception {
-            encryption.generateKeyPair();
-            MessageStreamEncryption peer = new MessageStreamEncryption();
-            peer.generateKeyPair();
-            encryption.computeSecret(peer.getPublicKey());
-
-            byte[] infoHash = new byte[20];
-            int supportedModes = 0x03;
-
-            byte[] payload = encryption.createInitialPayload(infoHash, supportedModes);
-
-            assertThat(payload).hasSize(96 + 20 + 4);
-        }
-
-        @Test
-        void createInitialPayloadStartsWithPublicKey() throws Exception {
-            encryption.generateKeyPair();
-            byte[] publicKey = encryption.getPublicKey();
-
-            MessageStreamEncryption peer = new MessageStreamEncryption();
-            peer.generateKeyPair();
-            encryption.computeSecret(peer.getPublicKey());
-
-            byte[] infoHash = new byte[20];
-            byte[] payload = encryption.createInitialPayload(infoHash, 0x03);
-
-            byte[] payloadPublicKey = Arrays.copyOfRange(payload, 0, 96);
-            assertThat(payloadPublicKey).isEqualTo(publicKey);
-        }
-    }
-
-    @Nested
-    class HandshakeVerificationTests {
-
-        @Test
-        void verifyHandshakeReturnsFalseForShortPayload() throws Exception {
-            byte[] shortPayload = new byte[10];
-            byte[] expectedHash = new byte[20];
-
-            boolean result = encryption.verifyHandshake(shortPayload, expectedHash);
-
-            assertThat(result).isFalse();
-        }
-
-        @Test
-        void verifyHandshakeReturnsTrueForMatchingHash() throws Exception {
-            byte[] hash = new byte[20];
-            new Random(42).nextBytes(hash);
-
-            byte[] payload = new byte[40];
-            System.arraycopy(hash, 0, payload, 0, 20);
-
-            boolean result = encryption.verifyHandshake(payload, hash);
-
-            assertThat(result).isTrue();
-        }
-
-        @Test
-        void verifyHandshakeReturnsFalseForNonMatchingHash() throws Exception {
-            byte[] expectedHash = new byte[20];
-            Arrays.fill(expectedHash, (byte) 0xAA);
-
-            byte[] payload = new byte[40];
-            Arrays.fill(payload, 0, 20, (byte) 0xBB);
-
-            boolean result = encryption.verifyHandshake(payload, expectedHash);
-
-            assertThat(result).isFalse();
         }
     }
 

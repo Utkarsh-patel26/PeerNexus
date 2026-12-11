@@ -1,5 +1,6 @@
 package com.example.jtorrent.gui;
 
+import com.example.jtorrent.core.AppServices;
 import com.example.jtorrent.config.Config;
 import com.example.jtorrent.gui.components.DownloadItem;
 import com.example.jtorrent.gui.components.DownloadManagerPanel;
@@ -7,6 +8,7 @@ import com.example.jtorrent.gui.components.FileListPanel;
 import com.example.jtorrent.gui.components.MenuBarController;
 import com.example.jtorrent.gui.components.PeerListPanel;
 import com.example.jtorrent.gui.components.PieceMapPanel;
+import com.example.jtorrent.gui.presenter.TransferSummaryPresenter;
 import com.example.jtorrent.gui.components.StatisticsPanel;
 import com.example.jtorrent.gui.components.TrackerListPanel;
 import com.example.jtorrent.logging.Logger;
@@ -38,6 +40,7 @@ public class MainWindowController {
   private static final Logger logger = Logger.getLogger(MainWindowController.class);
 
   private Config config;
+  private AppServices services;
   private MenuBarController menuBarController;
   private DownloadManagerPanel downloadManagerPanel;
   private StatisticsPanel statisticsPanel;
@@ -76,18 +79,24 @@ public class MainWindowController {
    */
   private void loadConfiguration() {
     try {
-      Path configPath = Paths.get("config.json");
-      if (configPath.toFile().exists()) {
-        config = Config.fromFile(configPath);
-        logger.info("Loaded configuration from config.json");
-      } else {
-        config = new Config();
-        logger.info("Using default configuration");
-      }
-    } catch (Exception e) {
-      logger.error("Failed to load configuration, using defaults: " + e.getMessage());
-      config = new Config();
+      services = AppServices.open(
+          com.example.jtorrent.cli.LaunchOptions.configFile(JTorrentApplication.launchArguments()),
+          JTorrentApplication.launchArguments());
+      config = services.config();
+      logger.info("Configuration: %s", services.store().file().toAbsolutePath());
+    } catch (java.io.IOException e) {
+      throw new IllegalStateException("Cannot read " + com.example.jtorrent.config.ConfigStore.DEFAULT_FILE
+          .toAbsolutePath() + ": " + e.getMessage() + " (fix or delete the file)", e);
     }
+  }
+
+  /**
+   * The services (config, session manager) shared by every panel.
+   *
+   * @return services
+   */
+  public AppServices getServices() {
+    return services;
   }
 
   /**
@@ -145,6 +154,9 @@ public class MainWindowController {
   /**
    * Create the details tab pane with card-style tabs.
    */
+  private com.example.jtorrent.gui.components.SpeedGraph speedGraph;
+  private com.example.jtorrent.gui.components.LogViewerPanel logViewer;
+
   private TabPane createDetailsTabPane() {
     TabPane tabPane = new TabPane();
     tabPane.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
@@ -161,6 +173,7 @@ public class MainWindowController {
     Tab filesTab = new Tab("Files");
     filesTab.setClosable(false);
     fileListPanel = new FileListPanel();
+    fileListPanel.setStreamingProvider(services::streaming);
     filesTab.setContent(fileListPanel);
     tabPane.getTabs().add(filesTab);
 
@@ -175,6 +188,7 @@ public class MainWindowController {
     Tab peersTab = new Tab("Peers");
     peersTab.setClosable(false);
     peerListPanel = new PeerListPanel();
+    peerListPanel.setPeerControlFactory(services::peerControl);
     peersTab.setContent(peerListPanel);
     tabPane.getTabs().add(peersTab);
 
@@ -184,6 +198,23 @@ public class MainWindowController {
     pieceMapPanel = new PieceMapPanel();
     piecesTab.setContent(pieceMapPanel);
     tabPane.getTabs().add(piecesTab);
+
+    // Speed tab: total rates of every torrent
+    Tab speedTab = new Tab("Speed");
+    speedTab.setClosable(false);
+    speedGraph = new com.example.jtorrent.gui.components.SpeedGraph(
+        () -> com.example.jtorrent.gui.presenter.SpeedHistory.totalDownload(services.sessions().getAllSessions()),
+        () -> com.example.jtorrent.gui.presenter.SpeedHistory.totalUpload(services.sessions().getAllSessions()));
+    speedTab.setContent(speedGraph);
+    tabPane.getTabs().add(speedTab);
+
+    // Log tab: follows the log file
+    Tab logTab = new Tab("Log");
+    logTab.setClosable(false);
+    logViewer = new com.example.jtorrent.gui.components.LogViewerPanel(
+        com.example.jtorrent.logging.Logger::getLogFile);
+    logTab.setContent(logViewer);
+    tabPane.getTabs().add(logTab);
 
     return tabPane;
   }
@@ -344,8 +375,7 @@ public class MainWindowController {
         var session = item.getSession();
         if (session != null) {
           totalPeers += session.getConnectedPeerCount();
-          // Get simulated upload speed from session
-          totalUploadSpeed += session.getSimulatedUploadSpeed();
+          totalUploadSpeed += session.getUploadRateBytesPerSec();
         }
       }
     }
@@ -362,16 +392,7 @@ public class MainWindowController {
    * Format bytes per second as human-readable speed.
    */
   private String formatSpeed(long bytesPerSec) {
-    if (bytesPerSec <= 0) {
-      return "0 KB/s";
-    }
-    if (bytesPerSec < 1024) {
-      return bytesPerSec + " B/s";
-    }
-    if (bytesPerSec < 1024 * 1024) {
-      return String.format("%.1f KB/s", bytesPerSec / 1024.0);
-    }
-    return String.format("%.2f MB/s", bytesPerSec / (1024.0 * 1024.0));
+    return TransferSummaryPresenter.formatSpeed(bytesPerSec);
   }
 
   /**
@@ -401,6 +422,18 @@ public class MainWindowController {
   /**
    * Get the application configuration.
    */
+  /**
+   * Write a diagnostic dump (system, settings, torrents, metrics, log tail; never the web password).
+   *
+   * @param directory where the file goes
+   * @return the file written
+   * @throws java.io.IOException if it cannot be written
+   */
+  public java.nio.file.Path saveDiagnostics(java.nio.file.Path directory) throws java.io.IOException {
+    return com.example.jtorrent.core.DiagnosticReport.write(directory, "gui", services.sessions(), config,
+        com.example.jtorrent.logging.PerformanceMetrics.shared(), com.example.jtorrent.logging.Logger.getLogFile());
+  }
+
   public Config getConfig() {
     return config;
   }
@@ -448,11 +481,20 @@ public class MainWindowController {
    * Shutdown the application and clean up resources.
    */
   public void shutdown() {
+    if (services != null) {
+      services.shutdown();
+    }
     if (downloadManagerPanel != null) {
       downloadManagerPanel.shutdown();
     }
     if (statisticsPanel != null) {
       statisticsPanel.shutdown();
+    }
+    if (speedGraph != null) {
+      speedGraph.stopAutoUpdate();
+    }
+    if (logViewer != null) {
+      logViewer.dispose();
     }
   }
 

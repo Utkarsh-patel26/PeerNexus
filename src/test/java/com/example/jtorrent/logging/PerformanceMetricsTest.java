@@ -283,13 +283,14 @@ class PerformanceMetricsTest {
         @Test
         @DisplayName("Should schedule periodic logging")
         void shouldSchedulePeriodicLogging() throws InterruptedException {
-            PerformanceMetrics m = new PerformanceMetrics(1); // 1 second interval
+            java.util.concurrent.CountDownLatch logged = new java.util.concurrent.CountDownLatch(1);
+            PerformanceMetrics m = new PerformanceMetrics(1, logged::countDown);
 
             m.incrementCounter("test");
 
-            // Wait for at least one log cycle
-            Thread.sleep(1500);
-
+            assertTrue(logged.await(5, java.util.concurrent.TimeUnit.SECONDS),
+                    "periodic log should run within a few intervals");
+            assertEquals(1, m.getLogIntervalSeconds());
             m.close();
         }
     }
@@ -319,13 +320,13 @@ class PerformanceMetricsTest {
 
         @Test
         @DisplayName("Should stop periodic logging on close")
-        void shouldStopPeriodicLoggingOnClose() throws InterruptedException {
+        void shouldStopPeriodicLoggingOnClose() {
             PerformanceMetrics m = new PerformanceMetrics(1);
+            assertFalse(m.isClosed());
 
             m.close();
 
-            // Should shutdown quickly
-            Thread.sleep(100);
+            assertTrue(m.isClosed());
         }
     }
 

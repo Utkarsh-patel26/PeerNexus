@@ -36,11 +36,50 @@ public class DiagnosticDump {
             Path outputDir,
             String reason,
             Map<String, Object> additionalContext) throws IOException {
+        return generateDump(outputDir, reason, additionalContext, System::getProperty);
+    }
+
+    /**
+     * Generate a diagnostic dump reading system properties through the given source.
+     *
+     * @param outputDir         directory to write dump file
+     * @param reason            reason for dump
+     * @param additionalContext additional context to include
+     * @param systemProperty    source of system properties (e.g. {@code os.name})
+     * @return path to dump file
+     * @throws IOException if dump fails
+     */
+    public static Path generateDump(
+            Path outputDir,
+            String reason,
+            Map<String, Object> additionalContext,
+            java.util.function.Function<String, String> systemProperty) throws IOException {
 
         String timestamp = LocalDateTime.now().format(TIMESTAMP_FORMAT);
         String filename = String.format("diagnostic-dump_%s_%s.txt", reason, timestamp);
         Path dumpFile = outputDir.resolve(filename);
 
+        String text = render(reason, additionalContext, systemProperty);
+
+        Files.createDirectories(outputDir);
+        Files.writeString(dumpFile, text,
+                StandardOpenOption.CREATE,
+                StandardOpenOption.TRUNCATE_EXISTING);
+
+        logger.info("Diagnostic dump created: %s", dumpFile);
+        return dumpFile;
+    }
+
+    /**
+     * Build the text of a diagnostic dump without writing it.
+     *
+     * @param reason            reason for dump
+     * @param additionalContext sections to append (name, then value)
+     * @param systemProperty    source of system properties
+     * @return the dump text
+     */
+    public static String render(String reason, Map<String, Object> additionalContext,
+            java.util.function.Function<String, String> systemProperty) {
         StringBuilder dump = new StringBuilder();
 
         // Header
@@ -54,7 +93,7 @@ public class DiagnosticDump {
         dump.append("========================================\n");
         dump.append("System Information\n");
         dump.append("========================================\n");
-        appendSystemInfo(dump);
+        appendSystemInfo(dump, systemProperty);
         dump.append("\n");
 
         // Runtime Information
@@ -88,28 +127,21 @@ public class DiagnosticDump {
             }
             dump.append("\n");
         }
-
-        // Write to file
-        Files.createDirectories(outputDir);
-        Files.writeString(dumpFile, dump.toString(),
-                StandardOpenOption.CREATE,
-                StandardOpenOption.TRUNCATE_EXISTING);
-
-        logger.info("Diagnostic dump created: %s", dumpFile);
-        return dumpFile;
+        return dump.toString();
     }
 
     /**
      * Append system information.
      */
-    private static void appendSystemInfo(StringBuilder dump) {
-        dump.append("OS: ").append(System.getProperty("os.name")).append(" ")
-                .append(System.getProperty("os.version")).append("\n");
-        dump.append("Arch: ").append(System.getProperty("os.arch")).append("\n");
-        dump.append("Java Version: ").append(System.getProperty("java.version")).append("\n");
-        dump.append("Java Vendor: ").append(System.getProperty("java.vendor")).append("\n");
-        dump.append("Java Home: ").append(System.getProperty("java.home")).append("\n");
-        dump.append("User Dir: ").append(System.getProperty("user.dir")).append("\n");
+    private static void appendSystemInfo(StringBuilder dump,
+            java.util.function.Function<String, String> systemProperty) {
+        dump.append("OS: ").append(systemProperty.apply("os.name")).append(" ")
+                .append(systemProperty.apply("os.version")).append("\n");
+        dump.append("Arch: ").append(systemProperty.apply("os.arch")).append("\n");
+        dump.append("Java Version: ").append(systemProperty.apply("java.version")).append("\n");
+        dump.append("Java Vendor: ").append(systemProperty.apply("java.vendor")).append("\n");
+        dump.append("Java Home: ").append(systemProperty.apply("java.home")).append("\n");
+        dump.append("User Dir: ").append(systemProperty.apply("user.dir")).append("\n");
         dump.append("Available Processors: ").append(Runtime.getRuntime().availableProcessors())
                 .append("\n");
     }
@@ -246,12 +278,7 @@ public class DiagnosticDump {
                 logger.error("Failed to generate diagnostic dump", e);
             }
 
-            // Re-throw to allow normal exception handling
-            if (throwable instanceof RuntimeException) {
-                throw (RuntimeException) throwable;
-            } else if (throwable instanceof Error) {
-                throw (Error) throwable;
-            }
+            throwable.printStackTrace();
         });
 
         logger.info("Crash handler installed, dumps will be written to: %s", dumpDir);

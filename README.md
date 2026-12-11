@@ -53,9 +53,9 @@
 
 ## Overview
 
-**PeerNexus** is a production-grade BitTorrent client built from scratch in Java 21. It ships with a full JavaFX desktop GUI, a headless REST/WebSocket server mode, and a rich command-line interface — all in a single fat JAR. The same binary runs interactively on a developer's laptop or silently inside a Docker container.
+**PeerNexus** is a BitTorrent client built from scratch in Java 21 (version `1.0.0-SNAPSHOT`; `--version` prints it). It ships with a full JavaFX desktop GUI, a headless REST/WebSocket server mode, and a rich command-line interface — all in a single fat JAR. The same binary runs interactively on a developer's laptop or silently inside a Docker container.
 
-Under the hood, PeerNexus implements eight BitTorrent Enhancement Proposals (BEPs), a distributed hash table for trackerless peer discovery, peer exchange, UPnP port mapping, and an optional message-stream encryption layer. Downloads are managed through a pipeline of pluggable schedulers, rate limiters, and connection managers, with session state persisted to disk so downloads survive restarts.
+Under the hood, PeerNexus implements eight BitTorrent Enhancement Proposals (BEPs), a distributed hash table for trackerless peer discovery, peer exchange, UPnP port mapping, and an optional message-stream encryption layer. Downloads are managed by a request scheduler, token-bucket rate limiters and a connection manager, with the state of each download persisted to disk so a stopped download continues from the pieces it has. On the wire the client identifies itself with the peer id prefix `-PN1000-` (Azureus style, built from the version number).
 
 ---
 
@@ -77,22 +77,24 @@ Under the hood, PeerNexus implements eight BitTorrent Enhancement Proposals (BEP
 
 ### Download Engine
 - **Rarest-first piece selection** with random first-piece strategy to help seeding health
-- **Endgame mode** — broadcasts requests for the final missing blocks to all peers simultaneously
+- **Endgame mode** — once every remaining block is requested, asks other peers for the same blocks (at most three per block) and cancels the losers
 - **Token-bucket rate limiter** — precise per-torrent and global upload/download caps
-- **Stalled download detector** — automatically re-queues stuck torrents
+- **Download queue** — `maxActiveDownloads`, `maxActiveSeeds` and `maxActiveTorrents` (0 = no limit); the rest show as Queued and start in priority order, which you can change (GUI context menu, `POST /api/torrents/{hash}/queue`, `GET|PUT /api/settings/queue`)
 - **Persistent state** — resumes incomplete downloads across restarts
-- **Batch operations** — start, pause, and remove multiple torrents at once
+- **Pause all / resume all** from the tray menu
 
 ### Interfaces
 - **JavaFX GUI** — live speed graph, piece map, peer list, file browser, log viewer, system tray
 - **REST API** (port 8080) — programmatic control over downloads
-- **WebSocket stats** (port 8081) — real-time metrics stream
+- **WebSocket stream** (port 8081) — one JSON frame per event: `{"type":"stats",...}` per running torrent every second, `{"type":"state","hash","oldStatus","newStatus"}` when a torrent starts, completes, seeds or pauses, `{"type":"dht","nodes","queriesPerSecond","peers"}` while a DHT node runs, and `{"type":"torrent","event","hash"}` when a torrent is added or removed
 - **Terminal UI** — lightweight TUI for headless environments
 - **CLI** — scriptable command-line tools for automation
 
 ### Ops & Observability
 - **Multi-stage Docker build** — Maven builder → minimal JRE 21 image, non-root user
 - **Health endpoint** — `GET /api/stats` for container health checks
+- **Metrics and diagnostics** — `GET /api/metrics` (JSON, or Prometheus text with `Accept: text/plain`) and `GET /api/diagnostics` (text dump; also Help → Save diagnostics and `debug dump`); the web password is never included
+- **Rotating log file** — `logFile`, `logLevel`, `logMaxFileKB` and `logBackupCount` control the log; the GUI Log tab follows it
 - **Structured logging** — configurable log level and file output
 - **SBOM generation** — CycloneDX software bill of materials on every release
 - **Security scanning** — CodeQL, OWASP Dependency-Check, Trivy, Gitleaks
@@ -144,8 +146,8 @@ Under the hood, PeerNexus implements eight BitTorrent Enhancement Proposals (BEP
 |                                                                          |
 |  +-----------------------------------------------------------------+     |
 |  |                       Support Services                          |     |
-|  |  EventBus  Persistence  Automation  Proxy  RSS  Search          |     |
-|  |  Logging   Plugin System  UPnP  Encryption  Streaming           |     |
+|  |  EventBus  Persistence  Logging  UPnP / NAT-PMP / PCP           |     |
+|  |  Encryption  Streaming  Download queue                          |     |
 |  +-----------------------------------------------------------------+     |
 +--------------------------------------------------------------------------+
 
@@ -165,19 +167,14 @@ Network Ports:
 | `storage` | Piece validation, disk I/O, file mapping, block index |
 | `tracker` | HTTP and UDP tracker announces and responses |
 | `dht` | Kademlia DHT node, routing table, peer lookup |
-| `scheduler` | Bandwidth scheduling, request batching |
+| `scheduler` | Bandwidth limiter, choker, peer statistics |
 | `gui` | JavaFX controllers, speed graph, piece map, tray |
 | `web` | REST endpoints, WebSocket broadcaster |
-| `cli` | Argument parsing, command dispatch, handler per sub-command |
-| `automation` | Rule-based download automation and scheduling |
+| `cli` | Command line: dispatch to the GUI, the headless server and the commands (download, magnet, create, validate-torrent, debug) |
 | `persistence` | Torrent state serialisation / deserialisation |
 | `events` | Internal event bus (decoupled pub/sub) |
 | `encryption` | Optional MSE/PE message stream encryption |
-| `proxy` | SOCKS / HTTP proxy support |
-| `rss` | RSS feed subscription and auto-download |
-| `search` | Torrent search integration |
 | `streaming` | Progressive playback via sequential piece selection |
-| `plugin` | Extension point API for third-party plugins |
 | `metadata` | Torrent file creation, info-hash extraction |
 | `parser` | Bencode encoder/decoder |
 
@@ -192,7 +189,7 @@ Network Ports:
 | Docker | 20.10+ | Optional — only needed for Docker/integration tests |
 | Docker Compose | v2 | Optional — staging environment |
 
-> **GUI mode** additionally requires a display server. On headless Linux (CI, server), use `--headless` or set `-Djava.awt.headless=true`.
+> **GUI mode** additionally requires a display server. On a machine without a display (CI, server) use `serve`.
 
 ---
 
@@ -210,7 +207,7 @@ mvn clean package -DskipTests
 java -jar target/jtorrent-gui.jar
 
 # 3b. Or run headless with REST API
-java -Djava.awt.headless=true -jar target/jtorrent-gui.jar
+java -jar target/jtorrent-gui.jar serve
 
 # 3c. Or run in Docker
 docker build -f docker/Dockerfile -t peernexus:latest .
@@ -266,12 +263,19 @@ You can also double-click `jtorrent-gui.jar` from your file manager if your OS a
 java -jar target/jtorrent-gui.jar --config /path/to/my-config.json
 ```
 
-**With custom download and state directories:**
+**With a custom download directory:**
 ```bash
 java -jar target/jtorrent-gui.jar \
   --config config.json \
   -o /mnt/data/downloads
 ```
+
+**With a different media stream port:**
+```bash
+java -jar target/jtorrent-gui.jar --stream-port 9000
+```
+
+The options only apply to this run; settings you save in the dialog are written to the config file.
 
 **With bandwidth limits:**
 ```bash
@@ -288,25 +292,24 @@ java -jar target/jtorrent-gui.jar \
 Run without a display — suitable for servers, Docker containers, and CI.
 
 ```bash
-java -Djava.awt.headless=true -jar target/jtorrent-gui.jar
+java -jar target/jtorrent-gui.jar serve
 ```
 
-The REST API listens on port **8080** and WebSocket stats on port **8081** automatically in headless mode.
+`headless` is an alias for `serve`. The REST API listens on port **8080**, WebSocket stats on port **8081** and the media stream server on the stream port (default **8082**).
 
 **Custom ports:**
 ```bash
-java -Djava.awt.headless=true \
-  -jar target/jtorrent-gui.jar \
+java -jar target/jtorrent-gui.jar serve \
   --port 9090 \
-  --ws-port 9091
+  --ws-port 9091 \
+  --stream-port 9092
 ```
 
 **With JVM memory tuning (recommended for containers):**
 ```bash
-java -Djava.awt.headless=true \
-     -XX:MaxRAMPercentage=75.0 \
+java -XX:MaxRAMPercentage=75.0 \
      -XX:+UseG1GC \
-     -jar target/jtorrent-gui.jar
+     -jar target/jtorrent-gui.jar serve
 ```
 
 **Check the REST API:**
@@ -314,15 +317,45 @@ java -Djava.awt.headless=true \
 curl http://localhost:8080/api/stats
 ```
 
+**REST API.** Every request except `/health` needs HTTP Basic authentication (`admin` and the `webPassword` setting). Answers are JSON of the form `{"success": true, "data": ...}` or `{"success": false, "error": "..."}`; the two exceptions are noted below. Whatever the window can do, these endpoints can do too:
+
+| Method | Path | What it does |
+|--------|------|--------------|
+| `GET` | `/health` | No password. `{"status": "ok", "subsystems": {...}}` with 200 while the REST API, WebSocket, stats ticker, stream server, peer listener and queue all run, 503 `degraded` otherwise |
+| `GET` | `/api/stats` | Totals over all torrents |
+| `GET` | `/api/torrents` | List torrents with state (including `QUEUED`), progress, rates and `queuePosition` |
+| `POST` | `/api/torrents` | Add a torrent: `{"input": "<file or magnet>", "outputDir": "<dir>"}` |
+| `POST` | `/api/torrents/create` | Create a torrent: `{"source", "output", "trackers": [], "comment", "private", "pieceSize": "Auto (recommended)"}` |
+| `POST` | `/api/torrents/pause-all` | Stop every running torrent |
+| `POST` | `/api/torrents/resume-all` | Start every stopped torrent |
+| `GET` | `/api/torrents/{hash}` | Details: files with progress and priority, trackers, piece map |
+| `DELETE` | `/api/torrents/{hash}` | Remove a torrent |
+| `POST` | `/api/torrents/{hash}/start` | Start or resume |
+| `POST` | `/api/torrents/{hash}/stop` | Stop |
+| `POST` | `/api/torrents/{hash}/queue` | Move in the queue: `{"move": "top|bottom|up|down"}` |
+| `GET` | `/api/torrents/{hash}/peers` | Connected peers |
+| `GET` | `/api/torrents/{hash}/files/{index}/stream` | A file of a torrent that is still downloading, with HTTP Range support (also `HEAD`) |
+| `POST` | `/api/torrents/{hash}/peers/ban` | Ban an address for every torrent: `{"ip": "203.0.113.9"}` |
+| `POST` | `/api/torrents/{hash}/peers/disconnect` | Drop one peer: `{"address": "203.0.113.10:6881"}` |
+| `PUT` | `/api/torrents/{hash}/files/{index}` | File priority: `{"priority": "SKIP|LOW|NORMAL|HIGH"}` |
+| `GET` | `/api/settings` | Every setting of the settings dialog |
+| `PUT` | `/api/settings` | Change any of them (same validation as the dialog; nothing changes unless all are valid) |
+| `GET` | `/api/settings/limits` | Speed limits in KB/s |
+| `PUT` | `/api/settings/limits` | Change them |
+| `GET` | `/api/settings/queue` | Queue limits |
+| `PUT` | `/api/settings/queue` | Change them |
+| `POST` | `/api/blocklist` | Import a blocklist file: `{"path": "<file>"}` |
+| `GET` | `/api/metrics` | Counters, gauges and histograms; Prometheus text with `Accept: text/plain` |
+| `GET` | `/api/diagnostics` | Text dump for bug reports (never contains the web password) |
+
+The separate media stream server (`--stream-port`) serves `GET /stream/{infoHash}/{fileIndex}` for players. Port 8081 streams the WebSocket frames described above.
+
+
 ---
 
 ### 3. CLI Commands
 
-All CLI sub-commands follow the pattern:
-
-```
-java -jar target/jtorrent-gui.jar <command> [options]
-```
+Every command is `java -jar target/jtorrent-gui.jar <command> [options]`; `--help` lists them. A command that fails exits with a non-zero status (1 = the command failed, 2 = the command line is wrong).
 
 #### Download a torrent file
 
@@ -375,20 +408,16 @@ java -jar target/jtorrent-gui.jar validate-torrent <torrent-file>
 java -jar target/jtorrent-gui.jar validate-torrent ubuntu.torrent
 ```
 
-#### Diagnostic commands
+#### Check what a tracker answers
 
 ```bash
-# Test tracker announcement
-java -jar target/jtorrent-gui.jar announce-test <torrent-file>
+java -jar target/jtorrent-gui.jar debug announce <torrent-file> --tracker http://tracker.example.com/announce
+```
 
-# Test peer discovery
-java -jar target/jtorrent-gui.jar peer-test
+To collect what a bug report needs (system, settings, log tail; the web password is never included):
 
-# Test storage system
-java -jar target/jtorrent-gui.jar storage-test <torrent-file>
-
-# Test scheduler
-java -jar target/jtorrent-gui.jar run-scheduler-test
+```bash
+java -jar target/jtorrent-gui.jar debug dump --output diagnostics
 ```
 
 ---
@@ -502,6 +531,7 @@ docker volume rm peernexus-downloads peernexus-state peernexus-logs
 | `6881` | UDP | DHT queries + UDP tracker |
 | `8080` | TCP | REST API |
 | `8081` | TCP | WebSocket stats |
+| `8082` | TCP | Media stream server (`streamPort`); listens on 127.0.0.1 only, so a Docker port mapping does not reach it |
 
 ---
 
@@ -536,45 +566,39 @@ The staging compose file pre-configures:
 
 ## CLI Reference
 
-Full list of flags and options:
+The same text is printed by `--help`:
 
 ```
 Usage: java -jar jtorrent-gui.jar [command] [options]
 
-COMMANDS
-  download <torrent-file> [output-dir]        Download from a .torrent file
-  magnet   <magnet-uri>   [output-dir]        Download from a magnet link
-  create   <source-dir>   <output.torrent>    Create a new .torrent file
-  validate-torrent <torrent-file>             Validate a .torrent file
-  announce-test    <torrent-file>             Test tracker announcement
-  peer-test                                   Test peer discovery
-  storage-test     <torrent-file>             Test storage system
-  run-scheduler-test                          Test the scheduler
+Commands:
+  (none), gui                      Start the desktop application
+  serve, headless                  Start the headless server (REST, WebSocket, streaming)
+  download <torrent> [output-dir]  Download a .torrent file and exit when it is complete
+  magnet <uri> [output-dir]        Download from a magnet link
+  create <source> <out.torrent> [announce-url]
+                                   Create a torrent (--add-tracker, --comment, --piece-size,
+                                   --private, -f to overwrite)
+  validate-torrent <torrent>       Check a torrent file and print what it contains
+  debug announce <torrent> --tracker <uri>
+                                   Send one announce to a tracker and print the answer
+  debug dump [--output <dir>]      Write a diagnostic dump (system, config, log tail; no password)
+  help, --help, -h                 Show this text
+  --version                        Show the version
 
-GENERAL OPTIONS
-  -h, --help                    Show this help message and exit
-  --version                     Print application version and exit
-  -c, --config  <path>          Path to config JSON file (default: config.json)
-  -v, --verbose                 Enable verbose / debug output
+Options (gui, serve, download, magnet):
+  -c, --config <file>              Config file (default: config.json)
+  -o, --output <dir>               Download directory
+  --max-upload <KB/s>              Upload limit, 0 = unlimited
+  --max-download <KB/s>            Download limit, 0 = unlimited
+  --stream-port <port>             Port of the media stream server
+  -v, --verbose                    Debug logging
 
-BANDWIDTH
-  --max-upload   <kbps>         Upload rate cap in KB/s   (0 = unlimited)
-  --max-download <kbps>         Download rate cap in KB/s (0 = unlimited)
-
-INPUT / OUTPUT
-  -i, --input  <path>           Input file or directory
-  -o, --output <path>           Output file or directory
-
-TORRENT CREATION (used with `create`)
-  --add-tracker <url>           Add an announce URL (repeatable)
-  --comment     <text>          Human-readable comment embedded in the torrent
-  --piece-size  <bytes>         Piece size: 16384–16777216, 0 = auto-detect
-  --private                     Set the private flag (disables DHT/PEX)
-  -f, --force                   Overwrite existing output file
-
-SERVER OPTIONS (headless mode)
-  --port    <number>            BitTorrent listen port (default: 6881)
-  --ws-port <number>            WebSocket stats port   (default: 8081)
+Options (serve only):
+  --port <port>                    REST API port (default 8080)
+  --ws-port <port>                 WebSocket port (default 8081)
+  --password <text>                Web password
+  --download-dir <dir>             Same as --output
 ```
 
 ---
@@ -610,11 +634,13 @@ cp config.example.json config.json
   "pexEnabled": true,
 
   // Security
-  "encryptionEnabled": false,        // MSE/PE message stream encryption
+  "encryption": "disabled",           // MSE message stream encryption: disabled, enabled (prefer, fall back) or forced
 
   // Logging
   "logLevel": "INFO",                // DEBUG | INFO | WARN | ERROR
-  "logFile": "./logs/jtorrent.log"
+  "logFile": "./logs/jtorrent.log",      // rotated at logMaxFileKB, logBackupCount old files kept
+  "logMaxFileKB": 10240,
+  "logBackupCount": 5
 }
 ```
 
@@ -628,23 +654,17 @@ java -jar target/jtorrent-gui.jar --config config.json
 
 ## Testing
 
-### Unit Tests
+Nothing in the test suite touches the public internet. Every test that uses the network binds loopback addresses and port 0, and talks to fakes that live in `src/test/java/com/example/jtorrent/support/` (an HTTP tracker, a UDP tracker, a seeder, a leecher, a peer-exchange peer, a UPnP gateway, a WebSocket client). Time-dependent code takes an injected clock or periodic runner, so no test waits on a real timer, and `NoSkippedTestsGuardTest` bans `Thread.sleep`, `@Disabled`, assumptions and tests without an assertion.
+
+### Unit tests
 
 ```bash
-# Run all unit tests
-mvn test
-
-# Run a specific test class
-mvn test -Dtest=PieceManagerTest
-
-# Run tests matching a pattern
-mvn test -Dtest="*Scheduler*"
-
-# Skip unit tests
-mvn package -DskipTests
+mvn test                                  # every *Test class except the integration and stress ones
+mvn test -Dtest=PieceManagerTest          # one class
+mvn test -Dtest="*Scheduler*"             # a pattern
 ```
 
-### Coverage Report
+### Coverage report
 
 ```bash
 mvn clean test jacoco:report
@@ -653,56 +673,44 @@ xdg-open target/site/jacoco/index.html  # Linux
 start target/site/jacoco/index.html   # Windows
 ```
 
-Minimum coverage gates enforced by CI: **18% line coverage**, **16% branch coverage**.
+Minimum coverage gates enforced by CI: **72% line coverage**, **63% branch coverage** (measured by the unit tests alone: 74.9% and 65.9%).
 
-### Integration Tests
+### Integration tests
 
-Integration tests spin up a real Transmission seeder via Docker and run full download/upload round-trips.
+Ten end-to-end scenarios, each a `*IntegrationTest` class in `src/test/java/com/example/jtorrent/integration/`, run by Failsafe against real sessions and sockets on loopback:
 
-**Linux / macOS:**
+| Scenario | Class |
+|----------|-------|
+| One seeder, two leechers, three files: byte-identical, every received byte uploaded by someone | `MultiFileTransferIntegrationTest` |
+| Forced encryption: encrypted connections only | `ForcedEncryptionIntegrationTest` |
+| Peers found only through the DHT | `DhtOnlyIntegrationTest` |
+| Peers found only through peer exchange | `PexIntegrationTest` |
+| Magnet link: metadata through BEP 9, then the content | `MagnetMetadataIntegrationTest` |
+| A corrupt peer is blamed, banned and disconnected | `CorruptPeerIntegrationTest` |
+| A 200 KB/s upload limit, measured on an injected clock | `UploadLimitIntegrationTest` |
+| An HTTP Range request to the stream endpoint | `StreamingRangeIntegrationTest` |
+| `Main download` end to end | `CliDownloadThroughMainIntegrationTest` |
+| Stop half way and resume | `RestartResumeIntegrationTest` |
+
 ```bash
-cd test-integration
-
-# Start the Docker seeder environment
-./run-integration-tests.sh start
-
-# Run the test suite
-./run-integration-tests.sh test
-
-# Stop and clean up
-./run-integration-tests.sh stop
-./run-integration-tests.sh clean
+mvn clean verify                                                  # unit tests, then the integration tests
+mvn clean test-compile failsafe:integration-test failsafe:verify  # only the integration tests
 ```
 
-**Windows (PowerShell / CMD):**
-```bat
-cd test-integration
+### Stress tests
 
-run-integration-tests.bat start
-run-integration-tests.bat test
-run-integration-tests.bat stop
-run-integration-tests.bat clean
-```
+Three `*StressTest` classes (50 peers on one torrent, 20 torrents through one listening port, a 100-node DHT) run in the nightly workflow and on demand:
 
-**Via Maven (requires Docker running):**
 ```bash
-mvn clean verify            # unit + integration tests
-mvn verify -DskipTests=false
+mvn clean test-compile failsafe:integration-test failsafe:verify -Pstress
 ```
 
-The test environment exposes:
-- Port **6969** — integration tracker
-- Port **9091** — Transmission web UI
-- Port **51413** — Transmission peer port
+### How it's tested
 
-### Stress / Performance Tests
-
-Run locally:
-```bash
-mvn test -Dtest="*Stress*,*Load*,*Performance*" -Dsurefire.timeout=600
-```
-
-These also run nightly in CI.
+- **Test first.** Each fix starts with a test that fails for the right reason (an assertion or a timeout, not a compile error); `FIX_REPORT.md` records the failure message of every one.
+- **No skipped or empty runs.** The build has no `-DskipTests`, no `failIfNoTests=false` and no hidden excludes; `BuildConfigurationGuardTest` fails if one appears, and `.github/scripts/check-test-reports.sh` fails CI when any report shows a skipped test or no tests ran, after every Maven test step.
+- **Nothing unreachable, nothing unfinished.** `ReachabilityGuardTest` fails for production classes that no entry point reaches; `NoPlaceholdersGuardTest` fails for placeholder wording in `src/main`; `ReadmeScopeTest`, `ReadmeCliExamplesTest` and `ReadmeEndpointsTest` keep this file in line with the code (features, CLI usage text, REST endpoints).
+- **GUI logic is tested without JavaFX** in presenters; one TestFX smoke test runs the real window headless (Monocle).
 
 ---
 
@@ -713,7 +721,7 @@ Push / PR
     │
     ├─► Quality        Maven validate · Checkstyle (Google style)
     ├─► Build & Test   Compile · Unit tests · JaCoCo coverage gate
-    ├─► Integration    Docker Transmission seeder · full integration suite
+    ├─► Integration    The ten *IntegrationTest scenarios on loopback (Failsafe)
     ├─► Artifact       Fat JAR · CycloneDX SBOM
     └─► Docker*        Multi-stage build · GHCR push · Trivy scan · health verify
                        (* main branch only)
@@ -805,9 +813,7 @@ PeerNexus/
 ├── src/
 │   ├── main/java/com/example/jtorrent/
 │   │   ├── Main.java                   Application entry point
-│   │   ├── automation/                 Download automation and scheduling rules
-│   │   ├── cli/                        CLI argument parsing and command dispatch
-│   │   │   └── handlers/               One handler class per sub-command
+│   │   ├── cli/                        Command line: dispatch and commands
 │   │   ├── config/                     Configuration loading and validation
 │   │   ├── core/                       Session management, choking, peer scoring
 │   │   ├── dht/                        Kademlia DHT implementation
@@ -820,11 +826,7 @@ PeerNexus/
 │   │   ├── parser/                     Bencode encoder/decoder
 │   │   ├── peer/                       Peer wire protocol state machine
 │   │   ├── persistence/                Session and torrent state serialisation
-│   │   ├── plugin/                     Plugin extension points
-│   │   ├── proxy/                      SOCKS/HTTP proxy support
-│   │   ├── rss/                        RSS feed subscriptions
 │   │   ├── scheduler/                  Bandwidth and request scheduling
-│   │   ├── search/                     Torrent search integration
 │   │   ├── storage/                    Piece management and disk I/O
 │   │   ├── streaming/                  Sequential piece selection for playback
 │   │   ├── tracker/                    HTTP and UDP tracker clients
@@ -832,13 +834,8 @@ PeerNexus/
 │   │   ├── util/                       Shared utilities
 │   │   └── web/                        REST API and WebSocket server
 │   │
-│   └── test/java/com/example/jtorrent/ Unit tests (64 files)
+│   └── test/java/com/example/jtorrent/ Unit tests, plus integration/ and stress/
 │
-├── test-integration/
-│   ├── docker-compose.yml              Transmission seeder for integration tests
-│   ├── run-integration-tests.sh        Linux/macOS test runner
-│   ├── run-integration-tests.bat       Windows test runner
-│   └── test-data/                      Sample torrents and payloads
 │
 ├── terraform/                          Infrastructure-as-code
 ├── downloads/                          Default download output directory

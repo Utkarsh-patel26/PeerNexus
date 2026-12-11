@@ -17,11 +17,29 @@
         <maven.compiler.source>21</maven.compiler.source>
         <maven.compiler.target>21</maven.compiler.target>
         <maven.compiler.release>21</maven.compiler.release>
+        <!-- Build output directory. The Java IDE extension writes ECJ-compiled classes into target/;
+             run Maven with -Dbuild.dir=target-cli so every build is compiled by javac only. -->
+        <build.dir>target</build.dir>
         <junit.version>5.10.2</junit.version>
         <javafx.version>21.0.2</javafx.version>
+        <!-- Surefire runs the unit tests; failsafe runs the classes below, so no class runs twice and none is left out.
+             The stress profile (-Pstress) runs the *StressTest classes instead of the *IntegrationTest ones. -->
+        <it.includes>**/*IntegrationTest.java</it.includes>
     </properties>
 
     <dependencies>
+        <dependency>
+            <groupId>org.testfx</groupId>
+            <artifactId>testfx-junit5</artifactId>
+            <version>4.0.18</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testfx</groupId>
+            <artifactId>openjfx-monocle</artifactId>
+            <version>21.0.2</version>
+            <scope>test</scope>
+        </dependency>
         <!-- JavaFX -->
         <dependency>
             <groupId>org.openjfx</groupId>
@@ -64,10 +82,34 @@
             <version>3.25.3</version>
             <scope>test</scope>
         </dependency>
+        <dependency>
+            <groupId>org.awaitility</groupId>
+            <artifactId>awaitility</artifactId>
+            <version>4.2.1</version>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>
+        <directory>${build.dir}</directory>
         <finalName>jtorrent-gui</finalName>
+        <resources>
+            <!-- build.properties carries the project version into the jar; everything else is copied as is -->
+            <resource>
+                <directory>src/main/resources</directory>
+                <filtering>true</filtering>
+                <includes>
+                    <include>build.properties</include>
+                </includes>
+            </resource>
+            <resource>
+                <directory>src/main/resources</directory>
+                <filtering>false</filtering>
+                <excludes>
+                    <exclude>build.properties</exclude>
+                </excludes>
+            </resource>
+        </resources>
         <plugins>
             <!-- Compiler Plugin -->
             <plugin>
@@ -86,6 +128,12 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>3.2.5</version>
+                <configuration>
+                    <excludes>
+                        <exclude>**/*IntegrationTest.java</exclude>
+                        <exclude>**/*StressTest.java</exclude>
+                    </excludes>
+                </configuration>
             </plugin>
 
             <!-- Failsafe Plugin for integration tests -->
@@ -93,6 +141,11 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-failsafe-plugin</artifactId>
                 <version>3.2.5</version>
+                <configuration>
+                    <includes>
+                        <include>${it.includes}</include>
+                    </includes>
+                </configuration>
                 <executions>
                     <execution>
                         <goals>
@@ -231,12 +284,12 @@
                                         <limit>
                                             <counter>LINE</counter>
                                             <value>COVEREDRATIO</value>
-                                            <minimum>0.18</minimum>
+                                            <minimum>0.72</minimum>
                                         </limit>
                                         <limit>
                                             <counter>BRANCH</counter>
                                             <value>COVEREDRATIO</value>
-                                            <minimum>0.16</minimum>
+                                            <minimum>0.63</minimum>
                                         </limit>
                                     </limits>
                                 </rule>
@@ -247,4 +300,13 @@
             </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <profile>
+            <id>stress</id>
+            <properties>
+                <it.includes>**/*StressTest.java</it.includes>
+            </properties>
+        </profile>
+    </profiles>
 </project>

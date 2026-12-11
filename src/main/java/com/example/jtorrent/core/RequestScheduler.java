@@ -19,17 +19,40 @@ public class RequestScheduler {
     private static final int PIPELINE_GOAL = 200; // Increased from 50 for better throughput
     private static final int MAX_REQUESTS_PER_PEER = 15; // Increased from 5 for better pipelining
 
+    private final java.util.function.IntSupplier requestQueueSize;
     private final BlockRequestTracker requestTracker;
     private final PieceManager pieceManager;
     private final TransferStats transferStats;
     private final Logger logger;
+    private final EndgameManager endgame;
+
+    /**
+     * The endgame policy of this scheduler.
+     *
+     * @return endgame manager
+     */
+    public EndgameManager endgame() {
+        return endgame;
+    }
 
     public RequestScheduler(BlockRequestTracker requestTracker, PieceManager pieceManager,
             TransferStats transferStats, Logger logger) {
+        this(requestTracker, pieceManager, transferStats, logger, () -> MAX_REQUESTS_PER_PEER);
+    }
+
+    /**
+     * Create a scheduler whose per-peer request queue length can change while it runs.
+     *
+     * @param requestQueueSize block requests kept in flight to each peer
+     */
+    public RequestScheduler(BlockRequestTracker requestTracker, PieceManager pieceManager,
+            TransferStats transferStats, Logger logger, java.util.function.IntSupplier requestQueueSize) {
+        this.requestQueueSize = requestQueueSize;
         this.requestTracker = requestTracker;
         this.pieceManager = pieceManager;
         this.transferStats = transferStats;
         this.logger = logger;
+        this.endgame = new EndgameManager(pieceManager, requestTracker);
     }
 
     /**
@@ -97,14 +120,15 @@ public class RequestScheduler {
             }
 
             int peerRequestCount = requestTracker.getRequestCount(activePeer.getAddress());
-            if (peerRequestCount >= MAX_REQUESTS_PER_PEER) {
+            int queueSize = Math.max(1, requestQueueSize.getAsInt());
+            if (peerRequestCount >= queueSize) {
                 logger.debug("[SCHEDULER] Peer %s has max requests (%d)",
                         activePeer.getAddress(), peerRequestCount);
                 continue; // Peer has enough pending requests
             }
 
             // Issue up to MAX_REQUESTS_PER_PEER per peer
-            int requestsToIssue = MAX_REQUESTS_PER_PEER - peerRequestCount;
+            int requestsToIssue = queueSize - peerRequestCount;
             logger.debug("[SCHEDULER] Issuing up to %d requests to peer %s (current: %d)",
                     requestsToIssue, activePeer.getAddress(), peerRequestCount);
 
@@ -162,36 +186,17 @@ public class RequestScheduler {
             return false; // No bitfield yet
         }
 
-        // Select piece using smart strategy
-        PieceSelectionStrategy strategy = pieceManager.getRecommendedStrategy();
-        int pieceIndex = pieceManager.selectPiece(peerBitfield, strategy);
-
-        if (pieceIndex < 0) {
-            logger.debug("[ISSUE_REQUEST] No suitable piece for peer %s (strategy: %s)",
-                    peerAddress, strategy);
-            return false; // No suitable piece
-        }
-
-        // Get next missing block from piece
-        List<BlockInfo> missingBlocks = pieceManager.getMissingBlocks(pieceIndex);
-        if (missingBlocks.isEmpty()) {
-            logger.debug("[ISSUE_REQUEST] Piece %d has no missing blocks", pieceIndex);
-            return false;
-        }
-
-        BlockInfo block = null;
-
-        // Find a block not already requested
-        for (BlockInfo candidate : missingBlocks) {
-            if (!requestTracker.isRequested(candidate.pieceIndex(), candidate.offset())) {
-                block = candidate;
-                break;
+        BlockInfo block = nextRegularBlock(peerBitfield, peerAddress);
+        if (block == null && endgame.update()) {
+            // every remaining block is already requested: ask this peer for one somebody else was asked for
+            block = endgame.duplicateBlockFor(peerAddress, peerBitfield).orElse(null);
+            if (block != null) {
+                logger.debug("[ISSUE_REQUEST] endgame duplicate %d:%d to %s", block.pieceIndex(), block.offset(),
+                        peerAddress);
             }
         }
-
         if (block == null) {
-            logger.debug("[ISSUE_REQUEST] All blocks in piece %d already requested", pieceIndex);
-            return false; // All blocks already requested
+            return false;
         }
 
         // Create and send REQUEST message
@@ -214,6 +219,7 @@ public class RequestScheduler {
 
             logger.info("[ISSUE_REQUEST] SUCCESS - Sent REQUEST to %s for piece %d offset %d length %d",
                     peerAddress, block.pieceIndex(), block.offset(), block.length());
+            endgame.update();
             return true;
 
         } catch (IOException e) {
@@ -221,6 +227,34 @@ public class RequestScheduler {
             activePeer.recordFailure();
             return false;
         }
+    }
+
+    /** The next block nobody has been asked for, by priority and the piece selection strategy; null if there is none. */
+    private BlockInfo nextRegularBlock(java.util.BitSet peerBitfield, InetSocketAddress peerAddress) {
+        // Pieces a stream is waiting for come first, lowest index first
+        for (int priorityPiece : pieceManager.getPriorityCandidates(peerBitfield)) {
+            BlockInfo block = firstUnrequestedBlock(priorityPiece);
+            if (block != null) {
+                return block;
+            }
+        }
+        PieceSelectionStrategy strategy = pieceManager.getRecommendedStrategy();
+        int pieceIndex = pieceManager.selectPiece(peerBitfield, strategy);
+        if (pieceIndex < 0) {
+            logger.debug("[ISSUE_REQUEST] No suitable piece for peer %s (strategy: %s)", peerAddress, strategy);
+            return null;
+        }
+        return firstUnrequestedBlock(pieceIndex);
+    }
+
+    /** First missing block of a piece that nobody has been asked for yet, or null. */
+    private BlockInfo firstUnrequestedBlock(int pieceIndex) {
+        for (BlockInfo candidate : pieceManager.getMissingBlocks(pieceIndex)) {
+            if (!requestTracker.isRequested(candidate.pieceIndex(), candidate.offset())) {
+                return candidate;
+            }
+        }
+        return null;
     }
 
     /**
@@ -253,7 +287,7 @@ public class RequestScheduler {
             }
 
             int peerRequestCount = requestTracker.getRequestCount(activePeer.getAddress());
-            if (peerRequestCount < MAX_REQUESTS_PER_PEER) {
+            if (peerRequestCount < Math.max(1, requestQueueSize.getAsInt())) {
                 issueRequestToPeer(activePeer);
             }
         }

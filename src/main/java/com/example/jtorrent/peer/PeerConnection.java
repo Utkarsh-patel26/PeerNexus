@@ -5,6 +5,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import com.example.jtorrent.encryption.EncryptionMode;
+import com.example.jtorrent.encryption.MseHandshake;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.ByteBuffer;
@@ -24,6 +26,8 @@ public class PeerConnection implements AutoCloseable {
   private final byte[] infoHash;
   private final byte[] localPeerId;
   private Socket socket;
+  private volatile boolean encrypted;
+  private EncryptionMode encryptionMode = EncryptionMode.DISABLED;
   private InputStream in;
   private OutputStream out;
   private byte[] remotePeerId;
@@ -50,6 +54,10 @@ public class PeerConnection implements AutoCloseable {
    * @param infoHash    the 20-byte info hash
    * @param localPeerId the local 20-byte peer ID
    */
+  private volatile java.util.function.LongSupplier clock = System::currentTimeMillis;
+  private volatile long lastSentAt = System.currentTimeMillis();
+  private volatile long lastReceivedAt = lastSentAt;
+
   public PeerConnection(byte[] infoHash, byte[] localPeerId) {
     if (infoHash == null || infoHash.length != 20) {
       throw new IllegalArgumentException("Info hash must be 20 bytes");
@@ -66,6 +74,35 @@ public class PeerConnection implements AutoCloseable {
    *
    * @param listener the listener
    */
+  /**
+   * When anything was last sent on this connection.
+   *
+   * @return clock milliseconds
+   */
+  public long getLastSentAt() {
+    return lastSentAt;
+  }
+
+  /**
+   * When anything was last received on this connection.
+   *
+   * @return clock milliseconds
+   */
+  public long getLastReceivedAt() {
+    return lastReceivedAt;
+  }
+
+  /**
+   * Use another time source for the activity timestamps (tests inject a fake clock). Both timestamps restart at "now".
+   *
+   * @param clock milliseconds
+   */
+  public void setClock(java.util.function.LongSupplier clock) {
+    this.clock = clock;
+    this.lastSentAt = clock.getAsLong();
+    this.lastReceivedAt = this.lastSentAt;
+  }
+
   public void addListener(MessageListener listener) {
     listeners.add(listener);
   }
@@ -106,12 +143,10 @@ public class PeerConnection implements AutoCloseable {
 
     while (attempts < maxAttempts) {
       try {
-        socket = new Socket();
-        socket.connect(address, timeout);
-        socket.setSoTimeout(timeout);
-        in = socket.getInputStream();
-        out = socket.getOutputStream();
-        connected.set(true);
+        openSocket(address, timeout);
+        if (encryptionMode != EncryptionMode.DISABLED) {
+          negotiateEncryption(address, timeout);
+        }
         return; // Success!
 
       } catch (java.net.ConnectException | java.net.SocketTimeoutException e) {
@@ -145,6 +180,57 @@ public class PeerConnection implements AutoCloseable {
     throw new IOException("Failed to connect after " + attempts + " attempts", lastException);
   }
 
+  private void openSocket(InetSocketAddress address, int timeout) throws IOException {
+    socket = new Socket();
+    socket.connect(address, timeout);
+    socket.setSoTimeout(timeout);
+    in = socket.getInputStream();
+    out = socket.getOutputStream();
+    connected.set(true);
+  }
+
+  /**
+   * Run the Message Stream Encryption handshake on the new connection. With ENABLED a peer that does not understand it
+   * (it closes the connection) is dialled again in plaintext; with FORCED that is a failure.
+   */
+  private void negotiateEncryption(InetSocketAddress address, int timeout) throws IOException {
+    try {
+      MseHandshake.Channel channel = MseHandshake.initiate(in, out, infoHash, encryptionMode);
+      in = channel.in();
+      out = channel.out();
+      encrypted = channel.encrypted();
+    } catch (IOException e) {
+      connected.set(false);
+      try {
+        socket.close();
+      } catch (IOException ignored) {
+        // already closed
+      }
+      if (encryptionMode == EncryptionMode.FORCED) {
+        throw new IOException("Encrypted connection to " + address + " failed: " + e.getMessage(), e);
+      }
+      openSocket(address, timeout);
+    }
+  }
+
+  /**
+   * Choose whether outgoing connections negotiate Message Stream Encryption (set before {@link #connect}).
+   *
+   * @param mode DISABLED, ENABLED (encrypt, fall back to plaintext) or FORCED
+   */
+  public void setEncryptionMode(EncryptionMode mode) {
+    this.encryptionMode = mode == null ? EncryptionMode.DISABLED : mode;
+  }
+
+  /**
+   * Whether the connection is RC4 encrypted.
+   *
+   * @return true after a successful encrypted handshake
+   */
+  public boolean isEncrypted() {
+    return encrypted;
+  }
+
   /**
    * Update the socket read timeout.
    *
@@ -165,10 +251,26 @@ public class PeerConnection implements AutoCloseable {
    * @throws IOException if setup fails
    */
   public void accept(Socket acceptedSocket, int timeout) throws IOException {
+    accept(acceptedSocket, acceptedSocket.getInputStream(), acceptedSocket.getOutputStream(), false, timeout);
+  }
+
+  /**
+   * Accept a connection whose streams the listener has already negotiated (and possibly decrypted).
+   *
+   * @param acceptedSocket the accepted socket
+   * @param input the stream to read from
+   * @param output the stream to write to
+   * @param isEncrypted whether the streams are RC4 encrypted
+   * @param timeout socket timeout in milliseconds
+   * @throws IOException if setup fails
+   */
+  public void accept(Socket acceptedSocket, InputStream input, OutputStream output, boolean isEncrypted,
+      int timeout) throws IOException {
     this.socket = acceptedSocket;
     socket.setSoTimeout(timeout);
-    in = socket.getInputStream();
-    out = socket.getOutputStream();
+    in = input;
+    out = output;
+    encrypted = isEncrypted;
     connected.set(true);
   }
 
@@ -178,6 +280,17 @@ public class PeerConnection implements AutoCloseable {
    * @throws IOException if handshake fails
    */
   public void handshake() throws IOException {
+    handshake(null);
+  }
+
+  /**
+   * Perform the handshake when the remote side's handshake was already read (by the shared listener, which needs the
+   * info hash to find the torrent).
+   *
+   * @param alreadyReceived the 68 bytes the peer sent, or null to read them now
+   * @throws IOException if handshake fails
+   */
+  public void handshake(byte[] alreadyReceived) throws IOException {
     if (!connected.get()) {
       throw new IOException("Not connected");
     }
@@ -188,8 +301,11 @@ public class PeerConnection implements AutoCloseable {
     out.flush();
 
     // Receive handshake
-    byte[] handshakeIn = new byte[HANDSHAKE_SIZE];
-    readFully(in, handshakeIn);
+    byte[] handshakeIn = alreadyReceived;
+    if (handshakeIn == null) {
+      handshakeIn = new byte[HANDSHAKE_SIZE];
+      readFully(in, handshakeIn);
+    }
 
     // Validate handshake
     validateHandshake(handshakeIn);
@@ -281,29 +397,20 @@ public class PeerConnection implements AutoCloseable {
 
     byte[] data = message.serialize();
 
-    // Apply bandwidth limiting if configured
+    // Apply the upload cap: write in the chunks the limiter allows, waiting for tokens between them
     if (bandwidthLimiter != null && socketId != null) {
-      long bytesToSend = data.length;
-      long allowed = bandwidthLimiter.requestUpload(socketId, bytesToSend);
-
-      // If bandwidth is limited, we need to send in chunks
       int offset = 0;
       while (offset < data.length) {
-        if (allowed <= 0) {
-          // No tokens available - wait a bit and retry
-          try {
-            Thread.sleep(10); // 10ms wait
-          } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IOException("Interrupted while waiting for bandwidth", e);
-          }
-          allowed = bandwidthLimiter.requestUpload(socketId, bytesToSend - offset);
+        long allowed;
+        try {
+          allowed = bandwidthLimiter.acquireUpload(socketId, data.length - offset);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          throw new IOException("Interrupted while waiting for bandwidth", e);
         }
-
         int chunkSize = (int) Math.min(allowed, data.length - offset);
         out.write(data, offset, chunkSize);
         offset += chunkSize;
-        allowed = 0; // Request more tokens on next iteration
       }
     } else {
       // No bandwidth limiting - send directly
@@ -311,6 +418,7 @@ public class PeerConnection implements AutoCloseable {
     }
 
     out.flush();
+    lastSentAt = clock.getAsLong();
 
     // Update state based on message type
     switch (message.type()) {
@@ -352,6 +460,7 @@ public class PeerConnection implements AutoCloseable {
       readFullyWithBandwidth(lengthBytes, 0, 4);
 
       int length = ByteBuffer.wrap(lengthBytes).getInt();
+      lastReceivedAt = clock.getAsLong();
 
       if (length == 0) {
         // Keep-alive
@@ -414,22 +523,15 @@ public class PeerConnection implements AutoCloseable {
     while (totalRead < length) {
       int remaining = length - totalRead;
 
-      // Apply bandwidth limiting if configured
+      // Apply the download cap: read no more than the limiter allows, waiting for tokens when it is empty
       if (bandwidthLimiter != null && socketId != null) {
-        long allowed = bandwidthLimiter.requestDownload(socketId, remaining);
-
-        if (allowed <= 0) {
-          // No tokens available - wait and retry
-          try {
-            Thread.sleep(10); // 10ms wait
-          } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IOException("Interrupted while waiting for bandwidth", e);
-          }
-          continue;
+        long allowed;
+        try {
+          allowed = bandwidthLimiter.acquireDownload(socketId, remaining);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          throw new IOException("Interrupted while waiting for bandwidth", e);
         }
-
-        // Read up to allowed bytes
         int toRead = (int) Math.min(allowed, remaining);
         int bytesRead = in.read(buffer, offset + totalRead, toRead);
 
@@ -724,11 +826,6 @@ public class PeerConnection implements AutoCloseable {
   @Override
   public void close() {
     connected.set(false);
-
-    // Clean up bandwidth limiter tracking
-    if (bandwidthLimiter != null && socketId != null) {
-      bandwidthLimiter.removeSocket(socketId);
-    }
 
     if (socket != null) {
       try {

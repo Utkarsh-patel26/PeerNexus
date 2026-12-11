@@ -62,7 +62,7 @@ jobs:
 
       # CodeQL requires a full build for compiled languages (Java)
       - name: Build with Maven
-        run: mvn clean compile -B -q -DskipTests
+        run: mvn clean compile -B -q
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@v3

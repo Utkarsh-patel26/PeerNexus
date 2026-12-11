@@ -42,12 +42,13 @@ class FormatUtilsTest {
 
         // Check prefix
         String prefix = new String(peerId, 0, 8, StandardCharsets.US_ASCII);
-        assertEquals("-JT0001-", prefix);
+        assertEquals("-PN1000-", prefix);
 
         // Check remaining bytes are digits
         for (int i = 8; i < 20; i++) {
             assertTrue(peerId[i] >= '0' && peerId[i] <= '9');
         }
+        assertFalse(java.util.Arrays.equals(new byte[12], java.util.Arrays.copyOfRange(peerId, 8, 20)));
     }
 
     @Test

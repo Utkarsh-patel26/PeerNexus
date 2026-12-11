@@ -237,12 +237,16 @@ class TransferStatsTest {
 
     @Test
     @DisplayName("logIfDue_shouldLog_whenIntervalExceeded")
-    void logIfDue_shouldLog_whenIntervalExceeded() throws InterruptedException {
-        stats.recordDownload(1024);
-        Thread.sleep(100);
-        stats.logIfDue(50, 5);
-        // Should log without exception
-        assertNotNull(stats);
+    void logIfDue_shouldLog_whenIntervalExceeded() {
+        com.example.jtorrent.logging.Logger mockLogger = org.mockito.Mockito.mock(
+                com.example.jtorrent.logging.Logger.class);
+        java.util.concurrent.atomic.AtomicLong now = new java.util.concurrent.atomic.AtomicLong(1_000);
+        TransferStats logged = new TransferStats(mockLogger, "ctx", now::get);
+        logged.recordDownload(1024);
+        now.addAndGet(100);
+        logged.logIfDue(50, 5);
+        org.mockito.Mockito.verify(mockLogger, org.mockito.Mockito.atLeastOnce())
+                .info(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(Object[].class));
     }
 
     @Test

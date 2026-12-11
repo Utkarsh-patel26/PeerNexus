@@ -1,0 +1,8 @@
+# PeerGuardian-style plaintext list
+Evil Corp:1.2.3.0-1.2.3.255
+Org with: a colon in the name:10.0.0.1-10.0.0.9
+// another comment
+
+Single entry:192.168.7.7-192.168.7.7
+not a valid line at all
+Broken range:300.1.1.1-300.1.1.9

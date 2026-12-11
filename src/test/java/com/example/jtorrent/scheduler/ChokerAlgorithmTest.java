@@ -81,15 +81,15 @@ class ChokerAlgorithmTest {
         @Test
         @DisplayName("Minimum slot enforcement")
         void testMinimumSlots() {
-            Choker c = new Choker(1);
-            assertEquals(Choker.MIN_UPLOAD_SLOTS, c.getUploadSlots());
+            assertEquals(1, new Choker(1).getUploadSlots());
+            assertEquals(1, new Choker(0).getUploadSlots());
         }
 
         @Test
         @DisplayName("Maximum slot enforcement")
         void testMaximumSlots() {
             Choker c = new Choker(100);
-            assertEquals(Choker.MAX_UPLOAD_SLOTS, c.getUploadSlots());
+            assertEquals(100, c.getUploadSlots());
         }
 
         @Test

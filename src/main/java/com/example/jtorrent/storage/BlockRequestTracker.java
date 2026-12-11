@@ -17,6 +17,32 @@ public class BlockRequestTracker {
     private static final int MAX_REQUESTS_PER_PEER = 25; // Increased from 10 for better pipelining
     private static final int MAX_TOTAL_REQUESTS = 200; // Increased from 50 for modern throughput
 
+    /**
+     * Create a tracker with the default 15 s request timeout.
+     */
+    public BlockRequestTracker() {
+        this(REQUEST_TIMEOUT_MS);
+    }
+
+    /**
+     * Create a tracker.
+     *
+     * @param requestTimeoutMs how long a request may stay unanswered before it is stale
+     */
+    public BlockRequestTracker(long requestTimeoutMs) {
+        this(() -> requestTimeoutMs);
+    }
+
+    /**
+     * Create a tracker whose timeout can change while it runs (the settings dialog).
+     *
+     * @param requestTimeoutMs supplies how long a request may stay unanswered before it is stale
+     */
+    public BlockRequestTracker(java.util.function.LongSupplier requestTimeoutMs) {
+        this.requestTimeoutMs = requestTimeoutMs;
+    }
+
+    private final java.util.function.LongSupplier requestTimeoutMs;
     private final List<BlockRequest> outstandingRequests = new CopyOnWriteArrayList<>();
     private final Map<InetSocketAddress, Integer> requestCountPerPeer = new ConcurrentHashMap<>();
 
@@ -83,7 +109,7 @@ public class BlockRequestTracker {
     public List<BlockRequest> getStaleRequests() {
         List<BlockRequest> stale = new ArrayList<>();
         for (BlockRequest request : outstandingRequests) {
-            if (request.isStale(REQUEST_TIMEOUT_MS)) {
+            if (request.isStale(requestTimeoutMs.getAsLong())) {
                 stale.add(request);
             }
         }
@@ -183,5 +209,44 @@ public class BlockRequestTracker {
      */
     public List<BlockRequest> getAllRequests() {
         return new ArrayList<>(outstandingRequests);
+    }
+
+    /**
+     * Peers a block has been requested from.
+     *
+     * @param pieceIndex piece
+     * @param offset block offset
+     * @return the peers, in request order
+     */
+    public List<InetSocketAddress> requestersOf(int pieceIndex, int offset) {
+        List<InetSocketAddress> peers = new ArrayList<>();
+        for (BlockRequest request : outstandingRequests) {
+            if (request.getPieceIndex() == pieceIndex && request.getOffset() == offset && !request.isFulfilled()) {
+                peers.add(request.getPeer());
+            }
+        }
+        return peers;
+    }
+
+    /**
+     * A block arrived: forget every request for it.
+     *
+     * @param pieceIndex piece
+     * @param offset block offset
+     * @param from the peer that sent it
+     * @return the other peers the block was requested from (they should be sent CANCEL)
+     */
+    public List<InetSocketAddress> fulfillBlock(int pieceIndex, int offset, InetSocketAddress from) {
+        List<InetSocketAddress> others = new ArrayList<>();
+        for (BlockRequest request : outstandingRequests) {
+            if (request.getPieceIndex() == pieceIndex && request.getOffset() == offset) {
+                request.markFulfilled();
+                removeRequest(request);
+                if (!request.getPeer().equals(from) && !others.contains(request.getPeer())) {
+                    others.add(request.getPeer());
+                }
+            }
+        }
+        return others;
     }
 }

@@ -21,8 +21,8 @@ public class PerformanceMetrics implements AutoCloseable {
     private final Map<String, Histogram> histograms = new ConcurrentHashMap<>();
 
     private final ScheduledExecutorService scheduler;
-    @SuppressWarnings("unused") // Stored for future reference/logging
     private final long logIntervalSeconds;
+    private final Runnable onPeriodicLog;
 
     /**
      * Create a performance metrics collector.
@@ -31,7 +31,18 @@ public class PerformanceMetrics implements AutoCloseable {
      *                           disable)
      */
     public PerformanceMetrics(long logIntervalSeconds) {
+        this(logIntervalSeconds, () -> { });
+    }
+
+    /**
+     * Create a collector that additionally invokes a hook after each periodic log.
+     *
+     * @param logIntervalSeconds interval between periodic log outputs (0 to disable)
+     * @param onPeriodicLog      invoked after every periodic log run
+     */
+    PerformanceMetrics(long logIntervalSeconds, Runnable onPeriodicLog) {
         this.logIntervalSeconds = logIntervalSeconds;
+        this.onPeriodicLog = onPeriodicLog;
         this.scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "PerformanceMetrics-Logger");
             t.setDaemon(true);
@@ -40,7 +51,10 @@ public class PerformanceMetrics implements AutoCloseable {
 
         if (logIntervalSeconds > 0) {
             scheduler.scheduleAtFixedRate(
-                    this::logMetrics,
+                    () -> {
+                        logMetrics();
+                        this.onPeriodicLog.run();
+                    },
                     logIntervalSeconds,
                     logIntervalSeconds,
                     TimeUnit.SECONDS);
@@ -50,6 +64,77 @@ public class PerformanceMetrics implements AutoCloseable {
     /**
      * Create a performance metrics collector with 60-second logging interval.
      */
+    private static final PerformanceMetrics SHARED = new PerformanceMetrics(0);
+
+    /**
+     * The metrics of this process, fed by the sessions, disk, tracker and DHT code.
+     *
+     * @return the shared instance
+     */
+    public static PerformanceMetrics shared() {
+        return SHARED;
+    }
+
+    /**
+     * Everything as a JSON-ready map: counters, gauges and histograms.
+     *
+     * @return map
+     */
+    public java.util.Map<String, Object> toMap() {
+        java.util.Map<String, Object> counterMap = new java.util.TreeMap<>();
+        counters.forEach((name, value) -> counterMap.put(name, value.sum()));
+        java.util.Map<String, Object> gaugeMap = new java.util.TreeMap<>();
+        gauges.forEach((name, value) -> gaugeMap.put(name, value.get()));
+        java.util.Map<String, Object> histogramMap = new java.util.TreeMap<>();
+        histograms.forEach((name, h) -> {
+            java.util.Map<String, Object> summary = new java.util.LinkedHashMap<>();
+            summary.put("count", h.getCount());
+            summary.put("min", h.getMin());
+            summary.put("max", h.getMax());
+            summary.put("avg", h.getAverage());
+            summary.put("p50", h.getPercentile(50));
+            summary.put("p99", h.getPercentile(99));
+            histogramMap.put(name, summary);
+        });
+        java.util.Map<String, Object> all = new java.util.LinkedHashMap<>();
+        all.put("counters", counterMap);
+        all.put("gauges", gaugeMap);
+        all.put("histograms", histogramMap);
+        return all;
+    }
+
+    /**
+     * Everything in the Prometheus text exposition format.
+     *
+     * @return text
+     */
+    public String toPrometheus() {
+        StringBuilder out = new StringBuilder();
+        new java.util.TreeMap<>(counters).forEach((name, value) -> {
+            String metric = "peernexus_" + promName(name) + "_total";
+            out.append("# TYPE ").append(metric).append(" counter\n").append(metric).append(' ')
+                .append(value.sum()).append('\n');
+        });
+        new java.util.TreeMap<>(gauges).forEach((name, value) -> {
+            String metric = "peernexus_" + promName(name);
+            out.append("# TYPE ").append(metric).append(" gauge\n").append(metric).append(' ')
+                .append(value.get()).append('\n');
+        });
+        new java.util.TreeMap<>(histograms).forEach((name, h) -> {
+            String metric = "peernexus_" + promName(name);
+            out.append("# TYPE ").append(metric).append(" summary\n");
+            out.append(metric).append("{quantile=\"0.5\"} ").append(h.getPercentile(50)).append('\n');
+            out.append(metric).append("{quantile=\"0.99\"} ").append(h.getPercentile(99)).append('\n');
+            out.append(metric).append("_sum ").append(Math.round(h.getAverage() * h.getCount())).append('\n');
+            out.append(metric).append("_count ").append(h.getCount()).append('\n');
+        });
+        return out.toString();
+    }
+
+    private static String promName(String name) {
+        return name.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9]", "_");
+    }
+
     public PerformanceMetrics() {
         this(60);
     }
@@ -180,6 +265,24 @@ public class PerformanceMetrics implements AutoCloseable {
         histograms.clear();
     }
 
+    /**
+     * Configured periodic logging interval in seconds (0 when disabled).
+     *
+     * @return interval seconds
+     */
+    public long getLogIntervalSeconds() {
+        return logIntervalSeconds;
+    }
+
+    /**
+     * Whether the periodic logger has been shut down.
+     *
+     * @return true after close
+     */
+    public boolean isClosed() {
+        return scheduler.isShutdown();
+    }
+
     @Override
     public void close() {
         scheduler.shutdown();
@@ -305,7 +408,6 @@ public class PerformanceMetrics implements AutoCloseable {
     public static final String DHT_QUERIES = "dht.queries";
     public static final String DISK_READS = "disk.reads";
     public static final String DISK_WRITES = "disk.writes";
-    public static final String PIECE_DOWNLOAD_TIME_MS = "piece.download.time.ms";
     public static final String TRACKER_RESPONSE_TIME_MS = "tracker.response.time.ms";
 
     // Gauges
@@ -313,6 +415,5 @@ public class PerformanceMetrics implements AutoCloseable {
     public static final String ACTIVE_TORRENTS = "active.torrents";
     public static final String DOWNLOAD_RATE_BPS = "download.rate.bps";
     public static final String UPLOAD_RATE_BPS = "upload.rate.bps";
-    public static final String DISK_CACHE_SIZE = "disk.cache.size";
     public static final String PENDING_REQUESTS = "pending.requests";
 }

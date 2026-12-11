@@ -22,14 +22,37 @@ public class WebServer {
     private final RestRouter router;
     private final WebSocketStatsPublisher statsPublisher;
     private final ExecutorService executor;
+    private final TransferStatsTicker statsTicker;
+    private volatile java.util.function.Supplier<java.util.Map<String, Boolean>> health = () -> java.util.Map.of("rest", true);
+    private final java.util.concurrent.ScheduledExecutorService tickScheduler =
+            Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread t = new Thread(r, "transfer-stats-ticker");
+                t.setDaemon(true);
+                return t;
+            });
     private HttpServer server;
+    private volatile StreamEndpoint streamEndpoint;
     private final AtomicBoolean running = new AtomicBoolean(false);
 
     public WebServer(Config config, RestRouter router, AuthManager authManager) {
+        this(config, router, authManager, java.util.List::of);
+    }
+
+    /**
+     * Create a server that also streams transfer statistics of the given sessions over WebSocket.
+     *
+     * @param config      configuration (web and WebSocket ports, 0 picks a free port)
+     * @param router      REST router
+     * @param authManager authentication
+     * @param sessions    sessions whose statistics are published each second
+     */
+    public WebServer(Config config, RestRouter router, AuthManager authManager,
+            java.util.function.Supplier<java.util.Collection<com.example.jtorrent.core.TorrentSession>> sessions) {
         this.port = config.getWebPort();
         this.router = router;
         this.authManager = authManager;
         this.statsPublisher = new WebSocketStatsPublisher(config.getWebSocketPort());
+        this.statsTicker = new TransferStatsTicker(sessions, tickScheduler);
         this.executor = Executors.newFixedThreadPool(Runtime.getRuntime().availableProcessors() * 2);
     }
 
@@ -44,10 +67,15 @@ public class WebServer {
         server.createContext("/health", this::handleHealth);
         server.createContext("/api/torrents", new AuthenticatedHandler(this::handleTorrents));
         server.createContext("/api/stats", new AuthenticatedHandler(this::handleStats));
+        server.createContext("/api/settings", new AuthenticatedHandler(this::handleSettings));
         server.createContext("/api/peers", new AuthenticatedHandler(this::handlePeers));
+        server.createContext("/api/metrics", new AuthenticatedHandler(this::handleRouted));
+        server.createContext("/api/diagnostics", new AuthenticatedHandler(this::handleRouted));
+        server.createContext("/api/blocklist", new AuthenticatedHandler(this::handleRouted));
 
         server.start();
         statsPublisher.start();
+        statsTicker.start();
 
         logger.info("Web server started on port %d", port);
     }
@@ -60,10 +88,39 @@ public class WebServer {
         if (server != null) {
             server.stop(0);
         }
+        statsTicker.stop();
+        tickScheduler.shutdownNow();
         statsPublisher.stop();
         executor.shutdown();
 
         logger.info("Web server stopped");
+    }
+
+    /**
+     * The WebSocket port actually bound.
+     *
+     * @return port
+     */
+    public int getWebSocketPort() {
+        return statsPublisher.getPort();
+    }
+
+    /**
+     * Report these subsystems on {@code /health}: 200 {@code ok} when all run, 503 {@code degraded} otherwise.
+     *
+     * @param health name of each subsystem and whether it runs
+     */
+    public void setHealth(java.util.function.Supplier<java.util.Map<String, Boolean>> health) {
+        this.health = health;
+    }
+
+    /**
+     * Whether the once-a-second statistics ticker runs.
+     *
+     * @return true while it publishes
+     */
+    public boolean isTickerRunning() {
+        return statsTicker.isRunning();
     }
 
     public boolean isRunning() {
@@ -75,15 +132,43 @@ public class WebServer {
     }
 
     private void handleHealth(HttpExchange exchange) throws IOException {
-        byte[] bytes = "{\"status\":\"ok\"}".getBytes(StandardCharsets.UTF_8);
+        java.util.Map<String, Boolean> subsystems = health.get();
+        boolean healthy = subsystems.values().stream().allMatch(up -> up);
+        java.util.Map<String, Object> body = new java.util.LinkedHashMap<>();
+        body.put("status", healthy ? "ok" : "degraded");
+        body.put("subsystems", subsystems);
+        byte[] bytes = com.example.jtorrent.util.Json.write(body).getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().set("Content-Type", "application/json");
-        exchange.sendResponseHeaders(200, bytes.length);
+        exchange.sendResponseHeaders(healthy ? 200 : 503, bytes.length);
         try (OutputStream os = exchange.getResponseBody()) {
             os.write(bytes);
         }
     }
 
+    /**
+     * Serve file streams under {@code /api/torrents/{hash}/files/{index}/stream}.
+     *
+     * @param endpoint the stream endpoint
+     */
+    public void setStreamEndpoint(StreamEndpoint endpoint) {
+        this.streamEndpoint = endpoint;
+    }
+
+    /**
+     * The HTTP port actually bound.
+     *
+     * @return port, or -1 if not started
+     */
+    public int getPort() {
+        return server == null ? -1 : server.getAddress().getPort();
+    }
+
     private void handleTorrents(HttpExchange exchange) throws IOException {
+        StreamEndpoint endpoint = streamEndpoint;
+        if (endpoint != null && StreamEndpoint.matches(exchange.getRequestURI().getPath())) {
+            endpoint.handle(exchange);
+            return;
+        }
         String method = exchange.getRequestMethod();
         String path = exchange.getRequestURI().getPath();
         String response;
@@ -95,6 +180,16 @@ public class WebServer {
             exchange.sendResponseHeaders(500, 0);
         }
 
+        sendResponse(exchange, response);
+    }
+
+    private void handleSettings(HttpExchange exchange) throws IOException {
+        String response = router.route(exchange.getRequestMethod(), exchange.getRequestURI().getPath(), exchange);
+        sendResponse(exchange, response);
+    }
+
+    private void handleRouted(HttpExchange exchange) throws IOException {
+        String response = router.route(exchange.getRequestMethod(), exchange.getRequestURI().getPath(), exchange);
         sendResponse(exchange, response);
     }
 
@@ -110,7 +205,9 @@ public class WebServer {
 
     private void sendResponse(HttpExchange exchange, String response) throws IOException {
         byte[] bytes = response.getBytes(StandardCharsets.UTF_8);
-        exchange.getResponseHeaders().set("Content-Type", "application/json");
+        if (!exchange.getResponseHeaders().containsKey("Content-Type")) {
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+        }
         if (exchange.getResponseCode() == -1) {
             exchange.sendResponseHeaders(200, bytes.length);
         }

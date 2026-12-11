@@ -1,6 +1,10 @@
 package com.example.jtorrent.web;
 
+import com.example.jtorrent.events.DhtStatsEvent;
 import com.example.jtorrent.events.EventBus;
+import com.example.jtorrent.events.TorrentAddedEvent;
+import com.example.jtorrent.events.TorrentRemovedEvent;
+import com.example.jtorrent.events.TorrentStateChangedEvent;
 import com.example.jtorrent.events.TransferStatsEvent;
 import com.example.jtorrent.events.TorrentEvent;
 import com.example.jtorrent.logging.Logger;
@@ -33,9 +37,35 @@ public class WebSocketStatsPublisher {
         subscribeToEvents();
     }
 
+    private final java.util.function.Consumer<TransferStatsEvent> statsListener = this::onTransferStats;
+    private final java.util.function.Consumer<TorrentEvent> torrentListener = this::onTorrentEvent;
+    private final java.util.function.Consumer<TorrentStateChangedEvent> stateListener = this::onStateChanged;
+    private final java.util.function.Consumer<DhtStatsEvent> dhtListener = this::onDhtStats;
+
     private void subscribeToEvents() {
-        EventBus.getInstance().subscribe(TransferStatsEvent.class, this::onTransferStats);
-        EventBus.getInstance().subscribe(TorrentEvent.class, this::onTorrentEvent);
+        EventBus.getInstance().subscribe(TransferStatsEvent.class, statsListener);
+        EventBus.getInstance().subscribe(TorrentAddedEvent.class, torrentListener);
+        EventBus.getInstance().subscribe(TorrentRemovedEvent.class, torrentListener);
+        EventBus.getInstance().subscribe(TorrentStateChangedEvent.class, stateListener);
+        EventBus.getInstance().subscribe(DhtStatsEvent.class, dhtListener);
+    }
+
+    /**
+     * The port the server socket is bound to.
+     *
+     * @return port, or the configured port when not started
+     */
+    public int getPort() {
+        return serverSocket != null ? serverSocket.getLocalPort() : port;
+    }
+
+    /**
+     * Whether the server socket is accepting clients.
+     *
+     * @return true while started
+     */
+    public boolean isRunning() {
+        return running.get();
     }
 
     public void start() {
@@ -67,6 +97,11 @@ public class WebSocketStatsPublisher {
         } catch (IOException ignored) {
         }
 
+        EventBus.getInstance().unsubscribe(TransferStatsEvent.class, statsListener);
+        EventBus.getInstance().unsubscribe(TorrentAddedEvent.class, torrentListener);
+        EventBus.getInstance().unsubscribe(TorrentRemovedEvent.class, torrentListener);
+        EventBus.getInstance().unsubscribe(TorrentStateChangedEvent.class, stateListener);
+        EventBus.getInstance().unsubscribe(DhtStatsEvent.class, dhtListener);
         connections.forEach(WebSocketConnection::close);
         connections.clear();
         executor.shutdown();
@@ -177,16 +212,42 @@ public class WebSocketStatsPublisher {
     }
 
     private void onTransferStats(TransferStatsEvent event) {
-        String json = String.format(
-                "{\"type\":\"stats\",\"downloadRate\":%d,\"uploadRate\":%d,\"downloaded\":%d,\"uploaded\":%d}",
-                event.getDownloadRate(), event.getUploadRate(), event.getDownloadedBytes(), event.getUploadedBytes());
-        broadcast(json);
+        java.util.Map<String, Object> message = new java.util.LinkedHashMap<>();
+        message.put("type", "stats");
+        message.put("hash", bytesToHex(event.getInfoHash()));
+        message.put("downloadRate", event.getDownloadRate());
+        message.put("uploadRate", event.getUploadRate());
+        message.put("downloaded", event.getDownloadedBytes());
+        message.put("uploaded", event.getUploadedBytes());
+        message.put("peers", event.getActivePeers());
+        message.put("progress", event.getProgress());
+        broadcast(com.example.jtorrent.util.Json.write(message));
+    }
+
+    private void onStateChanged(TorrentStateChangedEvent event) {
+        java.util.Map<String, Object> message = new java.util.LinkedHashMap<>();
+        message.put("type", "state");
+        message.put("hash", bytesToHex(event.getInfoHash()));
+        message.put("oldStatus", String.valueOf(event.getOldStatus()));
+        message.put("newStatus", String.valueOf(event.getNewStatus()));
+        broadcast(com.example.jtorrent.util.Json.write(message));
+    }
+
+    private void onDhtStats(DhtStatsEvent event) {
+        java.util.Map<String, Object> message = new java.util.LinkedHashMap<>();
+        message.put("type", "dht");
+        message.put("nodes", event.getNodeCount());
+        message.put("queriesPerSecond", event.getQueriesPerSecond());
+        message.put("peers", event.getPeersInDatabase());
+        broadcast(com.example.jtorrent.util.Json.write(message));
     }
 
     private void onTorrentEvent(TorrentEvent event) {
-        String json = String.format("{\"type\":\"torrent\",\"event\":\"%s\",\"hash\":\"%s\"}",
-                event.getClass().getSimpleName(), bytesToHex(event.getInfoHash()));
-        broadcast(json);
+        java.util.Map<String, Object> message = new java.util.LinkedHashMap<>();
+        message.put("type", "torrent");
+        message.put("event", event.getClass().getSimpleName());
+        message.put("hash", bytesToHex(event.getInfoHash()));
+        broadcast(com.example.jtorrent.util.Json.write(message));
     }
 
     private static String bytesToHex(byte[] bytes) {

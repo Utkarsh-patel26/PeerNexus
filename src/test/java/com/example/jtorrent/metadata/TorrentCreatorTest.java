@@ -569,8 +569,10 @@ class TorrentCreatorTest {
 
             Path outputPath = tempDir.resolve("output.torrent");
 
-            // Should handle empty directory (may create empty torrent or throw)
             creator.createTorrent(emptyDir, outputPath, null);
+
+            assertTrue(Files.exists(outputPath));
+            assertTrue(Files.size(outputPath) > 0);
         }
 
         @Test
