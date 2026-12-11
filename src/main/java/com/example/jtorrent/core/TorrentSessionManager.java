@@ -28,6 +28,7 @@ public class TorrentSessionManager {
     private final BandwidthLimiter bandwidthLimiter;
     private final PeerConnectionManager connectionManager;
     private InboundListener listener;
+    private final Map<String, com.example.jtorrent.parser.TorrentFile> knownTorrents = new java.util.concurrent.ConcurrentHashMap<>();
     private final TorrentQueueManager queue;
     private final java.util.concurrent.ScheduledExecutorService queueTicker = java.util.concurrent.Executors
             .newSingleThreadScheduledExecutor(r -> {
@@ -141,6 +142,9 @@ public class TorrentSessionManager {
         }
 
         sessions.put(hash, session);
+        if (parsed != null) {
+            knownTorrents.put(hash, parsed);
+        }
         final String key = hash;
         queue.add(key, new TorrentQueueManager.Queueable() {
             @Override
@@ -175,6 +179,7 @@ public class TorrentSessionManager {
 
     public void removeTorrent(String hash) throws Exception {
         TorrentSession session = sessions.remove(hash);
+        knownTorrents.remove(hash);
         if (session == null) {
             throw new IllegalArgumentException("Torrent not found: " + hash);
         }
@@ -285,6 +290,21 @@ public class TorrentSessionManager {
         };
     }
 
+    /**
+     * The torrent file of a torrent, also before it has been started (a torrent added from a file is read when it is
+     * added).
+     *
+     * @param hash info hash in hex
+     * @return the torrent, or null for a magnet link whose metadata is not here yet
+     */
+    public com.example.jtorrent.parser.TorrentFile torrentFileOf(String hash) {
+        TorrentSession session = sessions.get(hash);
+        if (session != null && session.getTorrentFile() != null) {
+            return session.getTorrentFile();
+        }
+        return knownTorrents.get(hash);
+    }
+
     public TorrentSession getSession(String hash) {
         return sessions.get(hash);
     }
@@ -389,6 +409,29 @@ public class TorrentSessionManager {
             logger.warn("Could not open the ports on the router: %s", result.error());
             service.close();
         }
+    }
+
+    /** Open the port for incoming peers now instead of when the first torrent starts. */
+    public synchronized void startListening() {
+        ensureListener();
+    }
+
+    /**
+     * Whether the listener for incoming peers is open.
+     *
+     * @return true when peers can connect
+     */
+    public synchronized boolean isListening() {
+        return listener != null;
+    }
+
+    /**
+     * Whether the queue is being processed (it stops when the manager is shut down).
+     *
+     * @return true while the queue ticker runs
+     */
+    public boolean isQueueRunning() {
+        return !queueTicker.isShutdown();
     }
 
     private synchronized void ensureListener() {

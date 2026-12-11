@@ -1,7 +1,7 @@
 package com.example.jtorrent.gui.presenter;
 
 import com.example.jtorrent.config.Config;
-import com.example.jtorrent.gui.GuiServices;
+import com.example.jtorrent.core.AppServices;
 import com.example.jtorrent.logging.LoggingSettings;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -34,9 +34,9 @@ public final class SettingsPresenter {
   public record Result(boolean ok, Map<String, String> errors, String message) {
   }
 
-  private final GuiServices services;
+  private final AppServices services;
 
-  public SettingsPresenter(GuiServices services) {
+  public SettingsPresenter(AppServices services) {
     this.services = services;
   }
 

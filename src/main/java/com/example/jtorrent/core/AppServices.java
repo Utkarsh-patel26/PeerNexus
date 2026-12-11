@@ -1,10 +1,7 @@
-package com.example.jtorrent.gui;
+package com.example.jtorrent.core;
 
 import com.example.jtorrent.config.Config;
 import com.example.jtorrent.config.ConfigStore;
-import com.example.jtorrent.core.PeerControl;
-import com.example.jtorrent.core.TorrentSession;
-import com.example.jtorrent.core.TorrentSessionManager;
 import com.example.jtorrent.logging.LoggingSettings;
 import com.example.jtorrent.streaming.StreamingManager;
 import java.io.IOException;
@@ -15,14 +12,25 @@ import java.nio.file.Path;
  * the settings dialog saves to), the one {@link TorrentSessionManager} (with the global bandwidth limiter, connection
  * budget and ban list) that owns every session. It holds no JavaFX types so it can be tested without a scene.
  */
-public final class GuiServices {
+public final class AppServices {
 
   private final ConfigStore store;
   private final Config config;
   private final TorrentSessionManager sessions;
   private StreamingManager streaming;
 
-  private GuiServices(ConfigStore store, Config config) {
+  /**
+   * Create the services around settings that are already loaded.
+   *
+   * @param store where changed settings are saved
+   * @param config the settings in use
+   * @return services
+   */
+  public static AppServices create(ConfigStore store, Config config) {
+    return new AppServices(store, config);
+  }
+
+  private AppServices(ConfigStore store, Config config) {
     this.store = store;
     this.config = config;
     this.sessions = new TorrentSessionManager(config);
@@ -35,7 +43,7 @@ public final class GuiServices {
    * @return services
    * @throws IOException if the file exists but cannot be read or parsed
    */
-  public static GuiServices open(Path configFile) throws IOException {
+  public static AppServices open(Path configFile) throws IOException {
     return open(configFile, java.util.List.of());
   }
 
@@ -48,12 +56,12 @@ public final class GuiServices {
    * @return services
    * @throws IOException if the config file exists but cannot be read
    */
-  public static GuiServices open(Path configFile, java.util.List<String> overrides) throws IOException {
+  public static AppServices open(Path configFile, java.util.List<String> overrides) throws IOException {
     ConfigStore store = new ConfigStore(configFile);
     Config config = store.load();
     com.example.jtorrent.cli.LaunchOptions.apply(config, overrides);
     LoggingSettings.apply(config);
-    return new GuiServices(store, config);
+    return new AppServices(store, config);
   }
 
   public ConfigStore store() {
@@ -112,6 +120,15 @@ public final class GuiServices {
    */
   public PeerControl peerControl(TorrentSession session) {
     return sessions.peerControl(session);
+  }
+
+  /**
+   * Whether the stream server is listening.
+   *
+   * @return true while it accepts connections
+   */
+  public synchronized boolean isStreaming() {
+    return streaming != null && streaming.getPort() > 0;
   }
 
   /**

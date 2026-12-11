@@ -5,7 +5,7 @@ import static org.awaitility.Awaitility.await;
 
 import com.example.jtorrent.config.Config;
 import com.example.jtorrent.config.ConfigStore;
-import com.example.jtorrent.gui.GuiServices;
+import com.example.jtorrent.core.AppServices;
 import com.example.jtorrent.gui.presenter.SettingsPresenter.Form;
 import com.example.jtorrent.gui.presenter.SettingsPresenter.Result;
 import com.example.jtorrent.logging.Logger;
@@ -26,7 +26,7 @@ class SettingsPresenterTest {
     @TempDir
     Path tempDir;
 
-    private GuiServices services;
+    private AppServices services;
     private SettingsPresenter presenter;
     private Logger.LogLevel levelBefore;
     private Path logFileBefore;
@@ -40,7 +40,7 @@ class SettingsPresenterTest {
         initial.setDownloadDirectory(tempDir.resolve("dl").toString());
         initial.setStreamPort(TorrentFixture.freePort());
         new ConfigStore(tempDir.resolve("config.json")).save(initial);
-        services = GuiServices.open(tempDir.resolve("config.json"));
+        services = AppServices.open(tempDir.resolve("config.json"));
         presenter = new SettingsPresenter(services);
     }
 
@@ -215,7 +215,7 @@ class SettingsPresenterTest {
     @Test
     void aFileThatCannotBeWrittenLeavesTheConfigUntouchedAndSaysWhy() throws Exception {
         Path notADirectory = Files.writeString(tempDir.resolve("plain-file"), "x");
-        GuiServices stuck = GuiServices.open(notADirectory.resolve("config.json")); // its parent is a file
+        AppServices stuck = AppServices.open(notADirectory.resolve("config.json")); // its parent is a file
         try {
             SettingsPresenter broken = new SettingsPresenter(stuck);
             String before = stuck.config().toJson();

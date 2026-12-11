@@ -1,5 +1,6 @@
 package com.example.jtorrent.gui;
 
+import com.example.jtorrent.core.AppServices;
 import com.example.jtorrent.config.Config;
 import com.example.jtorrent.gui.components.DownloadItem;
 import com.example.jtorrent.gui.components.DownloadManagerPanel;
@@ -39,7 +40,7 @@ public class MainWindowController {
   private static final Logger logger = Logger.getLogger(MainWindowController.class);
 
   private Config config;
-  private GuiServices services;
+  private AppServices services;
   private MenuBarController menuBarController;
   private DownloadManagerPanel downloadManagerPanel;
   private StatisticsPanel statisticsPanel;
@@ -78,7 +79,7 @@ public class MainWindowController {
    */
   private void loadConfiguration() {
     try {
-      services = GuiServices.open(
+      services = AppServices.open(
           com.example.jtorrent.cli.LaunchOptions.configFile(JTorrentApplication.launchArguments()),
           JTorrentApplication.launchArguments());
       config = services.config();
@@ -94,7 +95,7 @@ public class MainWindowController {
    *
    * @return services
    */
-  public GuiServices getServices() {
+  public AppServices getServices() {
     return services;
   }
 

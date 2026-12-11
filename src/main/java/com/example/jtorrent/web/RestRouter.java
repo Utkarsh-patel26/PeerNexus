@@ -5,9 +5,12 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BiFunction;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -15,12 +18,11 @@ import java.util.stream.Collectors;
 
 public class RestRouter {
 
-    private final Map<String, Map<Pattern, BiFunction<HttpExchange, Map<String, String>, String>>> routes;
+    private final Map<String, List<Route>> routes;
     private final TorrentController torrentController;
     private final PeerController peerController;
     private final StatsController statsController;
     private final SettingsController settingsController;
-    private ObservabilityController observability;
 
     public RestRouter(TorrentController torrentController, PeerController peerController,
             StatsController statsController) {
@@ -38,59 +40,103 @@ public class RestRouter {
     }
 
     private void registerRoutes() {
-        register("GET", "/api/torrents", (ex, params) -> torrentController.list());
-        register("POST", "/api/torrents", (ex, params) -> torrentController.add(readBody(ex)));
-        register("DELETE", "/api/torrents/([a-fA-F0-9]+)",
-                (ex, params) -> torrentController.remove(params.get("hash")));
-        register("POST", "/api/torrents/([a-fA-F0-9]+)/start",
-                (ex, params) -> torrentController.start(params.get("hash")));
-        register("POST", "/api/torrents/([a-fA-F0-9]+)/stop",
-                (ex, params) -> torrentController.stop(params.get("hash")));
-        register("POST", "/api/torrents/([a-fA-F0-9]+)/queue",
-                (ex, params) -> torrentController.move(params.get("hash"), readBody(ex)));
-        register("GET", "/api/torrents/([a-fA-F0-9]+)/peers",
-                (ex, params) -> peerController.getPeers(params.get("hash")));
-        register("GET", "/api/stats", (ex, params) -> statsController.getStats());
+        register("GET", "/api/torrents", (ex, p) -> torrentController.list());
+        register("POST", "/api/torrents", (ex, p) -> torrentController.add(readBody(ex)));
+        register("DELETE", "/api/torrents/{hash}", (ex, p) -> torrentController.remove(p.get("hash")));
+        register("POST", "/api/torrents/{hash}/start", (ex, p) -> torrentController.start(p.get("hash")));
+        register("POST", "/api/torrents/{hash}/stop", (ex, p) -> torrentController.stop(p.get("hash")));
+        register("POST", "/api/torrents/{hash}/queue", (ex, p) -> torrentController.move(p.get("hash"), readBody(ex)));
+        register("GET", "/api/torrents/{hash}/peers", (ex, p) -> peerController.getPeers(p.get("hash")));
+        register("GET", "/api/stats", (ex, p) -> statsController.getStats());
         if (settingsController != null) {
-            register("GET", "/api/settings/limits", (ex, params) -> settingsController.getLimits());
-            register("PUT", "/api/settings/limits", (ex, params) -> settingsController.putLimits(readBody(ex)));
-            register("GET", "/api/settings/queue", (ex, params) -> settingsController.getQueue());
-            register("PUT", "/api/settings/queue", (ex, params) -> settingsController.putQueue(readBody(ex)));
+            register("GET", "/api/settings/limits", (ex, p) -> settingsController.getLimits());
+            register("PUT", "/api/settings/limits", (ex, p) -> settingsController.putLimits(readBody(ex)));
+            register("GET", "/api/settings/queue", (ex, p) -> settingsController.getQueue());
+            register("PUT", "/api/settings/queue", (ex, p) -> settingsController.putQueue(readBody(ex)));
         }
     }
 
     /**
-     * Add {@code GET /api/metrics} and {@code GET /api/diagnostics}.
+     * Add the routes of the metrics and diagnostics endpoints.
      *
      * @param controller serves them
      */
     public void setObservability(ObservabilityController controller) {
-        this.observability = controller;
-        register("GET", "/api/metrics", (ex, params) -> observability.metrics(ex));
-        register("GET", "/api/diagnostics", (ex, params) -> observability.diagnostics(ex));
+        register("GET", "/api/metrics", (ex, p) -> controller.metrics(ex));
+        register("GET", "/api/diagnostics", (ex, p) -> controller.diagnostics(ex));
     }
 
-    private void register(String method, String pattern,
+    /**
+     * Add the routes for everything the desktop window can do beyond the basic torrent routes.
+     *
+     * @param controller serves them
+     */
+    public void setManagement(ManagementController controller) {
+        register("GET", "/api/torrents/{hash}", (ex, p) -> controller.details(p.get("hash")));
+        register("PUT", "/api/torrents/{hash}/files/{index}",
+                (ex, p) -> controller.setFilePriority(p.get("hash"), p.get("index"), readBody(ex)));
+        register("POST", "/api/torrents/{hash}/peers/ban", (ex, p) -> controller.banPeer(p.get("hash"), readBody(ex)));
+        register("POST", "/api/torrents/{hash}/peers/disconnect",
+                (ex, p) -> controller.disconnectPeer(p.get("hash"), readBody(ex)));
+        register("POST", "/api/torrents/create", (ex, p) -> controller.createTorrent(readBody(ex)));
+        register("POST", "/api/torrents/pause-all", (ex, p) -> controller.pauseAll());
+        register("POST", "/api/torrents/resume-all", (ex, p) -> controller.resumeAll());
+        register("GET", "/api/settings", (ex, p) -> controller.getSettings());
+        register("PUT", "/api/settings", (ex, p) -> controller.putSettings(readBody(ex)));
+        register("POST", "/api/blocklist", (ex, p) -> controller.importBlocklist(readBody(ex)));
+    }
+
+    private record Route(Pattern pattern, List<String> names, String path,
             BiFunction<HttpExchange, Map<String, String>, String> handler) {
-        routes.computeIfAbsent(method, k -> new ConcurrentHashMap<>())
-                .put(Pattern.compile("^" + pattern + "$"), handler);
+    }
+
+    private static final Pattern PLACEHOLDER = Pattern.compile("[{]([a-z]+)[}]");
+
+    /**
+     * Register a route. A path may hold {@code {hash}} (an info hash in hex) and {@code {index}} (a number).
+     */
+    private void register(String method, String path,
+            BiFunction<HttpExchange, Map<String, String>, String> handler) {
+        List<String> names = new ArrayList<>();
+        StringBuilder regex = new StringBuilder("^");
+        Matcher matcher = PLACEHOLDER.matcher(path);
+        int last = 0;
+        while (matcher.find()) {
+            regex.append(Pattern.quote(path.substring(last, matcher.start())));
+            names.add(matcher.group(1));
+            regex.append(matcher.group(1).equals("index") ? "([0-9]+)" : "([a-fA-F0-9]+)");
+            last = matcher.end();
+        }
+        regex.append(Pattern.quote(path.substring(last))).append("$");
+        routes.computeIfAbsent(method, k -> new CopyOnWriteArrayList<>())
+                .add(new Route(Pattern.compile(regex.toString()), names, path, handler));
+    }
+
+    /**
+     * Every route this router serves, as {@code METHOD /path}.
+     *
+     * @return sorted list, placeholders written as {@code {hash}} and {@code {index}}
+     */
+    public List<String> endpoints() {
+        List<String> all = new ArrayList<>();
+        routes.forEach((method, list) -> list.forEach(route -> all.add(method + " " + route.path())));
+        java.util.Collections.sort(all);
+        return all;
     }
 
     public String route(String method, String path, HttpExchange exchange) {
-        Map<Pattern, BiFunction<HttpExchange, Map<String, String>, String>> methodRoutes = routes.get(method);
+        List<Route> methodRoutes = routes.get(method);
         if (methodRoutes == null) {
             return JsonResponse.error("Method not allowed");
         }
-
-        for (Map.Entry<Pattern, BiFunction<HttpExchange, Map<String, String>, String>> entry : methodRoutes
-                .entrySet()) {
-            Matcher matcher = entry.getKey().matcher(path);
+        for (Route route : methodRoutes) {
+            Matcher matcher = route.pattern().matcher(path);
             if (matcher.matches()) {
                 Map<String, String> params = new HashMap<>();
-                if (matcher.groupCount() > 0) {
-                    params.put("hash", matcher.group(1));
+                for (int i = 0; i < route.names().size(); i++) {
+                    params.put(route.names().get(i), matcher.group(i + 1));
                 }
-                return entry.getValue().apply(exchange, params);
+                return route.handler().apply(exchange, params);
             }
         }
 

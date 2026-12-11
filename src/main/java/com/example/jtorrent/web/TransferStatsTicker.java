@@ -31,6 +31,15 @@ public final class TransferStatsTicker {
         this.scheduler = scheduler;
     }
 
+    /**
+     * Whether the ticker has been started and not stopped.
+     *
+     * @return true while publishing
+     */
+    public synchronized boolean isRunning() {
+        return task != null;
+    }
+
     /** Start publishing every second. */
     public synchronized void start() {
         if (task == null) {

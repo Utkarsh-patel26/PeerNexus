@@ -1,6 +1,6 @@
 package com.example.jtorrent.gui.components;
 
-import com.example.jtorrent.gui.GuiServices;
+import com.example.jtorrent.core.AppServices;
 import com.example.jtorrent.gui.presenter.SettingsPresenter;
 import com.example.jtorrent.logging.Logger;
 import javafx.geometry.Insets;
@@ -25,7 +25,7 @@ public class SettingsDialog extends Stage {
 
     private static final Logger logger = Logger.getLogger(SettingsDialog.class);
 
-    private final GuiServices services;
+    private final AppServices services;
     private final SettingsPresenter presenter;
 
     // Network Tab
@@ -65,7 +65,7 @@ public class SettingsDialog extends Stage {
     private TextField streamPortField;
     private ComboBox<String> encryptionCombo;
 
-    public SettingsDialog(Stage owner, GuiServices services) {
+    public SettingsDialog(Stage owner, AppServices services) {
         this.services = services;
         this.presenter = new SettingsPresenter(services);
 

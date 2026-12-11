@@ -317,6 +317,40 @@ java -XX:MaxRAMPercentage=75.0 \
 curl http://localhost:8080/api/stats
 ```
 
+**REST API.** Every request except `/health` needs HTTP Basic authentication (`admin` and the `webPassword` setting). Answers are JSON of the form `{"success": true, "data": ...}` or `{"success": false, "error": "..."}`; the two exceptions are noted below. Whatever the window can do, these endpoints can do too:
+
+| Method | Path | What it does |
+|--------|------|--------------|
+| `GET` | `/health` | No password. `{"status": "ok", "subsystems": {...}}` with 200 while the REST API, WebSocket, stats ticker, stream server, peer listener and queue all run, 503 `degraded` otherwise |
+| `GET` | `/api/stats` | Totals over all torrents |
+| `GET` | `/api/torrents` | List torrents with state (including `QUEUED`), progress, rates and `queuePosition` |
+| `POST` | `/api/torrents` | Add a torrent: `{"input": "<file or magnet>", "outputDir": "<dir>"}` |
+| `POST` | `/api/torrents/create` | Create a torrent: `{"source", "output", "trackers": [], "comment", "private", "pieceSize": "Auto (recommended)"}` |
+| `POST` | `/api/torrents/pause-all` | Stop every running torrent |
+| `POST` | `/api/torrents/resume-all` | Start every stopped torrent |
+| `GET` | `/api/torrents/{hash}` | Details: files with progress and priority, trackers, piece map |
+| `DELETE` | `/api/torrents/{hash}` | Remove a torrent |
+| `POST` | `/api/torrents/{hash}/start` | Start or resume |
+| `POST` | `/api/torrents/{hash}/stop` | Stop |
+| `POST` | `/api/torrents/{hash}/queue` | Move in the queue: `{"move": "top|bottom|up|down"}` |
+| `GET` | `/api/torrents/{hash}/peers` | Connected peers |
+| `GET` | `/api/torrents/{hash}/files/{index}/stream` | A file of a torrent that is still downloading, with HTTP Range support (also `HEAD`) |
+| `POST` | `/api/torrents/{hash}/peers/ban` | Ban an address for every torrent: `{"ip": "203.0.113.9"}` |
+| `POST` | `/api/torrents/{hash}/peers/disconnect` | Drop one peer: `{"address": "203.0.113.10:6881"}` |
+| `PUT` | `/api/torrents/{hash}/files/{index}` | File priority: `{"priority": "SKIP|LOW|NORMAL|HIGH"}` |
+| `GET` | `/api/settings` | Every setting of the settings dialog |
+| `PUT` | `/api/settings` | Change any of them (same validation as the dialog; nothing changes unless all are valid) |
+| `GET` | `/api/settings/limits` | Speed limits in KB/s |
+| `PUT` | `/api/settings/limits` | Change them |
+| `GET` | `/api/settings/queue` | Queue limits |
+| `PUT` | `/api/settings/queue` | Change them |
+| `POST` | `/api/blocklist` | Import a blocklist file: `{"path": "<file>"}` |
+| `GET` | `/api/metrics` | Counters, gauges and histograms; Prometheus text with `Accept: text/plain` |
+| `GET` | `/api/diagnostics` | Text dump for bug reports (never contains the web password) |
+
+The separate media stream server (`--stream-port`) serves `GET /stream/{infoHash}/{fileIndex}` for players. Port 8081 streams the WebSocket frames described above.
+
+
 ---
 
 ### 3. CLI Commands

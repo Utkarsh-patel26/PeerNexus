@@ -2,19 +2,24 @@ package com.example.jtorrent.web;
 
 import com.example.jtorrent.config.Config;
 import com.example.jtorrent.config.ConfigStore;
-import com.example.jtorrent.logging.LoggingSettings;
+import com.example.jtorrent.core.AppServices;
 import com.example.jtorrent.core.TorrentSessionManager;
+import com.example.jtorrent.logging.LoggingSettings;
 import com.example.jtorrent.logging.Logger;
 import com.example.jtorrent.streaming.StreamingManager;
 
+/**
+ * The application without a window: the same {@link AppServices} as the desktop application, plus the REST API, the
+ * WebSocket stream and the media stream server.
+ */
 public class HeadlessServer {
 
     private static final Logger logger = Logger.getLogger(HeadlessServer.class);
 
     private final Config config;
+    private final AppServices services;
     private final TorrentSessionManager sessionManager;
     private final WebServer webServer;
-    private final StreamingManager streamingManager;
     private volatile boolean running = false;
 
     public HeadlessServer(Config config) {
@@ -29,7 +34,8 @@ public class HeadlessServer {
      */
     public HeadlessServer(Config config, ConfigStore store) {
         this.config = config;
-        this.sessionManager = new TorrentSessionManager(config);
+        this.services = AppServices.create(store, config);
+        this.sessionManager = services.sessions();
 
         TorrentController torrentController = new TorrentController(sessionManager);
         PeerController peerController = new PeerController(sessionManager);
@@ -39,11 +45,11 @@ public class HeadlessServer {
                 new SettingsController(sessionManager, store));
         router.setObservability(new ObservabilityController(sessionManager, config,
                 com.example.jtorrent.logging.PerformanceMetrics.shared()));
+        router.setManagement(new ManagementController(services));
         AuthManager authManager = new AuthManager(config.getWebPassword());
 
-        this.streamingManager = new StreamingManager(config.getStreamPort());
         this.webServer = new WebServer(config, router, authManager, sessionManager::getAllSessions);
-        this.webServer.setStreamEndpoint(new StreamEndpoint(streamingManager, sessionManager::getSession));
+        this.webServer.setHealth(this::subsystems);
     }
 
     public void start() throws Exception {
@@ -53,13 +59,15 @@ public class HeadlessServer {
 
         running = true;
         LoggingSettings.apply(config);
+        StreamingManager streaming = services.streaming();
+        webServer.setStreamEndpoint(new StreamEndpoint(streaming, sessionManager::getSession));
+        sessionManager.startListening();
         webServer.start();
-        streamingManager.start();
 
         logger.info("Headless server started");
         logger.info("REST API: http://localhost:%d/api", config.getWebPort());
         logger.info("WebSocket: ws://localhost:%d", config.getWebSocketPort());
-        logger.info("Media streams: http://127.0.0.1:%d/stream/{infoHash}/{fileIndex}", streamingManager.getPort());
+        logger.info("Media streams: http://127.0.0.1:%d/stream/{infoHash}/{fileIndex}", streaming.getPort());
 
         Runtime.getRuntime().addShutdownHook(new Thread(this::stop));
 
@@ -79,10 +87,26 @@ public class HeadlessServer {
         }
 
         running = false;
-        streamingManager.stop();
         webServer.stop();
-        sessionManager.shutdown();
+        services.shutdown();
         logger.info("Headless server stopped");
+    }
+
+    /**
+     * Every part of the server and whether it is running: the REST API, the WebSocket stream, the once-a-second
+     * statistics ticker, the media stream server, the listener for incoming peers and the download queue.
+     *
+     * @return subsystem name to running
+     */
+    public java.util.Map<String, Boolean> subsystems() {
+        java.util.Map<String, Boolean> state = new java.util.LinkedHashMap<>();
+        state.put("rest", webServer.isRunning());
+        state.put("websocket", webServer.getStatsPublisher().isRunning());
+        state.put("statsTicker", webServer.isTickerRunning());
+        state.put("streaming", services.isStreaming());
+        state.put("peerListener", sessionManager.isListening());
+        state.put("queue", sessionManager.isQueueRunning());
+        return state;
     }
 
     public TorrentSessionManager getSessionManager() {
@@ -90,7 +114,11 @@ public class HeadlessServer {
     }
 
     public StreamingManager getStreamingManager() {
-        return streamingManager;
+        try {
+            return services.streaming();
+        } catch (Exception e) {
+            throw new IllegalStateException("The stream server cannot start: " + e.getMessage(), e);
+        }
     }
 
     public WebServer getWebServer() {

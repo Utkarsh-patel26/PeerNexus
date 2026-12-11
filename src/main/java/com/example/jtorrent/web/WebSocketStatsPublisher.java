@@ -59,6 +59,15 @@ public class WebSocketStatsPublisher {
         return serverSocket != null ? serverSocket.getLocalPort() : port;
     }
 
+    /**
+     * Whether the server socket is accepting clients.
+     *
+     * @return true while started
+     */
+    public boolean isRunning() {
+        return running.get();
+    }
+
     public void start() {
         if (running.getAndSet(true)) {
             return;

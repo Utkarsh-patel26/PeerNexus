@@ -862,7 +862,7 @@ A2 text: `IPv6Support` is not used, see 6.4.
 - README: feature bullets, `logMaxFileKB`/`logBackupCount` in the config sample, `debug dump` in usage; `config.example.json` updated.
 - `DiagnosticDump.installCrashHandler` was dead code: now installed by `Main` for the GUI and server commands (writes `diagnostics/diagnostic-dump_crash_*.txt`), its pointless re-throw replaced by a printed stack trace. `CrashHandlerTest` (1). The handler install itself is wiring in `Main`, covered only by the handler test, not by a launch test.
 
-## C10: events published from where they happen (commit `PENDING-C10`)
+## C10: events published from where they happen (commit `969c6a7`)
 
 - **Bug found**: `EventBus.publish` looked subscribers up by the exact class of the event, so the WebSocket publisher's `subscribe(TorrentEvent.class, ...)` never fired. `publish` now walks up to `TorrentEvent`. Tests `EventBusDispatchTest` (2). RED: 2 assertion failures (the base-class subscriber got nothing). `subscribe` takes `Consumer<? super T>`.
 - **State**: `TorrentSession.changeStatus` is the one place that sets the download status (4 call sites went through `downloadState.setStatus` directly) and publishes `TorrentStateChangedEvent` when the status really changes.
@@ -876,6 +876,17 @@ A2 text: `IPv6Support` is not used, see 6.4.
 - README: the WebSocket frame types.
 - Open: each session still owns its own DHT node, so the DHT totals are sums over sessions (known, recorded earlier).
 
+## D1: headless parity (commit `PENDING-D1`)
+
+- **Consolidation**: `HeadlessServer` built its own session manager, streaming manager and settings plumbing next to the identical assembly in `GuiServices`. `GuiServices` moved to `core.AppServices` (plain Java, no JavaFX) and `HeadlessServer` now uses it, so settings validation and saving, blocklist import, peer control, runtime settings and the stream server are one implementation for both. `GuiServicesTest` moved with it.
+- **Subsystems**: `HeadlessServer.subsystems()` reports REST, WebSocket, stats ticker, stream server, peer listener and queue. The server now opens the peer listener at start (the window opens it with the first torrent). `GET /health` returns the map: 200 `ok`, or 503 `degraded` when any is down, which is what the Docker `HEALTHCHECK` (`curl -sf`) needs.
+- **REST now covers what the window does** (`ManagementController`, each action through the window's own presenter or service): torrent details (files with progress and priority, trackers, piece map), file priority, ban peer, disconnect peer, all settings GET/PUT (same `SettingsPresenter` validation, field names read from its record), blocklist import (`BlocklistPresenter`), torrent creation (`TorrentCreationPresenter`), pause-all, resume-all. A torrent added from a file is now known before it starts (`TorrentSessionManager.torrentFileOf`), so its details work before the first start.
+- **Router**: routes are written with `{hash}` and `{index}` placeholders; `RestRouter.endpoints()` lists them.
+- **Tests**: `HeadlessServerParityTest` (9): subsystems all true after start and all false after stop, `/health` body, 503 when a subsystem is down, details, file priority (bad value and bad index refused), ban and disconnect, settings read/change/refuse (file written, unchanged on error), blocklist, creation (valid torrent, private flag, hash), pause-all/resume-all. RED: 8 failures (`Not found`, a 404 page) and 1 error before the routes existed. `ReadmeEndpointsTest` (2): every route of the router is in the README table and the table lists nothing that is not served; mutation-proven (removing the `pause-all` row fails it).
+- **README**: new REST API table with every endpoint.
+- **Docker**: not verified here. The Docker daemon is not running on this machine (named pipe missing). The build and health check are done in E6 or recorded as open.
+- Open: no REST endpoint for pause/ban history or per-torrent speed limits, because the window has neither. The torrent list is not restored after a restart in either the window or the server (downloads resume from their saved state when the torrent is added again).
+
 ## Not started
 
 P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20,
@@ -884,5 +895,5 @@ final test counts / coverage before-after / README change list.
 
 ## Test counts so far
 
-Last full run: 1332 run (C10 adds 8 tests, drops the reachability pending list) (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
+Last full run: 1343 run (D1 adds 11 tests) (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
 16 % branch); before/after coverage figures will be added in the final report.

@@ -23,6 +23,7 @@ public class WebServer {
     private final WebSocketStatsPublisher statsPublisher;
     private final ExecutorService executor;
     private final TransferStatsTicker statsTicker;
+    private volatile java.util.function.Supplier<java.util.Map<String, Boolean>> health = () -> java.util.Map.of("rest", true);
     private final java.util.concurrent.ScheduledExecutorService tickScheduler =
             Executors.newSingleThreadScheduledExecutor(r -> {
                 Thread t = new Thread(r, "transfer-stats-ticker");
@@ -70,6 +71,7 @@ public class WebServer {
         server.createContext("/api/peers", new AuthenticatedHandler(this::handlePeers));
         server.createContext("/api/metrics", new AuthenticatedHandler(this::handleRouted));
         server.createContext("/api/diagnostics", new AuthenticatedHandler(this::handleRouted));
+        server.createContext("/api/blocklist", new AuthenticatedHandler(this::handleRouted));
 
         server.start();
         statsPublisher.start();
@@ -103,6 +105,24 @@ public class WebServer {
         return statsPublisher.getPort();
     }
 
+    /**
+     * Report these subsystems on {@code /health}: 200 {@code ok} when all run, 503 {@code degraded} otherwise.
+     *
+     * @param health name of each subsystem and whether it runs
+     */
+    public void setHealth(java.util.function.Supplier<java.util.Map<String, Boolean>> health) {
+        this.health = health;
+    }
+
+    /**
+     * Whether the once-a-second statistics ticker runs.
+     *
+     * @return true while it publishes
+     */
+    public boolean isTickerRunning() {
+        return statsTicker.isRunning();
+    }
+
     public boolean isRunning() {
         return running.get();
     }
@@ -112,9 +132,14 @@ public class WebServer {
     }
 
     private void handleHealth(HttpExchange exchange) throws IOException {
-        byte[] bytes = com.example.jtorrent.util.Json.write(java.util.Map.of("status", "ok")).getBytes(StandardCharsets.UTF_8);
+        java.util.Map<String, Boolean> subsystems = health.get();
+        boolean healthy = subsystems.values().stream().allMatch(up -> up);
+        java.util.Map<String, Object> body = new java.util.LinkedHashMap<>();
+        body.put("status", healthy ? "ok" : "degraded");
+        body.put("subsystems", subsystems);
+        byte[] bytes = com.example.jtorrent.util.Json.write(body).getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().set("Content-Type", "application/json");
-        exchange.sendResponseHeaders(200, bytes.length);
+        exchange.sendResponseHeaders(healthy ? 200 : 503, bytes.length);
         try (OutputStream os = exchange.getResponseBody()) {
             os.write(bytes);
         }

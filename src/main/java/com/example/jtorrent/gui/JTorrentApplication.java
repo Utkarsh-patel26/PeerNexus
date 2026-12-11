@@ -1,5 +1,6 @@
 package com.example.jtorrent.gui;
 
+import com.example.jtorrent.core.AppServices;
 import javafx.application.Application;
 import javafx.scene.Scene;
 import javafx.scene.image.Image;
@@ -102,7 +103,7 @@ public class JTorrentApplication extends Application {
     if (!com.example.jtorrent.gui.tray.AwtTrayPort.isAvailable()) {
       return;
     }
-    GuiServices services = mainController.getServices();
+    AppServices services = mainController.getServices();
     Runnable showWindow = () -> javafx.application.Platform.runLater(() -> {
       stage.show();
       stage.setIconified(false);

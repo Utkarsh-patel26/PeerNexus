@@ -1,11 +1,10 @@
-package com.example.jtorrent.gui;
+package com.example.jtorrent.core;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 import com.example.jtorrent.config.Config;
 import com.example.jtorrent.config.ConfigStore;
-import com.example.jtorrent.core.TorrentSession;
 import com.example.jtorrent.gui.presenter.PeerActionsPresenter;
 import com.example.jtorrent.support.FakeHttpTracker;
 import com.example.jtorrent.support.FakeSeeder;
@@ -20,14 +19,14 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
 /** What the GUI hands every download: one config, one session manager, one limiter, one ban list. */
-class GuiServicesTest {
+class AppServicesTest {
 
     private static final int PIECE = 16384;
 
     @TempDir
     Path tempDir;
 
-    private GuiServices services;
+    private AppServices services;
 
     @AfterEach
     void tearDown() {
@@ -65,7 +64,7 @@ class GuiServicesTest {
             TorrentFixture fixture = TorrentFixture.create(Files.createDirectories(tempDir.resolve("a")), 3, PIECE,
                     tracker.announceUrl());
 
-            services = GuiServices.open(configFile());
+            services = AppServices.open(configFile());
             TorrentSession session = services.addDownload(fixture.torrentPath.toString(),
                     tempDir.resolve("dl").toString());
 
@@ -86,7 +85,7 @@ class GuiServicesTest {
                     t1.announceUrl());
             TorrentFixture f2 = TorrentFixture.create(Files.createDirectories(tempDir.resolve("b")), 4, PIECE,
                     t2.announceUrl());
-            services = GuiServices.open(configFile());
+            services = AppServices.open(configFile());
 
             TorrentSession first = services.addDownload(f1.torrentPath.toString(), tempDir.resolve("dl").toString());
             TorrentSession second = services.addDownload(f2.torrentPath.toString(), tempDir.resolve("dl").toString());
@@ -113,7 +112,7 @@ class GuiServicesTest {
                     FakeSeeder s2 = new FakeSeeder(f2.torrent.infoHash(), f2.content, PIECE).stalling()) {
                 t1.returningPeers(s1.address());
                 t2.returningPeers(s2.address());
-                services = GuiServices.open(configFile());
+                services = AppServices.open(configFile());
                 TorrentSession first = services.addDownload(f1.torrentPath.toString(), tempDir.resolve("d1").toString());
                 TorrentSession second = services.addDownload(f2.torrentPath.toString(), tempDir.resolve("d2").toString());
                 assertThat(s1.awaitHandshake(60, TimeUnit.SECONDS)).isTrue();
@@ -140,7 +139,7 @@ class GuiServicesTest {
         try (FakeHttpTracker tracker = new FakeHttpTracker().withInterval(1800)) {
             TorrentFixture fixture = TorrentFixture.create(Files.createDirectories(tempDir.resolve("a")), 3, PIECE,
                     tracker.announceUrl());
-            services = GuiServices.open(configFile());
+            services = AppServices.open(configFile());
 
             TorrentSession session = services.addDownload(fixture.torrentPath.toString(),
                     tempDir.resolve("dl").toString());
@@ -159,7 +158,7 @@ class GuiServicesTest {
         try {
             saveConfig(c -> c.setLogLevel("ERROR"));
 
-            services = GuiServices.open(configFile());
+            services = AppServices.open(configFile());
 
             assertThat(com.example.jtorrent.logging.Logger.getGlobalLevel())
                     .isEqualTo(com.example.jtorrent.logging.Logger.LogLevel.ERROR);
@@ -173,7 +172,7 @@ class GuiServicesTest {
     @Timeout(60)
     void anImportedBlocklistIsRememberedInTheSavedSettings() throws Exception {
         saveConfig(c -> { });
-        services = GuiServices.open(configFile());
+        services = AppServices.open(configFile());
         Path list = Files.writeString(tempDir.resolve("list.p2p"), "Bad range:10.1.0.0-10.1.0.255" + System.lineSeparator());
 
         int entries = services.importBlocklist(list.toFile());
