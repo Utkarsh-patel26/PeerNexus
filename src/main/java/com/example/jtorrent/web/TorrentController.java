@@ -56,6 +56,26 @@ public class TorrentController {
         }
     }
 
+    /**
+     * Move a torrent in the queue.
+     *
+     * @param hash info hash
+     * @param body JSON with {@code move}: top, up, down or bottom
+     * @return JSON response with the new order
+     */
+    public String move(String hash, String body) {
+        try {
+            Object move = JsonResponse.parse(body).get("move");
+            if (!(move instanceof String text)) {
+                return JsonResponse.error("Send {\"move\": \"top\"|\"up\"|\"down\"|\"bottom\"}");
+            }
+            sessionManager.moveInQueue(hash, text);
+            return JsonResponse.success(Map.of("hash", hash, "queue", sessionManager.queueOrder()));
+        } catch (Exception e) {
+            return JsonResponse.error(e.getMessage());
+        }
+    }
+
     public String stop(String hash) {
         try {
             sessionManager.stopTorrent(hash);
@@ -66,16 +86,19 @@ public class TorrentController {
     }
 
     private Map<String, Object> toJson(TorrentSession session) {
+        // A torrent waiting in the queue has not loaded its metadata yet
+        String hash = sessionManager.hashOf(session);
         var downloadState = session.getDownloadState();
         var torrentFile = session.getTorrentFile();
-        long totalSize = torrentFile.totalLength();
-        long downloaded = downloadState.getDownloadedBytes();
+        long totalSize = torrentFile == null ? 0 : torrentFile.totalLength();
+        long downloaded = downloadState == null ? 0 : downloadState.getDownloadedBytes();
         double progress = totalSize > 0 ? (double) downloaded / totalSize : 0.0;
-        String state = session.isComplete() ? "COMPLETED" : (session.isRunning() ? "DOWNLOADING" : "STOPPED");
+        String state = sessionManager.isQueued(hash) ? "QUEUED"
+                : session.isComplete() ? "COMPLETED" : (session.isRunning() ? "DOWNLOADING" : "STOPPED");
 
-        return Map.of(
-                "hash", torrentFile.infoHashHex(),
-                "name", session.getName(),
+        Map<String, Object> json = new java.util.LinkedHashMap<>(Map.of(
+                "hash", hash,
+                "name", session.getName() == null ? hash : session.getName(),
                 "size", totalSize,
                 "downloaded", downloaded,
                 "uploaded", session.getTotalUploadedBytes(),
@@ -83,6 +106,8 @@ public class TorrentController {
                 "uploadRate", session.getUploadRateBytesPerSec(),
                 "progress", progress,
                 "state", state,
-                "peers", session.getConnectedPeerCount());
+                "peers", session.getConnectedPeerCount()));
+        json.put("queuePosition", sessionManager.queueOrder().indexOf(hash) + 1);
+        return json;
     }
 }

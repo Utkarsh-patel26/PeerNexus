@@ -20,7 +20,8 @@ public final class SettingsPresenter {
       String maxUploadKBps, String maxDownloadKBps, String uploadSlots, boolean dhtEnabled, String dhtPort,
       String bootstrapNodes, String downloadDirectory, String stateDirectory, boolean autoStart,
       boolean seedAfterComplete, String logLevel, String logFile, String pieceTimeoutSeconds,
-      String requestQueueSize, String streamPort, String encryption, boolean closeToTray) {
+      String requestQueueSize, String streamPort, String encryption, boolean closeToTray,
+      String maxActiveDownloads, String maxActiveSeeds, String maxActiveTorrents) {
   }
 
   /**
@@ -53,7 +54,9 @@ public final class SettingsPresenter {
         String.join("\n", c.getDhtBootstrapNodes()), c.getDownloadDirectory(), c.getStateDirectory(), c.isAutoStart(),
         c.isSeedAfterComplete(), c.getLogLevel(), c.getLogFile() == null ? "" : c.getLogFile(),
         String.valueOf(c.getPieceTimeout() / 1000), String.valueOf(c.getRequestQueueSize()),
-        String.valueOf(c.getStreamPort()), c.getEncryption().id(), c.isCloseToTray());
+        String.valueOf(c.getStreamPort()), c.getEncryption().id(), c.isCloseToTray(),
+        String.valueOf(c.getMaxActiveDownloads()), String.valueOf(c.getMaxActiveSeeds()),
+        String.valueOf(c.getMaxActiveTorrents()));
   }
 
   /**
@@ -102,6 +105,12 @@ public final class SettingsPresenter {
         updated.getPieceTimeout() / 1000));
     updated.setRequestQueueSize(number(errors, "requestQueueSize", "Request queue size", form.requestQueueSize(), 1,
         500, updated.getRequestQueueSize()));
+    updated.setMaxActiveDownloads(number(errors, "maxActiveDownloads", "Active downloads", form.maxActiveDownloads(), 0,
+        1000, updated.getMaxActiveDownloads()));
+    updated.setMaxActiveSeeds(number(errors, "maxActiveSeeds", "Active seeds", form.maxActiveSeeds(), 0, 1000,
+        updated.getMaxActiveSeeds()));
+    updated.setMaxActiveTorrents(number(errors, "maxActiveTorrents", "Active torrents", form.maxActiveTorrents(), 0,
+        1000, updated.getMaxActiveTorrents()));
     updated.setStreamPort(number(errors, "streamPort", "Stream port", form.streamPort(), 0, 65535,
         updated.getStreamPort()));
 

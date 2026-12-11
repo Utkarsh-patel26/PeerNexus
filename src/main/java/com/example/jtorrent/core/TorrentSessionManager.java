@@ -28,6 +28,13 @@ public class TorrentSessionManager {
     private final BandwidthLimiter bandwidthLimiter;
     private final PeerConnectionManager connectionManager;
     private InboundListener listener;
+    private final TorrentQueueManager queue;
+    private final java.util.concurrent.ScheduledExecutorService queueTicker = java.util.concurrent.Executors
+            .newSingleThreadScheduledExecutor(r -> {
+                Thread t = new Thread(r, "Queue-Manager");
+                t.setDaemon(true);
+                return t;
+            });
 
     public TorrentSessionManager(Config config) {
         this.config = config;
@@ -42,6 +49,67 @@ public class TorrentSessionManager {
             return t;
         });
         this.eventBus = EventBus.getInstance();
+        this.queue = new TorrentQueueManager(config::getMaxActiveDownloads, config::getMaxActiveSeeds,
+                config::getMaxActiveTorrents, System::currentTimeMillis);
+        queueTicker.scheduleWithFixedDelay(queue::process, 2, 2, java.util.concurrent.TimeUnit.SECONDS);
+    }
+
+    /**
+     * Whether the torrent is waiting for a free slot.
+     *
+     * @param hash info hash (hex)
+     * @return true if queued
+     */
+    public boolean isQueued(String hash) {
+        return queue.isQueued(hash);
+    }
+
+    /**
+     * The torrents in queue priority order.
+     *
+     * @return info hashes, highest priority first
+     */
+    public List<String> queueOrder() {
+        return queue.order();
+    }
+
+    /**
+     * Move a torrent in the queue.
+     *
+     * @param hash info hash
+     * @param move one of top, up, down, bottom
+     * @throws IllegalArgumentException for an unknown torrent or move
+     */
+    public void moveInQueue(String hash, String move) {
+        if (!sessions.containsKey(hash)) {
+            throw new IllegalArgumentException("Torrent not found: " + hash);
+        }
+        switch (move) {
+            case "top" -> queue.moveToTop(hash);
+            case "up" -> queue.moveUp(hash);
+            case "down" -> queue.moveDown(hash);
+            case "bottom" -> queue.moveToBottom(hash);
+            default -> throw new IllegalArgumentException("Unknown move \"" + move + "\"; use top, up, down or bottom");
+        }
+    }
+
+    /** Re-apply the queue limits now (after a setting changed). */
+    public void applyQueueLimits() {
+        queue.process();
+    }
+
+    private void startNow(String hash, TorrentSession session) {
+        ensureListener();
+        executor.submit(() -> {
+            if (!queue.isWanted(hash)) {
+                return; // paused, removed or shut down while this start was waiting for a thread
+            }
+            try {
+                session.start();
+            } catch (Exception e) {
+                logger.error("Failed to start torrent %s: %s", hash, e.getMessage());
+            }
+        });
     }
 
     public String addTorrent(String input, String outputDir) throws Exception {
@@ -73,6 +141,28 @@ public class TorrentSessionManager {
         }
 
         sessions.put(hash, session);
+        final String key = hash;
+        queue.add(key, new TorrentQueueManager.Queueable() {
+            @Override
+            public boolean isRunning() {
+                return session.isRunning();
+            }
+
+            @Override
+            public boolean isComplete() {
+                return session.isComplete();
+            }
+
+            @Override
+            public void start() {
+                startNow(key, session);
+            }
+
+            @Override
+            public void stop() {
+                session.stop();
+            }
+        });
         byte[] infoHashBytes = hexToBytes(hash);
         String name = session.getName() != null ? session.getName() : (parsed != null ? parsed.name() : hash);
         long size = parsed != null ? parsed.totalLength()
@@ -89,6 +179,7 @@ public class TorrentSessionManager {
             throw new IllegalArgumentException("Torrent not found: " + hash);
         }
 
+        queue.remove(hash);
         session.stop();
         byte[] infoHashBytes = hexToBytes(hash);
         eventBus.publish(new TorrentRemovedEvent(infoHashBytes, false));
@@ -101,14 +192,7 @@ public class TorrentSessionManager {
             throw new IllegalArgumentException("Torrent not found: " + hash);
         }
 
-        ensureListener();
-        executor.submit(() -> {
-            try {
-                session.start();
-            } catch (Exception e) {
-                logger.error("Failed to start torrent %s: %s", hash, e.getMessage());
-            }
-        });
+        queue.request(hash);
     }
 
     /** A peer sent too many corrupt pieces: ban its address for every torrent and drop its connections. */
@@ -124,6 +208,7 @@ public class TorrentSessionManager {
         if (session == null) {
             throw new IllegalArgumentException("Torrent not found: " + hash);
         }
+        queue.release(hash);
         session.stop();
     }
 
@@ -134,9 +219,10 @@ public class TorrentSessionManager {
      */
     public int pauseAll() {
         int paused = 0;
-        for (TorrentSession session : sessions.values()) {
-            if (session.isRunning()) {
-                session.stop();
+        for (Map.Entry<String, TorrentSession> entry : sessions.entrySet()) {
+            if (entry.getValue().isRunning() || queue.isQueued(entry.getKey())) {
+                queue.release(entry.getKey());
+                entry.getValue().stop();
                 paused++;
             }
         }
@@ -151,7 +237,7 @@ public class TorrentSessionManager {
     public int resumeAll() {
         int resumed = 0;
         for (Map.Entry<String, TorrentSession> entry : sessions.entrySet()) {
-            if (!entry.getValue().isRunning()) {
+            if (!entry.getValue().isRunning() && !queue.isQueued(entry.getKey())) {
                 try {
                     startTorrent(entry.getKey());
                     resumed++;
@@ -457,6 +543,8 @@ public class TorrentSessionManager {
     }
 
     public void shutdown() {
+        queueTicker.shutdownNow();
+        sessions.keySet().forEach(queue::release);
         sessions.values().forEach(TorrentSession::stop);
         sessions.clear();
         synchronized (this) {

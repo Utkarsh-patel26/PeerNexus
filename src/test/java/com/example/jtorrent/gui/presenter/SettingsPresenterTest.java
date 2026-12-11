@@ -61,7 +61,7 @@ class SettingsPresenterTest {
                 "a.example:6881\n  b.example:1234 \n\n", tempDir.resolve("new-dl").toString(),
                 tempDir.resolve("new-state").toString(), false, false, "debug",
                 tempDir.resolve("logs").resolve("x.log").toString(), "45", "9",
-                String.valueOf(TorrentFixture.freePort()), "forced", false);
+                String.valueOf(TorrentFixture.freePort()), "forced", false, "4", "6", "8");
     }
 
     @Test
@@ -86,6 +86,9 @@ class SettingsPresenterTest {
         assertThat(form.seedAfterComplete()).isTrue();
         assertThat(form.upnpEnabled()).isFalse();
         assertThat(form.requestQueueSize()).isEqualTo("15");
+        assertThat(form.maxActiveDownloads()).isEqualTo("3");
+        assertThat(form.maxActiveSeeds()).isEqualTo("5");
+        assertThat(form.maxActiveTorrents()).isEqualTo("0");
         assertThat(form.encryption()).isEqualTo("disabled");
         config.setEncryption(com.example.jtorrent.encryption.EncryptionMode.ENABLED);
         assertThat(presenter.load().encryption()).isEqualTo("enabled");
@@ -129,6 +132,9 @@ class SettingsPresenterTest {
         assertThat(saved.getEncryption()).isEqualTo(com.example.jtorrent.encryption.EncryptionMode.FORCED);
         assertThat(saved.getPieceTimeout()).isEqualTo(45_000);
         assertThat(saved.getRequestQueueSize()).isEqualTo(9);
+        assertThat(saved.getMaxActiveDownloads()).isEqualTo(4);
+        assertThat(saved.getMaxActiveSeeds()).isEqualTo(6);
+        assertThat(saved.getMaxActiveTorrents()).isEqualTo(8);
         assertThat(saved.getStreamPort()).isEqualTo(Integer.parseInt(form.streamPort()));
         assertThat(services.config().toJson()).as("the shared config is the saved one").isEqualTo(saved.toJson());
     }
@@ -184,14 +190,15 @@ class SettingsPresenterTest {
         String before = services.config().toJson();
         Form good = changed();
         Form bad = new Form("80", "0", "abc", true, "-1", "x", "0", true, "99999", "no-port-here",
-                "", " ", true, true, "LOUD", "", "0", "501", "70000", "sometimes", true);
+                "", " ", true, true, "LOUD", "", "0", "501", "70000", "sometimes", true, "-1", "x", "1001");
 
         Result result = presenter.apply(bad);
 
         assertThat(result.ok()).isFalse();
         assertThat(result.errors()).containsOnlyKeys("port", "maxPeers", "connectionTimeout", "maxUpload",
                 "maxDownload", "uploadSlots", "dhtPort", "bootstrapNodes", "downloadDirectory", "stateDirectory",
-                "logLevel", "pieceTimeout", "requestQueueSize", "streamPort", "encryption");
+                "logLevel", "pieceTimeout", "requestQueueSize", "streamPort", "encryption", "maxActiveDownloads", "maxActiveSeeds",
+                "maxActiveTorrents");
         assertThat(result.errors().get("port")).isEqualTo("Port must be between 1024 and 65535");
         assertThat(result.errors().get("connectionTimeout")).isEqualTo("Connection timeout must be a whole number");
         assertThat(result.errors().get("bootstrapNodes"))

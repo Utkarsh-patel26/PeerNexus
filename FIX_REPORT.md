@@ -729,7 +729,7 @@ A2 text: `IPv6Support` is not used, see 6.4.
   (4; RED: 2 assertion failures, the two guards that nothing is evicted passed), `TorrentSessionCorruptPeerTest` (RED: the
   peer was never banned, 90 s condition timeout; with `FakeSeeder.corrupting()`), `ConfigSettingsTest` extended.
 
-## B3 — W7: endgame (commit `PENDING-B3`)
+## B3 — W7: endgame (commit `1bd6937`)
 
 - `EndgameManager` (unused, with its own copy of the request bookkeeping and a "10 pieces left" rule) rewritten as a thin policy
   over `BlockRequestTracker`: endgame starts the moment every missing block of every wanted piece has been requested, evaluated
@@ -744,6 +744,24 @@ A2 text: `IPv6Support` is not used, see 6.4.
   reduced to the complete-piece case) made them fail, and the duplicate test was tightened (>= 3 discarded) after the first
   mutation did not flip it. `FakeSeeder` gained `requestedBlocks()` and `cancelledBlocks()`.
 
+## B5: queue manager (commit `PENDING-B5`)
+
+- Two queue classes existed and neither was reachable. Decision: `AdvancedQueueManager` deleted; `TorrentQueueManager`
+  rewritten as the single queue, owned by `TorrentSessionManager`. It takes the three limits as suppliers and a clock, keeps
+  the priority order, and starts, stops and queues `Queueable`s (the sessions). `startTorrent` now means "request": the
+  torrent starts or waits (state Queued); `stopTorrent`, `pauseAll` and `removeTorrent` release it. Reordering never preempts a
+  running torrent; lowering a limit stops the lowest-priority active ones, which then wait.
+- Config `maxActiveDownloads` (3), `maxActiveSeeds` (5), `maxActiveTorrents` (0 = no limit), in `config.example.json`, the
+  settings dialog (`SettingsPresenter.Form` has three more fields, validated 0..1000) and REST `GET|PUT /api/settings/queue`.
+  `POST /api/torrents/{hash}/queue {"move": top|up|down|bottom}`; the list shows `state: QUEUED` and `queuePosition`.
+  GUI: `QueuePresenter` (status text, pause/resume/move) and a move context menu on the download table.
+- Bugs found on the way: `GET /api/torrents` threw for any torrent that had not started (metadata not loaded), which
+  is exactly a queued torrent; a start task already submitted could run after a pause or shutdown and leave the session running.
+- Tests: `TorrentQueueManagerTest` (10; RED: 10 assertion failures against a stub), `HeadlessServerQueueTest` (2, over REST),
+  `QueuePresenterTest` (3), `SettingsPresenterTest` and `TorrentControllerContractTest` extended. Mutation check: ignoring the
+  limits fails the REST test. `TorrentFixture.create` gained a seeded overload.
+- Open: a start task that passed the "still wanted" check can still run just after a stop (the window is a few instructions).
+
 ## Not started
 
 P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20,
@@ -752,5 +770,5 @@ final test counts / coverage before-after / README change list.
 
 ## Test counts so far
 
-Last full run: 1408 run (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
+Last full run: 1423 run (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
 16 % branch); before/after coverage figures will be added in the final report.

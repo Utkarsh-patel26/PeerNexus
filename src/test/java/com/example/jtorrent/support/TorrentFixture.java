@@ -37,8 +37,23 @@ public final class TorrentFixture {
      */
     public static TorrentFixture create(Path dir, int pieces, int pieceLength, String trackerUrl)
             throws IOException, BencodeException {
+        return create(dir, pieces, pieceLength, trackerUrl, 42);
+    }
+
+    /**
+     * Like {@link #create(Path, int, int, String)} with a chosen content seed, so several different torrents can exist.
+     *
+     * @param dir         working directory
+     * @param pieces      number of pieces
+     * @param pieceLength piece size in bytes
+     * @param trackerUrl  announce URL placed in the torrent
+     * @param seed        seed of the pseudo-random content
+     * @return the fixture
+     */
+    public static TorrentFixture create(Path dir, int pieces, int pieceLength, String trackerUrl, long seed)
+            throws IOException, BencodeException {
         byte[] content = new byte[pieces * pieceLength];
-        new Random(42).nextBytes(content);
+        new Random(seed).nextBytes(content);
         Path data = dir.resolve("payload.bin");
         Files.write(data, content);
         Path torrentPath = dir.resolve("payload.torrent");

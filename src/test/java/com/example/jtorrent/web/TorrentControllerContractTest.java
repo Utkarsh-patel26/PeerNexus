@@ -35,13 +35,15 @@ class TorrentControllerContractTest {
         when(session.getConnectedPeerCount()).thenReturn(4);
         TorrentSessionManager manager = mock(TorrentSessionManager.class);
         when(manager.getAllSessions()).thenReturn(List.of(session));
+        when(manager.hashOf(session)).thenReturn("ab".repeat(20));
+        when(manager.queueOrder()).thenReturn(List.of("cd".repeat(20), "ab".repeat(20)));
 
         Map<String, Object> envelope = JsonResponse.parse(new TorrentController(manager).list());
         @SuppressWarnings("unchecked")
         Map<String, Object> row = (Map<String, Object>) ((List<?>) envelope.get("data")).get(0);
 
         assertThat(row.keySet()).containsExactlyInAnyOrder("hash", "name", "size", "downloaded",
-                "uploaded", "downloadRate", "uploadRate", "progress", "state", "peers");
+                "uploaded", "downloadRate", "uploadRate", "progress", "state", "peers", "queuePosition");
         assertThat(row.get("hash")).isEqualTo("ab".repeat(20));
         assertThat(row.get("name")).isEqualTo("payload.bin");
         assertThat(row.get("size")).isEqualTo(40_000L);
@@ -52,5 +54,6 @@ class TorrentControllerContractTest {
         assertThat(row.get("progress")).isEqualTo(0.25);
         assertThat(row.get("state")).isEqualTo("DOWNLOADING");
         assertThat(row.get("peers")).isEqualTo(4L);
+        assertThat(row.get("queuePosition")).as("second in the queue").isEqualTo(2L);
     }
 }

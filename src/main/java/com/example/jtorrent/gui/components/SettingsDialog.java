@@ -49,6 +49,9 @@ public class SettingsDialog extends Stage {
     private TextField stateDirField;
     private CheckBox autoStartCheckBox;
     private CheckBox closeToTrayCheckBox;
+    private TextField maxActiveDownloadsField;
+    private TextField maxActiveSeedsField;
+    private TextField maxActiveTorrentsField;
     private CheckBox seedAfterCompleteCheckBox;
 
     // Advanced Tab
@@ -409,6 +412,21 @@ public class SettingsDialog extends Stage {
         grid.add(new Label("max pending requests"), 2, row);
         row++;
 
+        for (Object[] entry : new Object[][] { { "Active downloads:", 0 }, { "Active seeds:", 1 },
+            { "Active torrents:", 2 } }) {
+            TextField field = new TextField();
+            field.setPromptText("0");
+            switch ((int) entry[1]) {
+                case 0 -> maxActiveDownloadsField = field;
+                case 1 -> maxActiveSeedsField = field;
+                default -> maxActiveTorrentsField = field;
+            }
+            grid.add(new Label((String) entry[0]), 0, row);
+            grid.add(field, 1, row);
+            grid.add(new Label("0 = no limit; the rest wait in the queue"), 2, row);
+            row++;
+        }
+
         // Warning
         Region spacer = new Region();
         spacer.setPrefHeight(20);
@@ -452,6 +470,9 @@ public class SettingsDialog extends Stage {
         logFileField.setText(form.logFile());
         pieceTimeoutField.setText(form.pieceTimeoutSeconds());
         requestQueueSizeField.setText(form.requestQueueSize());
+        maxActiveDownloadsField.setText(form.maxActiveDownloads());
+        maxActiveSeedsField.setText(form.maxActiveSeeds());
+        maxActiveTorrentsField.setText(form.maxActiveTorrents());
     }
 
     /**
@@ -465,7 +486,8 @@ public class SettingsDialog extends Stage {
                 stateDirField.getText(), autoStartCheckBox.isSelected(), seedAfterCompleteCheckBox.isSelected(),
                 logLevelCombo.getValue(), logFileField.getText(), pieceTimeoutField.getText(),
                 requestQueueSizeField.getText(), streamPortField.getText(), encryptionCombo.getValue(),
-                closeToTrayCheckBox.isSelected());
+                closeToTrayCheckBox.isSelected(), maxActiveDownloadsField.getText(), maxActiveSeedsField.getText(),
+                maxActiveTorrentsField.getText());
         SettingsPresenter.Result result = presenter.apply(form);
         if (!result.ok()) {
             String details = String.join("\n", result.errors().values());

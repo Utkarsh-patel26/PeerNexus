@@ -45,12 +45,16 @@ public class RestRouter {
                 (ex, params) -> torrentController.start(params.get("hash")));
         register("POST", "/api/torrents/([a-fA-F0-9]+)/stop",
                 (ex, params) -> torrentController.stop(params.get("hash")));
+        register("POST", "/api/torrents/([a-fA-F0-9]+)/queue",
+                (ex, params) -> torrentController.move(params.get("hash"), readBody(ex)));
         register("GET", "/api/torrents/([a-fA-F0-9]+)/peers",
                 (ex, params) -> peerController.getPeers(params.get("hash")));
         register("GET", "/api/stats", (ex, params) -> statsController.getStats());
         if (settingsController != null) {
             register("GET", "/api/settings/limits", (ex, params) -> settingsController.getLimits());
             register("PUT", "/api/settings/limits", (ex, params) -> settingsController.putLimits(readBody(ex)));
+            register("GET", "/api/settings/queue", (ex, params) -> settingsController.getQueue());
+            register("PUT", "/api/settings/queue", (ex, params) -> settingsController.putQueue(readBody(ex)));
         }
     }
 

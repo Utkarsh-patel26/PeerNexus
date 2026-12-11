@@ -24,6 +24,9 @@
   "autoStart": true,
   "closeToTray": true,
   "maxCorruptPieces": 3,
+  "maxActiveDownloads": 3,
+  "maxActiveSeeds": 5,
+  "maxActiveTorrents": 0,
   "dhtPort": 6881,
   "dhtBootstrapNodes": [
     "router.bittorrent.com:6881",

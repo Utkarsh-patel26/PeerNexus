@@ -167,6 +167,14 @@ public class DownloadManagerPanel {
     var policy = TableView.CONSTRAINED_RESIZE_POLICY;
     table.setColumnResizePolicy(policy);
     table.setPlaceholder(createEmptyState());
+    javafx.scene.control.ContextMenu queueMenu = new javafx.scene.control.ContextMenu();
+    for (String[] entry : new String[][] { { "Move to top", "top" }, { "Move up", "up" }, { "Move down", "down" },
+        { "Move to bottom", "bottom" } }) {
+      javafx.scene.control.MenuItem menuItem = new javafx.scene.control.MenuItem(entry[0]);
+      menuItem.setOnAction(e -> moveSelected(entry[1]));
+      queueMenu.getItems().add(menuItem);
+    }
+    table.setContextMenu(queueMenu);
 
     // Name column (40% width)
     TableColumn<DownloadItem, String> nameCol = new TableColumn<>("NAME");
@@ -357,6 +365,9 @@ public class DownloadManagerPanel {
 
           Platform.runLater(() -> {
             item.updateFromSession();
+            if (!item.getStatus().startsWith("Error")) {
+              item.setStatus(queue().status(sess));
+            }
             downloadTable.refresh();
             updateButtonStates(downloadTable.getSelectionModel().getSelectedItem());
           });
@@ -383,13 +394,28 @@ public class DownloadManagerPanel {
     progressThread.start();
   }
 
+  private com.example.jtorrent.gui.presenter.QueuePresenter queue() {
+    return new com.example.jtorrent.gui.presenter.QueuePresenter(mainController.getServices().sessions());
+  }
+
+  private void moveSelected(String move) {
+    DownloadItem selected = downloadTable.getSelectionModel().getSelectedItem();
+    if (selected != null && selected.getSession() != null) {
+      try {
+        queue().move(selected.getSession(), move);
+      } catch (Exception e) {
+        logger.error("Failed to move in queue: %s", e.getMessage());
+      }
+    }
+  }
+
   private void pauseSelected() {
     DownloadItem selected = downloadTable.getSelectionModel().getSelectedItem();
     if (selected != null && selected.getSession() != null) {
       try {
         TorrentSession session = selected.getSession();
-        if (session.isRunning()) {
-          session.stop();
+        if (session.isRunning() || queue().status(session).equals("Queued")) {
+          queue().pause(session);
           selected.setStatus("Paused");
           updateButtonStates(selected);
         }
@@ -405,16 +431,8 @@ public class DownloadManagerPanel {
       try {
         TorrentSession session = selected.getSession();
         if (!session.isRunning() && !session.isCompleted()) {
-          Thread resumeThread = new Thread(() -> {
-            try {
-              session.start();
-            } catch (Exception e) {
-              Platform.runLater(() -> selected.setStatus("Error: " + e.getMessage()));
-            }
-          });
-          resumeThread.setDaemon(true);
-          resumeThread.start();
-          selected.setStatus("Resuming...");
+          queue().resume(session);
+          selected.setStatus(queue().status(session));
           updateButtonStates(selected);
         }
       } catch (Exception e) {

@@ -69,6 +69,9 @@ public class Config {
   // Advanced settings
   private int pieceTimeout = DEFAULT_PIECE_TIMEOUT_MS;
   private int requestQueueSize = DEFAULT_REQUEST_QUEUE_SIZE;
+  private int maxActiveDownloads = 3;
+  private int maxActiveSeeds = 5;
+  private int maxActiveTorrents = 0;
   private int connectionTimeoutMs = DEFAULT_CONNECTION_TIMEOUT_MS;
   private boolean upnpEnabled = false;
   private boolean autoStart = true;
@@ -146,6 +149,9 @@ public class Config {
     config.dhtBootstrapNodes = textListValue(map, "dhtBootstrapNodes", config.dhtBootstrapNodes);
     config.pieceTimeout = intValue(map, "pieceTimeoutMs", config.pieceTimeout);
     config.requestQueueSize = intValue(map, "requestQueueSize", config.requestQueueSize);
+    config.maxActiveDownloads = intValue(map, "maxActiveDownloads", config.maxActiveDownloads);
+    config.maxActiveSeeds = intValue(map, "maxActiveSeeds", config.maxActiveSeeds);
+    config.maxActiveTorrents = intValue(map, "maxActiveTorrents", config.maxActiveTorrents);
     config.webPort = intValue(map, "webPort", config.webPort);
     config.webSocketPort = intValue(map, "webSocketPort", config.webSocketPort);
     config.streamPort = intValue(map, "streamPort", config.streamPort);
@@ -251,6 +257,9 @@ public class Config {
     map.put("dhtBootstrapNodes", dhtBootstrapNodes);
     map.put("pieceTimeoutMs", pieceTimeout);
     map.put("requestQueueSize", requestQueueSize);
+    map.put("maxActiveDownloads", maxActiveDownloads);
+    map.put("maxActiveSeeds", maxActiveSeeds);
+    map.put("maxActiveTorrents", maxActiveTorrents);
     map.put("webPort", webPort);
     map.put("webSocketPort", webSocketPort);
     map.put("streamPort", streamPort);
@@ -450,6 +459,45 @@ public class Config {
     this.pieceTimeout = pieceTimeout;
   }
 
+  /**
+   * Most unfinished torrents running at once (0 = no limit); the others are queued.
+   *
+   * @return limit
+   */
+  public int getMaxActiveDownloads() {
+    return maxActiveDownloads;
+  }
+
+  public void setMaxActiveDownloads(int value) {
+    this.maxActiveDownloads = Math.max(0, value);
+  }
+
+  /**
+   * Most finished (seeding) torrents running at once (0 = no limit).
+   *
+   * @return limit
+   */
+  public int getMaxActiveSeeds() {
+    return maxActiveSeeds;
+  }
+
+  public void setMaxActiveSeeds(int value) {
+    this.maxActiveSeeds = Math.max(0, value);
+  }
+
+  /**
+   * Most torrents of either kind running at once (0 = no limit).
+   *
+   * @return limit
+   */
+  public int getMaxActiveTorrents() {
+    return maxActiveTorrents;
+  }
+
+  public void setMaxActiveTorrents(int value) {
+    this.maxActiveTorrents = Math.max(0, value);
+  }
+
   public int getRequestQueueSize() {
     return requestQueueSize;
   }
@@ -627,6 +675,9 @@ public class Config {
     copy.blocklistPath = this.blocklistPath;
     copy.pieceTimeout = this.pieceTimeout;
     copy.requestQueueSize = this.requestQueueSize;
+    copy.maxActiveDownloads = this.maxActiveDownloads;
+    copy.maxActiveSeeds = this.maxActiveSeeds;
+    copy.maxActiveTorrents = this.maxActiveTorrents;
     copy.encryption = this.encryption;
     copy.trackerBlacklist = new ArrayList<>(this.trackerBlacklist);
     copy.metadataConnectTimeoutMs = this.metadataConnectTimeoutMs;
@@ -670,6 +721,9 @@ public class Config {
     this.blocklistPath = other.blocklistPath;
     this.pieceTimeout = other.pieceTimeout;
     this.requestQueueSize = other.requestQueueSize;
+    this.maxActiveDownloads = other.maxActiveDownloads;
+    this.maxActiveSeeds = other.maxActiveSeeds;
+    this.maxActiveTorrents = other.maxActiveTorrents;
     this.encryption = other.encryption;
     this.trackerBlacklist = new ArrayList<>(other.trackerBlacklist);
     this.metadataConnectTimeoutMs = other.metadataConnectTimeoutMs;

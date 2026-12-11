@@ -77,9 +77,9 @@ Under the hood, PeerNexus implements eight BitTorrent Enhancement Proposals (BEP
 
 ### Download Engine
 - **Rarest-first piece selection** with random first-piece strategy to help seeding health
-- **Endgame mode** — broadcasts requests for the final missing blocks to all peers simultaneously
+- **Endgame mode** — once every remaining block is requested, asks other peers for the same blocks (at most three per block) and cancels the losers
 - **Token-bucket rate limiter** — precise per-torrent and global upload/download caps
-- **Stalled download detector** — automatically re-queues stuck torrents
+- **Download queue** — `maxActiveDownloads`, `maxActiveSeeds` and `maxActiveTorrents` (0 = no limit); the rest show as Queued and start in priority order, which you can change (GUI context menu, `POST /api/torrents/{hash}/queue`, `GET|PUT /api/settings/queue`)
 - **Persistent state** — resumes incomplete downloads across restarts
 - **Batch operations** — start, pause, and remove multiple torrents at once
 

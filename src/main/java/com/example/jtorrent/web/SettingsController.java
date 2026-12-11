@@ -84,4 +84,57 @@ public class SettingsController {
         }
         return JsonResponse.success(limits());
     }
+
+    private Map<String, Object> queueSettings() {
+        Map<String, Object> queue = new LinkedHashMap<>();
+        queue.put("maxActiveDownloads", config.getMaxActiveDownloads());
+        queue.put("maxActiveSeeds", config.getMaxActiveSeeds());
+        queue.put("maxActiveTorrents", config.getMaxActiveTorrents());
+        return queue;
+    }
+
+    public String getQueue() {
+        return JsonResponse.success(queueSettings());
+    }
+
+    /**
+     * Change the active torrent limits (0 = unlimited) and apply them to the queue now.
+     *
+     * @param body JSON object with any of {@code maxActiveDownloads}, {@code maxActiveSeeds}, {@code maxActiveTorrents}
+     * @return JSON response with the limits now in force, or the reason the request was refused
+     */
+    public synchronized String putQueue(String body) {
+        Map<String, Object> request;
+        try {
+            request = JsonResponse.parse(body);
+        } catch (JsonException e) {
+            return JsonResponse.error(e.getMessage());
+        }
+        if (request.isEmpty()) {
+            return JsonResponse.error("No settings given; send maxActiveDownloads, maxActiveSeeds and/or maxActiveTorrents");
+        }
+        for (Map.Entry<String, Object> entry : request.entrySet()) {
+            if (!queueSettings().containsKey(entry.getKey())) {
+                return JsonResponse.error("Unknown setting \"" + entry.getKey() + "\"");
+            }
+            if (!(entry.getValue() instanceof Long number) || number < 0 || number > 1000) {
+                return JsonResponse.error("\"" + entry.getKey() + "\" must be a whole number from 0 to 1000");
+            }
+        }
+        for (Map.Entry<String, Object> entry : request.entrySet()) {
+            int value = ((Long) entry.getValue()).intValue();
+            switch (entry.getKey()) {
+                case "maxActiveDownloads" -> config.setMaxActiveDownloads(value);
+                case "maxActiveSeeds" -> config.setMaxActiveSeeds(value);
+                default -> config.setMaxActiveTorrents(value);
+            }
+        }
+        manager.applyQueueLimits();
+        try {
+            store.save(config);
+        } catch (IOException e) {
+            return JsonResponse.error("Limits applied but could not be saved: " + e.getMessage());
+        }
+        return JsonResponse.success(queueSettings());
+    }
 }
