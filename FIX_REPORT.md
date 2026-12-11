@@ -942,7 +942,7 @@ RED: none observed. These tests exercise behaviour that already existed and pass
 - **README**: Testing section rewritten (ten scenarios, stress, how it is tested), CI diagram line, project-structure listing.
 - Open: `docker/Dockerfile` builds the jar with `-DskipTests` inside the image build (the tests have run in the CI job before the image is built). The guard does not scan the Dockerfile.
 
-## E1: no placeholders in production code (commit `PENDING-E1`)
+## E1: no placeholders in production code (commit `77cad99`)
 
 - RED (`NoPlaceholdersGuardTest.noProductionSourceContainsPlaceholderOrUnfinishedWording`, written first): `Expecting empty but was:` 18 hits in 9 files: TorrentSession:75 and :77 (`TODO`), :250 (`simplif`, `in production`), :2816 (`Reserved for future`, `@SuppressWarnings("unused")`); AboutDialog:28 (`yourusername`); DownloadManagerPanel:261 (`placeholder`); TorrentInfoPanel:283 (`Reserved for future`, `@SuppressWarnings("unused")`); PcpManager:19 (same); BandwidthLimiter:10 (`simulat`); UdpTrackerClient:40 (`@SuppressWarnings("unused")`); RestRouter:93, :102, :118 (my own `PLACEHOLDER` constant and a comment). The guard bans TODO, FIXME, XXX, HACK, simplif, "for now", placeholder (except JavaFX `setPlaceholder`/`getPlaceholder`), dummy, "in production", "would normally/be", "reserved for future", "actual implementation", "not implemented", simulat, `yourusername` and `@SuppressWarnings("unused")`; a second test proves the patterns match what they should and that `setPlaceholder` stays allowed.
 - Fixes, each a decision rather than a reword:
@@ -952,6 +952,17 @@ RED: none observed. These tests exercise behaviour that already existed and pass
   - `AboutDialog`: the GitHub URL is now the repository's real address (`https://github.com/Utkarsh-patel26/PeerNexus`).
   - Wording only: `DownloadManagerPanel` doc comment, `BandwidthLimiter` ("a clock they control"), `RestRouter` (`PATH_PARAMETER`).
 - Consolidation: none needed.
+
+## E3: coverage gates raised to what is measured (commit `PENDING-E3`)
+
+| | Line | Branch |
+|---|---|---|
+| Gate before | 0.18 | 0.16 |
+| Measured, unit tests alone (what the CI gate sees after `mvn clean test`) | 74.95% (10144 of 13535 lines) | 65.94% (3500 of 5308 branches) |
+| Measured, unit + integration (`mvn clean verify`) | 75.34% | 66.65% |
+| **Gate now** (measured - 2 points, rounded down) | **0.72** | **0.63** |
+
+The gate is set from the unit-only figure because that is the data CI has when `jacoco:check` runs in the Build & Test job. README coverage sentence updated.
 
 ## Not started
 

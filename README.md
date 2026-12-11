@@ -672,7 +672,7 @@ xdg-open target/site/jacoco/index.html  # Linux
 start target/site/jacoco/index.html   # Windows
 ```
 
-Minimum coverage gates enforced by CI: **18% line coverage**, **16% branch coverage**.
+Minimum coverage gates enforced by CI: **72% line coverage**, **63% branch coverage** (measured by the unit tests alone: 74.9% and 65.9%).
 
 ### Integration tests
 
