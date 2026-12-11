@@ -20,6 +20,21 @@ public class JTorrentApplication extends Application {
   private static final int WINDOW_WIDTH = 1200;
   private static final int WINDOW_HEIGHT = 800;
 
+  private static volatile java.util.List<String> launchArguments = java.util.List.of();
+
+  /**
+   * The command-line options the desktop application was started with ({@code --config}, {@code -o}, limits ...).
+   *
+   * @param arguments options, already checked by the command line
+   */
+  public static void setLaunchArguments(java.util.List<String> arguments) {
+    launchArguments = java.util.List.copyOf(arguments);
+  }
+
+  static java.util.List<String> launchArguments() {
+    return launchArguments;
+  }
+
   private MainWindowController mainController;
   private SystemTrayManager trayManager;
 

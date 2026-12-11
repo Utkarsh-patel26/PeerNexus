@@ -168,7 +168,7 @@ Network Ports:
 | `scheduler` | Bandwidth scheduling, request batching |
 | `gui` | JavaFX controllers, speed graph, piece map, tray |
 | `web` | REST endpoints, WebSocket broadcaster |
-| `cli` | Argument parsing, command dispatch, handler per sub-command |
+| `cli` | Command line: dispatch to the GUI, the headless server and the commands (download, magnet, create, validate-torrent, debug) |
 | `automation` | Rule-based download automation and scheduling |
 | `persistence` | Torrent state serialisation / deserialisation |
 | `events` | Internal event bus (decoupled pub/sub) |
@@ -192,7 +192,7 @@ Network Ports:
 | Docker | 20.10+ | Optional — only needed for Docker/integration tests |
 | Docker Compose | v2 | Optional — staging environment |
 
-> **GUI mode** additionally requires a display server. On headless Linux (CI, server), use `--headless` or set `-Djava.awt.headless=true`.
+> **GUI mode** additionally requires a display server. On a machine without a display (CI, server) use `serve`.
 
 ---
 
@@ -210,7 +210,7 @@ mvn clean package -DskipTests
 java -jar target/jtorrent-gui.jar
 
 # 3b. Or run headless with REST API
-java -Djava.awt.headless=true -jar target/jtorrent-gui.jar
+java -jar target/jtorrent-gui.jar serve
 
 # 3c. Or run in Docker
 docker build -f docker/Dockerfile -t peernexus:latest .
@@ -266,12 +266,19 @@ You can also double-click `jtorrent-gui.jar` from your file manager if your OS a
 java -jar target/jtorrent-gui.jar --config /path/to/my-config.json
 ```
 
-**With custom download and state directories:**
+**With a custom download directory:**
 ```bash
 java -jar target/jtorrent-gui.jar \
   --config config.json \
   -o /mnt/data/downloads
 ```
+
+**With a different media stream port:**
+```bash
+java -jar target/jtorrent-gui.jar --stream-port 9000
+```
+
+The options only apply to this run; settings you save in the dialog are written to the config file.
 
 **With bandwidth limits:**
 ```bash
@@ -288,25 +295,24 @@ java -jar target/jtorrent-gui.jar \
 Run without a display — suitable for servers, Docker containers, and CI.
 
 ```bash
-java -Djava.awt.headless=true -jar target/jtorrent-gui.jar
+java -jar target/jtorrent-gui.jar serve
 ```
 
-The REST API listens on port **8080** and WebSocket stats on port **8081** automatically in headless mode.
+`headless` is an alias for `serve`. The REST API listens on port **8080**, WebSocket stats on port **8081** and the media stream server on the configured stream port.
 
 **Custom ports:**
 ```bash
-java -Djava.awt.headless=true \
-  -jar target/jtorrent-gui.jar \
+java -jar target/jtorrent-gui.jar serve \
   --port 9090 \
-  --ws-port 9091
+  --ws-port 9091 \
+  --stream-port 9092
 ```
 
 **With JVM memory tuning (recommended for containers):**
 ```bash
-java -Djava.awt.headless=true \
-     -XX:MaxRAMPercentage=75.0 \
+java -XX:MaxRAMPercentage=75.0 \
      -XX:+UseG1GC \
-     -jar target/jtorrent-gui.jar
+     -jar target/jtorrent-gui.jar serve
 ```
 
 **Check the REST API:**
@@ -318,11 +324,7 @@ curl http://localhost:8080/api/stats
 
 ### 3. CLI Commands
 
-All CLI sub-commands follow the pattern:
-
-```
-java -jar target/jtorrent-gui.jar <command> [options]
-```
+Every command is `java -jar target/jtorrent-gui.jar <command> [options]`; `--help` lists them. A command that fails exits with a non-zero status (1 = the command failed, 2 = the command line is wrong).
 
 #### Download a torrent file
 
@@ -375,20 +377,10 @@ java -jar target/jtorrent-gui.jar validate-torrent <torrent-file>
 java -jar target/jtorrent-gui.jar validate-torrent ubuntu.torrent
 ```
 
-#### Diagnostic commands
+#### Check what a tracker answers
 
 ```bash
-# Test tracker announcement
-java -jar target/jtorrent-gui.jar announce-test <torrent-file>
-
-# Test peer discovery
-java -jar target/jtorrent-gui.jar peer-test
-
-# Test storage system
-java -jar target/jtorrent-gui.jar storage-test <torrent-file>
-
-# Test scheduler
-java -jar target/jtorrent-gui.jar run-scheduler-test
+java -jar target/jtorrent-gui.jar debug announce <torrent-file> --tracker http://tracker.example.com/announce
 ```
 
 ---
@@ -536,45 +528,38 @@ The staging compose file pre-configures:
 
 ## CLI Reference
 
-Full list of flags and options:
+The same text is printed by `--help`:
 
 ```
 Usage: java -jar jtorrent-gui.jar [command] [options]
 
-COMMANDS
-  download <torrent-file> [output-dir]        Download from a .torrent file
-  magnet   <magnet-uri>   [output-dir]        Download from a magnet link
-  create   <source-dir>   <output.torrent>    Create a new .torrent file
-  validate-torrent <torrent-file>             Validate a .torrent file
-  announce-test    <torrent-file>             Test tracker announcement
-  peer-test                                   Test peer discovery
-  storage-test     <torrent-file>             Test storage system
-  run-scheduler-test                          Test the scheduler
+Commands:
+  (none), gui                      Start the desktop application
+  serve, headless                  Start the headless server (REST, WebSocket, streaming)
+  download <torrent> [output-dir]  Download a .torrent file and exit when it is complete
+  magnet <uri> [output-dir]        Download from a magnet link
+  create <source> <out.torrent> [announce-url]
+                                   Create a torrent (--add-tracker, --comment, --piece-size,
+                                   --private, -f to overwrite)
+  validate-torrent <torrent>       Check a torrent file and print what it contains
+  debug announce <torrent> --tracker <uri>
+                                   Send one announce to a tracker and print the answer
+  help, --help, -h                 Show this text
+  --version                        Show the version
 
-GENERAL OPTIONS
-  -h, --help                    Show this help message and exit
-  --version                     Print application version and exit
-  -c, --config  <path>          Path to config JSON file (default: config.json)
-  -v, --verbose                 Enable verbose / debug output
+Options (gui, serve, download, magnet):
+  -c, --config <file>              Config file (default: config.json)
+  -o, --output <dir>               Download directory
+  --max-upload <KB/s>              Upload limit, 0 = unlimited
+  --max-download <KB/s>            Download limit, 0 = unlimited
+  --stream-port <port>             Port of the media stream server
+  -v, --verbose                    Debug logging
 
-BANDWIDTH
-  --max-upload   <kbps>         Upload rate cap in KB/s   (0 = unlimited)
-  --max-download <kbps>         Download rate cap in KB/s (0 = unlimited)
-
-INPUT / OUTPUT
-  -i, --input  <path>           Input file or directory
-  -o, --output <path>           Output file or directory
-
-TORRENT CREATION (used with `create`)
-  --add-tracker <url>           Add an announce URL (repeatable)
-  --comment     <text>          Human-readable comment embedded in the torrent
-  --piece-size  <bytes>         Piece size: 16384–16777216, 0 = auto-detect
-  --private                     Set the private flag (disables DHT/PEX)
-  -f, --force                   Overwrite existing output file
-
-SERVER OPTIONS (headless mode)
-  --port    <number>            BitTorrent listen port (default: 6881)
-  --ws-port <number>            WebSocket stats port   (default: 8081)
+Options (serve only):
+  --port <port>                    REST API port (default 8080)
+  --ws-port <port>                 WebSocket port (default 8081)
+  --password <text>                Web password
+  --download-dir <dir>             Same as --output
 ```
 
 ---

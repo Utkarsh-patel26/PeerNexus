@@ -1,0 +1,459 @@
+package com.example.jtorrent.cli;
+
+import com.example.jtorrent.config.Config;
+import com.example.jtorrent.config.ConfigStore;
+import com.example.jtorrent.core.TorrentSession;
+import com.example.jtorrent.logging.Logger;
+import com.example.jtorrent.logging.LoggingSettings;
+import com.example.jtorrent.metadata.TorrentCreator;
+import com.example.jtorrent.parser.BencodeException;
+import com.example.jtorrent.parser.FileEntry;
+import com.example.jtorrent.parser.TorrentFile;
+import com.example.jtorrent.tracker.AnnounceRequest;
+import com.example.jtorrent.tracker.AnnounceResponse;
+import com.example.jtorrent.tracker.HttpTrackerClient;
+import com.example.jtorrent.tracker.PeerEndpoint;
+import com.example.jtorrent.tracker.TrackerException;
+import com.example.jtorrent.tracker.UdpTrackerClient;
+import com.example.jtorrent.util.BuildInfo;
+import com.example.jtorrent.util.FormatUtils;
+import java.io.File;
+import java.io.IOException;
+import java.io.PrintStream;
+import java.net.URI;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+
+/**
+ * The command line: decides whether to start the GUI, the headless server or one of the commands, and runs the commands.
+ * Exit codes: 0 success, 1 the command failed, 2 the command line is wrong.
+ */
+public final class Cli {
+
+    /** Starts one of the long-running modes with the arguments after the command word. */
+    public interface Launcher {
+        void launch(List<String> args) throws Exception;
+    }
+
+    private static final Set<String> SERVE_VALUE_OPTIONS = Set.of("--config", "-c", "--port", "--ws-port",
+            "--stream-port", "--password", "--download-dir", "-o", "--output", "--max-upload", "--max-download");
+    private static final Set<String> GUI_VALUE_OPTIONS = Set.of("--config", "-c", "-o", "--output", "--max-upload",
+            "--max-download", "--stream-port");
+    private static final Set<String> TRANSFER_VALUE_OPTIONS = Set.of("--config", "-c", "-o", "--output",
+            "--max-upload", "--max-download", "--stream-port");
+    private static final Set<String> CREATE_VALUE_OPTIONS = Set.of("--add-tracker", "--comment", "--piece-size");
+    private static final Set<String> FLAGS = Set.of("--verbose", "-v", "--private", "-f", "--force");
+    private static final Set<String> NUMERIC = Set.of("--max-upload", "--max-download", "--stream-port", "--port",
+            "--ws-port", "--piece-size");
+
+    private final PrintStream out;
+    private final PrintStream err;
+    private final Launcher gui;
+    private final Launcher headless;
+
+    /**
+     * Create the command line.
+     *
+     * @param out standard output
+     * @param err standard error
+     * @param gui starts the desktop application
+     * @param headless starts the headless server
+     */
+    public Cli(PrintStream out, PrintStream err, Launcher gui, Launcher headless) {
+        this.out = out;
+        this.err = err;
+        this.gui = gui;
+        this.headless = headless;
+    }
+
+    /** What a command line asks for, after checking. */
+    private record Invocation(String command, List<String> positionals, List<String> options) {
+    }
+
+    /**
+     * Run a command line.
+     *
+     * @param args the arguments
+     * @return the exit code
+     */
+    public int run(String[] args) {
+        try {
+            return dispatch(args);
+        } catch (Exception e) {
+            err.println("Error: " + e.getMessage());
+            return 1;
+        }
+    }
+
+    private int dispatch(String[] args) throws Exception {
+        if (args.length == 0) {
+            gui.launch(List.of());
+            return 0;
+        }
+        String first = args[0];
+        List<String> rest = List.of(args).subList(1, args.length);
+        switch (first) {
+            case "--help", "-h", "help" -> {
+                out.println(usage());
+                return 0;
+            }
+            case "--version", "version" -> {
+                out.println("PeerNexus " + BuildInfo.version());
+                return 0;
+            }
+            default -> {
+                // fall through to the checks below
+            }
+        }
+        Optional<String> problem = check(args);
+        if (problem.isPresent()) {
+            err.println(problem.get());
+            err.println();
+            err.println(usage());
+            return 2;
+        }
+        switch (first) {
+            case "--gui", "gui" -> gui.launch(rest);
+            case "serve", "headless" -> headless.launch(rest);
+            default -> {
+                if (first.startsWith("-")) {
+                    gui.launch(List.of(args));
+                } else {
+                    return execute(parse(args));
+                }
+            }
+        }
+        return 0;
+    }
+
+    /**
+     * Check a command line without running it.
+     *
+     * @param args the arguments
+     * @return the problem, empty if the command line is valid
+     */
+    public Optional<String> check(String[] args) {
+        if (args.length == 0) {
+            return Optional.empty();
+        }
+        String first = args[0];
+        List<String> rest = List.of(args).subList(1, args.length);
+        return switch (first) {
+            case "--help", "-h", "help", "--version", "version" -> Optional.empty();
+            case "--gui", "gui" -> checkOptions(rest, GUI_VALUE_OPTIONS, 0, 0, "gui");
+            case "serve", "headless" -> checkOptions(rest, SERVE_VALUE_OPTIONS, 0, 0, first);
+            case "download" -> checkOptions(rest, TRANSFER_VALUE_OPTIONS, 1, 2, "download <torrent-file> [output-dir]");
+            case "magnet" -> checkOptions(rest, TRANSFER_VALUE_OPTIONS, 1, 2, "magnet <magnet-uri> [output-dir]");
+            case "create" -> checkOptions(rest, CREATE_VALUE_OPTIONS, 2, 3,
+                    "create <source> <output.torrent> [announce-url]");
+            case "validate-torrent", "validate" -> checkOptions(rest, Set.of(), 1, 1, "validate-torrent <torrent-file>");
+            case "debug" -> checkDebug(rest);
+            default -> first.startsWith("-") ? checkOptions(List.of(args), GUI_VALUE_OPTIONS, 0, 0, "gui")
+                    : Optional.of("Unknown command: " + first);
+        };
+    }
+
+    private Optional<String> checkDebug(List<String> rest) {
+        if (rest.isEmpty() || !rest.get(0).equals("announce")) {
+            return Optional.of("debug needs a diagnostic: debug announce <torrent-file> --tracker <uri>");
+        }
+        return checkOptions(rest.subList(1, rest.size()), Set.of("--tracker"), 1, 1,
+                "debug announce <torrent-file> --tracker <uri>");
+    }
+
+    private static Optional<String> checkOptions(List<String> args, Set<String> valueOptions, int minPositionals,
+            int maxPositionals, String usage) {
+        int positionals = 0;
+        for (int i = 0; i < args.size(); i++) {
+            String arg = args.get(i);
+            if (valueOptions.contains(arg)) {
+                if (i + 1 >= args.size()) {
+                    return Optional.of(arg + " requires a value");
+                }
+                String value = args.get(++i);
+                if (NUMERIC.contains(arg)) {
+                    Optional<String> bad = checkNumber(arg, value);
+                    if (bad.isPresent()) {
+                        return bad;
+                    }
+                }
+            } else if (FLAGS.contains(arg) && flagAllowed(arg, valueOptions)) {
+                continue;
+            } else if (arg.startsWith("-") && arg.length() > 1) {
+                return Optional.of("Unknown option: " + arg);
+            } else {
+                positionals++;
+            }
+        }
+        if (positionals < minPositionals || positionals > maxPositionals) {
+            return Optional.of("Wrong number of arguments for " + usage);
+        }
+        return Optional.empty();
+    }
+
+    private static boolean flagAllowed(String flag, Set<String> valueOptions) {
+        boolean creating = valueOptions.equals(CREATE_VALUE_OPTIONS);
+        return switch (flag) {
+            case "--private", "-f", "--force" -> creating;
+            default -> true;
+        };
+    }
+
+    private static Optional<String> checkNumber(String option, String value) {
+        try {
+            long number = Long.parseLong(value);
+            long max = switch (option) {
+                case "--stream-port", "--port", "--ws-port" -> 65535;
+                case "--piece-size" -> 16_777_216;
+                default -> Long.MAX_VALUE / 1024;
+            };
+            long min = option.equals("--piece-size") ? 16_384 : 0;
+            if (number < min || number > max) {
+                return Optional.of(option + " must be between " + min + " and " + max);
+            }
+            return Optional.empty();
+        } catch (NumberFormatException e) {
+            return Optional.of(option + " must be a whole number");
+        }
+    }
+
+    private static Invocation parse(String[] args) {
+        List<String> positionals = new ArrayList<>();
+        List<String> options = new ArrayList<>();
+        Set<String> valued = new java.util.HashSet<>();
+        valued.addAll(TRANSFER_VALUE_OPTIONS);
+        valued.addAll(CREATE_VALUE_OPTIONS);
+        valued.add("--tracker");
+        List<String> rest = List.of(args).subList(1, args.length);
+        for (int i = 0; i < rest.size(); i++) {
+            String arg = rest.get(i);
+            if (valued.contains(arg)) {
+                options.add(arg);
+                options.add(rest.get(++i));
+            } else if (arg.startsWith("-") && arg.length() > 1) {
+                options.add(arg);
+            } else {
+                positionals.add(arg);
+            }
+        }
+        return new Invocation(args[0], positionals, options);
+    }
+
+    private String option(Invocation invocation, String... names) {
+        String found = null;
+        List<String> options = invocation.options();
+        for (int i = 0; i < options.size() - 1; i++) {
+            for (String name : names) {
+                if (options.get(i).equals(name)) {
+                    found = options.get(i + 1);
+                }
+            }
+        }
+        return found;
+    }
+
+    private int execute(Invocation invocation) throws Exception {
+        return switch (invocation.command()) {
+            case "download", "magnet" -> download(invocation);
+            case "create" -> create(invocation);
+            case "validate-torrent", "validate" -> validate(invocation.positionals().get(0));
+            default -> announce(invocation);
+        };
+    }
+
+    private int download(Invocation invocation) throws Exception {
+        String input = invocation.positionals().get(0);
+        boolean magnet = invocation.command().equals("magnet");
+        if (!magnet && !new File(input).isFile()) {
+            err.println("Error: Torrent file not found: " + input);
+            return 1;
+        }
+        ConfigStore store = new ConfigStore(LaunchOptions.configFile(invocation.options()));
+        Config config = store.load();
+        LaunchOptions.apply(config, invocation.options());
+        if (invocation.positionals().size() > 1) {
+            config.setDownloadDirectory(invocation.positionals().get(1));
+        }
+        config.setSeedAfterComplete(false); // the command ends when the download does
+        LoggingSettings.apply(config);
+        Logger logger = Logger.getLogger("download");
+        URI uri = magnet ? URI.create(input) : new File(input).toURI();
+        TorrentSession session = new TorrentSession(uri, Path.of(config.getDownloadDirectory()), config, logger);
+        Thread hook = new Thread(session::stop, "Shutdown-Hook");
+        Runtime.getRuntime().addShutdownHook(hook);
+        try {
+            session.start();
+        } finally {
+            try {
+                Runtime.getRuntime().removeShutdownHook(hook);
+            } catch (IllegalStateException e) {
+                // the JVM is already shutting down
+            }
+        }
+        if (session.isComplete()) {
+            out.println("Download complete: " + session.getName() + " -> " + config.getDownloadDirectory());
+            return 0;
+        }
+        err.println("Download did not complete.");
+        return 1;
+    }
+
+    private int create(Invocation invocation) {
+        File source = new File(invocation.positionals().get(0));
+        File output = new File(invocation.positionals().get(1));
+        if (!source.exists()) {
+            err.println("Error: Source does not exist: " + source);
+            return 1;
+        }
+        boolean force = invocation.options().contains("-f") || invocation.options().contains("--force");
+        if (output.exists() && !force) {
+            err.println("Error: Output file already exists: " + output + " (use -f to overwrite)");
+            return 1;
+        }
+        TorrentCreator.Builder builder = new TorrentCreator.Builder();
+        if (invocation.positionals().size() > 2) {
+            builder.addTracker(invocation.positionals().get(2));
+        }
+        List<String> options = invocation.options();
+        for (int i = 0; i < options.size() - 1; i++) {
+            if (options.get(i).equals("--add-tracker")) {
+                builder.addTracker(options.get(i + 1));
+            }
+        }
+        String comment = option(invocation, "--comment");
+        if (comment != null) {
+            builder.setComment(comment);
+        }
+        String pieceSize = option(invocation, "--piece-size");
+        if (pieceSize != null) {
+            builder.setPieceSize(Integer.parseInt(pieceSize));
+        }
+        if (options.contains("--private")) {
+            builder.setPrivate(true);
+        }
+        try {
+            builder.build().createTorrent(source.toPath(), output.toPath(), null);
+            byte[] infoHash = TorrentCreator.calculateInfoHash(output.toPath());
+            out.println("Torrent created: " + output.getAbsolutePath());
+            out.println("Info Hash: " + FormatUtils.bytesToHex(infoHash).toUpperCase());
+            return 0;
+        } catch (IOException e) {
+            err.println("Failed to create torrent: " + e.getMessage());
+            return 1;
+        }
+    }
+
+    private int validate(String path) {
+        File file = new File(path);
+        if (!file.isFile()) {
+            err.println("Error: File not found: " + path);
+            return 1;
+        }
+        try {
+            TorrentFile torrent = TorrentFile.parse(file);
+            out.println("Info Hash: " + torrent.infoHashHex());
+            out.println("Name: " + torrent.name());
+            out.println("Total Size: " + FormatUtils.formatSize(torrent.totalLength()));
+            out.println("Piece Length: " + FormatUtils.formatSize(torrent.pieceLength()));
+            out.println("Piece Count: " + torrent.pieceCount());
+            out.println("Type: " + (torrent.isSingleFile() ? "Single File" : "Multi-File"));
+            out.println("Private: " + (torrent.isPrivate() ? "yes" : "no"));
+            if (torrent.primaryAnnounce() != null) {
+                out.println("Tracker: " + torrent.primaryAnnounce());
+            }
+            for (URI uri : torrent.announceList()) {
+                out.println("Tracker: " + uri);
+            }
+            for (FileEntry entry : torrent.files()) {
+                out.println("File: " + entry.path() + " (" + FormatUtils.formatSize(entry.length()) + ")");
+            }
+            out.println("Validation: OK");
+            return 0;
+        } catch (IOException | BencodeException e) {
+            err.println("Invalid torrent: " + e.getMessage());
+            return 1;
+        }
+    }
+
+    private int announce(Invocation invocation) throws Exception {
+        List<String> positionals = invocation.positionals();
+        File file = new File(positionals.get(positionals.size() - 1));
+        String tracker = option(invocation, "--tracker");
+        if (tracker == null) {
+            err.println("Error: debug announce requires --tracker <uri>");
+            return 2;
+        }
+        TorrentFile torrent = TorrentFile.parse(file);
+        URI uri = new URI(tracker);
+        AnnounceRequest request = new AnnounceRequest(torrent.infoHash(), FormatUtils.generatePeerId(), 6881, 0, 0,
+                torrent.totalLength(), AnnounceRequest.Event.STARTED);
+        try {
+            AnnounceResponse response;
+            if ("udp".equalsIgnoreCase(uri.getScheme())) {
+                try (UdpTrackerClient client = new UdpTrackerClient(uri)) {
+                    response = client.announce(request);
+                }
+            } else {
+                try (HttpTrackerClient client = new HttpTrackerClient(uri)) {
+                    response = client.announce(request);
+                }
+            }
+            if (response.isFailure()) {
+                err.println("Tracker returned failure: " + response.failureReason());
+                return 1;
+            }
+            out.println("Interval: " + response.interval() + " seconds");
+            out.println("Seeders: " + response.seeders());
+            out.println("Leechers: " + response.leechers());
+            out.println("Peers: " + response.peers().size());
+            for (PeerEndpoint peer : response.peers()) {
+                out.println("  " + peer);
+            }
+            return 0;
+        } catch (TrackerException e) {
+            err.println("Tracker error: " + e.getMessage());
+            return 1;
+        }
+    }
+
+    /**
+     * The usage text.
+     *
+     * @return usage
+     */
+    public static String usage() {
+        return String.join("\n",
+                "Usage: java -jar jtorrent-gui.jar [command] [options]",
+                "",
+                "Commands:",
+                "  (none), gui                      Start the desktop application",
+                "  serve, headless                  Start the headless server (REST, WebSocket, streaming)",
+                "  download <torrent> [output-dir]  Download a .torrent file and exit when it is complete",
+                "  magnet <uri> [output-dir]        Download from a magnet link",
+                "  create <source> <out.torrent> [announce-url]",
+                "                                   Create a torrent (--add-tracker, --comment, --piece-size,",
+                "                                   --private, -f to overwrite)",
+                "  validate-torrent <torrent>       Check a torrent file and print what it contains",
+                "  debug announce <torrent> --tracker <uri>",
+                "                                   Send one announce to a tracker and print the answer",
+                "  help, --help, -h                 Show this text",
+                "  --version                        Show the version",
+                "",
+                "Options (gui, serve, download, magnet):",
+                "  -c, --config <file>              Config file (default: config.json)",
+                "  -o, --output <dir>               Download directory",
+                "  --max-upload <KB/s>              Upload limit, 0 = unlimited",
+                "  --max-download <KB/s>            Download limit, 0 = unlimited",
+                "  --stream-port <port>             Port of the media stream server",
+                "  -v, --verbose                    Debug logging",
+                "",
+                "Options (serve only):",
+                "  --port <port>                    REST API port (default 8080)",
+                "  --ws-port <port>                 WebSocket port (default 8081)",
+                "  --password <text>                Web password",
+                "  --download-dir <dir>             Same as --output");
+    }
+}

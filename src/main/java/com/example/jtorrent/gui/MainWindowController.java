@@ -78,7 +78,9 @@ public class MainWindowController {
    */
   private void loadConfiguration() {
     try {
-      services = GuiServices.open(com.example.jtorrent.config.ConfigStore.DEFAULT_FILE);
+      services = GuiServices.open(
+          com.example.jtorrent.cli.LaunchOptions.configFile(JTorrentApplication.launchArguments()),
+          JTorrentApplication.launchArguments());
       config = services.config();
       logger.info("Configuration: %s", services.store().file().toAbsolutePath());
     } catch (java.io.IOException e) {

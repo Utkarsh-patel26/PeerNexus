@@ -32,6 +32,7 @@ import java.util.concurrent.TimeoutException;
  */
 public class MetadataFetcher {
 
+  private static final int MAX_MESSAGES_BEFORE_HANDSHAKE = 20;
   private static final int UT_METADATA_LOCAL_ID = 1; // Our local ID for ut_metadata
 
   private final byte[] infoHash;
@@ -212,7 +213,15 @@ public class MetadataFetcher {
 
       // Receive extended handshake
       logger.info("Waiting for extended handshake response from %s", peer);
-      Message msg = conn.receive();
+      // BEP 10 does not fix the order: a peer may send its bitfield, haves or unchoke before the extended handshake
+      Message msg = null;
+      for (int skipped = 0; skipped < MAX_MESSAGES_BEFORE_HANDSHAKE; skipped++) {
+        msg = conn.receive();
+        if (msg == null || msg.type() == Message.EXTENDED) {
+          break;
+        }
+        logger.debug("Skipping %s while waiting for the extended handshake from %s", msg.typeName(), peer);
+      }
 
       if (msg == null || msg.type() != Message.EXTENDED) {
         logger.warn("Peer %s did not send extended handshake", peer);

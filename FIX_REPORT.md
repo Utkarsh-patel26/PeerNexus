@@ -762,7 +762,7 @@ A2 text: `IPv6Support` is not used, see 6.4.
   limits fails the REST test. `TorrentFixture.create` gained a seeded overload.
 - Open: a start task that passed the "still wanted" check can still run just after a stop (the window is a few instructions).
 
-## B8: keep-alive and silent peers (commit `PENDING-B8`)
+## B8: keep-alive and silent peers (commit `0b43b54`)
 
 - `KeepAliveManager` ran its own threads on the wall clock and nothing used it. Rewritten as a policy over an injected clock:
   `tick(links)` sends a keep-alive when nothing was sent for two minutes (`KEEP_ALIVE_AFTER_MS`) and drops a peer that has
@@ -779,6 +779,37 @@ A2 text: `IPv6Support` is not used, see 6.4.
   session test completing from the second peer; endgame also duplicates those blocks, so the session test alone cannot
   prove the re-request path.
 
+## C1: command line (commit `PENDING-C1`)
+
+- `Main` only ever launched the GUI. The old `ArgsParser`/`CliArgs`/`CommandHandler` and the handlers were not referenced
+  by anything. Replaced by `cli/Cli` (one class: dispatch, per-command checking, the commands) and `cli/LaunchOptions`
+  (`--config`, `-o`, `--max-upload`, `--max-download`, `--stream-port`, `--port`, `--ws-port`, `--password`, `-v`, applied to
+  the config for one run; used by the GUI via `GuiServices.open(file, overrides)` and by `HeadlessServer.main`).
+- Dispatch: no arguments or `--gui`/`gui` start the GUI; `serve`/`headless` start `HeadlessServer`; `download`, `magnet`,
+  `create`, `validate-torrent` (`validate`), `debug announce`; `--help`/`-h`/`help` print usage on stdout (exit 0); an unknown
+  command or option, a missing value or a wrong number of arguments prints the problem and the usage on stderr and exits 2;
+  a command that fails exits 1.
+- Consolidation/deletion decisions: `PeerTestHandler`, `StorageTestHandler` ("Simulating download...") and
+  `SchedulerTestHandler` deleted (they simulated work, they tested nothing a user could use); `MagnetResolverHandler` (DHT query
+  that only printed peers) replaced by `magnet`, which downloads through the session (BEP 9 metadata, then content);
+  `AnnounceTestHandler` kept as `debug announce` (it makes a real announce). `SpeedLimitFlagsTest` and `ArgsParserUnitTest`
+  deleted with the classes they tested (flag values are now covered by `CliDispatchTest`, `LaunchOptions` is exercised by the
+  README examples and `CliCommandsTest`).
+- Bug found by the magnet test: `MetadataFetcher` required the extended handshake to be the very next message, so any peer
+  that sent its bitfield or unchoke first (BEP 10 allows it) made metadata exchange fail; it now skips up to 20 other messages.
+- `BuildInfo.version()` (Maven-filtered `build.properties`) for `--version`.
+- Tests: `CliDispatchTest` (9), `CliCommandsTest` (6: create then validate round trip, overwrite refusal and garbage,
+  `download` against `FakeHttpTracker` + `FakeSeeder` byte-identical, `-o`, missing file, `magnet` via BEP 9 with
+  `FakeSeeder.withMetadata`), `ReadmeCliExamplesTest` (every `java -jar ...` command in the README is checked and the
+  long-running ones are dispatched; usage text in the README equals `--help`). RED: 23 failures and 3 errors against a stub.
+  Decision: README commands that need the network are validated (parsed, dispatched, flags checked), not executed; the same
+  commands are executed against the fakes in `CliCommandsTest`.
+- README changes: usage block replaced by the real one; headless mode is `serve` (not `-Djava.awt.headless=true` with
+  no command); `--port` is the REST port (it was documented as the BitTorrent port); `--input`, `announce-test`,
+  `peer-test`, `storage-test`, `run-scheduler-test` removed; `debug announce` and `--stream-port` documented; exit codes.
+- Dockerfile unchanged: it starts `HeadlessServer` directly (`--port 8080 --ws-port 8081` are still accepted); `serve` is the
+  same code path. Verified for real in D1/E6.
+
 ## Not started
 
 P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20,
@@ -787,5 +818,5 @@ final test counts / coverage before-after / README change list.
 
 ## Test counts so far
 
-Last full run: 1422 run (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
+Last full run: 1397 run (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
 16 % branch); before/after coverage figures will be added in the final report.

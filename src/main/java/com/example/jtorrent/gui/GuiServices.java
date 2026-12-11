@@ -36,8 +36,22 @@ public final class GuiServices {
    * @throws IOException if the file exists but cannot be read or parsed
    */
   public static GuiServices open(Path configFile) throws IOException {
+    return open(configFile, java.util.List.of());
+  }
+
+  /**
+   * Open the services with command-line overrides applied to the loaded settings (for this run; they are saved only if
+   * the user saves settings).
+   *
+   * @param configFile the config file
+   * @param overrides the command-line options
+   * @return services
+   * @throws IOException if the config file exists but cannot be read
+   */
+  public static GuiServices open(Path configFile, java.util.List<String> overrides) throws IOException {
     ConfigStore store = new ConfigStore(configFile);
     Config config = store.load();
+    com.example.jtorrent.cli.LaunchOptions.apply(config, overrides);
     LoggingSettings.apply(config);
     return new GuiServices(store, config);
   }

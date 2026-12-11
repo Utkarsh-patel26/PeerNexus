@@ -1,6 +1,8 @@
 package com.example.jtorrent.support;
 
+import com.example.jtorrent.peer.ExtendedMessage;
 import com.example.jtorrent.peer.Message;
+import com.example.jtorrent.peer.MetadataMessage;
 import com.example.jtorrent.peer.PeerConnection;
 import java.io.IOException;
 import java.net.InetAddress;
@@ -10,6 +12,7 @@ import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -23,6 +26,7 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 public final class FakeSeeder implements AutoCloseable {
 
+    private static final int OWN_METADATA_ID = 3;
     private static final byte[] SEEDER_PEER_ID = "-FS0001-fakeseeder01".getBytes();
 
     private final byte[] infoHash;
@@ -44,6 +48,8 @@ public final class FakeSeeder implements AutoCloseable {
     private volatile boolean duplicateBlocks;
     private volatile boolean corrupt;
     private final java.util.concurrent.atomic.AtomicInteger keepAlives = new java.util.concurrent.atomic.AtomicInteger();
+    private volatile byte[] metadata;
+    private volatile int clientMetadataId = 1;
     private final java.util.List<String> cancelled = new java.util.concurrent.CopyOnWriteArrayList<>();
     private final java.util.List<String> requestedBlocks = new java.util.concurrent.CopyOnWriteArrayList<>();
     private final List<Integer> requestedPieces = new CopyOnWriteArrayList<>();
@@ -102,6 +108,40 @@ public final class FakeSeeder implements AutoCloseable {
 
     public int refusedConnections() {
         return refusedConnections.get();
+    }
+
+    /**
+     * Serve the torrent's info dictionary over the BEP 9 metadata extension, so a magnet link can be resolved from this peer.
+     *
+     * @param infoDictionary the bencoded info dictionary
+     * @return this seeder
+     */
+    public FakeSeeder withMetadata(byte[] infoDictionary) {
+        this.metadata = infoDictionary.clone();
+        return this;
+    }
+
+    private void answerExtended(PeerConnection connection, Message message) throws Exception {
+        ExtendedMessage extended = ExtendedMessage.fromMessage(message);
+        synchronized (connection) {
+            if (extended.getExtensionId() == ExtendedMessage.HANDSHAKE_ID) {
+                int id = ExtendedMessage.getUtMetadataId(extended.parseHandshake());
+                if (id > 0) {
+                    clientMetadataId = id;
+                }
+                connection.send(ExtendedMessage.createHandshake(Map.of("ut_metadata", OWN_METADATA_ID), metadata.length)
+                        .toMessage());
+            } else if (extended.getExtensionId() == OWN_METADATA_ID) {
+                MetadataMessage request = MetadataMessage.fromExtendedMessage(extended);
+                if (request.getMsgType() == MetadataMessage.REQUEST) {
+                    int from = request.getPiece() * MetadataMessage.PIECE_SIZE;
+                    byte[] slice = Arrays.copyOfRange(metadata, from, Math.min(from + MetadataMessage.PIECE_SIZE,
+                            metadata.length));
+                    connection.send(MetadataMessage.createData(request.getPiece(), metadata.length, slice)
+                            .toExtendedMessage(clientMetadataId).toMessage());
+                }
+            }
+        }
     }
 
     /** How many keep-alive messages the client has sent. */
@@ -228,6 +268,9 @@ public final class FakeSeeder implements AutoCloseable {
                 Message message = connection.receive();
                 if (message != null && message.type() == Message.KEEP_ALIVE) {
                     keepAlives.incrementAndGet();
+                }
+                if (message != null && message.type() == Message.EXTENDED && metadata != null) {
+                    answerExtended(connection, message);
                 }
                 if (message != null && message.type() == Message.CANCEL) {
                     ByteBuffer cancel = ByteBuffer.wrap(message.payload());

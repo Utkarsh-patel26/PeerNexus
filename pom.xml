@@ -78,6 +78,23 @@
     <build>
         <directory>${build.dir}</directory>
         <finalName>jtorrent-gui</finalName>
+        <resources>
+            <!-- build.properties carries the project version into the jar; everything else is copied as is -->
+            <resource>
+                <directory>src/main/resources</directory>
+                <filtering>true</filtering>
+                <includes>
+                    <include>build.properties</include>
+                </includes>
+            </resource>
+            <resource>
+                <directory>src/main/resources</directory>
+                <filtering>false</filtering>
+                <excludes>
+                    <exclude>build.properties</exclude>
+                </excludes>
+            </resource>
+        </resources>
         <plugins>
             <!-- Compiler Plugin -->
             <plugin>

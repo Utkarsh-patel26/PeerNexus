@@ -96,25 +96,11 @@ public class HeadlessServer {
     }
 
     public static void main(String[] args) throws Exception {
-        java.nio.file.Path configFile = ConfigStore.DEFAULT_FILE;
-        for (int i = 0; i < args.length - 1; i++) {
-            if (args[i].equals("--config")) {
-                configFile = java.nio.file.Paths.get(args[i + 1]);
-            }
-        }
+        java.nio.file.Path configFile = com.example.jtorrent.cli.LaunchOptions.configFile(java.util.List.of(args));
         ConfigStore store = new ConfigStore(configFile);
         Config config = store.load();
 
-        for (int i = 0; i < args.length; i++) {
-            switch (args[i]) {
-                case "--config" -> i++;
-                case "--port" -> config.setWebPort(Integer.parseInt(args[++i]));
-                case "--stream-port" -> config.setStreamPort(Integer.parseInt(args[++i]));
-                case "--ws-port" -> config.setWebSocketPort(Integer.parseInt(args[++i]));
-                case "--password" -> config.setWebPassword(args[++i]);
-                case "--download-dir" -> config.setDownloadDirectory(args[++i]);
-            }
-        }
+        com.example.jtorrent.cli.LaunchOptions.apply(config, java.util.List.of(args));
 
         new HeadlessServer(config, store).start();
     }
