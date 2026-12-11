@@ -3,7 +3,8 @@
 set -euo pipefail
 
 shopt -s nullglob
-reports=(target/surefire-reports/TEST-*.xml target/failsafe-reports/TEST-*.xml)
+build_dir="${BUILD_DIR:-target}"
+reports=("$build_dir"/surefire-reports/TEST-*.xml "$build_dir"/failsafe-reports/TEST-*.xml)
 
 if [ "${#reports[@]}" -eq 0 ]; then
   echo "::error::No surefire/failsafe XML reports found - no tests were run"

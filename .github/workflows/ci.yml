@@ -71,7 +71,7 @@ jobs:
           cache: maven
 
       - name: Build and run unit tests
-        run: mvn clean verify -B
+        run: mvn clean test -B
 
       - name: Fail on skipped tests or empty test runs
         run: bash .github/scripts/check-test-reports.sh
@@ -102,19 +102,6 @@ jobs:
     name: Integration Tests
     runs-on: ubuntu-latest
     needs: build-and-test
-    services:
-      seeder:
-        image: linuxserver/transmission:latest
-        env:
-          PUID: 1000
-          PGID: 1000
-          TZ: UTC
-          USER: admin
-          PASS: admin
-        ports:
-          - 9091:9091
-          - 51413:51413
-          - 51413:51413/udp
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -126,26 +113,13 @@ jobs:
           java-version: ${{ env.JAVA_VERSION }}
           cache: maven
 
-      - name: Wait for seeder readiness
-        run: |
-          echo "Waiting for Transmission seeder..."
-          for i in $(seq 1 30); do
-            if curl -sf http://localhost:9091 > /dev/null 2>&1; then
-              echo "Seeder is ready."
-              break
-            fi
-            echo "Attempt $i/30 — waiting 2s..."
-            sleep 2
-          done
-
+      # The integration scenarios (src/test/java/.../integration) start their own seeders, trackers and DHT nodes on
+      # loopback ports, so no external service is needed.
       - name: Run integration tests
-        run: |
-          mvn verify -B \
-            -Dtest.integration=true \
-            -Dit.test=*IntegrationTest \
-            -Dsurefire.failIfNoSpecifiedTests=false \
-            -Dfailsafe.failIfNoSpecifiedTests=false \
-            -DfailIfNoTests=false
+        run: mvn clean test-compile failsafe:integration-test failsafe:verify -B
+
+      - name: Fail on skipped or missing integration tests
+        run: bash .github/scripts/check-test-reports.sh
 
       - name: Upload Failsafe reports
         if: always()
@@ -175,6 +149,9 @@ jobs:
 
       - name: Build fat JAR
         run: mvn clean package -B
+
+      - name: Fail on skipped tests or empty test runs
+        run: bash .github/scripts/check-test-reports.sh
 
       - name: Upload JAR artifact
         uses: actions/upload-artifact@v4

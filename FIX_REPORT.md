@@ -920,7 +920,7 @@ A2 text: `IPv6Support` is not used, see 6.4.
 - `TorrentSession.java` also carries the E1 edits (placeholder comments, the unused `selectNextPieceForPeer`, the stale `@SuppressWarnings`), because both items touch that one file; they are listed under E1.
 - Found while writing scenario 1: a multi-file torrent is written directly into the output directory (`out/a.bin`), not under a folder named after the torrent (`out/album/a.bin`) as other clients do. Open item (changing it would move users' existing files).
 
-## D3: stress tests (commit `PENDING-D3`)
+## D3: stress tests (commit `51f2cf3`)
 
 Three `*StressTest` classes, run by Failsafe with `-Pstress` (the nightly workflow runs them; they are not part of the default build):
 
@@ -932,6 +932,15 @@ Three `*StressTest` classes, run by Failsafe with `-Pstress` (the nightly workfl
 
 Result: `mvn clean test-compile failsafe:integration-test failsafe:verify -Pstress`: 3 run, 0 failed, 0 skipped.
 RED: none observed. These tests exercise behaviour that already existed and passed on their first run (the only fix was a call to a method that does not exist, found at compile time). Not proven by mutation, which is an open item for D3.
+
+## D4: CI runs what the tests are (commit `PENDING-D4`)
+
+- RED (`BuildConfigurationGuardTest`, 5 tests; 3 failed): `noBuildFileSkipsTestsOrToleratesAnEmptyRun`: `Expecting empty but was: [".github\workflows\ci.yml:148 -> failIfNoTests=false", "ci.yml:146 -> failIfNoSpecifiedTests=false", "ci.yml:147 -> failIfNoSpecifiedTests=false", "ci.yml:144 -> -Dtest.integration", "nightly.yml:63 -> failIfNoTests=false", "nightly.yml:97 -> failIfNoTests=false", "nightly.yml:63 -> -Dtest.integration"]`; `everyMavenStepThatRunsTestsIsFollowedByTheReportCheck`: `["ci.yml: Run integration tests", "ci.yml: Build fat JAR", "nightly.yml: Run full verify (unit + integration)", "nightly.yml: Run stress test profile", "release.yml: Build and test"]`; and the pom-excludes test while my first version also saw the shade filters.
+- **Workflows**: all three flags are gone from `ci.yml` and `nightly.yml`, as is the meaningless `-Dtest.integration`. `ci.yml`: Build & Test runs `mvn clean test` (unit tests, then the JaCoCo gate); the Integration job runs `mvn clean test-compile failsafe:integration-test failsafe:verify` (the ten D2 scenarios) with no Transmission service; the artifact job and `release.yml` get the report check too. `nightly.yml`: the full suite is `mvn clean verify`, the stress job is the same failsafe command with `-Pstress`, and its benchmark steps read `failsafe-reports`. Every Maven step that runs tests is followed by `check-test-reports.sh`, which reads surefire and failsafe reports (it now honours `BUILD_DIR`).
+- **Guard**: `BuildConfigurationGuardTest` bans skip flags in `pom.xml`, `.github/workflows` and `.github/scripts`, pins the only two excludes (the surefire ones that hand integration/stress classes to Failsafe), checks that every class in `integration/` and `stress/` has the name Failsafe picks up, and checks that every test step is followed by the report check.
+- **`test-integration/` deleted** (docker-compose Transmission seeder, runner scripts, test data). Decision: D2 covers the same round trips on loopback with no external service, so the Docker folder was a second, slower, untested implementation of the same job; the README no longer describes it.
+- **README**: Testing section rewritten (ten scenarios, stress, how it is tested), CI diagram line, project-structure listing.
+- Open: `docker/Dockerfile` builds the jar with `-DskipTests` inside the image build (the tests have run in the CI job before the image is built). The guard does not scan the Dockerfile.
 
 ## Not started
 

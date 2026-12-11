@@ -26,19 +26,6 @@ jobs:
   full-test-suite:
     name: Full Test Suite
     runs-on: ubuntu-latest
-    services:
-      seeder:
-        image: linuxserver/transmission:latest
-        env:
-          PUID: 1000
-          PGID: 1000
-          TZ: UTC
-          USER: admin
-          PASS: admin
-        ports:
-          - 9091:9091
-          - 51413:51413
-          - 51413:51413/udp
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -50,17 +37,11 @@ jobs:
           java-version: ${{ env.JAVA_VERSION }}
           cache: maven
 
-      - name: Wait for seeder readiness
-        run: |
-          for i in $(seq 1 30); do
-            if curl -sf http://localhost:9091 > /dev/null 2>&1; then
-              echo "Seeder ready"; break
-            fi
-            sleep 2
-          done
-
       - name: Run full verify (unit + integration)
-        run: mvn clean verify -B -Dtest.integration=true -DfailIfNoTests=false
+        run: mvn clean verify -B
+
+      - name: Fail on skipped tests or empty test runs
+        run: bash .github/scripts/check-test-reports.sh
 
       - name: Upload test reports
         if: always()
@@ -91,11 +72,10 @@ jobs:
           cache: maven
 
       - name: Run stress test profile
-        run: |
-          mvn test -B \
-            -Dtest="**/*Stress*,**/*Load*,**/*Performance*" \
-            -DfailIfNoTests=false \
-            -Dsurefire.timeout=600
+        run: mvn clean test-compile failsafe:integration-test failsafe:verify -Pstress -B
+
+      - name: Fail on skipped or missing stress tests
+        run: bash .github/scripts/check-test-reports.sh
 
       - name: Collect performance metrics
         if: always()
@@ -115,8 +95,8 @@ jobs:
           echo "| Test | Time (s) | Status |" >> target/performance-reports/benchmark-summary.md
           echo "|------|----------|--------|" >> target/performance-reports/benchmark-summary.md
 
-          # Parse Surefire XML reports for timing data
-          for xml in target/surefire-reports/TEST-*.xml; do
+          # Parse Failsafe XML reports for timing data
+          for xml in target/failsafe-reports/TEST-*.xml; do
             if [ -f "$xml" ]; then
               TEST_NAME=$(grep -oP 'name="\K[^"]+' "$xml" | head -1)
               TEST_TIME=$(grep -oP 'time="\K[^"]+' "$xml" | head -1)
@@ -140,7 +120,7 @@ jobs:
           echo '```' >> target/performance-reports/benchmark-summary.md
 
           # Copy raw Surefire reports
-          cp -r target/surefire-reports/ target/performance-reports/raw-results/ 2>/dev/null || true
+          cp -r target/failsafe-reports/ target/performance-reports/raw-results/ 2>/dev/null || true
 
           echo "Performance report generated."
 
@@ -149,7 +129,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: stress-test-results
-          path: target/surefire-reports/
+          path: target/failsafe-reports/
           retention-days: 14
 
       - name: Upload performance benchmark report

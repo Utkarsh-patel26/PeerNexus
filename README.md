@@ -653,23 +653,17 @@ java -jar target/jtorrent-gui.jar --config config.json
 
 ## Testing
 
-### Unit Tests
+Nothing in the test suite touches the public internet. Every test that uses the network binds loopback addresses and port 0, and talks to fakes that live in `src/test/java/com/example/jtorrent/support/` (an HTTP tracker, a UDP tracker, a seeder, a leecher, a peer-exchange peer, a UPnP gateway, a WebSocket client). Time-dependent code takes an injected clock or periodic runner, so no test waits on a real timer, and `NoSkippedTestsGuardTest` bans `Thread.sleep`, `@Disabled`, assumptions and tests without an assertion.
+
+### Unit tests
 
 ```bash
-# Run all unit tests
-mvn test
-
-# Run a specific test class
-mvn test -Dtest=PieceManagerTest
-
-# Run tests matching a pattern
-mvn test -Dtest="*Scheduler*"
-
-# Skip unit tests
-mvn package -DskipTests
+mvn test                                  # every *Test class except the integration and stress ones
+mvn test -Dtest=PieceManagerTest          # one class
+mvn test -Dtest="*Scheduler*"             # a pattern
 ```
 
-### Coverage Report
+### Coverage report
 
 ```bash
 mvn clean test jacoco:report
@@ -680,54 +674,42 @@ start target/site/jacoco/index.html   # Windows
 
 Minimum coverage gates enforced by CI: **18% line coverage**, **16% branch coverage**.
 
-### Integration Tests
+### Integration tests
 
-Integration tests spin up a real Transmission seeder via Docker and run full download/upload round-trips.
+Ten end-to-end scenarios, each a `*IntegrationTest` class in `src/test/java/com/example/jtorrent/integration/`, run by Failsafe against real sessions and sockets on loopback:
 
-**Linux / macOS:**
+| Scenario | Class |
+|----------|-------|
+| One seeder, two leechers, three files: byte-identical, every received byte uploaded by someone | `MultiFileTransferIntegrationTest` |
+| Forced encryption: encrypted connections only | `ForcedEncryptionIntegrationTest` |
+| Peers found only through the DHT | `DhtOnlyIntegrationTest` |
+| Peers found only through peer exchange | `PexIntegrationTest` |
+| Magnet link: metadata through BEP 9, then the content | `MagnetMetadataIntegrationTest` |
+| A corrupt peer is blamed, banned and disconnected | `CorruptPeerIntegrationTest` |
+| A 200 KB/s upload limit, measured on an injected clock | `UploadLimitIntegrationTest` |
+| An HTTP Range request to the stream endpoint | `StreamingRangeIntegrationTest` |
+| `Main download` end to end | `CliDownloadThroughMainIntegrationTest` |
+| Stop half way and resume | `RestartResumeIntegrationTest` |
+
 ```bash
-cd test-integration
-
-# Start the Docker seeder environment
-./run-integration-tests.sh start
-
-# Run the test suite
-./run-integration-tests.sh test
-
-# Stop and clean up
-./run-integration-tests.sh stop
-./run-integration-tests.sh clean
+mvn clean verify                                                  # unit tests, then the integration tests
+mvn clean test-compile failsafe:integration-test failsafe:verify  # only the integration tests
 ```
 
-**Windows (PowerShell / CMD):**
-```bat
-cd test-integration
+### Stress tests
 
-run-integration-tests.bat start
-run-integration-tests.bat test
-run-integration-tests.bat stop
-run-integration-tests.bat clean
-```
+Three `*StressTest` classes (50 peers on one torrent, 20 torrents through one listening port, a 100-node DHT) run in the nightly workflow and on demand:
 
-**Via Maven (requires Docker running):**
 ```bash
-mvn clean verify            # unit + integration tests
-mvn verify -DskipTests=false
+mvn clean test-compile failsafe:integration-test failsafe:verify -Pstress
 ```
 
-The test environment exposes:
-- Port **6969** — integration tracker
-- Port **9091** — Transmission web UI
-- Port **51413** — Transmission peer port
+### How it's tested
 
-### Stress / Performance Tests
-
-Run locally:
-```bash
-mvn test -Dtest="*Stress*,*Load*,*Performance*" -Dsurefire.timeout=600
-```
-
-These also run nightly in CI.
+- **Test first.** Each fix starts with a test that fails for the right reason (an assertion or a timeout, not a compile error); `FIX_REPORT.md` records the failure message of every one.
+- **No skipped or empty runs.** The build has no `-DskipTests`, no `failIfNoTests=false` and no hidden excludes; `BuildConfigurationGuardTest` fails if one appears, and `.github/scripts/check-test-reports.sh` fails CI when any report shows a skipped test or no tests ran, after every Maven test step.
+- **Nothing unreachable, nothing unfinished.** `ReachabilityGuardTest` fails for production classes that no entry point reaches; `NoPlaceholdersGuardTest` fails for placeholder wording in `src/main`; `ReadmeScopeTest`, `ReadmeCliExamplesTest` and `ReadmeEndpointsTest` keep this file in line with the code (features, CLI usage text, REST endpoints).
+- **GUI logic is tested without JavaFX** in presenters; one TestFX smoke test runs the real window headless (Monocle).
 
 ---
 
@@ -738,7 +720,7 @@ Push / PR
     │
     ├─► Quality        Maven validate · Checkstyle (Google style)
     ├─► Build & Test   Compile · Unit tests · JaCoCo coverage gate
-    ├─► Integration    Docker Transmission seeder · full integration suite
+    ├─► Integration    The ten *IntegrationTest scenarios on loopback (Failsafe)
     ├─► Artifact       Fat JAR · CycloneDX SBOM
     └─► Docker*        Multi-stage build · GHCR push · Trivy scan · health verify
                        (* main branch only)
@@ -851,13 +833,8 @@ PeerNexus/
 │   │   ├── util/                       Shared utilities
 │   │   └── web/                        REST API and WebSocket server
 │   │
-│   └── test/java/com/example/jtorrent/ Unit tests (64 files)
+│   └── test/java/com/example/jtorrent/ Unit tests, plus integration/ and stress/
 │
-├── test-integration/
-│   ├── docker-compose.yml              Transmission seeder for integration tests
-│   ├── run-integration-tests.sh        Linux/macOS test runner
-│   ├── run-integration-tests.bat       Windows test runner
-│   └── test-data/                      Sample torrents and payloads
 │
 ├── terraform/                          Infrastructure-as-code
 ├── downloads/                          Default download output directory

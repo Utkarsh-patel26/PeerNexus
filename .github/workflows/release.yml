@@ -51,6 +51,9 @@ jobs:
       - name: Build and test
         run: mvn clean verify -B
 
+      - name: Fail on skipped tests or empty test runs
+        run: bash .github/scripts/check-test-reports.sh
+
       - name: Generate SBOM
         run: mvn cyclonedx:makeAggregateBom -B -q
 
