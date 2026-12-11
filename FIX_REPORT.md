@@ -964,7 +964,7 @@ RED: none observed. These tests exercise behaviour that already existed and pass
 
 The gate is set from the unit-only figure because that is the data CI has when `jacoco:check` runs in the Build & Test job. README coverage sentence updated.
 
-## E4: README says what the program does (commit `PENDING-E4`)
+## E4: README says what the program does (commit `350fef2`)
 
 - RED: `FormatUtilsTest` and `TorrentSessionPeerIdTest` expected the prefix `-PN1000-` and got `expected: <-PN1000-> but was: <-PN0100->`; `ReadmeIdentityTest` (3 tests) failed on the missing id/version/port in the README.
 - **Client id**: `-PN0100-` read as version 0.1.0.0 in the Azureus scheme, while the project is 1.0.0. `FormatUtils.peerIdPrefix(version)` now builds the prefix from the build version (1.0.0-SNAPSHOT gives `-PN1000-`; a part above 9 is capped at 9; an unknown version gives `-PN0000-`) and the peer id uses `BuildInfo.version()`. The README states it, and the test compares it with what the build produces.
@@ -981,13 +981,123 @@ The gate is set from the unit-only figure because that is the data CI has when `
 7. CI diagram: integration line, project structure: `test-integration/` removed, test directory line [D4].
 8. Earlier in the branch (C1, C2, C9): CLI usage block equal to the printed help (`ReadmeCliExamplesTest`), removal of RSS, proxy, plugins, search, automation, scheduling, labels, super-seeding and batch (`ReadmeScopeTest`), `debug dump`, metrics, logging settings.
 
-## Not started
+# Final report (E5)
 
-P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20,
-W1 – W14, G1 – G3, `NoPlaceholdersGuardTest`, class-reachability test, JaCoCo threshold raise,
-final test counts / coverage before-after / README change list.
+All commits are by one author; `git log c3fdde1..HEAD --format=%B | grep -ci "co-authored\|generated with"` prints 0. Nothing was pushed.
 
-## Test counts so far
+## Every commit on the branch since `c3fdde1`
 
-Last full run: 1343 run (D1 adds 11 tests) (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
-16 % branch); before/after coverage figures will be added in the final report.
+"Test methods after" is a static count of `@Test`, `@ParameterizedTest` and `@RepeatedTest` annotations in `src/test` at that commit (`git grep`), because the earlier commits did not record a run count; the real run counts are in the next section. Items marked "see section" have no single failure message in their section (they were characterisation, refactor or deletion commits); the section says what was proven.
+
+| Commit | Item | RED failure message | Test methods after |
+|---|---|---|---|
+| `6ab68fd` | 0.2 audit | the guard flagged 11 Thread.sleep calls, 2 empty catches, 7 assertion-free tests | 1032 |
+| `ca44c47` | P1 | expected: 0L but was: -1L (rate/total stubs), expected: 6753L but was: -1L | 1043 |
+| `e833366` | P2 | expected: 3 but was: 0, expected: 1 but was: 0. | 1047 |
+| `4f5a04f` | B1 | expected "-PN0100-" but was "-JT0100-", identical IDs across sessions, all-zero | 1051 |
+| `2c3e087` | audit, P1, P2, B1 | n/a (documentation or test-only commit) | 1051 |
+| `c64e119` | 0.2 audit, part 2 | Linux case reported the host OS: `OS: Windows 11 10.0` instead of `OS: Linux` | 1056 |
+| `be5927c` | P3 | expected: "2.0 KB/s" but was: "0 B/s" and expected: "1.0 KB/s" but was: "0 B/s". | 1060 |
+| `9450d2e` | P4 | Expecting actual: ["started","started"] to contain exactly ["started","completed","stopped"]; | 1078 |
+| `fd8fe0f` | docs: record P4 commit hash in FIX_REPORT | n/a (documentation or test-only commit) | 1078 |
+| `e5162ff` | P5 | expected: 2000L but was: 0L (totalUploaded); expected: 800L but was: 0L. | 1082 |
+| `feb181a` | docs: record P5 commit hash in FIX_REPORT | n/a (documentation or test-only commit) | 1082 |
+| `a4a78e9` | P6 | expected: 700L but was: 0L; expected: 20480L but was: 0L; expected: 7777L but was: 0L. | 1085 |
+| `92819f6` | docs: record P6 commit hash in FIX_REPORT | n/a (documentation or test-only commit) | 1085 |
+| `0742756` | P7 | Expected size: 1 but was: 0 (no event published); Wanted but not invoked: scheduleAtFixedRate; | 1088 |
+| `ec33994` | docs: record P7 commit hash in FIX_REPORT | n/a (documentation or test-only commit) | 1088 |
+| `2edd246` | feat(core): keep seeding after completion with inj | Expecting value to be true but was false (session stopped right after completion, runner.isAlive()). | 1093 |
+| `26d2a9c` | fix(core): list inbound peers in the peer table wi | Expected size: 2 but was: 1 (one outbound and one inbound peer). | 1094 |
+| `c3d2b58` | P10 | Expecting value to be true but was false (ping and bootstrap). | 1098 |
+| `f9d9d41` | P12 | Expecting a throwable with cause being an instance of KrpcException but was java.util.concurrent.TimeoutException. | 1100 |
+| `f411c38` | P8 | expected: "e" but was: "r" (bad/expired token accepted), Expected size: 20 but was: 5 (token length), | 1108 |
+| `0129c45` | P9 | Expected size: 208 but was: 0 (get_peers); SocketTimeoutException: Receive timed out (find_node and unknown | 1112 |
+| `afeeeab` | P11 | unit tests against stubs (18 failures, 3 errors); node level: Expecting ArrayList: ... to contain peer | 1145 |
+| `48e4deb` | build: add build.dir property so CLI builds use a  | 0 skipped. All RED/GREEN runs from here on use -Dbuild.dir=target-cli. | 1145 |
+| `9db6ea2` | feat(dht): run bucket refresh on the injected runn | Expecting path ... to exist (nothing written on stop); refresh is scheduled on the injected | 1150 |
+| `dd1225e` | P14, W6 | limiter tests against a grant-everything stub: 7 of 10 failed on assertions (e.g. Expecting actual: 1024000+ to | 1124 |
+| `7557263` | P15, W9 | IPBanlistFormatsTest: Expecting value to be true but was false (IPv6, persistence), expected: 2 (eMule), | 1154 |
+| `ffa8bd8` | P13, W1 | reads returned zeros (expected: [74, -128, ...]), blocking/timeout tests failed (Expecting code to raise a | 1191 |
+| `27c1c83` | feat(gui): one shared Config, session manager, lim | expected: 7 but was: 50, Expecting actual not to be null (no shared limiter), Expecting value to be true but was | 1195 |
+| `0b3ce49` | refactor(core): delete DownloadCoordinator, move p | counted, announced as invalid and requested again). RED: ConditionTimeoutException (nothing was counted or published). | 1185 |
+| `d0785c7` | P19 | JsonTest 13 failures + 3 errors against the stub (expected: ... but was: null, Expecting code to raise a throwable); | 1209 |
+| `4a93d89` | P18 | this wiring existed already, so it is a characterisation test and was never RED); | 1244 |
+| `058a34e` | P16, W12 | FilePieceMapTest 4 of 6 and PieceManagerLevelsTest 5 of 6 failed on assertions against no-op stubs; | 1264 |
+| `7bc70c0` | P17 | SystemTrayManagerTest 11 of 12 failed on assertions (the stub installed the tray but did nothing; the twelfth, "tray | 1277 |
+| `929b1b0` | feat(net): one shared inbound listener owned by th | SharedInboundListenerTest (8 tests): 6 of 7 failed against the old code (IOException: Info hash mismatch for the | 1285 |
+| `bd856d6` | W4 | Tests (all written after the implementation, so there is no RED run; instead the checks below): | 1308 |
+| `f41c523` | W3 | Tests: UtPexTest (7, RED against a stub: 5 assertion failures, 2 "Unexpected end of data"), PexSessionTest (7: handshake | 1322 |
+| `ff13d1c` | W5 | arrived (flaky TorrentSessionPieceEventsTest). RED: new test with FakeSeeder.duplicatingBlocks() (extra events), then fixed. | 1328 |
+| `5b84f5a` | feat(gui): close to tray with a config option, DHT | Tests: CloseRequestPresenterTest (4, RED: 2 assertion failures against a stub that always quit), ConfigSettingsTest and | 1338 |
+| `e402b9c` | B1 | Tests: ChokerBep3Test (6; RED: 5 assertion failures against a stub), TorrentSessionSeedingTest +1 (uploadSlots=1 with | 1345 |
+| `193a712` | B2 | Tests: PeerScoringTest (3; RED: 2 assertion failures against a stub that never banned), PeerConnectionManagerEvictionTest | 1353 |
+| `1bd6937` | B3 | Tests: EndgameSchedulerTest (5; RED: 5 assertion failures against a stub), EndgameSessionTest (2, two gated | 1360 |
+| `90d721b` | B5 | Tests: TorrentQueueManagerTest (10; RED: 10 assertion failures against a stub), HeadlessServerQueueTest (2, over REST), | 1375 |
+| `0b43b54` | B8 | Tests: KeepAliveManagerTest (6; RED: 5 assertion failures against a stub), KeepAliveSessionTest (2, FakeSeeders on an | 1374 |
+| `d9b28cc` | C1 | long-running ones are dispatched; usage text in the README equals --help). RED: 23 failures and 3 errors against a stub. | 1330 |
+| `fa6c087` | C2 | New guards: ReachabilityGuardTest (E2; reads the compiled class graph from the three entry points; RED listed 50-odd | 1256 |
+| `3ae66c1` | C8 | Speed tab: SpeedGraph is now built from two rate suppliers and a new gui/presenter/SpeedHistory (samples in KB/s, window, current/average/pe | 1161 |
+| `b52e364` | C9 | Rotating file logger: RotatingFileLogger is now the only file sink of Logger; the old append-only Files.writeString path is gone (consolidat | 1259 |
+| `969c6a7` | C10 | Bug found: EventBus.publish looked subscribers up by the exact class of the event, so the WebSocket publisher's subscribe(TorrentEvent.class | 1267 |
+| `ffa7f0f` | D1 | Tests: HeadlessServerParityTest (9): subsystems all true after start and all false after stop, /health body, 503 when a subsystem is down, d | 1278 |
+| `215b252` | D2 | completeFilesAreRecognisedAtStartAndServedToALeecher... failed with ConditionTimeoutException: Condition with Lambda expression in ExistingF | 1290 |
+| `51f2cf3` | D3 | none observed. These tests exercise behaviour that already existed and passed on their first run (the only fix was a call to a method that d | 1293 |
+| `50de45b` | D4 | noBuildFileSkipsTestsOrToleratesAnEmptyRun: Expecting empty but was: [".github\workflows\ci.yml:148 -> failIfNoTests=false", "ci.yml:146 ->  | 1298 |
+| `77cad99` | E1 | Expecting empty but was: 18 hits in 9 files: TorrentSession:75 and :77 (TODO), :250 (simplif, in production), :2816 (Reserved for future, @S | 1301 |
+| `ee4f91c` | E3 | see section (no single failure message recorded) | 1301 |
+| `350fef2` | E4 | FormatUtilsTest and TorrentSessionPeerIdTest expected the prefix -PN1000- and got expected: <-PN1000-> but was: <-PN0100->; ReadmeIdentityTe | 1304 |
+
+## Final test counts
+
+| Suite | Run | Failed | Errors | Skipped |
+|---|---|---|---|---|
+| Unit (surefire, `mvn clean verify`) | 1356 | 0 | 0 | 0 |
+| Integration (failsafe, the ten D2 scenarios) | 10 | 0 | 0 | 0 |
+| Stress (failsafe, `-Pstress`, the three D3 tests) | 3 | 0 | 0 | 0 |
+
+`check-test-reports.sh` run on both report sets: `Tests run: 1366, skipped: 0` (unit + integration) and `Tests run: 3, skipped: 0` (stress), exit 0. Javac-only build (`-Dbuild.dir=target-cli`). The commit baseline `c3fdde1` had 1030 test annotations; HEAD has 1304.
+
+## Coverage (JaCoCo)
+
+| | Line | Branch |
+|---|---|---|
+| Gate before | 0.18 | 0.16 |
+| Measured, unit tests alone | 74.95% | 65.94% |
+| Measured, unit + integration | 75.34% | 66.65% |
+| Gate now | 0.72 | 0.63 |
+
+## E6: last verification
+
+- `mvn -B clean verify -Dbuild.dir=target-cli` on HEAD (including failsafe and the new JaCoCo gates): 1356 + 10 run, 0 failed, 0 errors, 0 skipped, "All coverage checks have been met", BUILD SUCCESS.
+- Nightly stress command (`mvn clean test-compile failsafe:integration-test failsafe:verify -Pstress`): 3 run, 0 failed, 0 skipped.
+- `check-test-reports.sh` on both report sets: exit 0 (see above).
+- Trailer check: 0 matches; every one of the 55 commits is by the same author.
+- **Docker**: `docker build -f docker/Dockerfile` succeeded from a tree whose `src/main` and `docker/` equal the final commit; a container started from it became `healthy` through its own `HEALTHCHECK`, and `curl /health` answered `{"status":"ok","subsystems":{"rest":true,"websocket":true,"statsTicker":true,"streaming":true,"peerListener":true,"queue":true}}` with HTTP 200. (The Docker daemon was not running at first; I started Docker Desktop to do this.)
+
+## Open items
+
+Each is something that is not done or not proven, with the reason.
+
+1. **Multi-file torrents are written without the torrent-name root folder** (`out/a.bin`, not `out/album/a.bin`). Found in D2; changing it moves users' existing files, so it needs a decision.
+2. **Each session owns its own DHT node** instead of one shared node per application; correct but wasteful with many torrents.
+3. **Port mapping is only tested against fakes** (UPnP gateway, NAT-PMP and PCP servers); no test talks to a real router.
+4. **PEX does not set the encryption flag** of the peers it advertises.
+5. **MSE: the branch where the initiator's offer is answered with plaintext selection is untested.**
+6. **A failed piece blames every peer that contributed a block**, not the one that sent the bad block (the corrupt-peer scenario passes because the honest peer sends its blocks without corruption; with two honest contributors to one bad piece both are blamed).
+7. **Start-task race**: a small window between the "is this torrent wanted" check and the start task in the queue.
+8. **B8 re-request clause** (requests of a dropped silent peer are re-issued) is proven only indirectly, through the completed download.
+9. **No file preallocation and no move-on-complete** feature.
+10. **README commands that need the network are validated, not executed** (`ReadmeCliExamplesTest` compares usage text; the examples that fetch from a tracker are covered by loopback tests of the same commands).
+11. **`Main`'s crash handler install is covered by `CrashHandlerTest`, not by a launch test.**
+12. **Neither the GUI nor the server restores the torrent list across restarts**; only the per-torrent download state is resumed when the torrent is added again.
+13. **`PeerController.getAllPeers` appears unused**; the class-level reachability guard cannot see an unused method.
+14. **The stream server listens on 127.0.0.1 only**, so it is not reachable from outside a Docker container (README says so).
+15. **`docker/Dockerfile` builds the jar with `-DskipTests`**, after CI has run the tests; `BuildConfigurationGuardTest` does not scan the Dockerfile.
+16. **Mutation proofs are missing** for D2 scenarios 1, 3, 5, 8, 9, 10 and for all three D3 tests (only scenarios 2, 4, 6, 7 were broken on purpose).
+17. **Commit hygiene deviations**: from D2 on, the full `mvn clean verify` was run once on the combined tree (and again on the final commit), not on each commit's own tree; the edits to `TorrentSession.java` for E1 are in the D2 commit because both items touched that file.
+18. **`CliDownloadThroughMainIntegrationTest` calls `Main.main`**, which exits the JVM on failure; a failing download would show as a crashed Failsafe fork rather than an assertion message.
+19. **The "tests after" column is a static annotation count**, not a run count, for every commit; the run counts are only the three in the final-counts table.
+
+## What still differs from a production BitTorrent client
+
+PeerNexus implements BEPs 3, 5, 9, 10, 11, 12, 15 and 23, message stream encryption, UPnP/NAT-PMP/PCP port mapping, queueing, speed limits, bans and blocklists, streaming with HTTP Range, a JavaFX GUI, a CLI and a REST/WebSocket server, and every one of those is exercised by tests on loopback. What it does not have: uTP (BEP 29) and so no transfers that survive carrier-grade NAT the way uTP does, the Fast Extension (BEP 6), local service discovery (BEP 14), web seeds (BEP 19), v2 torrents and hybrid hashes (BEP 52), IPv6 in the DHT, a share-ratio or seeding-time policy, bandwidth schedules, per-file preallocation and a restored torrent list after a restart. More importantly it has never run against the public internet: all testing is against fakes on 127.0.0.x, so behaviour under real-world loss, NAT, misbehaving peers, trackers that rate-limit, large swarms and long uptimes (memory, file-handle and thread growth) is unmeasured, and the DHT has only been exercised with up to 100 cooperative loopback nodes.
