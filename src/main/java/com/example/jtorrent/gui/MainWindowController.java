@@ -421,6 +421,18 @@ public class MainWindowController {
   /**
    * Get the application configuration.
    */
+  /**
+   * Write a diagnostic dump (system, settings, torrents, metrics, log tail; never the web password).
+   *
+   * @param directory where the file goes
+   * @return the file written
+   * @throws java.io.IOException if it cannot be written
+   */
+  public java.nio.file.Path saveDiagnostics(java.nio.file.Path directory) throws java.io.IOException {
+    return com.example.jtorrent.core.DiagnosticReport.write(directory, "gui", services.sessions(), config,
+        com.example.jtorrent.logging.PerformanceMetrics.shared(), com.example.jtorrent.logging.Logger.getLogFile());
+  }
+
   public Config getConfig() {
     return config;
   }

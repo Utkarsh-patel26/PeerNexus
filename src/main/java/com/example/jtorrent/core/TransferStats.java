@@ -1,5 +1,6 @@
 package com.example.jtorrent.core;
 
+import com.example.jtorrent.logging.PerformanceMetrics;
 import com.example.jtorrent.logging.Logger;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -67,6 +68,7 @@ public class TransferStats {
         downloadedBlocks.incrementAndGet();
         downloadedBytes.addAndGet(bytes);
         downloadRate.record(bytes);
+    PerformanceMetrics.shared().incrementCounter(PerformanceMetrics.BYTES_DOWNLOADED, bytes);
     }
 
     /**
@@ -85,6 +87,7 @@ public class TransferStats {
         uploadedBlocks.incrementAndGet();
         uploadedBytes.addAndGet(bytes);
         uploadRate.record(bytes);
+        PerformanceMetrics.shared().incrementCounter(PerformanceMetrics.BYTES_UPLOADED, bytes);
     }
 
     /**
@@ -99,6 +102,7 @@ public class TransferStats {
      */
     public void recordPeerConnected() {
         peersConnected.incrementAndGet();
+        PerformanceMetrics.shared().incrementCounter(PerformanceMetrics.PEERS_CONNECTED);
     }
 
     /**
@@ -130,6 +134,7 @@ public class TransferStats {
      */
     public void recordPieceCompleted() {
         piecesCompleted.incrementAndGet();
+        PerformanceMetrics.shared().incrementCounter(PerformanceMetrics.PIECES_DOWNLOADED);
     }
 
     /**

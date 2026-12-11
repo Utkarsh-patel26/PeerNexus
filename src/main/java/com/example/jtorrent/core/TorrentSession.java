@@ -1,5 +1,6 @@
 package com.example.jtorrent.core;
 
+import com.example.jtorrent.logging.PerformanceMetrics;
 import com.example.jtorrent.config.Config;
 import com.example.jtorrent.dht.DhtNode;
 import com.example.jtorrent.dht.MagnetLink;
@@ -818,6 +819,16 @@ public class TorrentSession implements PeerControl, TransferView {
       }
     }
     return kept;
+  }
+
+  /**
+   * Block requests sent to peers and not yet answered.
+   *
+   * @return outstanding requests
+   */
+  public int getPendingRequestCount() {
+    BlockRequestTracker tracker = requestTracker;
+    return tracker == null ? 0 : tracker.getTotalRequestCount();
   }
 
   BlockRequestTracker requestTracker() {
@@ -1819,6 +1830,7 @@ public class TorrentSession implements PeerControl, TransferView {
       PeerStats chokerStats = choker.addPeer(peerIdStr);
       peerIdToConnection.put(peerIdStr, peer);
       inboundPeers.put(remoteAddress, new ActivePeer(remoteAddress, peer, chokerStats));
+      PerformanceMetrics.shared().incrementCounter(PerformanceMetrics.PEERS_CONNECTED);
 
       // Send our bitfield
       java.util.BitSet ourBitfield = pieceManager.getCompleteBitfield();
@@ -2787,6 +2799,7 @@ public class TorrentSession implements PeerControl, TransferView {
           boolean valid = pieceVerifier.verifyPiece(pieceIndex);
           if (valid) {
             pieceManager.setPieceState(pieceIndex, PieceState.COMPLETE);
+            PerformanceMetrics.shared().incrementCounter(PerformanceMetrics.PIECES_VERIFIED);
             logger.info("✓ Piece %d verified and marked COMPLETE", pieceIndex);
             blamePieceContributors(pieceIndex, true);
             announcePiece(pieceIndex, true);
@@ -2802,6 +2815,7 @@ public class TorrentSession implements PeerControl, TransferView {
             logger.warn("✗ Piece %d verification FAILED (failure #%d) - will re-download", pieceIndex,
                 verificationFailures.incrementAndGet());
             pieceManager.setPieceState(pieceIndex, PieceState.MISSING);
+            PerformanceMetrics.shared().incrementCounter(PerformanceMetrics.PIECES_FAILED);
             blamePieceContributors(pieceIndex, false);
             announcePiece(pieceIndex, false);
           }
@@ -3035,6 +3049,7 @@ public class TorrentSession implements PeerControl, TransferView {
    */
   public void onPeerDisconnected(InetSocketAddress address) {
     handshakenPeers.remove(address);
+    PerformanceMetrics.shared().incrementCounter(PerformanceMetrics.PEERS_DISCONNECTED);
   }
 
   /**

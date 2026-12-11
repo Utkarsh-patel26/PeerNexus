@@ -23,10 +23,14 @@ public final class Main {
   public static void main(String[] args) {
     Cli cli = new Cli(System.out, System.err,
         launchArgs -> {
+          com.example.jtorrent.logging.DiagnosticDump.installCrashHandler(java.nio.file.Path.of("diagnostics"));
           JTorrentApplication.setLaunchArguments(launchArgs);
           Application.launch(JTorrentApplication.class, launchArgs.toArray(new String[0]));
         },
-        launchArgs -> HeadlessServer.main(launchArgs.toArray(new String[0])));
+        launchArgs -> {
+          com.example.jtorrent.logging.DiagnosticDump.installCrashHandler(java.nio.file.Path.of("diagnostics"));
+          HeadlessServer.main(launchArgs.toArray(new String[0]));
+        });
     int code = cli.run(args);
     if (code != 0) {
       System.exit(code);

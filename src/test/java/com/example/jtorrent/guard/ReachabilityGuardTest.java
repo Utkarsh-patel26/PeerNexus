@@ -42,10 +42,7 @@ class ReachabilityGuardTest {
             Map.entry("com.example.jtorrent.events.PeerConnectedEvent", "C10"),
             Map.entry("com.example.jtorrent.events.PeerDisconnectedEvent", "C10"),
             Map.entry("com.example.jtorrent.events.TorrentStateChangedEvent", "C10"),
-            Map.entry("com.example.jtorrent.events.TrackerResponseEvent", "C10"),
-            Map.entry("com.example.jtorrent.logging.DiagnosticDump", "C9"),
-            Map.entry("com.example.jtorrent.logging.PerformanceMetrics", "C9"),
-            Map.entry("com.example.jtorrent.logging.RotatingFileLogger", "C9"));
+            Map.entry("com.example.jtorrent.events.TrackerResponseEvent", "C10"));
 
     private static final String PACKAGE_PATH = "com/example/jtorrent/";
     private static final Pattern DESCRIPTOR_CLASS = Pattern.compile("L(com/example/jtorrent/[A-Za-z0-9_$/]+);");

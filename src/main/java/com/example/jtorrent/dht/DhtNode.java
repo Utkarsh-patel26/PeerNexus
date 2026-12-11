@@ -1,5 +1,6 @@
 package com.example.jtorrent.dht;
 
+import com.example.jtorrent.logging.PerformanceMetrics;
 import com.example.jtorrent.logging.Logger;
 import com.example.jtorrent.parser.BencodeParser;
 import java.io.IOException;
@@ -360,6 +361,7 @@ public class DhtNode implements AutoCloseable {
   private CompletableFuture<Map<String, Object>> query(InetSocketAddress address, String method,
       Map<String, Object> args) {
     byte[] txn = nextTransactionId();
+    PerformanceMetrics.shared().incrementCounter(PerformanceMetrics.DHT_QUERIES);
     String key = new String(txn, java.nio.charset.StandardCharsets.ISO_8859_1);
     CompletableFuture<Map<String, Object>> future = new CompletableFuture<>();
     future.orTimeout(settings.requestTimeoutMillis(), TimeUnit.MILLISECONDS);

@@ -13,6 +13,8 @@
   "pexEnabled": true,
   "logLevel": "INFO",
   "logFile": "./logs/jtorrent.log",
+  "logMaxFileKB": 10240,
+  "logBackupCount": 5,
   "blocklistPath": "",
   "encryption": "disabled",
   "metadataConnectTimeoutMs": 15000,

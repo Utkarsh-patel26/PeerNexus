@@ -37,6 +37,8 @@ public class HeadlessServer {
 
         RestRouter router = new RestRouter(torrentController, peerController, statsController,
                 new SettingsController(sessionManager, store));
+        router.setObservability(new ObservabilityController(sessionManager, config,
+                com.example.jtorrent.logging.PerformanceMetrics.shared()));
         AuthManager authManager = new AuthManager(config.getWebPassword());
 
         this.streamingManager = new StreamingManager(config.getStreamPort());

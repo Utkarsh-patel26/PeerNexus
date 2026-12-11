@@ -64,6 +64,8 @@ public class Config {
   // Logging settings
   private String logLevel = "INFO";
   private String logFile = null;
+  private int logMaxFileKB = 10240;
+  private int logBackupCount = 5;
   private String blocklistPath = "";
 
   // Advanced settings
@@ -151,6 +153,8 @@ public class Config {
     config.pieceTimeout = intValue(map, "pieceTimeoutMs", config.pieceTimeout);
     config.requestQueueSize = intValue(map, "requestQueueSize", config.requestQueueSize);
     config.peerTimeoutSeconds = intValue(map, "peerTimeoutSeconds", config.peerTimeoutSeconds);
+    config.logMaxFileKB = Math.max(1, intValue(map, "logMaxFileKB", config.logMaxFileKB));
+    config.logBackupCount = Math.max(1, intValue(map, "logBackupCount", config.logBackupCount));
     config.maxActiveDownloads = intValue(map, "maxActiveDownloads", config.maxActiveDownloads);
     config.maxActiveSeeds = intValue(map, "maxActiveSeeds", config.maxActiveSeeds);
     config.maxActiveTorrents = intValue(map, "maxActiveTorrents", config.maxActiveTorrents);
@@ -260,6 +264,8 @@ public class Config {
     map.put("pieceTimeoutMs", pieceTimeout);
     map.put("requestQueueSize", requestQueueSize);
     map.put("peerTimeoutSeconds", peerTimeoutSeconds);
+    map.put("logMaxFileKB", logMaxFileKB);
+    map.put("logBackupCount", logBackupCount);
     map.put("maxActiveDownloads", maxActiveDownloads);
     map.put("maxActiveSeeds", maxActiveSeeds);
     map.put("maxActiveTorrents", maxActiveTorrents);
@@ -435,6 +441,32 @@ public class Config {
 
   public String getLogFile() {
     return logFile;
+  }
+
+  /**
+   * Size at which the log file is rotated.
+   *
+   * @return kilobytes
+   */
+  public int getLogMaxFileKB() {
+    return logMaxFileKB;
+  }
+
+  public void setLogMaxFileKB(int kb) {
+    this.logMaxFileKB = Math.max(1, kb);
+  }
+
+  /**
+   * How many rotated log files are kept next to the current one.
+   *
+   * @return number of files
+   */
+  public int getLogBackupCount() {
+    return logBackupCount;
+  }
+
+  public void setLogBackupCount(int count) {
+    this.logBackupCount = Math.max(1, count);
   }
 
   /**
@@ -692,6 +724,8 @@ public class Config {
     copy.pieceTimeout = this.pieceTimeout;
     copy.requestQueueSize = this.requestQueueSize;
     copy.peerTimeoutSeconds = this.peerTimeoutSeconds;
+    copy.logMaxFileKB = this.logMaxFileKB;
+    copy.logBackupCount = this.logBackupCount;
     copy.maxActiveDownloads = this.maxActiveDownloads;
     copy.maxActiveSeeds = this.maxActiveSeeds;
     copy.maxActiveTorrents = this.maxActiveTorrents;
@@ -739,6 +773,8 @@ public class Config {
     this.pieceTimeout = other.pieceTimeout;
     this.requestQueueSize = other.requestQueueSize;
     this.peerTimeoutSeconds = other.peerTimeoutSeconds;
+    this.logMaxFileKB = other.logMaxFileKB;
+    this.logBackupCount = other.logBackupCount;
     this.maxActiveDownloads = other.maxActiveDownloads;
     this.maxActiveSeeds = other.maxActiveSeeds;
     this.maxActiveTorrents = other.maxActiveTorrents;

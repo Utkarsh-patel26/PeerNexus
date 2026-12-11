@@ -52,6 +52,22 @@ class MainWindowSmokeTest {
     }
 
     @Test
+    void assertHelpOffersSaveDiagnosticsAndItWritesADumpWithoutThePassword(FxRobot robot) throws Exception {
+        javafx.scene.control.MenuBar menuBar = robot.lookup(".menu-bar").queryAs(javafx.scene.control.MenuBar.class);
+        List<String> help = menuBar.getMenus().stream().filter(m -> m.getText().equals("Help"))
+                .flatMap(m -> m.getItems().stream()).map(javafx.scene.control.MenuItem::getText).toList();
+        assertThat(help).contains("About", "Save diagnostics...");
+
+        controller.getConfig().setWebPassword("smoke-secret-pw");
+        Path target = Files.createDirectories(dir.resolve("diag"));
+        Path file = controller.saveDiagnostics(target);
+
+        assertThat(file).isNotNull().exists().hasParent(target);
+        String text = Files.readString(file);
+        assertThat(text).contains("JTorrent Diagnostic Dump").contains("webPassword: ").doesNotContain("smoke-secret-pw");
+    }
+
+    @Test
     void assertTheWindowShowsTheSpeedLogAndTrackerTabsAndTheRealVersion(FxRobot robot) throws Exception {
         TabPane tabs = robot.lookup(".details-tab-pane").queryAs(TabPane.class);
 

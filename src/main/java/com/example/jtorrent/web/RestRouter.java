@@ -20,6 +20,7 @@ public class RestRouter {
     private final PeerController peerController;
     private final StatsController statsController;
     private final SettingsController settingsController;
+    private ObservabilityController observability;
 
     public RestRouter(TorrentController torrentController, PeerController peerController,
             StatsController statsController) {
@@ -56,6 +57,17 @@ public class RestRouter {
             register("GET", "/api/settings/queue", (ex, params) -> settingsController.getQueue());
             register("PUT", "/api/settings/queue", (ex, params) -> settingsController.putQueue(readBody(ex)));
         }
+    }
+
+    /**
+     * Add {@code GET /api/metrics} and {@code GET /api/diagnostics}.
+     *
+     * @param controller serves them
+     */
+    public void setObservability(ObservabilityController controller) {
+        this.observability = controller;
+        register("GET", "/api/metrics", (ex, params) -> observability.metrics(ex));
+        register("GET", "/api/diagnostics", (ex, params) -> observability.diagnostics(ex));
     }
 
     private void register(String method, String pattern,

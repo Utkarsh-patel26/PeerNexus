@@ -93,6 +93,8 @@ Under the hood, PeerNexus implements eight BitTorrent Enhancement Proposals (BEP
 ### Ops & Observability
 - **Multi-stage Docker build** — Maven builder → minimal JRE 21 image, non-root user
 - **Health endpoint** — `GET /api/stats` for container health checks
+- **Metrics and diagnostics** — `GET /api/metrics` (JSON, or Prometheus text with `Accept: text/plain`) and `GET /api/diagnostics` (text dump; also Help → Save diagnostics and `debug dump`); the web password is never included
+- **Rotating log file** — `logFile`, `logLevel`, `logMaxFileKB` and `logBackupCount` control the log; the GUI Log tab follows it
 - **Structured logging** — configurable log level and file output
 - **SBOM generation** — CycloneDX software bill of materials on every release
 - **Security scanning** — CodeQL, OWASP Dependency-Check, Trivy, Gitleaks
@@ -378,6 +380,12 @@ java -jar target/jtorrent-gui.jar validate-torrent ubuntu.torrent
 java -jar target/jtorrent-gui.jar debug announce <torrent-file> --tracker http://tracker.example.com/announce
 ```
 
+To collect what a bug report needs (system, settings, log tail; the web password is never included):
+
+```bash
+java -jar target/jtorrent-gui.jar debug dump --output diagnostics
+```
+
 ---
 
 ### 4. Docker
@@ -539,6 +547,7 @@ Commands:
   validate-torrent <torrent>       Check a torrent file and print what it contains
   debug announce <torrent> --tracker <uri>
                                    Send one announce to a tracker and print the answer
+  debug dump [--output <dir>]      Write a diagnostic dump (system, config, log tail; no password)
   help, --help, -h                 Show this text
   --version                        Show the version
 
@@ -594,7 +603,9 @@ cp config.example.json config.json
 
   // Logging
   "logLevel": "INFO",                // DEBUG | INFO | WARN | ERROR
-  "logFile": "./logs/jtorrent.log"
+  "logFile": "./logs/jtorrent.log",      // rotated at logMaxFileKB, logBackupCount old files kept
+  "logMaxFileKB": 10240,
+  "logBackupCount": 5
 }
 ```
 

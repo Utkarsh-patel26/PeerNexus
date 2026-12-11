@@ -837,7 +837,7 @@ A2 text: `IPv6Support` is not used, see 6.4.
   pending list, which only looked reachable earlier through the deleted `PexManager`); after adding it, the guard tests
   were run on their own and pass; nothing else changed.
 
-## C8: GUI panels show live data (commit `PENDING-C8`)
+## C8: GUI panels show live data (commit `3ae66c1`)
 
 - **Speed tab**: `SpeedGraph` is now built from two rate suppliers and a new `gui/presenter/SpeedHistory` (samples in KB/s, window, current/average/peak). The main window feeds it the summed `TransferView` rates of every session. Tests `SpeedHistoryTest` (5). RED: 4 assertion failures against a stub.
 - **Log tab**: `LogViewerPanel` follows the logger's file through `gui/presenter/LogTailer` (appends, partial lines, truncation/rotation, stack-trace continuation lines, level and text filter). Tests `LogTailerTest` (7). RED: 7 assertion failures against a stub. Consolidation: `LogStore` and `LogEntry` (an in-memory copy nothing fed) deleted with their tests; the file is the single source.
@@ -850,6 +850,18 @@ A2 text: `IPv6Support` is not used, see 6.4.
 - Reachability: `SpeedGraph`, `LogViewerPanel`, `LogStore`, `LogEntry` removed from the pending list.
 - Open: the `AboutDialog` GitHub URL still reads `yourusername`; E1 will force a decision.
 
+## C9: logging, metrics and diagnostics (commit `PENDING-C9`)
+
+- **Rotating file logger**: `RotatingFileLogger` is now the only file sink of `Logger`; the old append-only `Files.writeString` path is gone (consolidation: two writers did one job, the rotating one kept). It writes synchronously (the old 10 000-entry queue dropped lines when full and made tests racy), counts bytes not characters, and rotates `app.log` to `.1`..`.N`. Level, file, `logMaxFileKB` (10240) and `logBackupCount` (5) come from `Config`, applied by `LoggingSettings.apply`. Tests `RotatingFileLoggerTest` (4). RED: size rotation and byte counting failed on assertions (no `.1` file); the other two were already true.
+- **Restored tests**: my C8 `git rm -r` of the logging test folder also deleted `LoggerTest`, `LoggingSettingsTest`, `PerformanceMetricsTest` and `DiagnosticDumpTest`, which test live classes. They are back unchanged.
+- **Metrics fed from real paths** into `PerformanceMetrics.shared()`: bytes, peers connected/disconnected and pieces from `TransferStats` and `TorrentSession`; verified/failed pieces at verification; disk reads/writes in `DiskManager`; tracker announces and response time in `TrackerAnnouncer`; DHT queries in `DhtNode`; gauges (torrents, peers, pending requests, rates) refreshed at scrape time. Unfed constants `PIECE_DOWNLOAD_TIME_MS` and `DISK_CACHE_SIZE` deleted. Tests `MetricsFeedTest` (2, loopback download with a corrupt peer, and seeding to a leecher). RED: awaits on the counters timed out. The upload test's first run failed on setup, so it was mutation-checked (removing the `BYTES_UPLOADED` feed makes it time out).
+- **Exports**: `PerformanceMetrics.toMap()` and `toPrometheus()`; `MetricsExportTest` (3), RED against stubs.
+- **`GET /api/metrics`** (JSON, Prometheus text with `Accept: text/plain`) and **`GET /api/diagnostics`** (text) through `ObservabilityController`; `HeadlessServerObservabilityTest` (4) including 401 without the password. RED: all 4 (404 JSON). `WebServer` no longer overwrites a handler's Content-Type.
+- **Diagnostics**: `core/DiagnosticReport` builds one report (system, version, config, torrents, metrics, last 200 log lines) for the GUI (Help, Save diagnostics...), CLI `debug dump [--output dir]` and the REST endpoint; the web password is replaced by `***` and removed from the whole text, also where a log line repeats it. `DiagnosticDump.render` split from the file writing. Tests `DiagnosticReportTest` (4), `CliDebugDumpTest` (2), and two cases in `MainWindowSmokeTest`.
+- Reachability: `DiagnosticDump`, `PerformanceMetrics`, `RotatingFileLogger` removed from the pending list.
+- README: feature bullets, `logMaxFileKB`/`logBackupCount` in the config sample, `debug dump` in usage; `config.example.json` updated.
+- `DiagnosticDump.installCrashHandler` was dead code: now installed by `Main` for the GUI and server commands (writes `diagnostics/diagnostic-dump_crash_*.txt`), its pointless re-throw replaced by a printed stack trace. `CrashHandlerTest` (1). The handler install itself is wiring in `Main`, covered only by the handler test, not by a launch test.
+
 ## Not started
 
 P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20,
@@ -858,5 +870,5 @@ final test counts / coverage before-after / README change list.
 
 ## Test counts so far
 
-Last full run: 1225 run (C8 adds 24 tests and deletes the unused log store tests) (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
+Last full run: 1324 run (C9 adds 99 tests with the restored logging tests) (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
 16 % branch); before/after coverage figures will be added in the final report.

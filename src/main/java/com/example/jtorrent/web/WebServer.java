@@ -68,6 +68,8 @@ public class WebServer {
         server.createContext("/api/stats", new AuthenticatedHandler(this::handleStats));
         server.createContext("/api/settings", new AuthenticatedHandler(this::handleSettings));
         server.createContext("/api/peers", new AuthenticatedHandler(this::handlePeers));
+        server.createContext("/api/metrics", new AuthenticatedHandler(this::handleRouted));
+        server.createContext("/api/diagnostics", new AuthenticatedHandler(this::handleRouted));
 
         server.start();
         statsPublisher.start();
@@ -161,6 +163,11 @@ public class WebServer {
         sendResponse(exchange, response);
     }
 
+    private void handleRouted(HttpExchange exchange) throws IOException {
+        String response = router.route(exchange.getRequestMethod(), exchange.getRequestURI().getPath(), exchange);
+        sendResponse(exchange, response);
+    }
+
     private void handleStats(HttpExchange exchange) throws IOException {
         String response = router.route("GET", "/api/stats", exchange);
         sendResponse(exchange, response);
@@ -173,7 +180,9 @@ public class WebServer {
 
     private void sendResponse(HttpExchange exchange, String response) throws IOException {
         byte[] bytes = response.getBytes(StandardCharsets.UTF_8);
-        exchange.getResponseHeaders().set("Content-Type", "application/json");
+        if (!exchange.getResponseHeaders().containsKey("Content-Type")) {
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+        }
         if (exchange.getResponseCode() == -1) {
             exchange.sendResponseHeaders(200, bytes.length);
         }

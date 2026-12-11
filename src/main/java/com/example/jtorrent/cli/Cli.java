@@ -2,6 +2,8 @@ package com.example.jtorrent.cli;
 
 import com.example.jtorrent.config.Config;
 import com.example.jtorrent.config.ConfigStore;
+import com.example.jtorrent.core.DiagnosticReport;
+import com.example.jtorrent.logging.PerformanceMetrics;
 import com.example.jtorrent.core.TorrentSession;
 import com.example.jtorrent.logging.Logger;
 import com.example.jtorrent.logging.LoggingSettings;
@@ -157,8 +159,13 @@ public final class Cli {
     }
 
     private Optional<String> checkDebug(List<String> rest) {
+        if (!rest.isEmpty() && rest.get(0).equals("dump")) {
+            return checkOptions(rest.subList(1, rest.size()), TRANSFER_VALUE_OPTIONS, 0, 0,
+                    "debug dump [--config <file>] [--output <dir>]");
+        }
         if (rest.isEmpty() || !rest.get(0).equals("announce")) {
-            return Optional.of("debug needs a diagnostic: debug announce <torrent-file> --tracker <uri>");
+            return Optional.of("debug needs a diagnostic: debug announce <torrent-file> --tracker <uri> "
+                    + "or debug dump [--output <dir>]");
         }
         return checkOptions(rest.subList(1, rest.size()), Set.of("--tracker"), 1, 1,
                 "debug announce <torrent-file> --tracker <uri>");
@@ -260,6 +267,7 @@ public final class Cli {
             case "download", "magnet" -> download(invocation);
             case "create" -> create(invocation);
             case "validate-torrent", "validate" -> validate(invocation.positionals().get(0));
+            case "debug" -> invocation.positionals().get(0).equals("dump") ? dump(invocation) : announce(invocation);
             default -> announce(invocation);
         };
     }
@@ -378,6 +386,16 @@ public final class Cli {
         }
     }
 
+    private int dump(Invocation invocation) throws Exception {
+        Config config = new ConfigStore(LaunchOptions.configFile(invocation.options())).load();
+        String dir = option(invocation, "--output", "-o");
+        Path file = DiagnosticReport.write(Path.of(dir == null ? "diagnostics" : dir), "cli", null, config,
+                PerformanceMetrics.shared(), config.getLogFile() == null || config.getLogFile().isBlank() ? null
+                        : Path.of(config.getLogFile()));
+        out.println("Diagnostic dump written to " + file);
+        return 0;
+    }
+
     private int announce(Invocation invocation) throws Exception {
         List<String> positionals = invocation.positionals();
         File file = new File(positionals.get(positionals.size() - 1));
@@ -439,6 +457,7 @@ public final class Cli {
                 "  validate-torrent <torrent>       Check a torrent file and print what it contains",
                 "  debug announce <torrent> --tracker <uri>",
                 "                                   Send one announce to a tracker and print the answer",
+                "  debug dump [--output <dir>]      Write a diagnostic dump (system, config, log tail; no password)",
                 "  help, --help, -h                 Show this text",
                 "  --version                        Show the version",
                 "",

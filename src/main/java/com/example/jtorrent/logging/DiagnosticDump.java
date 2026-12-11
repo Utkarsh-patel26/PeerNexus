@@ -59,6 +59,27 @@ public class DiagnosticDump {
         String filename = String.format("diagnostic-dump_%s_%s.txt", reason, timestamp);
         Path dumpFile = outputDir.resolve(filename);
 
+        String text = render(reason, additionalContext, systemProperty);
+
+        Files.createDirectories(outputDir);
+        Files.writeString(dumpFile, text,
+                StandardOpenOption.CREATE,
+                StandardOpenOption.TRUNCATE_EXISTING);
+
+        logger.info("Diagnostic dump created: %s", dumpFile);
+        return dumpFile;
+    }
+
+    /**
+     * Build the text of a diagnostic dump without writing it.
+     *
+     * @param reason            reason for dump
+     * @param additionalContext sections to append (name, then value)
+     * @param systemProperty    source of system properties
+     * @return the dump text
+     */
+    public static String render(String reason, Map<String, Object> additionalContext,
+            java.util.function.Function<String, String> systemProperty) {
         StringBuilder dump = new StringBuilder();
 
         // Header
@@ -106,15 +127,7 @@ public class DiagnosticDump {
             }
             dump.append("\n");
         }
-
-        // Write to file
-        Files.createDirectories(outputDir);
-        Files.writeString(dumpFile, dump.toString(),
-                StandardOpenOption.CREATE,
-                StandardOpenOption.TRUNCATE_EXISTING);
-
-        logger.info("Diagnostic dump created: %s", dumpFile);
-        return dumpFile;
+        return dump.toString();
     }
 
     /**
@@ -265,12 +278,7 @@ public class DiagnosticDump {
                 logger.error("Failed to generate diagnostic dump", e);
             }
 
-            // Re-throw to allow normal exception handling
-            if (throwable instanceof RuntimeException) {
-                throw (RuntimeException) throwable;
-            } else if (throwable instanceof Error) {
-                throw (Error) throwable;
-            }
+            throwable.printStackTrace();
         });
 
         logger.info("Crash handler installed, dumps will be written to: %s", dumpDir);

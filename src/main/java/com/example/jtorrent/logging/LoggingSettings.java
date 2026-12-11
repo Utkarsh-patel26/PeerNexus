@@ -37,6 +37,7 @@ public final class LoggingSettings {
     Logger.LogLevel level = parseLevel(config.getLogLevel());
     String file = config.getLogFile();
     Logger.setGlobalLevel(level);
-    Logger.setLogFile(file == null || file.isBlank() ? null : Path.of(file));
+    Logger.setLogFile(file == null || file.isBlank() ? null : Path.of(file),
+        config.getLogMaxFileKB() * 1024L, config.getLogBackupCount());
   }
 }

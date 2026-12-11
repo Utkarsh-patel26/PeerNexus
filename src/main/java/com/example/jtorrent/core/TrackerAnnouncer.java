@@ -1,5 +1,6 @@
 package com.example.jtorrent.core;
 
+import com.example.jtorrent.logging.PerformanceMetrics;
 import com.example.jtorrent.logging.Logger;
 import com.example.jtorrent.tracker.AnnounceRequest;
 import com.example.jtorrent.tracker.AnnounceResponse;
@@ -119,9 +120,11 @@ public final class TrackerAnnouncer {
                     ? AnnounceRequest.Event.NONE : AnnounceRequest.Event.STARTED;
             state.lastAttemptMs = now;
             state.announces++;
+            PerformanceMetrics.shared().incrementCounter(PerformanceMetrics.TRACKER_ANNOUNCES);
             AnnounceResponse response;
             try {
                 response = transport.announce(trackerUrl, request(event));
+                PerformanceMetrics.shared().recordDuration(PerformanceMetrics.TRACKER_RESPONSE_TIME_MS, clock.getAsLong() - now);
             } catch (Exception e) {
                 state.status = TrackerStatus.State.FAILED;
                 state.message = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
