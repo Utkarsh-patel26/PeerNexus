@@ -450,7 +450,7 @@ public class TorrentSession implements PeerControl, TransferView {
       // Close disk manager
       if (diskManager != null) {
         try {
-          diskManager.close();
+          diskManager.closeForGood();
         } catch (IOException e) {
           logger.error("Failed to close disk manager", e);
         }
@@ -3229,6 +3229,7 @@ public class TorrentSession implements PeerControl, TransferView {
     }
 
     logger.info("Starting force recheck of all pieces...");
+    diskManager.reopen(); // the session is stopped, which closed the files for good; this check is asked for
     if (requestScheduler != null) {
       requestScheduler.endgame().reset();
     }
@@ -3281,7 +3282,7 @@ public class TorrentSession implements PeerControl, TransferView {
     } finally {
       // the recheck reopened the files to read them; a stopped session must not keep them open
       try {
-        diskManager.close();
+        diskManager.closeForGood();
       } catch (IOException e) {
         logger.error("Failed to close disk manager after recheck", e);
       }

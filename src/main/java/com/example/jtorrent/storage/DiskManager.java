@@ -25,6 +25,7 @@ public class DiskManager implements AutoCloseable {
   private final Map<String, RandomAccessFile> openFiles;
   private final ReadWriteLock lock = new ReentrantReadWriteLock();
   private final DiskCache cache;
+  private volatile boolean closed;
 
   public DiskManager(
       Path baseDir, List<FileEntry> files, int pieceLength, int pieceCount, long totalLength)
@@ -261,6 +262,9 @@ public class DiskManager implements AutoCloseable {
    * @throws IOException if open fails
    */
   private RandomAccessFile getOrOpenFile(FileEntry file) throws IOException {
+    if (closed) {
+      throw new IOException("The disk manager is closed: " + file.path());
+    }
     String pathKey = file.path();
     RandomAccessFile raf = openFiles.get(pathKey);
     if (raf == null) {
@@ -318,5 +322,26 @@ public class DiskManager implements AutoCloseable {
     } finally {
       lock.writeLock().unlock();
     }
+  }
+
+  /**
+   * Close every file and refuse all further access. A session that stopped uses this, so a worker that is still
+   * finishing a block cannot quietly reopen a file and keep it locked.
+   *
+   * @throws IOException never in practice; kept for symmetry with {@link #close()}
+   */
+  public void closeForGood() throws IOException {
+    lock.writeLock().lock();
+    try {
+      closed = true;
+      close();
+    } finally {
+      lock.writeLock().unlock();
+    }
+  }
+
+  /** Allow access again after {@link #closeForGood()}, for a check the user asked for on a stopped session. */
+  public void reopen() {
+    closed = false;
   }
 }
