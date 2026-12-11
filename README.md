@@ -53,9 +53,9 @@
 
 ## Overview
 
-**PeerNexus** is a production-grade BitTorrent client built from scratch in Java 21. It ships with a full JavaFX desktop GUI, a headless REST/WebSocket server mode, and a rich command-line interface — all in a single fat JAR. The same binary runs interactively on a developer's laptop or silently inside a Docker container.
+**PeerNexus** is a BitTorrent client built from scratch in Java 21 (version `1.0.0-SNAPSHOT`; `--version` prints it). It ships with a full JavaFX desktop GUI, a headless REST/WebSocket server mode, and a rich command-line interface — all in a single fat JAR. The same binary runs interactively on a developer's laptop or silently inside a Docker container.
 
-Under the hood, PeerNexus implements eight BitTorrent Enhancement Proposals (BEPs), a distributed hash table for trackerless peer discovery, peer exchange, UPnP port mapping, and an optional message-stream encryption layer. Downloads are managed through a pipeline of pluggable schedulers, rate limiters, and connection managers, with session state persisted to disk so downloads survive restarts.
+Under the hood, PeerNexus implements eight BitTorrent Enhancement Proposals (BEPs), a distributed hash table for trackerless peer discovery, peer exchange, UPnP port mapping, and an optional message-stream encryption layer. Downloads are managed by a request scheduler, token-bucket rate limiters and a connection manager, with the state of each download persisted to disk so a stopped download continues from the pieces it has. On the wire the client identifies itself with the peer id prefix `-PN1000-` (Azureus style, built from the version number).
 
 ---
 
@@ -295,7 +295,7 @@ Run without a display — suitable for servers, Docker containers, and CI.
 java -jar target/jtorrent-gui.jar serve
 ```
 
-`headless` is an alias for `serve`. The REST API listens on port **8080**, WebSocket stats on port **8081** and the media stream server on the configured stream port.
+`headless` is an alias for `serve`. The REST API listens on port **8080**, WebSocket stats on port **8081** and the media stream server on the stream port (default **8082**).
 
 **Custom ports:**
 ```bash
@@ -531,6 +531,7 @@ docker volume rm peernexus-downloads peernexus-state peernexus-logs
 | `6881` | UDP | DHT queries + UDP tracker |
 | `8080` | TCP | REST API |
 | `8081` | TCP | WebSocket stats |
+| `8082` | TCP | Media stream server (`streamPort`); listens on 127.0.0.1 only, so a Docker port mapping does not reach it |
 
 ---
 

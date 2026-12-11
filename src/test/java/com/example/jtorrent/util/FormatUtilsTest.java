@@ -42,7 +42,7 @@ class FormatUtilsTest {
 
         // Check prefix
         String prefix = new String(peerId, 0, 8, StandardCharsets.US_ASCII);
-        assertEquals("-PN0100-", prefix);
+        assertEquals("-PN1000-", prefix);
 
         // Check remaining bytes are digits
         for (int i = 8; i < 20; i++) {

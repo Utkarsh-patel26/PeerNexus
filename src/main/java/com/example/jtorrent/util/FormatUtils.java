@@ -11,9 +11,32 @@ public final class FormatUtils {
   private static final long KB = 1024L;
   private static final long MB = KB * 1024L;
   private static final long GB = MB * 1024L;
-  private static final byte[] PEER_ID_PREFIX = "-PN0100-".getBytes(StandardCharsets.US_ASCII);
+  private static final byte[] PEER_ID_PREFIX =
+      peerIdPrefix(BuildInfo.version()).getBytes(StandardCharsets.US_ASCII);
   private static final ThreadLocal<SecureRandom> RANDOM =
       ThreadLocal.withInitial(SecureRandom::new);
+
+  /**
+   * The client part of the peer id for a version, Azureus style: dash, two letters, four digits, dash.
+   *
+   * @param version project version such as {@code 1.0.0-SNAPSHOT}
+   * @return the prefix, for example {@code -PN1000-}
+   */
+  public static String peerIdPrefix(String version) {
+    String[] parts = version.split("[^0-9]+");
+    StringBuilder digits = new StringBuilder();
+    int found = 0;
+    for (String part : parts) {
+      if (!part.isEmpty() && found < 3) {
+        digits.append(Math.min(9, Integer.parseInt(part.length() > 4 ? "9" : part)));
+        found++;
+      }
+    }
+    while (digits.length() < 3) {
+      digits.append('0');
+    }
+    return "-PN" + digits + "0-";
+  }
 
   private FormatUtils() {
     throw new AssertionError("Utility class should not be instantiated");

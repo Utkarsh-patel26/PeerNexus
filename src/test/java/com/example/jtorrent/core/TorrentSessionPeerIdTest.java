@@ -30,7 +30,7 @@ class TorrentSessionPeerIdTest {
         byte[] id = sessionFor(URI.create("file:///none.torrent"), new Config()).getPeerId();
 
         assertThat(id).hasSize(20);
-        assertThat(new String(id, 0, 8, StandardCharsets.US_ASCII)).isEqualTo("-PN0100-");
+        assertThat(new String(id, 0, 8, StandardCharsets.US_ASCII)).isEqualTo("-PN1000-");
         assertThat(Arrays.copyOfRange(id, 8, 20)).isNotEqualTo(new byte[12]);
         for (int i = 8; i < 20; i++) {
             assertThat(id[i]).as("byte %d is printable", i).isBetween((byte) 0x21, (byte) 0x7e);

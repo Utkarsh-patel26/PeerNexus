@@ -953,7 +953,7 @@ RED: none observed. These tests exercise behaviour that already existed and pass
   - Wording only: `DownloadManagerPanel` doc comment, `BandwidthLimiter` ("a clock they control"), `RestRouter` (`PATH_PARAMETER`).
 - Consolidation: none needed.
 
-## E3: coverage gates raised to what is measured (commit `PENDING-E3`)
+## E3: coverage gates raised to what is measured (commit `ee4f91c`)
 
 | | Line | Branch |
 |---|---|---|
@@ -963,6 +963,23 @@ RED: none observed. These tests exercise behaviour that already existed and pass
 | **Gate now** (measured - 2 points, rounded down) | **0.72** | **0.63** |
 
 The gate is set from the unit-only figure because that is the data CI has when `jacoco:check` runs in the Build & Test job. README coverage sentence updated.
+
+## E4: README says what the program does (commit `PENDING-E4`)
+
+- RED: `FormatUtilsTest` and `TorrentSessionPeerIdTest` expected the prefix `-PN1000-` and got `expected: <-PN1000-> but was: <-PN0100->`; `ReadmeIdentityTest` (3 tests) failed on the missing id/version/port in the README.
+- **Client id**: `-PN0100-` read as version 0.1.0.0 in the Azureus scheme, while the project is 1.0.0. `FormatUtils.peerIdPrefix(version)` now builds the prefix from the build version (1.0.0-SNAPSHOT gives `-PN1000-`; a part above 9 is capped at 9; an unknown version gives `-PN0000-`) and the peer id uses `BuildInfo.version()`. The README states it, and the test compares it with what the build produces.
+- **Version**: the README states `1.0.0-SNAPSHOT` and that `--version` prints it; the test compares it with `BuildInfo.version()`.
+- **Stream port**: the README says the media stream server defaults to **8082** (the `Config` default; the test reads it from `Config`) and lists it in the port table. Honest caveat added there: it listens on 127.0.0.1 only, so `docker run -p` does not reach it (seen in the container log while verifying the image). The Dockerfile `EXPOSE` is unchanged for that reason.
+
+**Every README change in this branch since the audit** (commit of each in brackets):
+1. Overview: removed "production-grade" and "pluggable schedulers ... connection managers"; now names the real components, the version and the peer id prefix [E4].
+2. REST API: a table of every endpoint with `GET /health` semantics, and a note on the media stream server [D1; guarded by `ReadmeEndpointsTest`].
+3. Headless mode: the stream port default [E4].
+4. Port table: row for 8082 [E4].
+5. Testing: Transmission/Docker seeder instructions and `mvn package -DskipTests` removed; ten integration scenarios, stress tests and "How it's tested" added [D4].
+6. Coverage gate sentence 18/16 to 72/63 with the measured figures [E3].
+7. CI diagram: integration line, project structure: `test-integration/` removed, test directory line [D4].
+8. Earlier in the branch (C1, C2, C9): CLI usage block equal to the printed help (`ReadmeCliExamplesTest`), removal of RSS, proxy, plugins, search, automation, scheduling, labels, super-seeding and batch (`ReadmeScopeTest`), `debug dump`, metrics, logging settings.
 
 ## Not started
 
