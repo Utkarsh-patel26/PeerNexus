@@ -163,6 +163,9 @@ public class TorrentSession implements PeerControl, TransferView {
   private static final int LOCAL_PEX_ID = 1;
   private static final int MAX_PEX_PEERS = 50;
   private volatile Runnable cancelPexTimer = () -> { };
+  private volatile Runnable cancelKeepAliveTimer = () -> { };
+  private volatile java.util.function.LongSupplier clock = System::currentTimeMillis;
+  private static final long KEEP_ALIVE_ROUND_MILLIS = 30_000;
   private final java.util.Map<PeerConnection, PexPeer> pexPeers = new ConcurrentHashMap<>();
   private final Set<InetSocketAddress> pexQueued = ConcurrentHashMap.newKeySet();
 
@@ -386,6 +389,7 @@ public class TorrentSession implements PeerControl, TransferView {
       logger.info("Stopping torrent session");
       cancelChokeTimer.run();
       cancelPexTimer.run();
+      cancelKeepAliveTimer.run();
       stopSignal.countDown();
 
       // Stop TUI
@@ -677,6 +681,57 @@ public class TorrentSession implements PeerControl, TransferView {
    * @param address the peer's address as listed in the peer table
    * @return true if a connection to that address existed
    */
+  /**
+   * Use another time source for the keep-alive round (tests inject a fake clock). Call before {@link #start}.
+   *
+   * @param clock milliseconds
+   */
+  public void useClock(java.util.function.LongSupplier clock) {
+    this.clock = clock;
+  }
+
+  /** One keep-alive round: ping connections we have been quiet on, drop the ones that went silent. */
+  private void runKeepAliveRound() {
+    List<KeepAliveManager.Link> links = new ArrayList<>();
+    for (ActivePeer peer : activePeers.values()) {
+      links.add(linkTo(peer));
+    }
+    for (ActivePeer peer : inboundPeers.values()) {
+      links.add(linkTo(peer));
+    }
+    new KeepAliveManager(clock, KeepAliveManager.KEEP_ALIVE_AFTER_MS, config.getPeerTimeoutSeconds() * 1000L)
+        .tick(links);
+  }
+
+  private KeepAliveManager.Link linkTo(ActivePeer peer) {
+    return new KeepAliveManager.Link() {
+      @Override
+      public InetSocketAddress address() {
+        return peer.getAddress();
+      }
+
+      @Override
+      public long lastSentAt() {
+        return peer.getConnection().getLastSentAt();
+      }
+
+      @Override
+      public long lastReceivedAt() {
+        return peer.getConnection().getLastReceivedAt();
+      }
+
+      @Override
+      public void sendKeepAlive() throws IOException {
+        peer.getConnection().sendKeepAlive();
+      }
+
+      @Override
+      public void drop() {
+        disconnectPeer(peer.getAddress());
+      }
+    };
+  }
+
   public boolean disconnectPeer(InetSocketAddress address) {
     ActivePeer peer = activePeers.get(address);
     if (peer == null) {
@@ -1583,6 +1638,7 @@ public class TorrentSession implements PeerControl, TransferView {
    */
   private void startChokingThread() {
     cancelChokeTimer = chokeTimer.schedule(CHOKE_ROUND_MILLIS, this::runChokeRound);
+    cancelKeepAliveTimer = chokeTimer.schedule(KEEP_ALIVE_ROUND_MILLIS, this::runKeepAliveRound);
     if (pexAllowed()) {
       cancelPexTimer = chokeTimer.schedule(PEX_ROUND_MILLIS, this::runPexRound);
     }
@@ -1713,6 +1769,7 @@ public class TorrentSession implements PeerControl, TransferView {
 
       // Create peer connection and accept the socket
       peer = new PeerConnection(torrentFile.infoHash(), getPeerId());
+      peer.setClock(clock);
       peer.setBandwidthLimiter(bandwidthLimiter, torrentId);
       peer.accept(clientSocket, in, out, encrypted, 30000); // 30 second timeout
 
@@ -2129,6 +2186,7 @@ public class TorrentSession implements PeerControl, TransferView {
       halfOpen.set(true);
 
       peer = peerConnectionFactory.apply(torrentFile.infoHash(), getPeerId());
+      peer.setClock(clock);
       peer.setBandwidthLimiter(bandwidthLimiter, torrentId);
       peer.setEncryptionMode(config.getEncryption());
       stats = new PeerStats(peerAddress.toString(), peerAddress);

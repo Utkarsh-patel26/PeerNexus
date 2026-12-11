@@ -1,129 +1,142 @@
 package com.example.jtorrent.core;
 
-import com.example.jtorrent.peer.PeerConnection;
-import org.junit.jupiter.api.*;
-import org.mockito.Mock;
-import org.mockito.MockitoAnnotations;
+import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
+import org.junit.jupiter.api.Test;
 
-import static org.junit.jupiter.api.Assertions.*;
-
-/**
- * Tests for KeepAliveManager.
- */
-@DisplayName("KeepAliveManager Tests")
+/** The keep-alive policy on an injected clock: a keep-alive after two quiet minutes, dropping silent peers. */
 class KeepAliveManagerTest {
 
-    private KeepAliveManager keepAliveManager;
-    @Mock
-    private PeerConnection connection;
+    private static final long MINUTE = 60_000;
 
-    private AutoCloseable mocks;
+    private final AtomicLong clock = new AtomicLong(10 * MINUTE);
+    private final KeepAliveManager manager = new KeepAliveManager(clock::get, KeepAliveManager.KEEP_ALIVE_AFTER_MS,
+            3 * MINUTE);
 
-    @BeforeEach
-    void setUp() {
-        mocks = MockitoAnnotations.openMocks(this);
-        keepAliveManager = new KeepAliveManager();
-    }
+    private final class FakeLink implements KeepAliveManager.Link {
+        final InetSocketAddress address;
+        long sentAt = clock.get();
+        long receivedAt = clock.get();
+        int keepAlives;
+        boolean dropped;
+        boolean failSend;
 
-    @AfterEach
-    void tearDown() throws Exception {
-        keepAliveManager.stop();
-        if (mocks != null) {
-            mocks.close();
-        }
-    }
-
-    @Nested
-    @DisplayName("Start/Stop Tests")
-    class StartStopTests {
-
-        @Test
-        @DisplayName("Should start manager without errors")
-        void shouldStartManager() {
-            assertDoesNotThrow(() -> keepAliveManager.start());
+        FakeLink(int n) {
+            address = new InetSocketAddress("127.0.0." + n, 6881);
         }
 
-        @Test
-        @DisplayName("Should stop manager without errors")
-        void shouldStopManager() {
-            keepAliveManager.start();
-            assertDoesNotThrow(() -> keepAliveManager.stop());
+        @Override
+        public InetSocketAddress address() {
+            return address;
         }
 
-        @Test
-        @DisplayName("Should handle multiple stops without errors")
-        void shouldHandleMultipleStops() {
-            keepAliveManager.start();
-            assertDoesNotThrow(() -> keepAliveManager.stop());
-            assertDoesNotThrow(() -> keepAliveManager.stop());
-        }
-    }
-
-    @Nested
-    @DisplayName("Peer Registration Tests")
-    class PeerRegistrationTests {
-
-        @Test
-        @DisplayName("Should register peer")
-        void shouldRegisterPeer() {
-            InetSocketAddress address = new InetSocketAddress("192.168.1.1", 6881);
-            keepAliveManager.registerPeer(address, connection);
-            assertTrue(keepAliveManager.isPeerRegistered(address));
+        @Override
+        public long lastSentAt() {
+            return sentAt;
         }
 
-        @Test
-        @DisplayName("Should unregister peer")
-        void shouldUnregisterPeer() {
-            InetSocketAddress address = new InetSocketAddress("192.168.1.1", 6881);
-            keepAliveManager.registerPeer(address, connection);
-            keepAliveManager.unregisterPeer(address);
-            assertFalse(keepAliveManager.isPeerRegistered(address));
+        @Override
+        public long lastReceivedAt() {
+            return receivedAt;
         }
 
-        @Test
-        @DisplayName("Should return correct peer count")
-        void shouldReturnCorrectPeerCount() {
-            assertEquals(0, keepAliveManager.getPeerCount());
-
-            for (int i = 0; i < 5; i++) {
-                InetSocketAddress address = new InetSocketAddress("192.168.1." + i, 6881);
-                keepAliveManager.registerPeer(address, connection);
+        @Override
+        public void sendKeepAlive() throws IOException {
+            if (failSend) {
+                throw new IOException("broken pipe");
             }
-
-            assertEquals(5, keepAliveManager.getPeerCount());
+            keepAlives++;
+            sentAt = clock.get();
         }
 
-        @Test
-        @DisplayName("Should handle duplicate peer registration")
-        void shouldHandleDuplicateRegistration() {
-            InetSocketAddress address = new InetSocketAddress("192.168.1.1", 6881);
-            keepAliveManager.registerPeer(address, connection);
-            keepAliveManager.registerPeer(address, connection);
-            assertEquals(1, keepAliveManager.getPeerCount());
+        @Override
+        public void drop() {
+            dropped = true;
         }
     }
 
-    @Nested
-    @DisplayName("Activity Tracking Tests")
-    class ActivityTrackingTests {
+    @Test
+    void aKeepAliveGoesOutOnlyOnceTwoMinutesHavePassedWithNothingSent() {
+        FakeLink link = new FakeLink(1);
 
-        @Test
-        @DisplayName("Should mark activity on peer")
-        void shouldMarkActivityOnPeer() {
-            InetSocketAddress address = new InetSocketAddress("192.168.1.1", 6881);
-            keepAliveManager.registerPeer(address, connection);
+        clock.addAndGet(2 * MINUTE - 1);
+        manager.tick(List.of(link));
+        assertThat(link.keepAlives).as("one millisecond short of two minutes").isZero();
 
-            assertDoesNotThrow(() -> keepAliveManager.markActivity(address));
-            assertTrue(keepAliveManager.isPeerRegistered(address));
-        }
+        clock.addAndGet(1);
+        KeepAliveManager.Round round = manager.tick(List.of(link));
 
-        @Test
-        @DisplayName("Should handle activity on unregistered peer gracefully")
-        void shouldHandleActivityOnUnregisteredPeer() {
-            InetSocketAddress address = new InetSocketAddress("192.168.1.1", 6881);
-            assertDoesNotThrow(() -> keepAliveManager.markActivity(address));
-        }
+        assertThat(link.keepAlives).isEqualTo(1);
+        assertThat(round.keptAlive()).containsExactly(link.address);
+        assertThat(link.dropped).isFalse();
+    }
+
+    @Test
+    void aPeerWeKeepSendingToIsNotPinged() {
+        FakeLink busy = new FakeLink(1);
+        FakeLink quiet = new FakeLink(2);
+
+        clock.addAndGet(110_000);
+        busy.sentAt = clock.get(); // we just sent it a block
+        busy.receivedAt = clock.get();
+        clock.addAndGet(15_000);
+        quiet.receivedAt = clock.get();
+        manager.tick(List.of(busy, quiet));
+
+        assertThat(busy.keepAlives).isZero();
+        assertThat(quiet.keepAlives).isEqualTo(1);
+    }
+
+    @Test
+    void aPeerSilentForLongerThanTheTimeoutIsDroppedAndNotPinged() {
+        FakeLink silent = new FakeLink(1);
+        FakeLink talking = new FakeLink(2);
+
+        clock.addAndGet(3 * MINUTE + 1);
+        talking.receivedAt = clock.get() - 5_000;
+        KeepAliveManager.Round round = manager.tick(List.of(silent, talking));
+
+        assertThat(silent.dropped).isTrue();
+        assertThat(silent.keepAlives).isZero();
+        assertThat(round.dropped()).containsExactly(silent.address);
+        assertThat(talking.dropped).isFalse();
+    }
+
+    @Test
+    void aPeerSilentForExactlyTheTimeoutIsKept() {
+        FakeLink link = new FakeLink(1);
+
+        clock.addAndGet(3 * MINUTE);
+        manager.tick(List.of(link));
+
+        assertThat(link.dropped).isFalse();
+    }
+
+    @Test
+    void theTimeoutIsConfigurable() {
+        KeepAliveManager strict = new KeepAliveManager(clock::get, KeepAliveManager.KEEP_ALIVE_AFTER_MS, 30_000);
+        FakeLink link = new FakeLink(1);
+
+        clock.addAndGet(31_000);
+        strict.tick(List.of(link));
+
+        assertThat(link.dropped).isTrue();
+    }
+
+    @Test
+    void aPeerWeCannotSendToIsDropped() {
+        FakeLink link = new FakeLink(1);
+        link.failSend = true;
+
+        clock.addAndGet(2 * MINUTE);
+        KeepAliveManager.Round round = manager.tick(new ArrayList<>(List.of(link)));
+
+        assertThat(link.dropped).isTrue();
+        assertThat(round.dropped()).containsExactly(link.address);
     }
 }

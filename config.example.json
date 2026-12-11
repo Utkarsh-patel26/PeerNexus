@@ -27,6 +27,7 @@
   "maxActiveDownloads": 3,
   "maxActiveSeeds": 5,
   "maxActiveTorrents": 0,
+  "peerTimeoutSeconds": 180,
   "dhtPort": 6881,
   "dhtBootstrapNodes": [
     "router.bittorrent.com:6881",

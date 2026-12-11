@@ -69,6 +69,7 @@ public class Config {
   // Advanced settings
   private int pieceTimeout = DEFAULT_PIECE_TIMEOUT_MS;
   private int requestQueueSize = DEFAULT_REQUEST_QUEUE_SIZE;
+  private int peerTimeoutSeconds = 180;
   private int maxActiveDownloads = 3;
   private int maxActiveSeeds = 5;
   private int maxActiveTorrents = 0;
@@ -149,6 +150,7 @@ public class Config {
     config.dhtBootstrapNodes = textListValue(map, "dhtBootstrapNodes", config.dhtBootstrapNodes);
     config.pieceTimeout = intValue(map, "pieceTimeoutMs", config.pieceTimeout);
     config.requestQueueSize = intValue(map, "requestQueueSize", config.requestQueueSize);
+    config.peerTimeoutSeconds = intValue(map, "peerTimeoutSeconds", config.peerTimeoutSeconds);
     config.maxActiveDownloads = intValue(map, "maxActiveDownloads", config.maxActiveDownloads);
     config.maxActiveSeeds = intValue(map, "maxActiveSeeds", config.maxActiveSeeds);
     config.maxActiveTorrents = intValue(map, "maxActiveTorrents", config.maxActiveTorrents);
@@ -257,6 +259,7 @@ public class Config {
     map.put("dhtBootstrapNodes", dhtBootstrapNodes);
     map.put("pieceTimeoutMs", pieceTimeout);
     map.put("requestQueueSize", requestQueueSize);
+    map.put("peerTimeoutSeconds", peerTimeoutSeconds);
     map.put("maxActiveDownloads", maxActiveDownloads);
     map.put("maxActiveSeeds", maxActiveSeeds);
     map.put("maxActiveTorrents", maxActiveTorrents);
@@ -457,6 +460,19 @@ public class Config {
 
   public void setPieceTimeout(int pieceTimeout) {
     this.pieceTimeout = pieceTimeout;
+  }
+
+  /**
+   * A peer that has sent nothing for this long is disconnected (its blocks are asked of other peers).
+   *
+   * @return seconds
+   */
+  public int getPeerTimeoutSeconds() {
+    return peerTimeoutSeconds;
+  }
+
+  public void setPeerTimeoutSeconds(int seconds) {
+    this.peerTimeoutSeconds = Math.max(10, seconds);
   }
 
   /**
@@ -675,6 +691,7 @@ public class Config {
     copy.blocklistPath = this.blocklistPath;
     copy.pieceTimeout = this.pieceTimeout;
     copy.requestQueueSize = this.requestQueueSize;
+    copy.peerTimeoutSeconds = this.peerTimeoutSeconds;
     copy.maxActiveDownloads = this.maxActiveDownloads;
     copy.maxActiveSeeds = this.maxActiveSeeds;
     copy.maxActiveTorrents = this.maxActiveTorrents;
@@ -721,6 +738,7 @@ public class Config {
     this.blocklistPath = other.blocklistPath;
     this.pieceTimeout = other.pieceTimeout;
     this.requestQueueSize = other.requestQueueSize;
+    this.peerTimeoutSeconds = other.peerTimeoutSeconds;
     this.maxActiveDownloads = other.maxActiveDownloads;
     this.maxActiveSeeds = other.maxActiveSeeds;
     this.maxActiveTorrents = other.maxActiveTorrents;

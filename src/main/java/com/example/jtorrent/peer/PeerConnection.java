@@ -54,6 +54,10 @@ public class PeerConnection implements AutoCloseable {
    * @param infoHash    the 20-byte info hash
    * @param localPeerId the local 20-byte peer ID
    */
+  private volatile java.util.function.LongSupplier clock = System::currentTimeMillis;
+  private volatile long lastSentAt = System.currentTimeMillis();
+  private volatile long lastReceivedAt = lastSentAt;
+
   public PeerConnection(byte[] infoHash, byte[] localPeerId) {
     if (infoHash == null || infoHash.length != 20) {
       throw new IllegalArgumentException("Info hash must be 20 bytes");
@@ -70,6 +74,35 @@ public class PeerConnection implements AutoCloseable {
    *
    * @param listener the listener
    */
+  /**
+   * When anything was last sent on this connection.
+   *
+   * @return clock milliseconds
+   */
+  public long getLastSentAt() {
+    return lastSentAt;
+  }
+
+  /**
+   * When anything was last received on this connection.
+   *
+   * @return clock milliseconds
+   */
+  public long getLastReceivedAt() {
+    return lastReceivedAt;
+  }
+
+  /**
+   * Use another time source for the activity timestamps (tests inject a fake clock). Both timestamps restart at "now".
+   *
+   * @param clock milliseconds
+   */
+  public void setClock(java.util.function.LongSupplier clock) {
+    this.clock = clock;
+    this.lastSentAt = clock.getAsLong();
+    this.lastReceivedAt = this.lastSentAt;
+  }
+
   public void addListener(MessageListener listener) {
     listeners.add(listener);
   }
@@ -385,6 +418,7 @@ public class PeerConnection implements AutoCloseable {
     }
 
     out.flush();
+    lastSentAt = clock.getAsLong();
 
     // Update state based on message type
     switch (message.type()) {
@@ -426,6 +460,7 @@ public class PeerConnection implements AutoCloseable {
       readFullyWithBandwidth(lengthBytes, 0, 4);
 
       int length = ByteBuffer.wrap(lengthBytes).getInt();
+      lastReceivedAt = clock.getAsLong();
 
       if (length == 0) {
         // Keep-alive

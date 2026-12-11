@@ -43,6 +43,7 @@ public final class FakeSeeder implements AutoCloseable {
     private boolean gated = false;
     private volatile boolean duplicateBlocks;
     private volatile boolean corrupt;
+    private final java.util.concurrent.atomic.AtomicInteger keepAlives = new java.util.concurrent.atomic.AtomicInteger();
     private final java.util.List<String> cancelled = new java.util.concurrent.CopyOnWriteArrayList<>();
     private final java.util.List<String> requestedBlocks = new java.util.concurrent.CopyOnWriteArrayList<>();
     private final List<Integer> requestedPieces = new CopyOnWriteArrayList<>();
@@ -101,6 +102,11 @@ public final class FakeSeeder implements AutoCloseable {
 
     public int refusedConnections() {
         return refusedConnections.get();
+    }
+
+    /** How many keep-alive messages the client has sent. */
+    public int keepAlivesReceived() {
+        return keepAlives.get();
     }
 
     /** The blocks ("piece:offset") the client has cancelled, in arrival order. */
@@ -220,9 +226,16 @@ public final class FakeSeeder implements AutoCloseable {
 
             while (!server.isClosed() && connection.isConnected()) {
                 Message message = connection.receive();
+                if (message != null && message.type() == Message.KEEP_ALIVE) {
+                    keepAlives.incrementAndGet();
+                }
                 if (message != null && message.type() == Message.CANCEL) {
                     ByteBuffer cancel = ByteBuffer.wrap(message.payload());
                     cancelled.add(cancel.getInt() + ":" + cancel.getInt());
+                }
+                if (message != null && message.type() == Message.REQUEST) {
+                    ByteBuffer asked = ByteBuffer.wrap(message.payload());
+                    requestedBlocks.add(asked.getInt() + ":" + asked.getInt());
                 }
                 if (message != null && serving && message.type() == Message.REQUEST) {
                     ByteBuffer request = ByteBuffer.wrap(message.payload());
@@ -235,7 +248,6 @@ public final class FakeSeeder implements AutoCloseable {
                         block[0] ^= (byte) 0xFF;
                     }
                     requestedPieces.add(index);
-                    requestedBlocks.add(index + ":" + begin);
                     Runnable reply = () -> {
                         try {
                             synchronized (connection) {

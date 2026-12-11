@@ -744,7 +744,7 @@ A2 text: `IPv6Support` is not used, see 6.4.
   reduced to the complete-piece case) made them fail, and the duplicate test was tightened (>= 3 discarded) after the first
   mutation did not flip it. `FakeSeeder` gained `requestedBlocks()` and `cancelledBlocks()`.
 
-## B5: queue manager (commit `PENDING-B5`)
+## B5: queue manager (commit `90d721b`)
 
 - Two queue classes existed and neither was reachable. Decision: `AdvancedQueueManager` deleted; `TorrentQueueManager`
   rewritten as the single queue, owned by `TorrentSessionManager`. It takes the three limits as suppliers and a clock, keeps
@@ -762,6 +762,23 @@ A2 text: `IPv6Support` is not used, see 6.4.
   limits fails the REST test. `TorrentFixture.create` gained a seeded overload.
 - Open: a start task that passed the "still wanted" check can still run just after a stop (the window is a few instructions).
 
+## B8: keep-alive and silent peers (commit `PENDING-B8`)
+
+- `KeepAliveManager` ran its own threads on the wall clock and nothing used it. Rewritten as a policy over an injected clock:
+  `tick(links)` sends a keep-alive when nothing was sent for two minutes (`KEEP_ALIVE_AFTER_MS`) and drops a peer that has
+  sent nothing for longer than `peerTimeoutSeconds` (new Config key, default 180, minimum 10) or that cannot be written to.
+  `PeerConnection` now records `lastSentAt`/`lastReceivedAt` (injectable clock). `TorrentSession.useClock` plus a round every
+  30 s on the session's `PeriodicRunner`; dropping goes through `disconnectPeer`, which returns the peer's outstanding block
+  requests to the pool so other peers are asked for them.
+- Tests: `KeepAliveManagerTest` (6; RED: 5 assertion failures against a stub), `KeepAliveSessionTest` (2, `FakeSeeder`s on an
+  injected clock: keep-alive arrives at two minutes and not before; the silent peer is dropped at the timeout; the config
+  timeout is honoured). The second session test first passed against the stub because the 15 s piece timeout drops a
+  stalled peer anyway; it was tightened to require the drop within 5 s of the clock moving. `ConfigSettingsTest` extended.
+  `FakeSeeder` records keep-alives and now records requests even when stalling.
+- Open: the "blocks asked of another peer" clause is covered by `disconnectPeer`'s existing returned-requests test and by the
+  session test completing from the second peer; endgame also duplicates those blocks, so the session test alone cannot
+  prove the re-request path.
+
 ## Not started
 
 P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20,
@@ -770,5 +787,5 @@ final test counts / coverage before-after / README change list.
 
 ## Test counts so far
 
-Last full run: 1423 run (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
+Last full run: 1422 run (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
 16 % branch); before/after coverage figures will be added in the final report.
