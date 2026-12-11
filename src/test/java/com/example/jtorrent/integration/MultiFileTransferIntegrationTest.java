@@ -74,7 +74,7 @@ class MultiFileTransferIntegrationTest {
                     for (String leecher : List.of("first", "second")) {
                         for (int i = 0; i < lengths.length; i++) {
                             String name = (char) ('a' + i) + ".bin";
-                            assertThat(Files.readAllBytes(tempDir.resolve(leecher).resolve(name)))
+                            assertThat(Files.readAllBytes(tempDir.resolve(leecher).resolve("album").resolve(name)))
                                     .as(leecher + "/" + name)
                                     .isEqualTo(Files.readAllBytes(seedDir.resolve(name)));
                         }

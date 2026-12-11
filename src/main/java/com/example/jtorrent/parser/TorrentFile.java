@@ -390,6 +390,15 @@ public class TorrentFile {
   }
 
   /**
+   * Whether the torrent describes a folder of files (as opposed to one file).
+   *
+   * @return true for a multi-file torrent
+   */
+  public boolean isMultiFile() {
+    return infoDict.containsKey("files");
+  }
+
+  /**
    * Get the torrent name as raw bytes.
    *
    * @return raw name bytes

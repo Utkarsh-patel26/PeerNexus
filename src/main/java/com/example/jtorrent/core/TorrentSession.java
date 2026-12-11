@@ -64,6 +64,7 @@ public class TorrentSession implements PeerControl, TransferView {
 
   private final URI input;
   private final Path outputDir;
+  private volatile Path contentDir;
   private final Config config;
   private final Logger logger;
   private final AtomicBoolean running = new AtomicBoolean(false);
@@ -212,8 +213,8 @@ public class TorrentSession implements PeerControl, TransferView {
       // Initialize state
       Path stateFile = Paths.get(config.getStateDirectory(),
           bytesToHex(torrentFile.infoHash()) + ".state");
-      boolean payloadToAdopt = !Files.exists(stateFile) && payloadOnDisk();
-      if (Files.exists(stateFile)) {
+      boolean hadState = Files.exists(stateFile);
+      if (hadState) {
         logger.info("Loading existing download state");
         downloadState = DownloadState.load(stateFile);
       } else {
@@ -224,6 +225,9 @@ public class TorrentSession implements PeerControl, TransferView {
             torrentFile.totalLength(),
             torrentFile.pieces().size());
       }
+
+      contentDir = chooseContentDir();
+      boolean payloadToAdopt = !hadState && payloadOnDisk(contentDir);
 
       // Initialize components
       initializeComponents();
@@ -1217,10 +1221,41 @@ public class TorrentSession implements PeerControl, TransferView {
     this.sharedLimits = true;
   }
 
+  /**
+   * Where the files of this torrent live. A single file goes straight into the output directory. A folder goes into
+   * a root folder named after the torrent, as other clients do, except for a torrent that was already downloading
+   * (or whose files are already loose in the output directory) under the older layout: that one keeps its files
+   * where they are, and the choice is recorded in the state so it never flips.
+   */
+  private Path chooseContentDir() {
+    if (!torrentFile.isMultiFile()) {
+      return outputDir;
+    }
+    Path rooted = outputDir.resolve(rootFolderName(torrentFile.name()));
+    String recorded = downloadState.getLayout();
+    boolean legacy;
+    if ("legacy".equals(recorded)) {
+      legacy = true;
+    } else if ("rooted".equals(recorded)) {
+      legacy = false;
+    } else {
+      legacy = downloadState.getCompletedPieceCount() > 0 || (!payloadOnDisk(rooted) && payloadOnDisk(outputDir));
+    }
+    downloadState.setLayout(legacy ? "legacy" : "rooted");
+    return legacy ? outputDir : rooted;
+  }
+
+  /** The torrent name as one safe folder name: no separators, no characters Windows refuses, never empty or "..". */
+  static String rootFolderName(String name) {
+    String safe = name.replaceAll("[<>:\"/\\\\|?*\\p{Cntrl}]", "_");
+    safe = safe.replaceAll("[. ]+$", "");
+    return safe.isEmpty() ? "torrent" : safe;
+  }
+
   /** Whether any file of the torrent is already in the output directory (before the disk manager creates them). */
-  private boolean payloadOnDisk() {
+  private boolean payloadOnDisk(Path base) {
     for (com.example.jtorrent.parser.FileEntry entry : torrentFile.files()) {
-      Path file = outputDir.resolve(entry.path());
+      Path file = base.resolve(entry.path());
       try {
         if (Files.isRegularFile(file) && Files.size(file) > 0) {
           return true;
@@ -1303,7 +1338,7 @@ public class TorrentSession implements PeerControl, TransferView {
 
     // Disk manager
     diskManager = new DiskManager(
-        outputDir,
+        contentDir,
         torrentFile.files(),
         torrentFile.pieceLength(),
         torrentFile.pieces().size(),
@@ -3073,6 +3108,16 @@ public class TorrentSession implements PeerControl, TransferView {
    */
   public Path getOutputDirectory() {
     return outputDir;
+  }
+
+  /**
+   * The folder that directly holds the torrent's files: the output directory, or the root folder inside it.
+   *
+   * @return the content directory, or the output directory before the session has started
+   */
+  public Path getContentDirectory() {
+    Path dir = contentDir;
+    return dir != null ? dir : outputDir;
   }
 
   /**
