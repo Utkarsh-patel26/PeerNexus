@@ -850,7 +850,7 @@ A2 text: `IPv6Support` is not used, see 6.4.
 - Reachability: `SpeedGraph`, `LogViewerPanel`, `LogStore`, `LogEntry` removed from the pending list.
 - Open: the `AboutDialog` GitHub URL still reads `yourusername`; E1 will force a decision.
 
-## C9: logging, metrics and diagnostics (commit `PENDING-C9`)
+## C9: logging, metrics and diagnostics (commit `b52e364`)
 
 - **Rotating file logger**: `RotatingFileLogger` is now the only file sink of `Logger`; the old append-only `Files.writeString` path is gone (consolidation: two writers did one job, the rotating one kept). It writes synchronously (the old 10 000-entry queue dropped lines when full and made tests racy), counts bytes not characters, and rotates `app.log` to `.1`..`.N`. Level, file, `logMaxFileKB` (10240) and `logBackupCount` (5) come from `Config`, applied by `LoggingSettings.apply`. Tests `RotatingFileLoggerTest` (4). RED: size rotation and byte counting failed on assertions (no `.1` file); the other two were already true.
 - **Restored tests**: my C8 `git rm -r` of the logging test folder also deleted `LoggerTest`, `LoggingSettingsTest`, `PerformanceMetricsTest` and `DiagnosticDumpTest`, which test live classes. They are back unchanged.
@@ -862,6 +862,20 @@ A2 text: `IPv6Support` is not used, see 6.4.
 - README: feature bullets, `logMaxFileKB`/`logBackupCount` in the config sample, `debug dump` in usage; `config.example.json` updated.
 - `DiagnosticDump.installCrashHandler` was dead code: now installed by `Main` for the GUI and server commands (writes `diagnostics/diagnostic-dump_crash_*.txt`), its pointless re-throw replaced by a printed stack trace. `CrashHandlerTest` (1). The handler install itself is wiring in `Main`, covered only by the handler test, not by a launch test.
 
+## C10: events published from where they happen (commit `PENDING-C10`)
+
+- **Bug found**: `EventBus.publish` looked subscribers up by the exact class of the event, so the WebSocket publisher's `subscribe(TorrentEvent.class, ...)` never fired. `publish` now walks up to `TorrentEvent`. Tests `EventBusDispatchTest` (2). RED: 2 assertion failures (the base-class subscriber got nothing). `subscribe` takes `Consumer<? super T>`.
+- **State**: `TorrentSession.changeStatus` is the one place that sets the download status (4 call sites went through `downloadState.setStatus` directly) and publishes `TorrentStateChangedEvent` when the status really changes.
+- **Peers**: `PeerConnectedEvent` after the handshake in both directions (with the remote peer id), `PeerDisconnectedEvent` from `onPeerDisconnected`, now only for peers that had completed the handshake (the metrics counter has the same condition, so connected and disconnected counts agree).
+- **Tracker**: `TrackerAnnouncer.announce` publishes `TrackerResponseEvent` for success, tracker-reported failure and transport failure.
+- **Pieces**: `PieceCompletedEvent` was already published; the new test now pins it.
+- **DHT**: `DhtNode.stats()` (routing-table contacts, stored peers; `DhtNodeStatsTest` (2) RED against a zero stub) and `TorrentSession.getDhtStats()`; `TransferStatsTicker` publishes one `DhtStatsEvent` per tick with the totals and the number of DHT queries since the last tick (the metrics counter from C9).
+- **WebSocket**: forwards `state` and `dht` frames (and `torrent` frames for added/removed, which never worked before the dispatch fix) next to the existing `stats` frames. `DhtStatsAndStateForwardingTest` (3). RED: the ticker published nothing and the client read timed out.
+- **Recording subscriber during a loopback download**: `EventsDuringTransferTest` (1): COMPLETED then SEEDING states, a successful tracker response with 1 peer, one connected and one disconnected event for the seeder's address, pieces 0..3 with valid hashes. RED: the wait for a SEEDING state event timed out.
+- Reachability: the pending list is empty, so the mechanism (`WIRED_BY_LATER_ITEM`) is deleted from `ReachabilityGuardTest`; every production class is reachable from an entry point.
+- README: the WebSocket frame types.
+- Open: each session still owns its own DHT node, so the DHT totals are sums over sessions (known, recorded earlier).
+
 ## Not started
 
 P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20,
@@ -870,5 +884,5 @@ final test counts / coverage before-after / README change list.
 
 ## Test counts so far
 
-Last full run: 1324 run (C9 adds 99 tests with the restored logging tests) (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
+Last full run: 1332 run (C10 adds 8 tests, drops the reachability pending list) (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
 16 % branch); before/after coverage figures will be added in the final report.

@@ -372,7 +372,7 @@ public class TorrentSession implements PeerControl, TransferView {
    */
   private void seedUntilStopped() {
     if (downloadState != null) {
-      downloadState.setStatus(DownloadState.DownloadStatus.SEEDING);
+      changeStatus(DownloadState.DownloadStatus.SEEDING);
     }
     logger.info("Seeding %s until stopped", torrentFile.name());
     try {
@@ -822,6 +822,16 @@ public class TorrentSession implements PeerControl, TransferView {
   }
 
   /**
+   * What this session's DHT node knows.
+   *
+   * @return node and peer counts, or null when the session has no DHT node
+   */
+  public com.example.jtorrent.dht.DhtNode.Stats getDhtStats() {
+    com.example.jtorrent.dht.DhtNode node = dhtNode;
+    return node == null ? null : node.stats();
+  }
+
+  /**
    * Block requests sent to peers and not yet answered.
    *
    * @return outstanding requests
@@ -1154,6 +1164,30 @@ public class TorrentSession implements PeerControl, TransferView {
         logger.debug("Could not send CANCEL to %s: %s", other, e.getMessage());
       }
     }
+  }
+
+  /** Change the status of the download and tell the event bus; nothing happens if it is the status already. */
+  private void changeStatus(DownloadState.DownloadStatus status) {
+    DownloadState state = downloadState;
+    if (state == null) {
+      return;
+    }
+    DownloadState.DownloadStatus old = state.getStatus();
+    state.setStatus(status);
+    if (old != status && torrentFile != null) {
+      com.example.jtorrent.events.EventBus.getInstance().publish(
+          new com.example.jtorrent.events.TorrentStateChangedEvent(torrentFile.infoHash(), old, status));
+    }
+  }
+
+  private void publishPeerConnected(InetSocketAddress address, PeerConnection connection) {
+    if (torrentFile == null) {
+      return;
+    }
+    byte[] remoteId = connection.remotePeerId();
+    com.example.jtorrent.events.EventBus.getInstance().publish(
+        new com.example.jtorrent.events.PeerConnectedEvent(torrentFile.infoHash(), address,
+            remoteId == null ? "" : bytesToHex(remoteId)));
   }
 
   private void announcePiece(int pieceIndex, boolean hashValid) {
@@ -1824,6 +1858,7 @@ public class TorrentSession implements PeerControl, TransferView {
 
       logger.info("[UPLOAD] Handshake complete with incoming peer %s", remoteAddress);
       onPeerHandshakeComplete(remoteAddress);
+      publishPeerConnected(remoteAddress, peer);
       beginExtensions(peer, null);
 
       // Register with choker
@@ -1996,7 +2031,7 @@ public class TorrentSession implements PeerControl, TransferView {
     if (peers.isEmpty()) {
       logger.error("No peers available - cannot download without peers!");
       if (downloadState != null) {
-        downloadState.setStatus(DownloadState.DownloadStatus.PAUSED);
+        changeStatus(DownloadState.DownloadStatus.PAUSED);
       }
       return;
     }
@@ -2040,7 +2075,7 @@ public class TorrentSession implements PeerControl, TransferView {
         long now = System.currentTimeMillis();
         if (now - lastStateUpdate > STATE_SAVE_INTERVAL_MS) {
           if (downloadState != null) {
-            downloadState.setStatus(DownloadState.DownloadStatus.DOWNLOADING);
+            changeStatus(DownloadState.DownloadStatus.DOWNLOADING);
           }
           lastStateUpdate = now;
         }
@@ -2158,7 +2193,7 @@ public class TorrentSession implements PeerControl, TransferView {
         announceCompletedOnce();
       }
       if (downloadState != null) {
-        downloadState.setStatus(DownloadState.DownloadStatus.COMPLETED);
+        changeStatus(DownloadState.DownloadStatus.COMPLETED);
       }
     }
 
@@ -2466,6 +2501,7 @@ public class TorrentSession implements PeerControl, TransferView {
       ActivePeer activePeer = new ActivePeer(peerAddress, peer, stats);
       activePeers.put(peerAddress, activePeer);
       onPeerHandshakeComplete(peerAddress);
+      publishPeerConnected(peerAddress, peer);
 
       // Download pieces - timeout after 5 minutes per peer
       long startTime = System.currentTimeMillis();
@@ -3048,8 +3084,15 @@ public class TorrentSession implements PeerControl, TransferView {
    * @param address peer address
    */
   public void onPeerDisconnected(InetSocketAddress address) {
-    handshakenPeers.remove(address);
+    if (!handshakenPeers.remove(address)) {
+      return;
+    }
     PerformanceMetrics.shared().incrementCounter(PerformanceMetrics.PEERS_DISCONNECTED);
+    if (torrentFile != null) {
+      com.example.jtorrent.events.EventBus.getInstance().publish(
+          new com.example.jtorrent.events.PeerDisconnectedEvent(torrentFile.infoHash(), address,
+              running.get() ? "connection closed" : "session stopped"));
+    }
   }
 
   /**

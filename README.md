@@ -86,7 +86,7 @@ Under the hood, PeerNexus implements eight BitTorrent Enhancement Proposals (BEP
 ### Interfaces
 - **JavaFX GUI** — live speed graph, piece map, peer list, file browser, log viewer, system tray
 - **REST API** (port 8080) — programmatic control over downloads
-- **WebSocket stats** (port 8081) — real-time metrics stream
+- **WebSocket stream** (port 8081) — one JSON frame per event: `{"type":"stats",...}` per running torrent every second, `{"type":"state","hash","oldStatus","newStatus"}` when a torrent starts, completes, seeds or pauses, `{"type":"dht","nodes","queriesPerSecond","peers"}` while a DHT node runs, and `{"type":"torrent","event","hash"}` when a torrent is added or removed
 - **Terminal UI** — lightweight TUI for headless environments
 - **CLI** — scriptable command-line tools for automation
 

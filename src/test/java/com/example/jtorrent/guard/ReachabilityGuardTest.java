@@ -16,7 +16,6 @@ import java.nio.file.Paths;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.HashSet;
-import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
@@ -31,18 +30,6 @@ import org.junit.jupiter.api.Test;
  * in or delete it.
  */
 class ReachabilityGuardTest {
-
-    /**
-     * Classes whose wiring is a later item of the fix plan, with the item that wires them. An entry must be deleted from
-     * here by that item; a class listed here that has become reachable fails the test, so the list cannot go stale. It is
-     * empty once C10 is done.
-     */
-    private static final Map<String, String> WIRED_BY_LATER_ITEM = Map.ofEntries(
-            Map.entry("com.example.jtorrent.events.DhtStatsEvent", "C10"),
-            Map.entry("com.example.jtorrent.events.PeerConnectedEvent", "C10"),
-            Map.entry("com.example.jtorrent.events.PeerDisconnectedEvent", "C10"),
-            Map.entry("com.example.jtorrent.events.TorrentStateChangedEvent", "C10"),
-            Map.entry("com.example.jtorrent.events.TrackerResponseEvent", "C10"));
 
     private static final String PACKAGE_PATH = "com/example/jtorrent/";
     private static final Pattern DESCRIPTOR_CLASS = Pattern.compile("L(com/example/jtorrent/[A-Za-z0-9_$/]+);");
@@ -138,10 +125,6 @@ class ReachabilityGuardTest {
             }
         }
 
-        Set<String> stale = new TreeSet<>(WIRED_BY_LATER_ITEM.keySet());
-        stale.removeAll(unreachable);
-        assertThat(stale).as("listed as waiting for wiring but already reachable: remove them from the list").isEmpty();
-        unreachable.removeAll(WIRED_BY_LATER_ITEM.keySet());
         assertThat(unreachable).as("production classes no entry point reaches").isEmpty();
     }
 

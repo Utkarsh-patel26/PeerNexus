@@ -45,7 +45,7 @@ public class EventBus {
      * @param handler   the event handler
      * @param <T>       event type
      */
-    public <T extends TorrentEvent> void subscribe(Class<T> eventType, Consumer<T> handler) {
+    public <T extends TorrentEvent> void subscribe(Class<T> eventType, Consumer<? super T> handler) {
         subscribers.computeIfAbsent(eventType, k -> new CopyOnWriteArrayList<>())
                 .add((Consumer<? extends TorrentEvent>) handler);
     }
@@ -57,7 +57,7 @@ public class EventBus {
      * @param handler   the event handler to remove
      * @param <T>       event type
      */
-    public <T extends TorrentEvent> void unsubscribe(Class<T> eventType, Consumer<T> handler) {
+    public <T extends TorrentEvent> void unsubscribe(Class<T> eventType, Consumer<? super T> handler) {
         List<Consumer<? extends TorrentEvent>> handlers = subscribers.get(eventType);
         if (handlers != null) {
             handlers.remove(handler);
@@ -75,8 +75,11 @@ public class EventBus {
             return;
         }
 
-        List<Consumer<? extends TorrentEvent>> handlers = subscribers.get(event.getClass());
-        if (handlers != null && !handlers.isEmpty()) {
+        for (Class<?> type = event.getClass(); TorrentEvent.class.isAssignableFrom(type); type = type.getSuperclass()) {
+            List<Consumer<? extends TorrentEvent>> handlers = subscribers.get(type);
+            if (handlers == null) {
+                continue;
+            }
             for (Consumer<? extends TorrentEvent> handler : handlers) {
                 try {
                     ((Consumer<TorrentEvent>) handler).accept(event);

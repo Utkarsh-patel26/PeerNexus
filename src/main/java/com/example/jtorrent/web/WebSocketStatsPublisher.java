@@ -1,6 +1,10 @@
 package com.example.jtorrent.web;
 
+import com.example.jtorrent.events.DhtStatsEvent;
 import com.example.jtorrent.events.EventBus;
+import com.example.jtorrent.events.TorrentAddedEvent;
+import com.example.jtorrent.events.TorrentRemovedEvent;
+import com.example.jtorrent.events.TorrentStateChangedEvent;
 import com.example.jtorrent.events.TransferStatsEvent;
 import com.example.jtorrent.events.TorrentEvent;
 import com.example.jtorrent.logging.Logger;
@@ -35,10 +39,15 @@ public class WebSocketStatsPublisher {
 
     private final java.util.function.Consumer<TransferStatsEvent> statsListener = this::onTransferStats;
     private final java.util.function.Consumer<TorrentEvent> torrentListener = this::onTorrentEvent;
+    private final java.util.function.Consumer<TorrentStateChangedEvent> stateListener = this::onStateChanged;
+    private final java.util.function.Consumer<DhtStatsEvent> dhtListener = this::onDhtStats;
 
     private void subscribeToEvents() {
         EventBus.getInstance().subscribe(TransferStatsEvent.class, statsListener);
-        EventBus.getInstance().subscribe(TorrentEvent.class, torrentListener);
+        EventBus.getInstance().subscribe(TorrentAddedEvent.class, torrentListener);
+        EventBus.getInstance().subscribe(TorrentRemovedEvent.class, torrentListener);
+        EventBus.getInstance().subscribe(TorrentStateChangedEvent.class, stateListener);
+        EventBus.getInstance().subscribe(DhtStatsEvent.class, dhtListener);
     }
 
     /**
@@ -80,7 +89,10 @@ public class WebSocketStatsPublisher {
         }
 
         EventBus.getInstance().unsubscribe(TransferStatsEvent.class, statsListener);
-        EventBus.getInstance().unsubscribe(TorrentEvent.class, torrentListener);
+        EventBus.getInstance().unsubscribe(TorrentAddedEvent.class, torrentListener);
+        EventBus.getInstance().unsubscribe(TorrentRemovedEvent.class, torrentListener);
+        EventBus.getInstance().unsubscribe(TorrentStateChangedEvent.class, stateListener);
+        EventBus.getInstance().unsubscribe(DhtStatsEvent.class, dhtListener);
         connections.forEach(WebSocketConnection::close);
         connections.clear();
         executor.shutdown();
@@ -200,6 +212,24 @@ public class WebSocketStatsPublisher {
         message.put("uploaded", event.getUploadedBytes());
         message.put("peers", event.getActivePeers());
         message.put("progress", event.getProgress());
+        broadcast(com.example.jtorrent.util.Json.write(message));
+    }
+
+    private void onStateChanged(TorrentStateChangedEvent event) {
+        java.util.Map<String, Object> message = new java.util.LinkedHashMap<>();
+        message.put("type", "state");
+        message.put("hash", bytesToHex(event.getInfoHash()));
+        message.put("oldStatus", String.valueOf(event.getOldStatus()));
+        message.put("newStatus", String.valueOf(event.getNewStatus()));
+        broadcast(com.example.jtorrent.util.Json.write(message));
+    }
+
+    private void onDhtStats(DhtStatsEvent event) {
+        java.util.Map<String, Object> message = new java.util.LinkedHashMap<>();
+        message.put("type", "dht");
+        message.put("nodes", event.getNodeCount());
+        message.put("queriesPerSecond", event.getQueriesPerSecond());
+        message.put("peers", event.getPeersInDatabase());
         broadcast(com.example.jtorrent.util.Json.write(message));
     }
 

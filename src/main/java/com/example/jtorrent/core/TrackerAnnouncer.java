@@ -1,5 +1,7 @@
 package com.example.jtorrent.core;
 
+import com.example.jtorrent.events.EventBus;
+import com.example.jtorrent.events.TrackerResponseEvent;
 import com.example.jtorrent.logging.PerformanceMetrics;
 import com.example.jtorrent.logging.Logger;
 import com.example.jtorrent.tracker.AnnounceRequest;
@@ -128,12 +130,14 @@ public final class TrackerAnnouncer {
             } catch (Exception e) {
                 state.status = TrackerStatus.State.FAILED;
                 state.message = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                EventBus.getInstance().publish(new TrackerResponseEvent(infoHash, trackerUrl, false, 0, state.message));
                 throw e;
             }
             if (response == null || response.isFailure()) {
                 LOGGER.warn("Tracker %s rejected announce", trackerUrl);
                 state.status = TrackerStatus.State.FAILED;
                 state.message = response == null ? "No answer" : response.failureReason();
+                EventBus.getInstance().publish(new TrackerResponseEvent(infoHash, trackerUrl, false, 0, state.message));
                 return new Result(true, List.of(), 0, 0);
             }
             state.status = TrackerStatus.State.OK;
@@ -145,6 +149,8 @@ public final class TrackerAnnouncer {
             state.intervalSeconds = response.interval() > 0
                     ? response.interval() : DEFAULT_INTERVAL_SECONDS;
             state.minIntervalSeconds = Math.max(0, response.minInterval());
+            EventBus.getInstance().publish(
+                    new TrackerResponseEvent(infoHash, trackerUrl, true, response.peers().size(), ""));
             return new Result(true, response.peers(), response.seeders(), response.leechers());
         }
     }

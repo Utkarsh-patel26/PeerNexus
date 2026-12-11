@@ -178,6 +178,28 @@ public class DhtNode implements AutoCloseable {
   }
 
   /**
+   * Contacts known and peers stored right now.
+   *
+   * @return the counts
+   */
+  public Stats stats() {
+    int stored = 0;
+    for (List<InetSocketAddress> peers : peerStorage.values()) {
+      stored += peers.size();
+    }
+    return new Stats(routingTable.all().size(), stored);
+  }
+
+  /**
+   * What the node knows right now.
+   *
+   * @param nodes contacts in the routing table
+   * @param peers peer addresses stored for announced torrents
+   */
+  public record Stats(int nodes, int peers) {
+  }
+
+  /**
    * Get listening port.
    *
    * @return UDP port
