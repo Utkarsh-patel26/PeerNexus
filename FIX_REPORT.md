@@ -876,7 +876,7 @@ A2 text: `IPv6Support` is not used, see 6.4.
 - README: the WebSocket frame types.
 - Open: each session still owns its own DHT node, so the DHT totals are sums over sessions (known, recorded earlier).
 
-## D1: headless parity (commit `PENDING-D1`)
+## D1: headless parity (commit `ffa7f0f`)
 
 - **Consolidation**: `HeadlessServer` built its own session manager, streaming manager and settings plumbing next to the identical assembly in `GuiServices`. `GuiServices` moved to `core.AppServices` (plain Java, no JavaFX) and `HeadlessServer` now uses it, so settings validation and saving, blocklist import, peer control, runtime settings and the stream server are one implementation for both. `GuiServicesTest` moved with it.
 - **Subsystems**: `HeadlessServer.subsystems()` reports REST, WebSocket, stats ticker, stream server, peer listener and queue. The server now opens the peer listener at start (the window opens it with the first torrent). `GET /health` returns the map: 200 `ok`, or 503 `degraded` when any is down, which is what the Docker `HEALTHCHECK` (`curl -sf`) needs.
@@ -886,6 +886,39 @@ A2 text: `IPv6Support` is not used, see 6.4.
 - **README**: new REST API table with every endpoint.
 - **Docker**: not verified here. The Docker daemon is not running on this machine (named pipe missing). The build and health check are done in E6 or recorded as open.
 - Open: no REST endpoint for pause/ban history or per-torrent speed limits, because the window has neither. The torrent list is not restored after a restart in either the window or the server (downloads resume from their saved state when the torrent is added again).
+
+## D2: integration scenarios and the existing-files fix (commit `PENDING-D2`)
+
+**A real bug found by the first scenario.** A torrent started over files that were already on disk (content that was just made into a torrent, or downloaded by another program), with no saved state, was treated as a fresh download: it announced `left` = the full size, never became a seed and could not serve what it already had.
+- RED (`ExistingFilesTest`, 2 tests): `completeFilesAreRecognisedAtStartAndServedToALeecher...` failed with `ConditionTimeoutException: Condition with Lambda expression in ExistingFilesTest was not fulfilled within 30 seconds` (`isComplete` never true); `aDamagedPieceIsDownloadedAgainAndTheGoodPiecesAreKept` failed with `Expecting all elements of: [...] to match 'only the damaged piece was requested'` (every piece was requested again).
+- Fix: when there is no state file and a payload file exists, `TorrentSession` checks every piece after `initializeComponents` (`adoptExistingPayload`) and keeps the ones that verify, so the torrent starts as a seed or fetches only what is missing. Both tests are green.
+
+**Build partition.** Surefire excludes `**/*IntegrationTest.java` and `**/*StressTest.java`; Failsafe runs `${it.includes}` (default `**/*IntegrationTest.java`; profile `-Pstress` switches it to `**/*StressTest.java`). Each class runs in exactly one plugin. These two excludes are the only excludes, and `BuildConfigurationGuardTest` (D4) pins them.
+
+**Test support added:** `RunningSession` (a session on its own thread that is stopped and awaited on close), `FakeSeeder.servingOnlyFirst(n)`, `TorrentSession.getTotalDownloadedBytes()`, `TorrentSessionManager(Config, BandwidthLimiter)` (so a limiter with an injected clock and sleeper can be used).
+
+**The ten scenarios** (`src/test/java/.../integration/`, all loopback, all green under failsafe: 10 run, 0 failed, 0 skipped):
+
+| # | Scenario | Class |
+|---|----------|-------|
+| 1 | Seeder + 2 leechers, 3 files with boundaries inside pieces: byte-identical, received = 2 x payload exactly, uploaded >= received | `MultiFileTransferIntegrationTest` |
+| 2 | Forced encryption: only encrypted connections | `ForcedEncryptionIntegrationTest` |
+| 3 | DHT only (tracker knows nobody) | `DhtOnlyIntegrationTest` |
+| 4 | PEX only (tracker names one peer that introduces the seeder) | `PexIntegrationTest` |
+| 5 | Magnet link, metadata through BEP 9 | `MagnetMetadataIntegrationTest` |
+| 6 | Corrupt peer blamed, banned, disconnected, ban survives reload | `CorruptPeerIntegrationTest` |
+| 7 | 200 KB/s upload limit measured on an injected clock | `UploadLimitIntegrationTest` |
+| 8 | HTTP Range request to the stream endpoint: 206 and exact bytes | `StreamingRangeIntegrationTest` |
+| 9 | `Main.main("download", ...)` | `CliDownloadThroughMainIntegrationTest` |
+| 10 | Stop at 3 of 8 pieces, resume: second seeder is asked only for pieces >= 3 | `RestartResumeIntegrationTest` |
+
+**RED / proof that they can fail.** Scenarios 2-10 test behaviour that already existed, so no RED was possible except for what they found. I proved four of them by breaking the thing on purpose and watching them fail, then restoring: forced encryption set to disabled (`[encrypted connections]` assertion), upload limit set to unlimited (`[clock time for 1048576 bytes]`), PEX off (`ConditionTimeout` after 1 minute), corrupt seeder made honest (`ConditionTimeout` after 1 minute). **Not proven by mutation:** scenarios 1, 3, 5, 8, 9, 10 (they assert content equality and request/serve counts that cannot hold without the feature, but I did not break the code to show it).
+
+**Deviations from the prompt, and why**
+- Scenario 1 asked for "upload total equals bytes received". That is not an invariant: the first run failed with `expected: 270008L but was: 290324L` because in the end game a block can be sent to a peer that already has it, and the receiver does not count a duplicate. The test asserts received = 2 x payload exactly (270008) and uploaded >= received.
+- Scenario 9 runs `Main.main`, which calls `System.exit` on a non-zero code. If the download failed, the exit would kill the Failsafe JVM (reported as a crashed fork, which still fails the build).
+- `TorrentSession.java` also carries the E1 edits (placeholder comments, the unused `selectNextPieceForPeer`, the stale `@SuppressWarnings`), because both items touch that one file; they are listed under E1.
+- Found while writing scenario 1: a multi-file torrent is written directly into the output directory (`out/a.bin`), not under a folder named after the torrent (`out/album/a.bin`) as other clients do. Open item (changing it would move users' existing files).
 
 ## Not started
 

@@ -72,9 +72,8 @@ public class TorrentSession implements PeerControl, TransferView {
   private TorrentFile torrentFile;
   private PieceManager pieceManager;
   private DiskManager diskManager;
-  private PieceVerifier pieceVerifier; // TODO: Integrate piece verification
+  private PieceVerifier pieceVerifier;
   private Choker choker;
-  @SuppressWarnings("unused") // TODO: Integrate bandwidth limiting
   private BandwidthLimiter bandwidthLimiter;
   private PeerConnectionManager connectionManager;
   /** True when the limiter and connection manager belong to the application and are shared by all torrents. */
@@ -213,6 +212,7 @@ public class TorrentSession implements PeerControl, TransferView {
       // Initialize state
       Path stateFile = Paths.get(config.getStateDirectory(),
           bytesToHex(torrentFile.infoHash()) + ".state");
+      boolean payloadToAdopt = !Files.exists(stateFile) && payloadOnDisk();
       if (Files.exists(stateFile)) {
         logger.info("Loading existing download state");
         downloadState = DownloadState.load(stateFile);
@@ -227,6 +227,9 @@ public class TorrentSession implements PeerControl, TransferView {
 
       // Initialize components
       initializeComponents();
+      if (payloadToAdopt) {
+        adoptExistingPayload();
+      }
 
       // Start DHT if enabled
       if (config.isDhtEnabled() && dhtNode != null) {
@@ -243,7 +246,7 @@ public class TorrentSession implements PeerControl, TransferView {
       // Start state saver
       startStateSaver();
 
-      // Main download loop (simplified - in production would manage peer connections)
+      // The download itself runs on the worker threads started by initializeComponents
       logger.info("Download session started");
       logger.info("Torrent: %s", torrentFile.name());
       logger.info("Size: %d bytes", torrentFile.totalLength());
@@ -1212,6 +1215,43 @@ public class TorrentSession implements PeerControl, TransferView {
     this.bandwidthLimiter = limiter;
     this.connectionManager = manager;
     this.sharedLimits = true;
+  }
+
+  /** Whether any file of the torrent is already in the output directory (before the disk manager creates them). */
+  private boolean payloadOnDisk() {
+    for (com.example.jtorrent.parser.FileEntry entry : torrentFile.files()) {
+      Path file = outputDir.resolve(entry.path());
+      try {
+        if (Files.isRegularFile(file) && Files.size(file) > 0) {
+          return true;
+        }
+      } catch (IOException e) {
+        logger.debug("Cannot look at %s: %s", file, e.getMessage());
+      }
+    }
+    return false;
+  }
+
+  /**
+   * A torrent with no saved state whose files are already there (content that was just made into a torrent, or
+   * downloaded earlier by another program): check every piece and keep the ones that verify, so the torrent starts
+   * as a seed or only fetches what is missing.
+   */
+  private void adoptExistingPayload() {
+    try {
+      int valid = pieceVerifier.recheckAllPieces();
+      long bytes = 0;
+      for (int i = 0; i < pieceManager.getPieceCount(); i++) {
+        if (pieceManager.getPieceState(i) == PieceState.COMPLETE) {
+          downloadState.markPieceComplete(i);
+          bytes += pieceManager.getPieceLength(i);
+        }
+      }
+      downloadState.setDownloadedBytes(bytes);
+      logger.info("Found %d of %d pieces already on disk", valid, pieceManager.getPieceCount());
+    } catch (IOException e) {
+      logger.warn("Could not check the files that are already there: %s", e.getMessage());
+    }
   }
 
   private void initializeComponents() throws IOException {
@@ -2767,31 +2807,6 @@ public class TorrentSession implements PeerControl, TransferView {
   }
 
   /**
-   * Select the next piece to download from this specific peer.
-   *
-   * @param peerBitfield the peer's bitfield (may be null)
-   * @return piece index, or -1 if no suitable piece
-   */
-  @SuppressWarnings("unused") // Reserved for future use
-  private int selectNextPieceForPeer(java.util.BitSet peerBitfield) {
-    // If peer has no bitfield, we don't know what they have
-    if (peerBitfield == null) {
-      return -1;
-    }
-
-    // Find pieces we need that the peer has
-    // Only select pieces that are MISSING or DOWNLOADING (not COMPLETE)
-    for (int i = 0; i < pieceManager.getPieceCount(); i++) {
-      PieceState state = pieceManager.getPieceState(i);
-      if ((state == PieceState.MISSING || state == PieceState.DOWNLOADING)
-          && peerBitfield.get(i)) {
-        return i;
-      }
-    }
-    return -1;
-  }
-
-  /**
    * Handle received piece data.
    */
   private void handlePieceData(Message msg, int pieceIndex, InetSocketAddress from) throws Exception {
@@ -2999,6 +3014,20 @@ public class TorrentSession implements PeerControl, TransferView {
     }
     DownloadState persisted = downloadState;
     return persisted != null ? persisted.getUploadedBytes() : 0;
+  }
+
+  /**
+   * Total bytes received from peers, duplicates included (what the connections carried).
+   *
+   * @return total received bytes
+   */
+  public long getTotalDownloadedBytes() {
+    TransferStats stats = transferStats;
+    if (stats != null) {
+      return stats.getDownloadedBytes();
+    }
+    DownloadState persisted = downloadState;
+    return persisted != null ? persisted.getDownloadedBytes() : 0;
   }
 
   /** Copy the live uploaded total into the persisted state (called before every save). */

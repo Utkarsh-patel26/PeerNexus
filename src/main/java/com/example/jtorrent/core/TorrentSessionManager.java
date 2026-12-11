@@ -38,9 +38,19 @@ public class TorrentSessionManager {
             });
 
     public TorrentSessionManager(Config config) {
+        this(config, new BandwidthLimiter(config.getMaxUploadBytesPerSec(), config.getMaxDownloadBytesPerSec()));
+    }
+
+    /**
+     * Create a manager whose speed limits are enforced by the given limiter (one with its own clock and way of
+     * waiting, so the limits can be measured without real time passing).
+     *
+     * @param config settings
+     * @param limiter the limiter every torrent shares
+     */
+    public TorrentSessionManager(Config config, BandwidthLimiter limiter) {
         this.config = config;
-        this.bandwidthLimiter = new BandwidthLimiter(config.getMaxUploadBytesPerSec(),
-                config.getMaxDownloadBytesPerSec());
+        this.bandwidthLimiter = limiter;
         this.connectionManager = new PeerConnectionManager(new com.example.jtorrent.core.PeerScoring(
                 config.getMaxCorruptPieces(), this::banEverywhere));
         this.connectionManager.setMaxGlobalPeers(config.getMaxGlobalPeers());

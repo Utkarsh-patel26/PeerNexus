@@ -47,6 +47,7 @@ public final class FakeSeeder implements AutoCloseable {
     private boolean gated = false;
     private volatile boolean duplicateBlocks;
     private volatile boolean corrupt;
+    private volatile int piecesOffered = Integer.MAX_VALUE;
     private final java.util.concurrent.atomic.AtomicInteger keepAlives = new java.util.concurrent.atomic.AtomicInteger();
     private volatile byte[] metadata;
     private volatile int clientMetadataId = 1;
@@ -165,6 +166,12 @@ public final class FakeSeeder implements AutoCloseable {
         return this;
     }
 
+    /** Have only the first {@code count} pieces: the bitfield says so and nothing else is served. */
+    public FakeSeeder servingOnlyFirst(int count) {
+        piecesOffered = count;
+        return this;
+    }
+
     /** Answer every block request twice, like a peer whose reply crosses a retransmitted request. */
     public FakeSeeder duplicatingBlocks() {
         duplicateBlocks = true;
@@ -258,7 +265,7 @@ public final class FakeSeeder implements AutoCloseable {
 
             int pieces = (content.length + pieceLength - 1) / pieceLength;
             byte[] bitfield = new byte[(pieces + 7) / 8];
-            for (int i = 0; i < pieces; i++) {
+            for (int i = 0; i < Math.min(pieces, piecesOffered); i++) {
                 bitfield[i / 8] |= (byte) (0x80 >> (i % 8));
             }
             connection.send(new Message(Message.BITFIELD, bitfield));

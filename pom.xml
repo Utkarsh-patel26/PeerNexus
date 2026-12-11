@@ -22,6 +22,9 @@
         <build.dir>target</build.dir>
         <junit.version>5.10.2</junit.version>
         <javafx.version>21.0.2</javafx.version>
+        <!-- Surefire runs the unit tests; failsafe runs the classes below, so no class runs twice and none is left out.
+             The stress profile (-Pstress) runs the *StressTest classes instead of the *IntegrationTest ones. -->
+        <it.includes>**/*IntegrationTest.java</it.includes>
     </properties>
 
     <dependencies>
@@ -125,6 +128,12 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>3.2.5</version>
+                <configuration>
+                    <excludes>
+                        <exclude>**/*IntegrationTest.java</exclude>
+                        <exclude>**/*StressTest.java</exclude>
+                    </excludes>
+                </configuration>
             </plugin>
 
             <!-- Failsafe Plugin for integration tests -->
@@ -132,6 +141,11 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-failsafe-plugin</artifactId>
                 <version>3.2.5</version>
+                <configuration>
+                    <includes>
+                        <include>${it.includes}</include>
+                    </includes>
+                </configuration>
                 <executions>
                     <execution>
                         <goals>
@@ -286,4 +300,13 @@
             </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <profile>
+            <id>stress</id>
+            <properties>
+                <it.includes>**/*StressTest.java</it.includes>
+            </properties>
+        </profile>
+    </profiles>
 </project>
