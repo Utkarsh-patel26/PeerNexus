@@ -3,7 +3,6 @@ package com.example.jtorrent.core;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.example.jtorrent.config.Config;
-import com.example.jtorrent.dht.PexManager;
 import com.example.jtorrent.support.TorrentFixture;
 import java.io.File;
 import java.net.InetSocketAddress;
@@ -73,21 +72,6 @@ class IPBanlistSharingTest {
         assertThat(reloaded.getBlocklistPath()).isEqualTo("C:\\Users\\me\\lists\\ipfilter.dat");
         assertThat(config.copy().getBlocklistPath()).isEqualTo("C:\\Users\\me\\lists\\ipfilter.dat");
         assertThat(new Config().getBlocklistPath()).isEmpty();
-    }
-
-    @Test
-    void peerExchangeResultsDropBannedAddresses() {
-        IPBanlistManager banlist = new IPBanlistManager();
-        banlist.banIP("203.0.113.5");
-        PexManager pex = new PexManager();
-        pex.setBanlist(banlist);
-
-        List<InetSocketAddress> fresh = pex.handlePexMessage(new PexManager.PexMessage(
-                List.of(new InetSocketAddress("203.0.113.5", 6881), new InetSocketAddress("203.0.113.6", 6881)),
-                List.of()));
-
-        assertThat(fresh).containsExactly(new InetSocketAddress("203.0.113.6", 6881));
-        assertThat(pex.getKnownPeers()).doesNotContain(new InetSocketAddress("203.0.113.5", 6881));
     }
 
     @Test

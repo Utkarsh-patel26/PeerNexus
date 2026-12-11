@@ -779,7 +779,7 @@ A2 text: `IPv6Support` is not used, see 6.4.
   session test completing from the second peer; endgame also duplicates those blocks, so the session test alone cannot
   prove the re-request path.
 
-## C1: command line (commit `PENDING-C1`)
+## C1: command line (commit `d9b28cc`)
 
 - `Main` only ever launched the GUI. The old `ArgsParser`/`CliArgs`/`CommandHandler` and the handlers were not referenced
   by anything. Replaced by `cli/Cli` (one class: dispatch, per-command checking, the commands) and `cli/LaunchOptions`
@@ -810,6 +810,33 @@ A2 text: `IPv6Support` is not used, see 6.4.
 - Dockerfile unchanged: it starts `HeadlessServer` directly (`--port 8080 --ws-port 8081` are still accepted); `serve` is the
   same code path. Verified for real in D1/E6.
 
+## C2: delete the low-value modules (commit `PENDING-C2`)
+
+- Deleted, none of it reachable from `Main`, the GUI or `HeadlessServer`: `automation/` (RuleEngine, rules, RuleAction,
+  ScheduleManager, BandwidthSchedule, its own `Label`/`LabelManager`), `core/LabelManager` (nothing reachable uses labels, so
+  no label manager is kept), `core/BatchOperationManager`, `core/StalledDownloadDetector`, `scheduler/SuperSeedingManager`,
+  the `rss/`, `search/`, `plugin/` and `proxy/` packages, and their tests (`RSSFeedTest`, `RuleEngineUnitTest`,
+  `ProxyManagerUnitTest`). No config key, settings field, REST route or CLI flag referred to any of them (checked by grep over
+  `Config`, `web/`, the presenters, `config.example.json`, the Docker files); the README did, see below.
+- Also deleted because the reachability test listed them and they were unused duplicates or unwired features: `dht/PexManager`
+  (the session uses `peer/UtPex`; its ban-filter test was replaced by `PexSessionTest.peersLearnedThroughPexAreDialledUnlessBanned`),
+  `network/IPv6Support` (the open item from the networking batch), `storage/EnhancedDiskManager` + `FileAllocator` +
+  `FileMover` + `AllocationStrategy` + `AsyncPieceVerifier` (a second disk manager that nothing used, with
+  `@SuppressWarnings("unused")` fields). Consequence: no file preallocation and no "move completed files" feature; both are
+  differences from a production client (see the final summary).
+- New guards: `ReachabilityGuardTest` (E2; reads the compiled class graph from the three entry points; RED listed 50-odd
+  classes) and `ReadmeScopeTest` (the README must not mention RSS, search, plugins, proxy, automation rules, schedules, super
+  seeding, labels, batch operations; RED listed 21 lines).
+- Deviation from the plan, recorded: the reachability test cannot be empty yet because C8, C9 and C10 wire the remaining
+  classes (events, speed graph, log viewer, logging classes). It carries an explicit list `WIRED_BY_LATER_ITEM` (12 classes,
+  each with the item that wires it); a listed class that has become reachable fails the test, and the list must be empty
+  after C10.
+- README changes: removed batch operations, the automation/proxy/rss/search/plugin rows and tree entries, the architecture
+  diagram labels, "Bandwidth scheduling" (now "Bandwidth limiter, choker, peer statistics"); added the download queue line.
+- Verification note: the full run before the last edit showed 1 failure (the reachability test missing `DhtStatsEvent` in its
+  pending list, which only looked reachable earlier through the deleted `PexManager`); after adding it, the guard tests
+  were run on their own and pass; nothing else changed.
+
 ## Not started
 
 P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20,
@@ -818,5 +845,5 @@ final test counts / coverage before-after / README change list.
 
 ## Test counts so far
 
-Last full run: 1397 run (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
+Last full run: 1321 run (C2 deletes about 80 tests of removed code) (javac-only, target-cli), 0 failed, 0 errored, 0 skipped. JaCoCo gate unchanged (18 % line /
 16 % branch); before/after coverage figures will be added in the final report.

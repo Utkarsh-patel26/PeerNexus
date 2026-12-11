@@ -81,7 +81,7 @@ Under the hood, PeerNexus implements eight BitTorrent Enhancement Proposals (BEP
 - **Token-bucket rate limiter** — precise per-torrent and global upload/download caps
 - **Download queue** — `maxActiveDownloads`, `maxActiveSeeds` and `maxActiveTorrents` (0 = no limit); the rest show as Queued and start in priority order, which you can change (GUI context menu, `POST /api/torrents/{hash}/queue`, `GET|PUT /api/settings/queue`)
 - **Persistent state** — resumes incomplete downloads across restarts
-- **Batch operations** — start, pause, and remove multiple torrents at once
+- **Pause all / resume all** from the tray menu
 
 ### Interfaces
 - **JavaFX GUI** — live speed graph, piece map, peer list, file browser, log viewer, system tray
@@ -144,8 +144,8 @@ Under the hood, PeerNexus implements eight BitTorrent Enhancement Proposals (BEP
 |                                                                          |
 |  +-----------------------------------------------------------------+     |
 |  |                       Support Services                          |     |
-|  |  EventBus  Persistence  Automation  Proxy  RSS  Search          |     |
-|  |  Logging   Plugin System  UPnP  Encryption  Streaming           |     |
+|  |  EventBus  Persistence  Logging  UPnP / NAT-PMP / PCP           |     |
+|  |  Encryption  Streaming  Download queue                          |     |
 |  +-----------------------------------------------------------------+     |
 +--------------------------------------------------------------------------+
 
@@ -165,19 +165,14 @@ Network Ports:
 | `storage` | Piece validation, disk I/O, file mapping, block index |
 | `tracker` | HTTP and UDP tracker announces and responses |
 | `dht` | Kademlia DHT node, routing table, peer lookup |
-| `scheduler` | Bandwidth scheduling, request batching |
+| `scheduler` | Bandwidth limiter, choker, peer statistics |
 | `gui` | JavaFX controllers, speed graph, piece map, tray |
 | `web` | REST endpoints, WebSocket broadcaster |
 | `cli` | Command line: dispatch to the GUI, the headless server and the commands (download, magnet, create, validate-torrent, debug) |
-| `automation` | Rule-based download automation and scheduling |
 | `persistence` | Torrent state serialisation / deserialisation |
 | `events` | Internal event bus (decoupled pub/sub) |
 | `encryption` | Optional MSE/PE message stream encryption |
-| `proxy` | SOCKS / HTTP proxy support |
-| `rss` | RSS feed subscription and auto-download |
-| `search` | Torrent search integration |
 | `streaming` | Progressive playback via sequential piece selection |
-| `plugin` | Extension point API for third-party plugins |
 | `metadata` | Torrent file creation, info-hash extraction |
 | `parser` | Bencode encoder/decoder |
 
@@ -790,9 +785,7 @@ PeerNexus/
 ├── src/
 │   ├── main/java/com/example/jtorrent/
 │   │   ├── Main.java                   Application entry point
-│   │   ├── automation/                 Download automation and scheduling rules
-│   │   ├── cli/                        CLI argument parsing and command dispatch
-│   │   │   └── handlers/               One handler class per sub-command
+│   │   ├── cli/                        Command line: dispatch and commands
 │   │   ├── config/                     Configuration loading and validation
 │   │   ├── core/                       Session management, choking, peer scoring
 │   │   ├── dht/                        Kademlia DHT implementation
@@ -805,11 +798,7 @@ PeerNexus/
 │   │   ├── parser/                     Bencode encoder/decoder
 │   │   ├── peer/                       Peer wire protocol state machine
 │   │   ├── persistence/                Session and torrent state serialisation
-│   │   ├── plugin/                     Plugin extension points
-│   │   ├── proxy/                      SOCKS/HTTP proxy support
-│   │   ├── rss/                        RSS feed subscriptions
 │   │   ├── scheduler/                  Bandwidth and request scheduling
-│   │   ├── search/                     Torrent search integration
 │   │   ├── storage/                    Piece management and disk I/O
 │   │   ├── streaming/                  Sequential piece selection for playback
 │   │   ├── tracker/                    HTTP and UDP tracker clients
