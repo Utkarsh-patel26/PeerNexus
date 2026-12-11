@@ -96,7 +96,9 @@ public class MenuBarController {
   }
 
   private void showAbout() {
-    AboutDialog dialog = new AboutDialog((Stage) menuBar.getScene().getWindow());
+    AboutDialog dialog = new AboutDialog((Stage) menuBar.getScene().getWindow(),
+        new com.example.jtorrent.gui.presenter.IdentityPresenter(new com.example.jtorrent.identity.IdentityStore(
+            java.nio.file.Path.of(mainController.getConfig().getStateDirectory()))));
     dialog.showAndWait();
   }
 

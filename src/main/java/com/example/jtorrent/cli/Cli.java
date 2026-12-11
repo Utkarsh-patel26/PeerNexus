@@ -3,6 +3,9 @@ package com.example.jtorrent.cli;
 import com.example.jtorrent.config.Config;
 import com.example.jtorrent.config.ConfigStore;
 import com.example.jtorrent.core.DiagnosticReport;
+import com.example.jtorrent.identity.IdentityCorruptedException;
+import com.example.jtorrent.identity.IdentityStore;
+import com.example.jtorrent.identity.NodeIdentity;
 import com.example.jtorrent.logging.PerformanceMetrics;
 import com.example.jtorrent.core.TorrentSession;
 import com.example.jtorrent.logging.Logger;
@@ -47,7 +50,8 @@ public final class Cli {
     private static final Set<String> TRANSFER_VALUE_OPTIONS = Set.of("--config", "-c", "-o", "--output",
             "--max-upload", "--max-download", "--stream-port");
     private static final Set<String> CREATE_VALUE_OPTIONS = Set.of("--add-tracker", "--comment", "--piece-size");
-    private static final Set<String> FLAGS = Set.of("--verbose", "-v", "--private", "-f", "--force");
+    private static final Set<String> FLAGS = Set.of("--verbose", "-v", "--private", "-f", "--force",
+            "--reset-identity");
     private static final Set<String> NUMERIC = Set.of("--max-upload", "--max-download", "--stream-port", "--port",
             "--ws-port", "--piece-size");
 
@@ -153,6 +157,7 @@ public final class Cli {
                     "create <source> <output.torrent> [announce-url]");
             case "validate-torrent", "validate" -> checkOptions(rest, Set.of(), 1, 1, "validate-torrent <torrent-file>");
             case "debug" -> checkDebug(rest);
+            case "id" -> checkOptions(rest, Set.of("--config", "-c"), 0, 0, "id [--reset-identity]");
             default -> first.startsWith("-") ? checkOptions(List.of(args), GUI_VALUE_OPTIONS, 0, 0, "gui")
                     : Optional.of("Unknown command: " + first);
         };
@@ -205,6 +210,7 @@ public final class Cli {
         boolean creating = valueOptions.equals(CREATE_VALUE_OPTIONS);
         return switch (flag) {
             case "--private", "-f", "--force" -> creating;
+            case "--reset-identity" -> valueOptions.equals(Set.of("--config", "-c"));
             default -> true;
         };
     }
@@ -267,6 +273,7 @@ public final class Cli {
             case "download", "magnet" -> download(invocation);
             case "create" -> create(invocation);
             case "validate-torrent", "validate" -> validate(invocation.positionals().get(0));
+            case "id" -> identity(invocation);
             case "debug" -> invocation.positionals().get(0).equals("dump") ? dump(invocation) : announce(invocation);
             default -> announce(invocation);
         };
@@ -350,6 +357,20 @@ public final class Cli {
             return 0;
         } catch (IOException e) {
             err.println("Failed to create torrent: " + e.getMessage());
+            return 1;
+        }
+    }
+
+    private int identity(Invocation invocation) throws Exception {
+        Config config = new ConfigStore(LaunchOptions.configFile(invocation.options())).load();
+        IdentityStore store = new IdentityStore(Path.of(config.getStateDirectory()));
+        try {
+            NodeIdentity identity = invocation.options().contains("--reset-identity") ? store.reset()
+                    : store.loadOrCreate();
+            out.println(identity.nodeIdText());
+            return 0;
+        } catch (IdentityCorruptedException e) {
+            err.println("Error: " + e.getMessage());
             return 1;
         }
     }
@@ -455,6 +476,8 @@ public final class Cli {
                 "                                   Create a torrent (--add-tracker, --comment, --piece-size,",
                 "                                   --private, -f to overwrite)",
                 "  validate-torrent <torrent>       Check a torrent file and print what it contains",
+                "  id [--reset-identity]            Print this node's id (made on first run); --reset-identity",
+                "                                   replaces a damaged identity file with a new one",
                 "  debug announce <torrent> --tracker <uri>",
                 "                                   Send one announce to a tracker and print the answer",
                 "  debug dump [--output <dir>]      Write a diagnostic dump (system, config, log tail; no password)",

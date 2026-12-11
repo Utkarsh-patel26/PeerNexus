@@ -580,6 +580,8 @@ Commands:
                                    Create a torrent (--add-tracker, --comment, --piece-size,
                                    --private, -f to overwrite)
   validate-torrent <torrent>       Check a torrent file and print what it contains
+  id [--reset-identity]            Print this node's id (made on first run); --reset-identity
+                                   replaces a damaged identity file with a new one
   debug announce <torrent> --tracker <uri>
                                    Send one announce to a tracker and print the answer
   debug dump [--output <dir>]      Write a diagnostic dump (system, config, log tail; no password)

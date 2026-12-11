@@ -12,7 +12,9 @@ nothing useful was written first, so the RED is an assertion and not a compile e
 |---|---|---|---|
 | `73edb76` | N0a multi-file torrents under a root folder | `ConditionTimeoutException: ... was not fulfilled within 30 seconds` (the seeder, given the parent of the shared folder, never completed because files were expected loose) | 1359 / 13 |
 | `c840025` | N0b `forkedProcessTimeoutInSeconds` 1800 on surefire and failsafe | `BuildTimeoutGuardTest`: `Expecting actual: ... to contain pattern: <forkedProcessTimeoutInSeconds>1800` | 1359 / 13 |
-| (this is filled in by the next commit) | T0 de-flake of two integration tests, found while verifying N1 | `MultiFileTransferIntegrationTest`: `bytes received by the two leechers expected: 270008L but was: 286392L`; `StreamingRangeIntegrationTest`: `expected: 206 but was: 409` and `Failed to delete temp directory ... out\payload.bin`; `DiskManagerClosedTest`: `Expecting code to raise a throwable.` | 1359 / 13 |
+| `12f4a0d` | T0 de-flake of two integration tests, found while verifying N1 | `MultiFileTransferIntegrationTest`: `bytes received by the two leechers expected: 270008L but was: 286392L`; `StreamingRangeIntegrationTest`: `expected: 206 but was: 409` and `Failed to delete temp directory ... out\payload.bin`; `DiskManagerClosedTest`: `Expecting code to raise a throwable.` | 1359 / 13 |
+
+| (next commit fills this in) | N1 node identity | `IdentityStoreTest`: `Expecting actual not to be null` (stub), `Base32Test` `[f] expected: "my" but was: ""`, `CliIdentityTest`: `Unknown command: id` | 1380 / 13 |
 
 ## N0a, N0b notes
 
@@ -37,3 +39,21 @@ nothing useful was written first, so the RED is an assertion and not a compile e
    finishing a block after `stop()` closed the disk manager silently reopened the file. `DiskManager.closeForGood()`
    (used by `stop()` and after a recheck) now refuses any later access, `reopen()` is what a user-requested recheck of
    a stopped session calls first. Unit test: `DiskManagerClosedTest`.
+
+## N1: node identity
+
+- `identity/NodeIdentity` holds an Ed25519 pair (its public key is the NodeId, 32 bytes, shown as 52 lower-case base32
+  characters) and a **separate** X25519 pair for the transport handshake (no Ed25519 to X25519 conversion).
+- `identity/IdentityStore` keeps `identity.json` in the state directory. It is written to a temp file that is
+  restricted to its owner **before** the keys go in, then moved into place atomically. A new install makes the keys on
+  first run; the same keys come back after a restart.
+- A damaged file (bad JSON, missing field, or keys that do not belong together: checked by a test signature and a test
+  key agreement) raises `IdentityCorruptedException` whose message names the file and `--reset-identity`; the file is
+  left untouched. `reset()` is only called on the user's say-so (CLI flag, or the Yes button of the About dialog) and
+  keeps the old file as `identity.json.bak`.
+- `identity/OwnerOnlyFiles` takes its POSIX and ACL attribute views by injection. POSIX: owner read/write only.
+  Windows: an ACL with the owner as the only entry. A file system with neither is an error, not an open key file.
+  Tests use mocks of both views so they run on every OS.
+- `peernexus id [--reset-identity] [--config f]` prints the NodeId. The About dialog shows it (`IdentityPresenter`
+  holds the logic: READY / NEEDS_CONFIRMATION / ERROR). `util/Base32` (RFC 4648, strict) is also what N3 will use.
+- README usage text updated (a test compares it with the program's own).
