@@ -26,7 +26,6 @@ public class DhtNode implements AutoCloseable {
 
   private static final int K = 8; // K-bucket size
   private static final int ALPHA = 3; // Parallel lookup count
-  private static final int DHT_PORT = 6881;
   private static final int MAX_PACKET_SIZE = 8192;
   private static final long REFRESH_CHECK_MILLIS = 60_000;
 
@@ -146,15 +145,6 @@ public class DhtNode implements AutoCloseable {
     } catch (Exception e) {
       LOGGER.warn("Could not save DHT state to %s: %s", file, e.getMessage());
     }
-  }
-
-  /**
-   * Create a DHT node on default port.
-   *
-   * @throws SocketException if socket cannot be created
-   */
-  public DhtNode() throws SocketException {
-    this(DHT_PORT);
   }
 
   /**

@@ -13,15 +13,10 @@ class DhtNodeTest {
     @DisplayName("Create DHT node with port")
     void testCreateDhtNode() throws SocketException {
         // Use port 0 to let the OS assign an available port
-        DhtNode node = new DhtNode(0);
-        assertNotNull(node);
-    }
-
-    @Test
-    @DisplayName("Create DHT node with default constructor")
-    void testCreateDefaultDhtNode() throws SocketException {
-        DhtNode node = new DhtNode();
-        assertNotNull(node);
+        try (DhtNode node = new DhtNode(0)) {
+            assertNotNull(node);
+            assertTrue(node.getPort() > 0);
+        }
     }
 
     @Test
