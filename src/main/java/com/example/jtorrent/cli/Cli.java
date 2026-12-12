@@ -8,6 +8,7 @@ import com.example.jtorrent.identity.IdentityStore;
 import com.example.jtorrent.identity.NodeIdentity;
 import com.example.jtorrent.logging.PerformanceMetrics;
 import com.example.jtorrent.core.TorrentSession;
+import com.example.jtorrent.share.FileChoice;
 import com.example.jtorrent.logging.Logger;
 import com.example.jtorrent.logging.LoggingSettings;
 import com.example.jtorrent.metadata.TorrentCreator;
@@ -49,12 +50,15 @@ public final class Cli {
             "--max-download", "--stream-port");
     private static final Set<String> TRANSFER_VALUE_OPTIONS = Set.of("--config", "-c", "-o", "--output",
             "--max-upload", "--max-download", "--stream-port");
+    /** Same options as a transfer, kept as its own set so that --files is allowed for get only. */
+    private static final Set<String> GET_VALUE_OPTIONS = new java.util.HashSet<>(TRANSFER_VALUE_OPTIONS);
     private static final Set<String> CREATE_VALUE_OPTIONS = Set.of("--add-tracker", "--comment", "--piece-size");
     private static final Set<String> FLAGS = Set.of("--verbose", "-v", "--private", "-f", "--force",
-            "--reset-identity");
+            "--reset-identity", "--files");
     private static final Set<String> NUMERIC = Set.of("--max-upload", "--max-download", "--stream-port", "--port",
             "--ws-port", "--piece-size");
 
+    private final java.io.InputStream in;
     private final PrintStream out;
     private final PrintStream err;
     private final Launcher gui;
@@ -69,6 +73,20 @@ public final class Cli {
      * @param headless starts the headless server
      */
     public Cli(PrintStream out, PrintStream err, Launcher gui, Launcher headless) {
+        this(out, err, gui, headless, System.in);
+    }
+
+    /**
+     * Create the command line with its own standard input (for the commands that ask a question).
+     *
+     * @param out standard output
+     * @param err standard error
+     * @param gui starts the desktop application
+     * @param headless starts the headless server
+     * @param in standard input
+     */
+    public Cli(PrintStream out, PrintStream err, Launcher gui, Launcher headless, java.io.InputStream in) {
+        this.in = in;
         this.out = out;
         this.err = err;
         this.gui = gui;
@@ -153,7 +171,7 @@ public final class Cli {
             case "serve", "headless" -> checkOptions(rest, SERVE_VALUE_OPTIONS, 0, 0, first);
             case "download" -> checkOptions(rest, TRANSFER_VALUE_OPTIONS, 1, 2, "download <torrent-file> [output-dir]");
             case "magnet" -> checkOptions(rest, TRANSFER_VALUE_OPTIONS, 1, 2, "magnet <magnet-uri> [output-dir]");
-            case "get" -> checkOptions(rest, TRANSFER_VALUE_OPTIONS, 1, 2, "get <link> [output-dir]");
+            case "get" -> checkOptions(rest, GET_VALUE_OPTIONS, 1, 2, "get <link> [output-dir] [--files]");
             case "create" -> checkOptions(rest, CREATE_VALUE_OPTIONS, 2, 3,
                     "create <source> <output.torrent> [announce-url]");
             case "validate-torrent", "validate" -> checkOptions(rest, Set.of(), 1, 1, "validate-torrent <torrent-file>");
@@ -212,6 +230,7 @@ public final class Cli {
         return switch (flag) {
             case "--private", "-f", "--force" -> creating;
             case "--reset-identity" -> valueOptions.equals(Set.of("--config", "-c"));
+            case "--files" -> valueOptions == GET_VALUE_OPTIONS;
             default -> true;
         };
     }
@@ -314,8 +333,16 @@ public final class Cli {
         }
         Thread hook = new Thread(session::stop, "Shutdown-Hook");
         Runtime.getRuntime().addShutdownHook(hook);
+        boolean chooseFiles = get && invocation.options().contains("--files");
+        if (chooseFiles) {
+            session.holdForFileSelection(true);
+        }
         try {
-            session.start();
+            if (chooseFiles) {
+                startAfterChoosingFiles(session);
+            } else {
+                session.start();
+            }
         } finally {
             try {
                 Runtime.getRuntime().removeShutdownHook(hook);
@@ -329,6 +356,61 @@ public final class Cli {
         }
         err.println("Download did not complete.");
         return 1;
+    }
+
+    /** Run the session, show the file list once it is known, read the choice and let the download go on. */
+    private void startAfterChoosingFiles(TorrentSession session) throws Exception {
+        java.util.concurrent.atomic.AtomicReference<Exception> failure = new java.util.concurrent.atomic.AtomicReference<>();
+        Thread worker = new Thread(() -> {
+            try {
+                session.start();
+            } catch (Exception e) {
+                failure.set(e);
+            }
+        }, "get-session");
+        worker.start();
+        while (worker.isAlive() && !session.isAwaitingFileSelection()) {
+            Thread.sleep(50);
+        }
+        if (session.isAwaitingFileSelection()) {
+            List<String> paths = new java.util.ArrayList<>();
+            List<Long> sizes = new java.util.ArrayList<>();
+            for (com.example.jtorrent.parser.FileEntry file : session.getTorrentFile().files()) {
+                paths.add(file.path());
+                sizes.add(file.length());
+            }
+            out.println(session.getTorrentFile().name() + ":");
+            FileChoice.describe(paths, sizes).forEach(out::println);
+            java.io.BufferedReader reader = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(in, java.nio.charset.StandardCharsets.UTF_8));
+            while (true) {
+                out.print("Files to download (for example 1,3-4; Enter for all): ");
+                out.flush();
+                String line = reader.readLine();
+                if (line == null) {
+                    session.stop();
+                    worker.join();
+                    throw new IllegalStateException(
+                            "No choice was given on standard input; run without --files to get every file");
+                }
+                try {
+                    java.util.BitSet chosen = FileChoice.parse(line, paths.size());
+                    for (int i = 0; i < paths.size(); i++) {
+                        if (!chosen.get(i)) {
+                            session.setFilePriority(i, com.example.jtorrent.storage.FilePriority.SKIP);
+                        }
+                    }
+                    session.confirmFileSelection();
+                    break;
+                } catch (IllegalArgumentException e) {
+                    out.println(e.getMessage());
+                }
+            }
+        }
+        worker.join();
+        if (failure.get() != null) {
+            throw failure.get();
+        }
     }
 
     private int create(Invocation invocation) {
@@ -487,7 +569,8 @@ public final class Cli {
                 "  serve, headless                  Start the headless server (REST, WebSocket, streaming)",
                 "  download <torrent> [output-dir]  Download a .torrent file and exit when it is complete",
                 "  magnet <uri> [output-dir]        Download from a magnet link",
-                "  get <link> [output-dir]          Download a share link (peernexus://, https:// or magnet:)",
+                "  get <link> [output-dir] [--files] Download a share link (peernexus://, https:// or magnet:);",
+                "                                   --files lists the files first and asks which to get",
                 "  create <source> <out.torrent> [announce-url]",
                 "                                   Create a torrent (--add-tracker, --comment, --piece-size,",
                 "                                   --private, -f to overwrite)",

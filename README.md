@@ -337,6 +337,7 @@ curl http://localhost:8080/api/stats
 | `GET` | `/api/torrents/{hash}/files/{index}/stream` | A file of a torrent that is still downloading, with HTTP Range support (also `HEAD`) |
 | `POST` | `/api/torrents/{hash}/peers/ban` | Ban an address for every torrent: `{"ip": "203.0.113.9"}` |
 | `POST` | `/api/torrents/{hash}/peers/disconnect` | Drop one peer: `{"address": "203.0.113.10:6881"}` |
+| `POST` | `/api/torrents/{hash}/files/confirm` | Start a share link that is waiting for the choice of files (the files you did not choose were set to SKIP first) |
 | `PUT` | `/api/torrents/{hash}/files/{index}` | File priority: `{"priority": "SKIP|LOW|NORMAL|HIGH"}` |
 | `GET` | `/api/settings` | Every setting of the settings dialog |
 | `PUT` | `/api/settings` | Change any of them (same validation as the dialog; nothing changes unless all are valid) |
@@ -585,7 +586,8 @@ Commands:
   serve, headless                  Start the headless server (REST, WebSocket, streaming)
   download <torrent> [output-dir]  Download a .torrent file and exit when it is complete
   magnet <uri> [output-dir]        Download from a magnet link
-  get <link> [output-dir]          Download a share link (peernexus://, https:// or magnet:)
+  get <link> [output-dir] [--files] Download a share link (peernexus://, https:// or magnet:);
+                                   --files lists the files first and asks which to get
   create <source> <out.torrent> [announce-url]
                                    Create a torrent (--add-tracker, --comment, --piece-size,
                                    --private, -f to overwrite)

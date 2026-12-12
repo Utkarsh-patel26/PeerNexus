@@ -73,6 +73,7 @@ public class RestRouter {
      */
     public void setManagement(ManagementController controller) {
         register("GET", "/api/torrents/{hash}", (ex, p) -> controller.details(p.get("hash")));
+        register("POST", "/api/torrents/{hash}/files/confirm", (ex, p) -> controller.confirmFiles(p.get("hash")));
         register("PUT", "/api/torrents/{hash}/files/{index}",
                 (ex, p) -> controller.setFilePriority(p.get("hash"), p.get("index"), readBody(ex)));
         register("POST", "/api/torrents/{hash}/peers/ban", (ex, p) -> controller.banPeer(p.get("hash"), readBody(ex)));

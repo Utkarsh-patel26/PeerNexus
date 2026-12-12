@@ -59,6 +59,42 @@ public class DiskManager implements AutoCloseable {
     }
   }
 
+  /**
+   * Give the wanted files their full length before anything is written (a sparse file where the file system supports
+   * holes), so a disk that is too small is found at the start and not half way. Bytes already there are kept and a
+   * longer file is never cut.
+   *
+   * @param wanted which files to make
+   * @throws IOException if a file cannot be extended
+   */
+  public void preallocate(java.util.function.Predicate<FileEntry> wanted) throws IOException {
+    lock.writeLock().lock();
+    try {
+      for (FileEntry file : files) {
+        if (file.length() == 0 || !wanted.test(file)) {
+          continue;
+        }
+        Path target = locate(file);
+        Files.createDirectories(target.getParent());
+        // SPARSE: on NTFS a plain setLength makes the first write near the end zero-fill everything before it,
+        // which stalls a download whose pieces arrive in random order
+        try (java.nio.channels.SeekableByteChannel channel = Files.newByteChannel(target,
+            java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.WRITE,
+            java.nio.file.StandardOpenOption.SPARSE)) {
+          if (channel.size() < file.length()) {
+            channel.position(file.length() - 1);
+            channel.write(java.nio.ByteBuffer.wrap(new byte[1]));
+          }
+        } catch (IOException e) {
+          throw new IOException("Could not reserve " + file.length() + " bytes for " + file.path() + ": "
+              + e.getMessage(), e);
+        }
+      }
+    } finally {
+      lock.writeLock().unlock();
+    }
+  }
+
   public void writeBlock(int pieceIndex, int offset, byte[] data) throws IOException {
     lock.writeLock().lock();
     try {
@@ -272,11 +308,31 @@ public class DiskManager implements AutoCloseable {
     String pathKey = file.path();
     RandomAccessFile raf = openFiles.get(pathKey);
     if (raf == null) {
-      Path filePath = baseDir.resolve(file.path());
+      Path filePath = locate(file);
       raf = new RandomAccessFile(filePath.toFile(), "rw");
       openFiles.put(pathKey, raf);
     }
     return raf;
+  }
+
+  /**
+   * Where a file is: under the name made safe for this system, or, if only a file with the name the torrent gives
+   * exists (content that was shared as it is), under that name. Never outside the base directory.
+   */
+  private Path locate(FileEntry file) {
+    Path safe = baseDir.resolve(file.path());
+    if (Files.exists(safe) || file.originalPath().equals(file.path())) {
+      return safe;
+    }
+    try {
+      Path original = baseDir.resolve(file.originalPath()).normalize();
+      if (original.startsWith(baseDir.normalize()) && Files.exists(original)) {
+        return original;
+      }
+    } catch (java.nio.file.InvalidPathException e) {
+      // a name this system cannot even express: only the safe name can be it
+    }
+    return safe;
   }
 
   /**

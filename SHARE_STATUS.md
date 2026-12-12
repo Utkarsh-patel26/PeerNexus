@@ -15,7 +15,7 @@ Audit taken at commit `deb5b66`.
 | N2 create a share | Done (one v1 limit, see open items) | `4c421fa` |
 | N3 share link | Partial: link, QR, .torrent export, scheme snippet files done; entry points and installer not | `f325758` |
 | T4 no public trackers for shares | Done | `deb5b66` |
-| N4 receiving | Partial (4a: link receiving done; sanitisation, disk space, resume to do) | 4a: see log |
+| N4 receiving | Done except streaming a received video (⚠ untested) | 4a `be644f2`, 4b next commit |
 | N5 relay | Not started | |
 | N6 DHT records | Not started | |
 | N7 LSD and direct dial | Not started | |
@@ -91,20 +91,25 @@ All mutants were reverted; the tree was clean afterwards.
 - ✅ Share sessions do not use the built-in public tracker list.
 - Gap: a magnet/link session still uses the public fallback list (`loadMagnetLink`); N4 must switch it off for share links.
 
-### N4 receiving (in progress; 4a committed)
+### N4 receiving (4a and 4b done)
 - ✅ Link entry points: `peernexus get <link> [dir]` (`CliGetTest`, `CliGetThroughMainIntegrationTest`), `POST /api/torrents {"link"}` (`TorrentControllerLinkTest`), GUI "Open Link..." box, drag and drop and `AppServices.addDownload` (`AddLinkPresenterTest`, `AppServicesLinkTest`). A broken link is refused with the reason, nothing is added.
 - ✅ Metadata over the first path that connects: today that is the link's direct addresses (`a=` / `x.pe`). PeerNexus did not serve BEP 9 metadata at all, so no PeerNexus sender could feed a link receiver; it does now (`MetadataServer`, 4 tests, size-bounded and 512 requests per connection). Relay, DHT and LSD paths come with N5, N6, N7, N12.
 - ✅ Headline: session A shares 64 MB, session B receives from the link alone, byte-identical (`ShareReceiveIntegrationTest`, ~90 s: throughput is a N16 item). ✅ Folder share with nested, unicode and empty files.
 - ✅ Found and fixed on the way: pieces were never finished because every request started a new random piece (strict priority, `RequestSchedulerStrictPriorityTest`: 14 pieces touched, now at most 4); empty files of a torrent were never created (`DiskManagerEmptyFilesTest`).
 - ✅ A link session uses no public trackers.
-- ❌ File list and choice of files before the download starts; ❌ path sanitisation per target OS; ❌ disk-space check and sparse pre-allocation; ❌ resume after restart, network change, sender offline and back; ⚠️ streaming of a received video not tested on a link session.
+- ✅ File list and choice of files before the download starts: CLI `get <link> --files` (`CliGetFilesIntegrationTest`), REST `chooseFiles` + `POST /api/torrents/{hash}/files/confirm` (`FileChoiceRestTest`), GUI dialog driven by `FileSelectionPresenter` (`FileSelectionPresenterTest`; the JavaFX dialog itself is thin and not unit tested), `FileChoice` parsing (`FileChoiceTest`). Files not chosen are SKIP and are never created. `ShareFileSelectionIntegrationTest`.
+- ✅ Path sanitisation per target OS (`PathSanitizer`, 33 tests; `TorrentFilePathSafetyTest`): rejects `..`, absolute, drive and UNC paths; Windows reserved names/characters, trailing dots, 255/240 limits; collisions get `~hash8`; NFC on Windows/macOS only. Known limit: a decomposed (NFD) *root folder* name on Windows is not mapped back to the sender's name.
+- ✅ Disk-space check before the first byte (`TorrentSessionDiskSpaceTest`, message names needed and free bytes) and pre-allocation of the wanted files (`DiskManagerPreallocateTest`; sparse where the file system supports holes, NTFS allocates by writing, so on NTFS it is a real reservation).
+- ✅ Resume: restart carries on from verified pieces without asking for them again, sender offline then back, connection lost mid-transfer (`ShareResumeIntegrationTest`, mutation-checked); the download list persists (`DownloadList`, `TorrentSessionManagerRestoreTest`, `AppServicesRestoreTest`). A "network change" is simulated as a dropped connection; a real address change needs N10/N12.
+- ⚠️ Streaming of a received video not tested on a link session.
+- Also: scheduler tick 250 ms to 50 ms (a tick refills at most 15 requests per peer, so it capped throughput near 1 MB/s); receive tests got about twice as fast.
 
 ### N5 to N18 and the installer pipeline
 Every bullet of these items is ❌ (nothing is implemented). The bullet lists are the spec's own; Phase 2 ticks them one by one in this file.
 
 ## 5. Open items carried over
 1. No installer pipeline; the URI scheme files are not installed by anything.
-2. Link entry points (GUI paste, `peernexus get`, REST `link`) not built.
+2. (done in N4a)
 3. Empty folders cannot exist in a v1 torrent.
 4. A magnet session ignores `x.pe` addresses and uses public trackers.
 

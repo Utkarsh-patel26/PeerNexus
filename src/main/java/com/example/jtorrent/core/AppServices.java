@@ -63,7 +63,12 @@ public final class AppServices {
     Config config = store.load();
     com.example.jtorrent.cli.LaunchOptions.apply(config, overrides);
     LoggingSettings.apply(config);
-    return new AppServices(store, config);
+    AppServices services = new AppServices(store, config);
+    // the application keeps its downloads between runs; services made by tests do not
+    services.sessions.setDownloadList(new com.example.jtorrent.persistence.DownloadList(
+        Path.of(config.getStateDirectory(), "downloads.json")));
+    services.sessions.restoreDownloads();
+    return services;
   }
 
   public ConfigStore store() {
@@ -111,7 +116,7 @@ public final class AppServices {
    */
   public TorrentSession addDownload(String input, String outputDir) throws Exception {
     String hash = com.example.jtorrent.share.ShareLink.isShareLink(input)
-        ? new com.example.jtorrent.share.ShareReceiver(sessions).add(input, java.nio.file.Path.of(outputDir))
+        ? new com.example.jtorrent.share.ShareReceiver(sessions).add(input, java.nio.file.Path.of(outputDir), true)
         : sessions.addTorrent(input, outputDir);
     if (config.isAutoStart()) {
       sessions.startTorrent(hash);

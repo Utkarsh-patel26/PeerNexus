@@ -15,8 +15,12 @@ import javafx.collections.ObservableList;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.control.Button;
+import javafx.scene.control.ButtonType;
+import javafx.scene.control.CheckBox;
+import javafx.scene.control.Dialog;
 import javafx.scene.control.Label;
 import javafx.scene.control.ProgressBar;
+import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TableCell;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
@@ -294,6 +298,65 @@ public class DownloadManagerPanel {
     }
   }
 
+  /** Wait for the file list of a received share, then let the user choose which files to get. */
+  private void offerFileChoice(TorrentSession session) {
+    Thread waiter = new Thread(() -> {
+      try {
+        while (session.isRunning() && !session.isAwaitingFileSelection()) {
+          Thread.sleep(100);
+        }
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        return;
+      }
+      if (session.isAwaitingFileSelection()) {
+        Platform.runLater(() -> showFileChoice(session));
+      }
+    }, "file-choice-waiter");
+    waiter.setDaemon(true);
+    waiter.start();
+  }
+
+  private void showFileChoice(TorrentSession session) {
+    java.util.List<String> paths = new java.util.ArrayList<>();
+    java.util.List<Long> sizes = new java.util.ArrayList<>();
+    for (com.example.jtorrent.parser.FileEntry file : session.getTorrentFile().files()) {
+      paths.add(file.path());
+      sizes.add(file.length());
+    }
+    com.example.jtorrent.gui.presenter.FileSelectionPresenter presenter =
+        new com.example.jtorrent.gui.presenter.FileSelectionPresenter(paths, sizes);
+    Dialog<ButtonType> dialog = new Dialog<>();
+    dialog.setTitle("Choose files");
+    dialog.setHeaderText(session.getTorrentFile().name());
+    dialog.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
+    Label summary = new Label(presenter.summary());
+    VBox rows = new VBox(4);
+    for (com.example.jtorrent.gui.presenter.FileSelectionPresenter.Row row : presenter.rows()) {
+      CheckBox box = new CheckBox(row.path() + "  (" + row.size() + ")");
+      box.setSelected(true);
+      box.setOnAction(e -> {
+        presenter.select(row.index(), box.isSelected());
+        summary.setText(presenter.summary());
+        dialog.getDialogPane().lookupButton(ButtonType.OK).setDisable(!presenter.canConfirm());
+      });
+      rows.getChildren().add(box);
+    }
+    ScrollPane scroll = new ScrollPane(rows);
+    scroll.setPrefViewportHeight(260);
+    scroll.setPrefViewportWidth(520);
+    dialog.getDialogPane().setContent(new VBox(8, scroll, summary));
+    java.util.Optional<ButtonType> answer = dialog.showAndWait();
+    if (answer.isPresent() && answer.get() == ButtonType.OK) {
+      for (int skipped : presenter.skipped()) {
+        session.setFilePriority(skipped, com.example.jtorrent.storage.FilePriority.SKIP);
+      }
+      session.confirmFileSelection();
+    } else {
+      session.stop();
+    }
+  }
+
   /**
    * Show add magnet link dialog.
    */
@@ -339,6 +402,9 @@ public class DownloadManagerPanel {
       try {
         TorrentSession session = mainController.getServices().addDownload(input, outputDirectory);
         item.setSession(session);
+        if (com.example.jtorrent.share.ShareLink.isShareLink(input)) {
+          offerFileChoice(session);
+        }
 
         Platform.runLater(() -> {
           item.setStatus("Initializing...");

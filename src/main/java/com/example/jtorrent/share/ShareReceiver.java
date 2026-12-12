@@ -33,6 +33,7 @@ public final class ShareReceiver {
    */
   public static void configure(TorrentSession session, ShareLink link) {
     session.setFallbackTrackersEnabled(false);
+    session.setMetadataRetries(60, 2000);
     session.setInitialPeers(link.socketAddresses());
   }
 
@@ -46,8 +47,28 @@ public final class ShareReceiver {
    * @throws Exception if the torrent cannot be added (for example it is already in the list)
    */
   public String add(String linkText, Path saveDirectory) throws Exception {
+    return add(linkText, saveDirectory, false);
+  }
+
+  /**
+   * Add a share to the list without starting it.
+   *
+   * @param linkText a peernexus://, https:// or magnet: link
+   * @param saveDirectory where to save it
+   * @param chooseFiles true to wait, once the file list is known, until the choice of files is confirmed
+   * @return the info hash (hex)
+   * @throws ShareLinkException if the link is malformed
+   * @throws Exception if the torrent cannot be added (for example it is already in the list)
+   */
+  public String add(String linkText, Path saveDirectory, boolean chooseFiles) throws Exception {
     ShareLink link = ShareLink.parse(linkText);
-    return sessions.addTorrent(magnetOf(link), saveDirectory.toString(), session -> configure(session, link));
+    String hash = sessions.addTorrent(magnetOf(link), saveDirectory.toString(), session -> {
+      configure(session, link);
+      session.holdForFileSelection(chooseFiles);
+    });
+    sessions.remember(hash, new com.example.jtorrent.persistence.DownloadList.Entry("link", linkText.strip(),
+        saveDirectory.toAbsolutePath().toString()));
+    return hash;
   }
 
   /**

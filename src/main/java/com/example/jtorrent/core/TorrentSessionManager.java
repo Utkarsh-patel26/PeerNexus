@@ -8,6 +8,7 @@ import com.example.jtorrent.logging.Logger;
 import com.example.jtorrent.scheduler.BandwidthLimiter;
 import com.example.jtorrent.scheduler.PeerConnectionManager;
 import java.net.URI;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Collection;
@@ -36,6 +37,8 @@ public class TorrentSessionManager {
                 t.setDaemon(true);
                 return t;
             });
+
+    private volatile com.example.jtorrent.persistence.DownloadList downloadList;
 
     public TorrentSessionManager(Config config) {
         this(config, new BandwidthLimiter(config.getMaxUploadBytesPerSec(), config.getMaxDownloadBytesPerSec()));
@@ -124,7 +127,12 @@ public class TorrentSessionManager {
     }
 
     public String addTorrent(String input, String outputDir) throws Exception {
-        return addTorrent(input, outputDir, session -> { });
+        String hash = addTorrent(input, outputDir, session -> { });
+        boolean magnet = input.startsWith("magnet:");
+        remember(hash, new com.example.jtorrent.persistence.DownloadList.Entry(magnet ? "magnet" : "file",
+                magnet ? input : Paths.get(input).toAbsolutePath().toString(),
+                Paths.get(outputDir).toAbsolutePath().toString()));
+        return hash;
     }
 
     /**
@@ -202,6 +210,68 @@ public class TorrentSessionManager {
         return hash;
     }
 
+    /**
+     * Keep the list of added downloads on disk from now on, so {@link #restoreDownloads()} can bring them back.
+     *
+     * @param list where to keep them
+     */
+    public void setDownloadList(com.example.jtorrent.persistence.DownloadList list) {
+        this.downloadList = list;
+    }
+
+    /**
+     * Remember a download in the saved list (if there is one).
+     *
+     * @param hash info hash
+     * @param entry what it was added from
+     */
+    public void remember(String hash, com.example.jtorrent.persistence.DownloadList.Entry entry) {
+        com.example.jtorrent.persistence.DownloadList list = downloadList;
+        if (list != null) {
+            list.put(hash, entry);
+        }
+    }
+
+    /**
+     * Add again, and start if the settings say new downloads start by themselves, every download in the saved list.
+     * One that cannot be added (its .torrent is gone) is dropped from the list.
+     *
+     * @return how many were restored
+     */
+    public int restoreDownloads() {
+        com.example.jtorrent.persistence.DownloadList list = downloadList;
+        if (list == null) {
+            return 0;
+        }
+        int restored = 0;
+        for (var item : list.load().entrySet()) {
+            String hash = item.getKey();
+            var entry = item.getValue();
+            try {
+                if (!entry.kind().equals("link") && !entry.kind().equals("magnet")
+                        && !Files.isRegularFile(Paths.get(entry.input()))) {
+                    logger.warn("Not restoring %s: %s is gone", hash, entry.input());
+                    list.remove(hash);
+                    continue;
+                }
+                if (entry.kind().equals("link")) {
+                    boolean chooseFiles = !Files.exists(Paths.get(config.getStateDirectory(), hash + ".state"));
+                    new com.example.jtorrent.share.ShareReceiver(this).add(entry.input(), Paths.get(entry.outputDir()),
+                            chooseFiles);
+                } else {
+                    addTorrent(entry.input(), entry.outputDir(), session -> { });
+                }
+                restored++;
+                if (config.isAutoStart()) {
+                    startTorrent(hash);
+                }
+            } catch (Exception e) {
+                logger.warn("Could not restore %s: %s", hash, e.getMessage());
+            }
+        }
+        return restored;
+    }
+
     public void removeTorrent(String hash) throws Exception {
         TorrentSession session = sessions.remove(hash);
         knownTorrents.remove(hash);
@@ -211,6 +281,10 @@ public class TorrentSessionManager {
 
         queue.remove(hash);
         session.stop();
+        com.example.jtorrent.persistence.DownloadList list = downloadList;
+        if (list != null) {
+            list.remove(hash);
+        }
         byte[] infoHashBytes = hexToBytes(hash);
         eventBus.publish(new TorrentRemovedEvent(infoHashBytes, false));
         logger.info("Removed torrent: %s", hash);
@@ -629,6 +703,14 @@ public class TorrentSessionManager {
         }
         mappingExecutor.shutdown();
         executor.shutdown();
+        try {
+            // a session that was still starting must be done creating files before the caller deletes the folder
+            if (!executor.awaitTermination(15, java.util.concurrent.TimeUnit.SECONDS)) {
+                logger.warn("Sessions were still stopping after 15 seconds");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private byte[] hexToBytes(String hex) {
