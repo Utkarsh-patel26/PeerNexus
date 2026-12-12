@@ -16,6 +16,8 @@ nothing useful was written first, so the RED is an assertion and not a compile e
 
 | `5809930` | N1 node identity | `IdentityStoreTest`: `Expecting actual not to be null` (stub), `Base32Test` `[f] expected: "my" but was: ""`, `CliIdentityTest`: `Unknown command: id` | 1380 / 13 |
 | `b5c032d` | T1 CI fix: no test binds the fixed DHT port | CI run 48818151355 on main: `DhtNodeTest.testCreateDefaultDhtNode ... java.net.BindException: Address already in use` | 1377 / 13 |
+| `d43e9fe` | T2 scheduler gave up on a tick when the random piece pick was fully requested | `RequestSchedulerPriorityTest` (200 fresh rounds): piece 1 never requested; seen in a full verify as `[a full pipeline was sent] Expecting size of: [57, 58, 59] to be greater than 3 but was 3` | 1379 / 13 |
+| `45d0917` | T3 workflows lower-case the image name | `WorkflowImageNameGuardTest`: `Expecting empty but was: [deploy.yml, preview.yml, release.yml]`; PR Preview run 48878884384: `invalid tag ghcr.io/Utkarsh-patel26/PeerNexus:pr-3: repository name must be lowercase` | 1379 / 13 |
 
 ## N0a, N0b notes
 
@@ -62,3 +64,8 @@ nothing useful was written first, so the RED is an assertion and not a compile e
 ## T1: the CI failure on main
 
 The only failure of CI run 48818151355 (and of the PR run before it) was `DhtNodeTest.testCreateDefaultDhtNode`: `new DhtNode()` binds the fixed port 6881 and the test never closed the node, so any other test that had left a node on 6881 made it fail on the CI machine. The no-argument constructor was used by nothing but three tests (production takes the port from the config), so it was deleted together with its constant; the three tests that bound 6881 (two of them swallowed the bind error and printed "skipping") were removed, and `testCreateDhtNode` now closes its node. The custom-port tests that remain cover the constructor.
+
+## T2, T3
+
+- **T2.** While no piece is complete the strategy picks a piece at random. If that piece's blocks were all already requested, `RequestScheduler` returned nothing and the peer got no request that tick (about 5% of ticks in the priority test). It now picks again, up to 32 times, before giving up on the tick.
+- **T3.** The PR Preview, deploy and release workflows built the image tag from the mixed-case repository name, which Docker refuses. Each job now lower-cases it into `IMAGE_NAME` first; a guard test checks every workflow.
