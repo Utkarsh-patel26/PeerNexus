@@ -66,6 +66,8 @@ public class TorrentSession implements PeerControl, TransferView {
   private final Path outputDir;
   private volatile Path contentDir;
   private volatile boolean fallbackTrackers = true;
+  private volatile com.example.jtorrent.storage.RootFolder.Lister folderLister =
+      com.example.jtorrent.storage.RootFolder.system();
   private volatile boolean holdForSelection;
   private volatile int metadataRetries;
   private volatile long metadataRetryDelayMillis = 2000;
@@ -1360,6 +1362,50 @@ public class TorrentSession implements PeerControl, TransferView {
     this.metadataRetryDelayMillis = delayMillis;
   }
 
+  /**
+   * How the existing folders of the output directory are listed (replaced in tests).
+   *
+   * @param lister the lister
+   */
+  public void setFolderLister(com.example.jtorrent.storage.RootFolder.Lister lister) {
+    this.folderLister = lister;
+  }
+
+  /**
+   * Make a connection the one the scheduler feeds for its address (a newer connection replaces an older one).
+   *
+   * @param address the peer address
+   * @param peer the connection's entry
+   */
+  void registerActivePeer(InetSocketAddress address, ActivePeer peer) {
+    activePeers.put(address, peer);
+  }
+
+  /**
+   * A connection has ended: remove its own entry (never a newer connection's from the same address) and give back
+   * the blocks that were asked of it.
+   *
+   * @param address the peer address
+   * @param own the entry this connection registered, null if it never got that far
+   * @return true if the entry was still this connection's, false if a newer connection had replaced it
+   */
+  boolean releaseActivePeer(InetSocketAddress address, ActivePeer own) {
+    boolean stillOurs = own != null && activePeers.remove(address, own);
+    BlockRequestTracker tracker = requestTracker;
+    if (tracker != null) {
+      tracker.cancelPeerRequests(address);
+    }
+    return stillOurs;
+  }
+
+  ActivePeer activePeerAt(InetSocketAddress address) {
+    return activePeers.get(address);
+  }
+
+  void setRequestTracker(com.example.jtorrent.storage.BlockRequestTracker tracker) {
+    this.requestTracker = tracker;
+  }
+
   public void setDiskSpace(com.example.jtorrent.storage.DiskSpace space) {
     this.diskSpace = space;
   }
@@ -1384,7 +1430,8 @@ public class TorrentSession implements PeerControl, TransferView {
     if (!torrentFile.isMultiFile()) {
       return outputDir;
     }
-    Path rooted = outputDir.resolve(rootFolderName(torrentFile.name()));
+    Path rooted = com.example.jtorrent.storage.RootFolder.resolve(outputDir, rootFolderName(torrentFile.name()),
+        folderLister);
     String recorded = downloadState.getLayout();
     boolean legacy;
     if ("legacy".equals(recorded)) {
@@ -2755,7 +2802,7 @@ public class TorrentSession implements PeerControl, TransferView {
 
       // Register as active peer for scheduler
       ActivePeer activePeer = new ActivePeer(peerAddress, peer, stats);
-      activePeers.put(peerAddress, activePeer);
+      registerActivePeer(peerAddress, activePeer);
       ownEntry = activePeer;
       onPeerHandshakeComplete(peerAddress);
       publishPeerConnected(peerAddress, peer);
@@ -2985,12 +3032,9 @@ public class TorrentSession implements PeerControl, TransferView {
         }
       }
     } finally {
-      // Remove this connection from the active peers. A connection to the same address may already have replaced
-      // it (the peer came back after a drop); that one must stay registered. The requests asked of the dead
-      // connection are given back so the blocks can be asked of the new one.
-      boolean stillOurs = ownEntry == null ? activePeers.remove(peerAddress) != null
-          : activePeers.remove(peerAddress, ownEntry);
-      requestTracker.cancelPeerRequests(peerAddress);
+      // Remove this connection's own entry (a newer connection from the same address may have replaced it) and
+      // give back the blocks that were asked of it.
+      boolean stillOurs = releaseActivePeer(peerAddress, ownEntry);
       if (stillOurs) {
         onPeerDisconnected(peerAddress);
       }

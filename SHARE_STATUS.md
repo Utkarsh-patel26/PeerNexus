@@ -15,7 +15,7 @@ Audit taken at commit `deb5b66`.
 | N2 create a share | Done (one v1 limit, see open items) | `4c421fa` |
 | N3 share link | Partial: link, QR, .torrent export, scheme snippet files done; entry points and installer not | `f325758` |
 | T4 no public trackers for shares | Done | `deb5b66` |
-| N4 receiving | Done except streaming a received video (⚠ untested) | 4a `be644f2`, 4b `64540a4` |
+| N4 receiving | Done | 4a `be644f2`, 4b `64540a4` |
 | N5 relay | Not started | |
 | N6 DHT records | Not started | |
 | N7 LSD and direct dial | Not started | |
@@ -101,7 +101,11 @@ All mutants were reverted; the tree was clean afterwards.
 - ✅ Path sanitisation per target OS (`PathSanitizer`, 33 tests; `TorrentFilePathSafetyTest`): rejects `..`, absolute, drive and UNC paths; Windows reserved names/characters, trailing dots, 255/240 limits; collisions get `~hash8`; NFC on Windows/macOS only. Known limit: a decomposed (NFD) *root folder* name on Windows is not mapped back to the sender's name.
 - ✅ Disk-space check before the first byte (`TorrentSessionDiskSpaceTest`, message names needed and free bytes) and pre-allocation of the wanted files (`DiskManagerPreallocateTest`; sparse where the file system supports holes, NTFS allocates by writing, so on NTFS it is a real reservation).
 - ✅ Resume: restart carries on from verified pieces without asking for them again, sender offline then back, connection lost mid-transfer (`ShareResumeIntegrationTest`, mutation-checked); the download list persists (`DownloadList`, `TorrentSessionManagerRestoreTest`, `AppServicesRestoreTest`). A "network change" is simulated as a dropped connection; a real address change needs N10/N12.
-- ⚠️ Streaming of a received video not tested on a link session.
+- ✅ Streaming on a link session: a Range request returns the source bytes while the rest is still missing (`ShareStreamingIntegrationTest`, mutation-checked: 206 forced to 200 fails it).
+- ✅ A folder the file system lists in another Unicode form (NFD against the sender's NFC) is found again (`RootFolder`, `RootFolderTest`, `TorrentSessionRootFolderTest`; injected lister so it runs on every OS).
+- ✅ GUI file-choice dialog driven headless (`FileChoiceDialogTest`, TestFX + Monocle: link added, file untick, OK, priorities asserted; mutation-checked).
+- ✅ The reconnect race has a deterministic unit test (`TorrentSessionReconnectTest`, no sockets; two fakes from one address, fails with the old remove-by-address).
+- ✅ CodeQL: `PathSanitizer` suffix now SHA-256 (`PathSanitizerTest`), `PieceSizes` loop compares long with long. Notes left: `ShareLink` number parsing (caught by the caller, low).
 - Also: scheduler tick 250 ms to 50 ms (a tick refills at most 15 requests per peer, so it capped throughput near 1 MB/s); receive tests got about twice as fast.
 
 ### N5 to N18 and the installer pipeline

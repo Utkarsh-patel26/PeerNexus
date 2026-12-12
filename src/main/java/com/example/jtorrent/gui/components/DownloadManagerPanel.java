@@ -335,6 +335,7 @@ public class DownloadManagerPanel {
     for (com.example.jtorrent.gui.presenter.FileSelectionPresenter.Row row : presenter.rows()) {
       CheckBox box = new CheckBox(row.path() + "  (" + row.size() + ")");
       box.setSelected(true);
+      box.setId("file-" + row.index());
       box.setOnAction(e -> {
         presenter.select(row.index(), box.isSelected());
         summary.setText(presenter.summary());

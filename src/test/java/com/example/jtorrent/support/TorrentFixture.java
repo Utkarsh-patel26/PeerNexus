@@ -78,7 +78,13 @@ public final class TorrentFixture {
      */
     public static TorrentFixture createMultiFile(Path dir, long[] fileLengths, int pieceLength, String trackerUrl)
             throws IOException, BencodeException {
-        Path root = Files.createDirectories(dir.resolve("album"));
+        return createMultiFile(dir, fileLengths, pieceLength, trackerUrl, "album");
+    }
+
+    /** A folder torrent whose root folder has the given name. */
+    public static TorrentFixture createMultiFile(Path dir, long[] fileLengths, int pieceLength, String trackerUrl,
+            String rootName) throws IOException, BencodeException {
+        Path root = Files.createDirectories(dir.resolve(rootName));
         Random random = new Random(7);
         java.io.ByteArrayOutputStream all = new java.io.ByteArrayOutputStream();
         for (int i = 0; i < fileLengths.length; i++) {
