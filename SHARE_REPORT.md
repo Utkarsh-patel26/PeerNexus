@@ -18,7 +18,8 @@ nothing useful was written first, so the RED is an assertion and not a compile e
 | `b5c032d` | T1 CI fix: no test binds the fixed DHT port | CI run 48818151355 on main: `DhtNodeTest.testCreateDefaultDhtNode ... java.net.BindException: Address already in use` | 1377 / 13 |
 | `d43e9fe` | T2 scheduler gave up on a tick when the random piece pick was fully requested | `RequestSchedulerPriorityTest` (200 fresh rounds): piece 1 never requested; seen in a full verify as `[a full pipeline was sent] Expecting size of: [57, 58, 59] to be greater than 3 but was 3` | 1379 / 13 |
 | `45d0917` | T3 workflows lower-case the image name | `WorkflowImageNameGuardTest`: `Expecting empty but was: [deploy.yml, preview.yml, release.yml]`; PR Preview run 48878884384: `invalid tag ghcr.io/Utkarsh-patel26/PeerNexus:pr-3: repository name must be lowercase` | 1379 / 13 |
-| (next commit fills this in) | N2 create a share, seed in place | `TorrentCreatorStreamingTest`: `expected 16384 ... was 0` (piece size stub), `Expecting code to raise a throwable` (cancel), no symlink/empty-folder warnings; `ShareServiceTest`: 8 failures + 3 errors on the stub (`Share.torrentFile()` is null); `AppServicesSharesTest`: `Expecting actual not to be null` | 1399 / 13, stress 4 |
+| `4c421fa` | N2 create a share, seed in place | `TorrentCreatorStreamingTest`: `expected 16384 ... was 0` (piece size stub), `Expecting code to raise a throwable` (cancel), no symlink/empty-folder warnings; `ShareServiceTest`: 8 failures + 3 errors on the stub (`Share.torrentFile()` is null); `AppServicesSharesTest`: `Expecting actual not to be null` | 1399 / 13, stress 4 |
+| (next commit fills this in) | N3 the share link, QR, scheme registration | `ShareLinkTest`: 73 failures on the stub (e.g. exact link string `expected ... but was ""`), `ShareServiceTest.theLinksOfAShare...`: `Expecting actual: null to start with "peernexus://s/"`; `UriSchemeRegistrationTest`: `NoSuchFileException: packaging\linux\peernexus.desktop` | 1481 / 13 |
 
 ## N0a, N0b notes
 
@@ -98,3 +99,31 @@ The only failure of CI run 48818151355 (and of the PR run before it) was `DhtNod
   not recreated by a receiver. The spec asked for empty folders to be preserved; that is not possible in the format.
 - **Found while testing**: `TorrentSession.getContentDirectory()` is only the root folder once the session thread has
   started, so a test that reads it straight after `createShare` raced; the test now waits for it.
+
+## N3: the share link
+
+- **Format** (`share/ShareLink`): `peernexus://s/<base32 info hash>?n=<NodeId>&r=<relay>...&a=<addr>...&dn=<name>&xl=<bytes>[&k=<key>]`,
+  with every value percent-encoded (only `A-Za-z0-9-._~` are left as they are). The same payload behind
+  `https://<relay>/s/...` for places that do not make custom schemes clickable, and a plain magnet
+  (`xt`, `dn`, `xl`, one `x.pe` per direct address) for other clients. A private share has no magnet form.
+- **Limits** (all enforced by both the builder and the parser): link 4096 characters, no whitespace or control
+  characters inside, at most 4 relays and 16 addresses, 32 parameters, name 255 UTF-8 bytes with no control characters,
+  size 0 to 2^50, relay URLs http/https only with a host, no credentials, no query or fragment, at most 255
+  characters. Addresses must be IP literals with a port 1 to 65535: a host name would make the recipient do a DNS
+  lookup for whoever wrote the link, and unspecified, multicast and broadcast addresses are refused. Percent-decoding
+  is strict (bad escape or non-UTF-8 is an error). Singleton parameters given twice are an error; unknown parameters
+  are ignored so older clients read newer links. 73 tests, 52 of them one hostile link each with the expected reason.
+- **QR** (`share/ShareQr`): `com.google.zxing:core:3.5.3` (the one new dependency: Apache-2.0, a single jar with no
+  dependencies of its own; Reed-Solomon coding and mask selection are not worth rewriting). Tests decode the image back
+  to the exact link, including a private link with its key.
+- **`ShareService.linksFor`** gives the three forms from a share, this node's identity, the relays and addresses
+  (https only when there is a relay); `qrPng` and `exportTorrent` (never overwrites).
+- **URI scheme registration**: `packaging/` has the Windows `.reg` (current user, no admin), the Linux `.desktop`
+  (`x-scheme-handler/peernexus`, `Exec=... get %u`) and the macOS `CFBundleURLTypes` fragment, and a README on how each
+  is installed. A test checks each file. **Open item**: this repository has no installer pipeline, so nothing installs
+  these files yet; they are what a `jpackage` build must include.
+- **Moved to N4**: accepting a pasted link in the GUI, `peernexus get <link>` and `POST /api/torrents {"link": ...}`.
+  They only mean something once receiving works, so they are built and tested there.
+- **Found while reading for N4**: a session whose torrent has no tracker falls back to a list of ten public UDP
+  trackers, so the share sessions made in N2 would have announced to public trackers (and a private share would leak
+  its hash). Fixed first thing in N4 and tested.

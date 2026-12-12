@@ -194,6 +194,50 @@ public final class ShareService {
     }
   }
 
+  /** The ways to hand a share to somebody. */
+  public record Links(String peerNexus, String https, String magnet) {
+  }
+
+  /**
+   * Every form of the link to a share.
+   *
+   * @param share the share
+   * @param identity this node (its NodeId is what the recipient checks the sender against)
+   * @param relays the relays this node is registered at; the first one serves the https form
+   * @param addresses direct address candidates
+   * @return the links; {@code https} is null when there is no relay, {@code magnet} carries only the direct addresses
+   */
+  public Links linksFor(Share share, com.example.jtorrent.identity.NodeIdentity identity,
+      List<java.net.URI> relays, List<String> addresses) {
+    ShareLink link = ShareLink.forShare(share, identity, relays, addresses);
+    String https = relays.isEmpty() ? null : link.toHttpsUri(relays.get(0));
+    return new Links(link.toPeerNexusUri(), https, link.toMagnetUri());
+  }
+
+  /**
+   * A QR code of a link as PNG bytes.
+   *
+   * @param link the link text
+   * @return the PNG
+   */
+  public byte[] qrPng(String link) {
+    return ShareQr.png(link, 480);
+  }
+
+  /**
+   * Save a copy of the share's .torrent for other BitTorrent clients.
+   *
+   * @param share the share
+   * @param target where to write it; an existing file is not overwritten
+   * @throws IOException if the file exists or cannot be written
+   */
+  public void exportTorrent(Share share, Path target) throws IOException {
+    if (Files.exists(target)) {
+      throw new IOException("A file with that name already exists: " + target);
+    }
+    Files.copy(share.torrentFile(), target);
+  }
+
   /**
    * The shares made by this service.
    *

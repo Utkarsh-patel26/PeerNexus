@@ -253,4 +253,39 @@ class ShareServiceTest {
         assertThat(Progress.at(1000, 1000, Duration.ofSeconds(40))).isEqualTo(new Progress(1000, 1000, 0));
         assertThat(Progress.at(0, 1000, Duration.ofSeconds(5)).etaMillis()).isEqualTo(-1);
     }
+
+    @Test
+    void theLinksOfAShareCarryTheNodeTheRelaysAndAnotherClientCanReadTheMagnet() throws Exception {
+        Path file = tempDir.resolve("clip.bin");
+        fillRandom(file, 1024 * 1024, 20);
+        Share share = share(file);
+        com.example.jtorrent.identity.NodeIdentity identity = new com.example.jtorrent.identity.IdentityStore(
+                Files.createDirectories(tempDir.resolve("id"))).loadOrCreate();
+
+        ShareService.Links links = service.linksFor(share, identity, List.of(java.net.URI.create("https://relay.example.com")),
+                List.of("203.0.113.5:6881"));
+
+        assertThat(links.peerNexus()).startsWith("peernexus://s/");
+        assertThat(ShareLink.parse(links.peerNexus()).nodeId()).isEqualTo(identity.nodeId());
+        assertThat(links.https()).startsWith("https://relay.example.com/s/");
+        assertThat(ShareLink.parse(links.https()).infoHashHex()).isEqualTo(share.infoHash());
+        assertThat(links.magnet()).startsWith("magnet:?xt=urn:btih:" + share.infoHash()).contains("x.pe=");
+        assertThat(service.linksFor(share, identity, List.of(), List.of()).https()).as("no relay, no web link")
+                .isNull();
+        assertThat(service.qrPng(links.peerNexus())).hasSizeGreaterThan(100);
+    }
+
+    @Test
+    void theTorrentCanBeExportedButNeverOverwritesAFile() throws Exception {
+        Path file = tempDir.resolve("clip.bin");
+        fillRandom(file, 1024 * 1024, 21);
+        Share share = share(file);
+        Path target = tempDir.resolve("export").resolve("clip.torrent");
+
+        Files.createDirectories(target.getParent());
+        service.exportTorrent(share, target);
+
+        assertThat(TorrentFile.parse(target.toFile()).infoHashHex()).isEqualTo(share.infoHash());
+        assertThatThrownBy(() -> service.exportTorrent(share, target)).hasMessageContaining("exists");
+    }
 }
