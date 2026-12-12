@@ -15,7 +15,7 @@ Audit taken at commit `deb5b66`.
 | N2 create a share | Done (one v1 limit, see open items) | `4c421fa` |
 | N3 share link | Partial: link, QR, .torrent export, scheme snippet files done; entry points and installer not | `f325758` |
 | T4 no public trackers for shares | Done | `deb5b66` |
-| N4 receiving | Done except streaming a received video (⚠ untested) | 4a `be644f2`, 4b next commit |
+| N4 receiving | Done except streaming a received video (⚠ untested) | 4a `be644f2`, 4b `64540a4` |
 | N5 relay | Not started | |
 | N6 DHT records | Not started | |
 | N7 LSD and direct dial | Not started | |
