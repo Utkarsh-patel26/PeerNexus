@@ -110,6 +110,9 @@ jobs:
     runs-on: ubuntu-latest
     needs: build
     steps:
+      - name: Use a lower-case image name
+        run: echo "IMAGE_NAME=${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+
       - name: Checkout
         uses: actions/checkout@v4
 

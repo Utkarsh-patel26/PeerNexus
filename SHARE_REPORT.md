@@ -15,7 +15,7 @@ nothing useful was written first, so the RED is an assertion and not a compile e
 | `12f4a0d` | T0 de-flake of two integration tests, found while verifying N1 | `MultiFileTransferIntegrationTest`: `bytes received by the two leechers expected: 270008L but was: 286392L`; `StreamingRangeIntegrationTest`: `expected: 206 but was: 409` and `Failed to delete temp directory ... out\payload.bin`; `DiskManagerClosedTest`: `Expecting code to raise a throwable.` | 1359 / 13 |
 
 | `5809930` | N1 node identity | `IdentityStoreTest`: `Expecting actual not to be null` (stub), `Base32Test` `[f] expected: "my" but was: ""`, `CliIdentityTest`: `Unknown command: id` | 1380 / 13 |
-| (next commit fills this in) | T1 CI fix: no test binds the fixed DHT port | CI run 48818151355 on main: `DhtNodeTest.testCreateDefaultDhtNode ... java.net.BindException: Address already in use` | 1377 / 13 |
+| `b5c032d` | T1 CI fix: no test binds the fixed DHT port | CI run 48818151355 on main: `DhtNodeTest.testCreateDefaultDhtNode ... java.net.BindException: Address already in use` | 1377 / 13 |
 
 ## N0a, N0b notes
 
