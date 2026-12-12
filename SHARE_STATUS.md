@@ -17,7 +17,7 @@ Audit taken at commit `deb5b66`.
 | T4 no public trackers for shares | Done | `deb5b66` |
 | N4 receiving | Done | 4a `be644f2`, 4b `64540a4`, 4c `f02545d` |
 | N5 relay | Done (two bullets continue in N10 and N14, see the N5 section) | `34fee72` |
-| N6 DHT records | Done (receiving through the locator is wired in N12) | see report |
+| N6 DHT records | Done (receiving through the locator is wired in N12) | `6476b7f` |
 | N7 LSD and direct dial | Not started | |
 | N8 Noise transport | Not started | |
 | N9 uTP | Not started | |
