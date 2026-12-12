@@ -137,6 +137,9 @@
                 <version>3.2.5</version>
                 <configuration>
                     <forkedProcessTimeoutInSeconds>1800</forkedProcessTimeoutInSeconds>
+                    <forkCount>1</forkCount>
+                    <reuseForks>true</reuseForks>
+                    <argLine>@{argLine} -Xmx1536m</argLine>
                     <excludes>
                         <exclude>**/*IntegrationTest.java</exclude>
                         <exclude>**/*StressTest.java</exclude>
@@ -151,6 +154,9 @@
                 <version>3.2.5</version>
                 <configuration>
                     <forkedProcessTimeoutInSeconds>1800</forkedProcessTimeoutInSeconds>
+                    <forkCount>1</forkCount>
+                    <reuseForks>true</reuseForks>
+                    <argLine>@{argLine} -Xmx1536m</argLine>
                     <includes>
                         <include>${it.includes}</include>
                     </includes>
