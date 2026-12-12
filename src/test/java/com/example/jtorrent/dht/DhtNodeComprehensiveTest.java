@@ -93,17 +93,6 @@ class DhtNodeComprehensiveTest {
             }
         }
 
-        @Test
-        @DisplayName("Default constructor uses ephemeral port or default")
-        void testDefaultConstructor() throws SocketException {
-            try (DhtNode node = new DhtNode()) {
-                int port = node.getPort();
-                assertTrue(port > 0);
-            } catch (SocketException e) {
-                // Default port might be in use
-                System.out.println("Default port unavailable, skipping test");
-            }
-        }
     }
 
     @Nested

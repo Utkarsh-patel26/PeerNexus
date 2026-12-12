@@ -3,7 +3,6 @@ package com.example.jtorrent.metadata;
 import com.example.jtorrent.parser.BencodeException;
 import com.example.jtorrent.parser.BencodeParser;
 import com.example.jtorrent.parser.TorrentFile;
-import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -16,28 +15,55 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 /**
  * Creates .torrent files from files or directories.
  * Supports single-file and multi-file torrents with configurable piece sizes.
  */
 public class TorrentCreator {
-    private static final int MIN_PIECE_SIZE = 16 * 1024; // 16 KB
-    private static final int MAX_PIECE_SIZE = 16 * 1024 * 1024; // 16 MB
+    private static final int MIN_PIECE_SIZE = PieceSizes.MIN;
+    private static final int MAX_PIECE_SIZE = PieceSizes.MAX;
+    private static final int READ_CHUNK = 64 * 1024;
+    private static final long REPORT_EVERY = 1024 * 1024;
 
     private final List<String> trackers;
     private final String comment;
     private final String createdBy;
     private final boolean privateTorrent;
-    private int pieceSize;
+    private final int pieceSize;
+    private final java.util.function.BooleanSupplier cancelled;
+    private final AttributeReader attributes;
+    private final List<String> warnings = new ArrayList<>();
 
     /**
      * Progress callback interface for torrent creation.
      */
     public interface ProgressCallback {
         void onProgress(long current, long total, String status);
+    }
+
+    /** Reads the attributes of a path without following a symbolic link. */
+    @FunctionalInterface
+    public interface AttributeReader {
+        java.nio.file.attribute.BasicFileAttributes read(Path path) throws IOException;
+    }
+
+    /** Thrown when the caller asked to stop. Nothing has been written. */
+    public static class CancelledException extends IOException {
+        private static final long serialVersionUID = 1L;
+
+        public CancelledException() {
+            super("Torrent creation was cancelled");
+        }
+    }
+
+    /**
+     * Things the creator left out or could not keep, in plain words (symbolic links, empty folders).
+     *
+     * @return the warnings of the last torrent created
+     */
+    public synchronized List<String> warnings() {
+        return List.copyOf(warnings);
     }
 
     /**
@@ -49,6 +75,9 @@ public class TorrentCreator {
         private String createdBy = "JTorrent 1.0";
         private boolean privateTorrent = false;
         private int pieceSize = 0; // 0 = auto-calculate
+        private java.util.function.BooleanSupplier cancelled = () -> false;
+        private AttributeReader attributes = path -> Files.readAttributes(path,
+                java.nio.file.attribute.BasicFileAttributes.class, java.nio.file.LinkOption.NOFOLLOW_LINKS);
 
         public Builder addTracker(String trackerUrl) {
             trackers.add(trackerUrl);
@@ -75,6 +104,28 @@ public class TorrentCreator {
             return this;
         }
 
+        /**
+         * Let the caller stop the hashing: it is asked before every chunk that is read.
+         *
+         * @param cancelled true once the work should stop
+         * @return this builder
+         */
+        public Builder setCancellation(java.util.function.BooleanSupplier cancelled) {
+            this.cancelled = cancelled;
+            return this;
+        }
+
+        /**
+         * How file attributes are read without following links (a test can inject links on any OS).
+         *
+         * @param reader reads the attributes of a path without following a symbolic link
+         * @return this builder
+         */
+        public Builder setAttributeReader(AttributeReader reader) {
+            this.attributes = reader;
+            return this;
+        }
+
         public Builder setPieceSize(int pieceSize) {
             if (pieceSize != 0 && (pieceSize < MIN_PIECE_SIZE || pieceSize > MAX_PIECE_SIZE)) {
                 throw new IllegalArgumentException(
@@ -88,12 +139,15 @@ public class TorrentCreator {
         }
 
         public TorrentCreator build() {
-            return new TorrentCreator(trackers, comment, createdBy, privateTorrent, pieceSize);
+            return new TorrentCreator(trackers, comment, createdBy, privateTorrent, pieceSize, cancelled, attributes);
         }
     }
 
     private TorrentCreator(List<String> trackers, String comment, String createdBy,
-            boolean privateTorrent, int pieceSize) {
+            boolean privateTorrent, int pieceSize, java.util.function.BooleanSupplier cancelled,
+            AttributeReader attributes) {
+        this.cancelled = cancelled;
+        this.attributes = attributes;
         this.trackers = new ArrayList<>(trackers);
         this.comment = comment;
         this.createdBy = createdBy;
@@ -101,36 +155,53 @@ public class TorrentCreator {
         this.pieceSize = pieceSize;
     }
 
+    /** One regular file of the payload, as it was when the folder was scanned. */
+    private record Source(Path path, List<String> components, long length) {
+    }
+
     /**
-     * Create a torrent file from a file or directory.
+     * Create a torrent file from a file or directory. The data is read once, in small chunks (memory does not grow with
+     * the size), nothing is written until the end, and a file that changes while it is read fails the creation.
      *
      * @param inputPath  Path to file or directory
      * @param outputPath Path for the .torrent file
      * @param callback   Optional progress callback
+     * @throws CancelledException if the cancellation supplier said stop
      * @throws IOException if file operations fail
      */
     public void createTorrent(Path inputPath, Path outputPath, ProgressCallback callback)
             throws IOException {
-        File input = inputPath.toFile();
-        if (!input.exists()) {
+        synchronized (this) {
+            warnings.clear();
+        }
+        if (!Files.exists(inputPath)) {
             throw new IOException("Input path does not exist: " + inputPath);
         }
 
-        // Calculate total size and determine piece size
-        long totalSize = calculateTotalSize(input);
-        if (pieceSize == 0) {
-            pieceSize = calculateOptimalPieceSize(totalSize);
+        boolean directory = Files.isDirectory(inputPath);
+        List<Source> sources = directory ? scan(inputPath) : List.of(single(inputPath));
+        long totalSize = 0;
+        for (Source source : sources) {
+            totalSize += source.length();
         }
+        int size = pieceSize == 0 ? PieceSizes.forTotalLength(totalSize) : pieceSize;
 
-        // Build info dictionary
         Map<String, Object> info = new HashMap<>();
-        info.put("piece length", (long) pieceSize);
-
-        if (input.isFile()) {
-            createSingleFileTorrent(input, info, totalSize, callback);
+        info.put("piece length", (long) size);
+        info.put("name", inputPath.getFileName().toString());
+        if (directory) {
+            List<Map<String, Object>> filesList = new ArrayList<>();
+            for (Source source : sources) {
+                Map<String, Object> fileInfo = new HashMap<>();
+                fileInfo.put("length", source.length());
+                fileInfo.put("path", source.components());
+                filesList.add(fileInfo);
+            }
+            info.put("files", filesList);
         } else {
-            createMultiFileTorrent(input, info, totalSize, callback);
+            info.put("length", totalSize);
         }
+        info.put("pieces", hashPieces(sources, size, totalSize, callback));
 
         if (privateTorrent) {
             info.put("private", 1L);
@@ -176,137 +247,129 @@ public class TorrentCreator {
         }
     }
 
-    private void createSingleFileTorrent(File file, Map<String, Object> info, long totalSize,
-            ProgressCallback callback) throws IOException {
-        info.put("name", file.getName());
-        info.put("length", totalSize);
-
-        // Hash pieces
-        byte[] pieces = hashPieces(Arrays.asList(file), totalSize, callback);
-        info.put("pieces", pieces);
+    private Source single(Path file) throws IOException {
+        java.nio.file.attribute.BasicFileAttributes attrs = attributes.read(file);
+        if (attrs.isSymbolicLink() || !attrs.isRegularFile()) {
+            throw new IOException(file + " is a symbolic link or not a regular file; share the file it points to");
+        }
+        return new Source(file, List.of(file.getFileName().toString()), attrs.size());
     }
 
-    private void createMultiFileTorrent(File directory, Map<String, Object> info, long totalSize,
-            ProgressCallback callback) throws IOException {
-        info.put("name", directory.getName());
-
-        // Collect all files recursively
-        List<File> files = new ArrayList<>();
-        try (Stream<Path> paths = Files.walk(directory.toPath())) {
-            files = paths.filter(Files::isRegularFile).map(Path::toFile).sorted()
-                    .collect(Collectors.toList());
+    private void warn(String message) {
+        synchronized (this) {
+            warnings.add(message);
         }
+    }
 
-        // Build files list
-        List<Map<String, Object>> filesList = new ArrayList<>();
-        for (File file : files) {
-            Map<String, Object> fileInfo = new HashMap<>();
-            fileInfo.put("length", file.length());
-
-            // Build path relative to directory
-            Path relativePath = directory.toPath().relativize(file.toPath());
-            List<String> pathComponents = new ArrayList<>();
-            for (int i = 0; i < relativePath.getNameCount(); i++) {
-                pathComponents.add(relativePath.getName(i).toString());
+    /** The regular files under a folder, sorted; links are skipped, empty folders are reported. */
+    private List<Source> scan(Path root) throws IOException {
+        List<Source> found = new ArrayList<>();
+        List<Path> folders = new ArrayList<>();
+        Files.walkFileTree(root, new java.nio.file.SimpleFileVisitor<>() {
+            @Override
+            public java.nio.file.FileVisitResult preVisitDirectory(Path dir,
+                    java.nio.file.attribute.BasicFileAttributes attrs) throws IOException {
+                if (!dir.equals(root) && attributes.read(dir).isSymbolicLink()) {
+                    warn("Skipped " + root.relativize(dir) + ": it is a symbolic link");
+                    return java.nio.file.FileVisitResult.SKIP_SUBTREE;
+                }
+                if (!dir.equals(root)) {
+                    folders.add(dir);
+                }
+                return java.nio.file.FileVisitResult.CONTINUE;
             }
-            fileInfo.put("path", pathComponents);
 
-            filesList.add(fileInfo);
+            @Override
+            public java.nio.file.FileVisitResult visitFile(Path file, java.nio.file.attribute.BasicFileAttributes attrs)
+                    throws IOException {
+                java.nio.file.attribute.BasicFileAttributes own = attributes.read(file);
+                if (own.isSymbolicLink()) {
+                    warn("Skipped " + root.relativize(file) + ": it is a symbolic link");
+                } else if (own.isRegularFile()) {
+                    Path relative = root.relativize(file);
+                    List<String> components = new ArrayList<>();
+                    for (int i = 0; i < relative.getNameCount(); i++) {
+                        components.add(relative.getName(i).toString());
+                    }
+                    found.add(new Source(file, components, own.size()));
+                }
+                return java.nio.file.FileVisitResult.CONTINUE;
+            }
+        });
+        found.sort(java.util.Comparator.comparing(source -> source.path().toFile()));
+        for (Path folder : folders) {
+            boolean used = false;
+            for (Source source : found) {
+                if (source.path().startsWith(folder)) {
+                    used = true;
+                    break;
+                }
+            }
+            if (!used) {
+                warn("Left out " + root.relativize(folder) + ": an empty folder cannot be stored in a torrent");
+            }
         }
-        info.put("files", filesList);
-
-        // Hash pieces
-        byte[] pieces = hashPieces(files, totalSize, callback);
-        info.put("pieces", pieces);
+        return found;
     }
 
-    private byte[] hashPieces(List<File> files, long totalSize, ProgressCallback callback)
+    private byte[] hashPieces(List<Source> sources, int size, long totalSize, ProgressCallback callback)
             throws IOException {
-        List<byte[]> pieceHashes = new ArrayList<>();
         MessageDigest sha1;
         try {
             sha1 = MessageDigest.getInstance("SHA-1");
         } catch (NoSuchAlgorithmException e) {
             throw new IOException("SHA-1 algorithm not available", e);
         }
+        java.io.ByteArrayOutputStream hashes = new java.io.ByteArrayOutputStream();
+        byte[] chunk = new byte[READ_CHUNK];
+        long inPiece = 0;
+        long processed = 0;
+        long nextReport = REPORT_EVERY;
 
-        byte[] buffer = new byte[pieceSize];
-        int bufferPos = 0;
-        long processedBytes = 0;
-        int pieceIndex = 0;
-
-        for (File file : files) {
-            try (FileInputStream fis = new FileInputStream(file)) {
-                int bytesRead;
-                byte[] readBuffer = new byte[8192];
-
-                while ((bytesRead = fis.read(readBuffer)) != -1) {
+        for (Source source : sources) {
+            long read = 0;
+            try (FileInputStream in = new FileInputStream(source.path().toFile())) {
+                int n;
+                while ((n = in.read(chunk)) != -1) {
+                    if (cancelled.getAsBoolean()) {
+                        throw new CancelledException();
+                    }
+                    read += n;
+                    if (read > source.length()) {
+                        throw changed(source);
+                    }
                     int offset = 0;
-                    while (offset < bytesRead) {
-                        int toCopy = Math.min(bytesRead - offset, pieceSize - bufferPos);
-                        System.arraycopy(readBuffer, offset, buffer, bufferPos, toCopy);
-                        bufferPos += toCopy;
-                        offset += toCopy;
-                        processedBytes += toCopy;
-
-                        // Piece complete
-                        if (bufferPos == pieceSize) {
-                            sha1.update(buffer, 0, pieceSize);
-                            pieceHashes.add(sha1.digest());
-                            bufferPos = 0;
-                            pieceIndex++;
-
-                            if (callback != null) {
-                                callback.onProgress(processedBytes, totalSize,
-                                        "Hashing piece " + pieceIndex + "...");
-                            }
+                    boolean pieceDone = false;
+                    while (offset < n) {
+                        int take = (int) Math.min(n - offset, size - inPiece);
+                        sha1.update(chunk, offset, take);
+                        inPiece += take;
+                        offset += take;
+                        processed += take;
+                        if (inPiece == size) {
+                            hashes.write(sha1.digest());
+                            inPiece = 0;
+                            pieceDone = true;
                         }
+                    }
+                    if (callback != null && (pieceDone || processed >= nextReport)) {
+                        callback.onProgress(processed, totalSize, "Hashing");
+                        nextReport = processed + REPORT_EVERY;
                     }
                 }
             }
-        }
-
-        // Hash final partial piece
-        if (bufferPos > 0) {
-            sha1.update(buffer, 0, bufferPos);
-            pieceHashes.add(sha1.digest());
-        }
-
-        // Concatenate all hashes
-        byte[] result = new byte[pieceHashes.size() * 20];
-        for (int i = 0; i < pieceHashes.size(); i++) {
-            System.arraycopy(pieceHashes.get(i), 0, result, i * 20, 20);
-        }
-
-        return result;
-    }
-
-    private long calculateTotalSize(File file) throws IOException {
-        if (file.isFile()) {
-            return file.length();
-        } else {
-            try (Stream<Path> paths = Files.walk(file.toPath())) {
-                return paths.filter(Files::isRegularFile).mapToLong(p -> p.toFile().length()).sum();
+            if (read != source.length()) {
+                throw changed(source);
             }
         }
+        if (inPiece > 0) {
+            hashes.write(sha1.digest());
+        }
+        return hashes.toByteArray();
     }
 
-    /**
-     * Calculate optimal piece size based on torrent size.
-     * Aims for 1000-2000 pieces for efficient distribution.
-     */
-    private int calculateOptimalPieceSize(long totalSize) {
-        // Target: ~1500 pieces
-        long targetPieceSize = totalSize / 1500;
-
-        // Round up to nearest power of 2
-        int size = MIN_PIECE_SIZE;
-        while (size < targetPieceSize && size < MAX_PIECE_SIZE) {
-            size *= 2;
-        }
-
-        // Clamp to valid range
-        return Math.min(Math.max(size, MIN_PIECE_SIZE), MAX_PIECE_SIZE);
+    private static IOException changed(Source source) {
+        return new IOException("The file changed while it was being hashed: " + source.path());
     }
 
     /**

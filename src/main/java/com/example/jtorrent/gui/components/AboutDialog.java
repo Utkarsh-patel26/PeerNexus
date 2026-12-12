@@ -28,7 +28,7 @@ public class AboutDialog extends Stage {
     private static final String GITHUB_URL = "https://github.com/Utkarsh-patel26/PeerNexus";
     private static final String LICENSE = "MIT License";
 
-    public AboutDialog(Stage owner) {
+    public AboutDialog(Stage owner, com.example.jtorrent.gui.presenter.IdentityPresenter identity) {
         initModality(Modality.APPLICATION_MODAL);
         initOwner(owner);
         setTitle("About " + APP_NAME);
@@ -75,6 +75,14 @@ public class AboutDialog extends Stage {
                 new Label("• BEP-11: Peer Exchange (PEX)"),
                 new Label("• BEP-15: UDP Tracker Protocol"));
 
+        // Node identity
+        Label idLabel = new Label();
+        idLabel.setStyle("-fx-font-family: monospace; -fx-font-size: 11px;");
+        idLabel.setWrapText(true);
+        idLabel.setMaxWidth(440);
+        idLabel.setId("node-id");
+        showIdentity(identity, identity.show(), idLabel);
+
         // Separator
         Separator separator2 = new Separator();
         separator2.setPrefWidth(400);
@@ -113,6 +121,7 @@ public class AboutDialog extends Stage {
                 separator1,
                 bepsLabel,
                 bepsList,
+                idLabel,
                 separator2,
                 javaVersionLabel,
                 javafxVersionLabel,
@@ -122,6 +131,28 @@ public class AboutDialog extends Stage {
 
         Scene scene = new Scene(root, 500, 600);
         setScene(scene);
+    }
+
+    private void showIdentity(com.example.jtorrent.gui.presenter.IdentityPresenter identity,
+            com.example.jtorrent.gui.presenter.IdentityPresenter.View view, Label label) {
+        switch (view.status()) {
+            case READY -> label.setText("Node ID: " + view.nodeId());
+            case ERROR -> label.setText(view.message());
+            case NEEDS_CONFIRMATION -> {
+                javafx.scene.control.Alert alert = new javafx.scene.control.Alert(
+                        javafx.scene.control.Alert.AlertType.CONFIRMATION,
+                        view.message() + "\n\nCreate a new identity now?",
+                        javafx.scene.control.ButtonType.YES, javafx.scene.control.ButtonType.NO);
+                alert.initOwner(this);
+                alert.setHeaderText("Node identity is damaged");
+                if (alert.showAndWait().filter(b -> b == javafx.scene.control.ButtonType.YES).isPresent()) {
+                    showIdentity(identity, identity.confirmReset(), label);
+                } else {
+                    label.setText("Node identity is damaged and was left unchanged.");
+                }
+            }
+            default -> throw new IllegalStateException("Unhandled " + view.status());
+        }
     }
 
     /**

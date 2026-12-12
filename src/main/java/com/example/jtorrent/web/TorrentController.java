@@ -25,7 +25,17 @@ public class TorrentController {
         try {
             Map<String, Object> request = JsonResponse.parse(body);
             String input = (String) request.get("input");
+            String link = (String) request.get("link");
             String outputDir = (String) request.getOrDefault("outputDir", "./downloads");
+
+            if (link != null && !link.isEmpty()) {
+                com.example.jtorrent.share.ShareReceiver receiver =
+                        new com.example.jtorrent.share.ShareReceiver(sessionManager);
+                String received = receiver.add(link, java.nio.file.Path.of(outputDir),
+                        Boolean.TRUE.equals(request.get("chooseFiles")));
+                sessionManager.startTorrent(received);
+                return JsonResponse.success(Map.of("hash", received, "status", "added"));
+            }
 
             if (input == null || input.isEmpty()) {
                 return JsonResponse.error("Missing input parameter");
@@ -94,6 +104,7 @@ public class TorrentController {
         long downloaded = downloadState == null ? 0 : downloadState.getDownloadedBytes();
         double progress = totalSize > 0 ? (double) downloaded / totalSize : 0.0;
         String state = sessionManager.isQueued(hash) ? "QUEUED"
+                : session.isAwaitingFileSelection() ? "AWAITING_FILES"
                 : session.isComplete() ? "COMPLETED" : (session.isRunning() ? "DOWNLOADING" : "STOPPED");
 
         Map<String, Object> json = new java.util.LinkedHashMap<>(Map.of(

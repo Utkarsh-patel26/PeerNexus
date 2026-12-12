@@ -1,0 +1,13 @@
+<!-- Merge these keys into the application bundle's Info.plist (jpackage: --mac-package-identifier and
+     --resource-dir with a copy of Info.plist that contains them) so that peernexus:// links open PeerNexus. -->
+<key>CFBundleURLTypes</key>
+<array>
+  <dict>
+    <key>CFBundleURLName</key>
+    <string>PeerNexus share link</string>
+    <key>CFBundleURLSchemes</key>
+    <array>
+      <string>peernexus</string>
+    </array>
+  </dict>
+</array>

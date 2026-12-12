@@ -64,6 +64,18 @@ public class TorrentSession implements PeerControl, TransferView {
 
   private final URI input;
   private final Path outputDir;
+  private volatile Path contentDir;
+  private volatile boolean fallbackTrackers = true;
+  private volatile com.example.jtorrent.storage.RootFolder.Lister folderLister =
+      com.example.jtorrent.storage.RootFolder.system();
+  private volatile boolean holdForSelection;
+  private volatile int metadataRetries;
+  private volatile long metadataRetryDelayMillis = 2000;
+  private volatile boolean awaitingSelection;
+  private final java.util.concurrent.CompletableFuture<Void> selectionConfirmed =
+      new java.util.concurrent.CompletableFuture<>();
+  private volatile com.example.jtorrent.storage.DiskSpace diskSpace = com.example.jtorrent.storage.DiskSpace.SYSTEM;
+  private volatile List<InetSocketAddress> initialPeers = List.of();
   private final Config config;
   private final Logger logger;
   private final AtomicBoolean running = new AtomicBoolean(false);
@@ -161,6 +173,7 @@ public class TorrentSession implements PeerControl, TransferView {
       new java.util.concurrent.ConcurrentHashMap<>();
   private static final long PEX_ROUND_MILLIS = 60_000;
   private static final int LOCAL_PEX_ID = 1;
+  private static final int LOCAL_METADATA_ID = 2;
   private static final int MAX_PEX_PEERS = 50;
   private volatile Runnable cancelPexTimer = () -> { };
   private volatile Runnable cancelKeepAliveTimer = () -> { };
@@ -172,6 +185,8 @@ public class TorrentSession implements PeerControl, TransferView {
   /** What we know of a peer's peer exchange: the id it wants ut_pex under, its listening address and what we told it. */
   private static final class PexPeer {
     volatile int remoteId;
+    volatile int remoteMetadataId;
+    final java.util.concurrent.atomic.AtomicInteger metadataRequests = new java.util.concurrent.atomic.AtomicInteger();
     volatile InetSocketAddress listenAddress;
     final Set<InetSocketAddress> sent = ConcurrentHashMap.newKeySet();
   }
@@ -209,11 +224,24 @@ public class TorrentSession implements PeerControl, TransferView {
         loadTorrentFile();
       }
 
+      if (holdForSelection) {
+        logger.info("Waiting for the choice of files (%d files)", torrentFile.files().size());
+        awaitingSelection = true;
+        try {
+          selectionConfirmed.get();
+        } finally {
+          awaitingSelection = false;
+        }
+        if (!running.get()) {
+          return;
+        }
+      }
+
       // Initialize state
       Path stateFile = Paths.get(config.getStateDirectory(),
           bytesToHex(torrentFile.infoHash()) + ".state");
-      boolean payloadToAdopt = !Files.exists(stateFile) && payloadOnDisk();
-      if (Files.exists(stateFile)) {
+      boolean hadState = Files.exists(stateFile);
+      if (hadState) {
         logger.info("Loading existing download state");
         downloadState = DownloadState.load(stateFile);
       } else {
@@ -224,6 +252,10 @@ public class TorrentSession implements PeerControl, TransferView {
             torrentFile.totalLength(),
             torrentFile.pieces().size());
       }
+
+      contentDir = chooseContentDir();
+      boolean payloadToAdopt = !hadState && payloadOnDisk(contentDir);
+      checkDiskSpace(contentDir);
 
       // Initialize components
       initializeComponents();
@@ -391,6 +423,7 @@ public class TorrentSession implements PeerControl, TransferView {
   public void stop() {
     if (running.compareAndSet(true, false)) {
       logger.info("Stopping torrent session");
+      selectionConfirmed.complete(null);
       cancelChokeTimer.run();
       cancelPexTimer.run();
       cancelKeepAliveTimer.run();
@@ -446,7 +479,7 @@ public class TorrentSession implements PeerControl, TransferView {
       // Close disk manager
       if (diskManager != null) {
         try {
-          diskManager.close();
+          diskManager.closeForGood();
         } catch (IOException e) {
           logger.error("Failed to close disk manager", e);
         }
@@ -500,7 +533,7 @@ public class TorrentSession implements PeerControl, TransferView {
     }
 
     // Fallback trackers for robust peer discovery
-    List<String> fallbackTrackers = getFallbackTrackers();
+    List<String> fallbackTrackers = this.fallbackTrackers ? getFallbackTrackers() : List.of();
 
     // Merge magnet trackers with fallback trackers (preserving order, no
     // duplicates)
@@ -594,6 +627,7 @@ public class TorrentSession implements PeerControl, TransferView {
       }
     }
 
+    peers.addAll(initialPeers);
     peers = withoutBanned(peers);
     if (peers.isEmpty()) {
       throw new IOException("No peers found for metadata exchange. "
@@ -606,11 +640,28 @@ public class TorrentSession implements PeerControl, TransferView {
     logger.info("Starting metadata exchange via BEP-9 (ut_metadata)...");
     MetadataFetcher fetcher = new MetadataFetcher(magnet.getInfoHash(), getPeerId(), config, logger);
 
-    byte[] metadata;
-    try {
-      metadata = fetcher.fetchMetadata(new ArrayList<>(peers));
-    } catch (IOException e) {
-      throw new IOException("Failed to fetch metadata from peers: " + e.getMessage(), e);
+    byte[] metadata = null;
+    IOException lastFailure = null;
+    for (int attempt = 0; metadata == null && attempt <= metadataRetries && running.get(); attempt++) {
+      if (attempt > 0) {
+        logger.info("Metadata fetch failed, trying again in %d ms (attempt %d of %d)", metadataRetryDelayMillis,
+            attempt, metadataRetries);
+        try {
+          Thread.sleep(metadataRetryDelayMillis);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          break;
+        }
+      }
+      try {
+        metadata = fetcher.fetchMetadata(new ArrayList<>(peers));
+      } catch (IOException e) {
+        lastFailure = e;
+      }
+    }
+    if (metadata == null) {
+      throw new IOException("Failed to fetch metadata from peers: "
+          + (lastFailure == null ? "stopped" : lastFailure.getMessage()), lastFailure);
     }
 
     logger.info("Metadata successfully fetched (%d bytes)", metadata.length);
@@ -1015,17 +1066,33 @@ public class TorrentSession implements PeerControl, TransferView {
     if (listenAddress != null) {
       state.listenAddress = listenAddress;
     }
-    java.util.Map<String, Integer> extensions = pexAllowed()
-        ? java.util.Map.of(com.example.jtorrent.peer.UtPex.NAME, LOCAL_PEX_ID) : java.util.Map.of();
+    java.util.Map<String, Integer> extensions = new java.util.HashMap<>();
+    if (pexAllowed()) {
+      extensions.put(com.example.jtorrent.peer.UtPex.NAME, LOCAL_PEX_ID);
+    }
+    com.example.jtorrent.peer.MetadataServer metadata = metadataServer();
+    if (metadata != null) {
+      extensions.put("ut_metadata", LOCAL_METADATA_ID);
+    }
     try {
       peer.send(com.example.jtorrent.peer.ExtendedMessage
-          .createHandshake(extensions, 0, config.getPort() > 0 ? config.getPort() : 6881).toMessage());
+          .createHandshake(extensions, metadata == null ? 0 : metadata.size(),
+              config.getPort() > 0 ? config.getPort() : 6881).toMessage());
     } catch (IOException e) {
       logger.warn("Could not send the extended handshake: %s", e.getMessage());
     }
   }
 
-  /** React to an extension message: the peer's extended handshake or a ut_pex message. */
+  /** Serves BEP 9 metadata once the torrent is known; a private torrent's metadata is not served (BEP 27). */
+  private com.example.jtorrent.peer.MetadataServer metadataServer() {
+    TorrentFile torrent = torrentFile;
+    if (torrent == null || torrent.isPrivate()) {
+      return null;
+    }
+    return new com.example.jtorrent.peer.MetadataServer(torrent.infoBytes());
+  }
+
+  /** React to an extension message: the peer's extended handshake, a ut_pex message or a metadata request. */
   private void handleExtended(PeerConnection peer, InetSocketAddress remote,
       Message message) {
     com.example.jtorrent.peer.ExtendedMessage extended;
@@ -1042,15 +1109,35 @@ public class TorrentSession implements PeerControl, TransferView {
             && m.get(com.example.jtorrent.peer.UtPex.NAME) instanceof Long id && id > 0 && id < 256) {
           state.remoteId = id.intValue();
         }
+        if (handshake.get("m") instanceof java.util.Map<?, ?> m
+            && m.get("ut_metadata") instanceof Long id && id > 0 && id < 256) {
+          state.remoteMetadataId = id.intValue();
+        }
         if (state.listenAddress == null && handshake.get("p") instanceof Long port && port > 0 && port < 65536
             && remote.getAddress() != null) {
           state.listenAddress = new InetSocketAddress(remote.getAddress(), port.intValue());
         }
+      } else if (extended.getExtensionId() == LOCAL_METADATA_ID) {
+        answerMetadataRequest(peer, state, extended);
       } else if (extended.getExtensionId() == LOCAL_PEX_ID && pexAllowed()) {
         onPexPeers(com.example.jtorrent.peer.UtPex.decode(extended.getPayload()), remote);
       }
     } catch (Exception e) {
       logger.warn("Ignoring a bad extension message from %s: %s", remote, e.getMessage());
+    }
+  }
+
+  private void answerMetadataRequest(PeerConnection peer, PexPeer state,
+      com.example.jtorrent.peer.ExtendedMessage extended) throws Exception {
+    com.example.jtorrent.peer.MetadataServer server = metadataServer();
+    if (server == null || state.remoteMetadataId <= 0) {
+      return;
+    }
+    com.example.jtorrent.peer.MetadataMessage request =
+        com.example.jtorrent.peer.MetadataMessage.fromExtendedMessage(extended);
+    com.example.jtorrent.peer.MetadataMessage answer = server.answer(request, state.metadataRequests.getAndIncrement());
+    if (answer != null) {
+      peer.send(answer.toExtendedMessage(state.remoteMetadataId).toMessage());
     }
   }
 
@@ -1211,16 +1298,188 @@ public class TorrentSession implements PeerControl, TransferView {
     this.peerConnectionFactory = factory;
   }
 
+  /**
+   * Whether a torrent without trackers (or a magnet link) may be announced to a built-in list of public trackers.
+   * On by default; a share is found through its link, the DHT and the relay, so it turns this off: it must not tell
+   * public servers what is being shared.
+   *
+   * @param enabled false to use only the trackers the torrent itself names
+   */
+  public void setInitialPeers(java.util.Collection<InetSocketAddress> peers) {
+    this.initialPeers = List.copyOf(peers);
+  }
+
+  /**
+   * Make the session wait, once the torrent is known and before any file is touched, until
+   * {@link #confirmFileSelection()}: the time to look at the file list and choose which files to get.
+   *
+   * @param hold true to wait
+   */
+  public void holdForFileSelection(boolean hold) {
+    this.holdForSelection = hold;
+  }
+
+  /**
+   * Whether the session is waiting for the choice of files.
+   *
+   * @return true while it waits
+   */
+  public boolean isAwaitingFileSelection() {
+    return awaitingSelection;
+  }
+
+  /** The choice of files is made: carry on. */
+  public void confirmFileSelection() {
+    selectionConfirmed.complete(null);
+  }
+
+  /**
+   * The addresses a share link named for the sender.
+   *
+   * @return the addresses, empty when the session was not started from a link
+   */
+  public List<InetSocketAddress> getInitialPeers() {
+    return initialPeers;
+  }
+
+  /**
+   * Whether the built-in list of public trackers may be used.
+   *
+   * @return false for a share
+   */
+  public boolean isFallbackTrackersEnabled() {
+    return fallbackTrackers;
+  }
+
+  /**
+   * Try the metadata fetch again when it fails (a sender that is not reachable yet, or dropped the connection).
+   *
+   * @param retries how many more attempts after the first
+   * @param delayMillis wait between attempts
+   */
+  public void setMetadataRetries(int retries, long delayMillis) {
+    this.metadataRetries = retries;
+    this.metadataRetryDelayMillis = delayMillis;
+  }
+
+  /**
+   * How the existing folders of the output directory are listed (replaced in tests).
+   *
+   * @param lister the lister
+   */
+  public void setFolderLister(com.example.jtorrent.storage.RootFolder.Lister lister) {
+    this.folderLister = lister;
+  }
+
+  /**
+   * Make a connection the one the scheduler feeds for its address (a newer connection replaces an older one).
+   *
+   * @param address the peer address
+   * @param peer the connection's entry
+   */
+  void registerActivePeer(InetSocketAddress address, ActivePeer peer) {
+    activePeers.put(address, peer);
+  }
+
+  /**
+   * A connection has ended: remove its own entry (never a newer connection's from the same address) and give back
+   * the blocks that were asked of it.
+   *
+   * @param address the peer address
+   * @param own the entry this connection registered, null if it never got that far
+   * @return true if the entry was still this connection's, false if a newer connection had replaced it
+   */
+  boolean releaseActivePeer(InetSocketAddress address, ActivePeer own) {
+    boolean stillOurs = own != null && activePeers.remove(address, own);
+    BlockRequestTracker tracker = requestTracker;
+    if (tracker != null) {
+      tracker.cancelPeerRequests(address);
+    }
+    return stillOurs;
+  }
+
+  ActivePeer activePeerAt(InetSocketAddress address) {
+    return activePeers.get(address);
+  }
+
+  void setRequestTracker(com.example.jtorrent.storage.BlockRequestTracker tracker) {
+    this.requestTracker = tracker;
+  }
+
+  public void setDiskSpace(com.example.jtorrent.storage.DiskSpace space) {
+    this.diskSpace = space;
+  }
+
+  public void setFallbackTrackersEnabled(boolean enabled) {
+    this.fallbackTrackers = enabled;
+  }
+
   public void useSharedLimits(BandwidthLimiter limiter, PeerConnectionManager manager) {
     this.bandwidthLimiter = limiter;
     this.connectionManager = manager;
     this.sharedLimits = true;
   }
 
-  /** Whether any file of the torrent is already in the output directory (before the disk manager creates them). */
-  private boolean payloadOnDisk() {
+  /**
+   * Where the files of this torrent live. A single file goes straight into the output directory. A folder goes into
+   * a root folder named after the torrent, as other clients do, except for a torrent that was already downloading
+   * (or whose files are already loose in the output directory) under the older layout: that one keeps its files
+   * where they are, and the choice is recorded in the state so it never flips.
+   */
+  private Path chooseContentDir() {
+    if (!torrentFile.isMultiFile()) {
+      return outputDir;
+    }
+    Path rooted = com.example.jtorrent.storage.RootFolder.resolve(outputDir, rootFolderName(torrentFile.name()),
+        folderLister);
+    String recorded = downloadState.getLayout();
+    boolean legacy;
+    if ("legacy".equals(recorded)) {
+      legacy = true;
+    } else if ("rooted".equals(recorded)) {
+      legacy = false;
+    } else {
+      legacy = downloadState.getCompletedPieceCount() > 0 || (!payloadOnDisk(rooted) && payloadOnDisk(outputDir));
+    }
+    downloadState.setLayout(legacy ? "legacy" : "rooted");
+    return legacy ? outputDir : rooted;
+  }
+
+  /** The torrent name as one safe folder name: no separators, no characters Windows refuses, never empty or "..". */
+  static String rootFolderName(String name) {
+    return rootFolderName(name, com.example.jtorrent.parser.PathSanitizer.TargetOs.current());
+  }
+
+  static String rootFolderName(String name, com.example.jtorrent.parser.PathSanitizer.TargetOs os) {
+    try {
+      return com.example.jtorrent.parser.PathSanitizer.name(name.replace('/', '_'), os);
+    } catch (com.example.jtorrent.parser.UnsafePathException e) {
+      return "torrent";
+    }
+  }
+
+  /** Refuse to start a download that cannot fit, before anything is written: it would fail half way otherwise. */
+  private void checkDiskSpace(Path directory) throws IOException {
+    long missingByState = Math.max(0, torrentFile.totalLength() - downloadState.getDownloadedBytes());
+    long missingOnDisk = 0;
     for (com.example.jtorrent.parser.FileEntry entry : torrentFile.files()) {
-      Path file = outputDir.resolve(entry.path());
+      Path file = directory.resolve(entry.path());
+      long present = Files.isRegularFile(file) ? Files.size(file) : 0;
+      missingOnDisk += Math.max(0, entry.length() - present);
+    }
+    long needed = Math.min(missingByState, missingOnDisk);
+    long free = diskSpace.usableBytes(directory);
+    if (needed > free) {
+      throw new com.example.jtorrent.storage.InsufficientDiskSpaceException(String.format(java.util.Locale.ROOT,
+          "Not enough free space in %s: this download still needs %,d bytes and %,d bytes are free", directory, needed,
+          free));
+    }
+  }
+
+  /** Whether any file of the torrent is already in the output directory (before the disk manager creates them). */
+  private boolean payloadOnDisk(Path base) {
+    for (com.example.jtorrent.parser.FileEntry entry : torrentFile.files()) {
+      Path file = base.resolve(entry.path());
       try {
         if (Files.isRegularFile(file) && Files.size(file) > 0) {
           return true;
@@ -1303,11 +1562,13 @@ public class TorrentSession implements PeerControl, TransferView {
 
     // Disk manager
     diskManager = new DiskManager(
-        outputDir,
+        contentDir,
         torrentFile.files(),
         torrentFile.pieceLength(),
         torrentFile.pieces().size(),
         torrentFile.totalLength());
+    diskManager.preallocate(file -> getFilePriority(torrentFile.files().indexOf(file))
+        != com.example.jtorrent.storage.FilePriority.SKIP);
 
     // Piece verifier (concatenate piece hashes into single byte array)
     List<byte[]> piecesList = torrentFile.pieces();
@@ -1402,7 +1663,7 @@ public class TorrentSession implements PeerControl, TransferView {
           evictSlowPeersIfNeeded();
 
           // Sleep for scheduler interval
-          Thread.sleep(250); // 250ms scheduler tick
+          Thread.sleep(50); // 50ms scheduler tick: one tick refills at most 15 requests per peer, so this bounds throughput
 
         } catch (InterruptedException e) {
           break;
@@ -1556,6 +1817,7 @@ public class TorrentSession implements PeerControl, TransferView {
       logger.info("DHT disabled or not initialized");
     }
 
+    peers.addAll(initialPeers);
     Set<InetSocketAddress> allowed = withoutBanned(peers);
     logger.info("Peer discovery complete: found %d total peer(s), %d after removing banned addresses",
         peers.size(), allowed.size());
@@ -1671,7 +1933,7 @@ public class TorrentSession implements PeerControl, TransferView {
         urls.add(tracker.toString());
       }
     }
-    if (urls.isEmpty() && !torrentFile.isPrivate()) {
+    if (urls.isEmpty() && !torrentFile.isPrivate() && fallbackTrackers) {
       urls.addAll(getFallbackTrackers());
     }
     return urls;
@@ -2270,6 +2532,7 @@ public class TorrentSession implements PeerControl, TransferView {
   private void downloadFromPeer(InetSocketAddress peerAddress) {
     PeerConnection peer = null;
     PeerStats stats = null;
+    ActivePeer ownEntry = null;
     boolean isPeerSeeder = false;
     String torrentId = bytesToHex(torrentFile.infoHash());
     java.util.concurrent.atomic.AtomicBoolean halfOpen = new java.util.concurrent.atomic.AtomicBoolean();
@@ -2539,7 +2802,8 @@ public class TorrentSession implements PeerControl, TransferView {
 
       // Register as active peer for scheduler
       ActivePeer activePeer = new ActivePeer(peerAddress, peer, stats);
-      activePeers.put(peerAddress, activePeer);
+      registerActivePeer(peerAddress, activePeer);
+      ownEntry = activePeer;
       onPeerHandshakeComplete(peerAddress);
       publishPeerConnected(peerAddress, peer);
 
@@ -2768,9 +3032,12 @@ public class TorrentSession implements PeerControl, TransferView {
         }
       }
     } finally {
-      // Remove from active peers
-      activePeers.remove(peerAddress);
-      onPeerDisconnected(peerAddress);
+      // Remove this connection's own entry (a newer connection from the same address may have replaced it) and
+      // give back the blocks that were asked of it.
+      boolean stillOurs = releaseActivePeer(peerAddress, ownEntry);
+      if (stillOurs) {
+        onPeerDisconnected(peerAddress);
+      }
 
       // Clean shutdown - remove from connection manager
       String peerIdStr = peerAddress.toString();
@@ -3076,6 +3343,16 @@ public class TorrentSession implements PeerControl, TransferView {
   }
 
   /**
+   * The folder that directly holds the torrent's files: the output directory, or the root folder inside it.
+   *
+   * @return the content directory, or the output directory before the session has started
+   */
+  public Path getContentDirectory() {
+    Path dir = contentDir;
+    return dir != null ? dir : outputDir;
+  }
+
+  /**
    * Get torrent file metadata.
    *
    * @return torrent file or null if not loaded
@@ -3184,6 +3461,7 @@ public class TorrentSession implements PeerControl, TransferView {
     }
 
     logger.info("Starting force recheck of all pieces...");
+    diskManager.reopen(); // the session is stopped, which closed the files for good; this check is asked for
     if (requestScheduler != null) {
       requestScheduler.endgame().reset();
     }
@@ -3236,7 +3514,7 @@ public class TorrentSession implements PeerControl, TransferView {
     } finally {
       // the recheck reopened the files to read them; a stopped session must not keep them open
       try {
-        diskManager.close();
+        diskManager.closeForGood();
       } catch (IOException e) {
         logger.error("Failed to close disk manager after recheck", e);
       }
@@ -3271,7 +3549,9 @@ public class TorrentSession implements PeerControl, TransferView {
     }
 
     // Add fallback trackers
-    allTrackers.addAll(getFallbackTrackers());
+    if (fallbackTrackers) {
+      allTrackers.addAll(getFallbackTrackers());
+    }
 
     if (allTrackers.isEmpty()) {
       logger.warn("No trackers configured for reannounce");

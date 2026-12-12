@@ -43,6 +43,9 @@ jobs:
     environment:
       name: ${{ github.event.inputs.environment || 'staging' }}
     steps:
+      - name: Use a lower-case image name
+        run: echo "IMAGE_NAME=${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+
       - name: Checkout
         uses: actions/checkout@v4
 

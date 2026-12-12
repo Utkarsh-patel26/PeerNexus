@@ -127,6 +127,24 @@ public class ManagementController {
   }
 
   /**
+   * The choice of files of a torrent received from a link is made: let its download start.
+   *
+   * @param hash info hash in hex
+   * @return JSON envelope
+   */
+  public String confirmFiles(String hash) {
+    TorrentSession session = services.sessions().getSession(hash);
+    if (session == null) {
+      return JsonResponse.error("Torrent not found");
+    }
+    if (!session.isAwaitingFileSelection()) {
+      return JsonResponse.error("This torrent is not waiting for a choice of files");
+    }
+    session.confirmFileSelection();
+    return JsonResponse.success(Map.of("hash", hash, "status", "confirmed"));
+  }
+
+  /**
    * Change the priority of one file.
    *
    * @param hash info hash in hex

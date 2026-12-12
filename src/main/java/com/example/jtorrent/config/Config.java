@@ -81,6 +81,7 @@ public class Config {
   private boolean closeToTray = true;
   private com.example.jtorrent.encryption.EncryptionMode encryption = com.example.jtorrent.encryption.EncryptionMode.DISABLED;
   private List<String> trackerBlacklist = new ArrayList<>();
+  private List<String> relays = new ArrayList<>();
 
   // Metadata fetching settings (for magnet links)
   private int metadataConnectTimeoutMs = DEFAULT_METADATA_CONNECT_TIMEOUT_MS;
@@ -161,6 +162,14 @@ public class Config {
     config.webPort = intValue(map, "webPort", config.webPort);
     config.webSocketPort = intValue(map, "webSocketPort", config.webSocketPort);
     config.streamPort = intValue(map, "streamPort", config.streamPort);
+    config.relays = textListValue(map, "relays", config.relays);
+    for (int i = 0; i < config.relays.size(); i++) {
+      try {
+        com.example.jtorrent.relay.RelayEndpoint.parse(config.relays.get(i));
+      } catch (IllegalArgumentException e) {
+        throw new IllegalArgumentException("Invalid configuration: \"relays\"[" + i + "] - " + e.getMessage(), e);
+      }
+    }
     return config;
   }
 
@@ -272,6 +281,7 @@ public class Config {
     map.put("webPort", webPort);
     map.put("webSocketPort", webSocketPort);
     map.put("streamPort", streamPort);
+    map.put("relays", new ArrayList<>(relays));
     return Json.writePretty(map);
   }
 
@@ -672,6 +682,20 @@ public class Config {
    *
    * @return port
    */
+  /**
+   * The relays this node may use to be reached from the internet: tcp://, ws://, wss:// or https:// addresses. Nothing
+   * is built in; the list comes from this file or from the release configuration.
+   *
+   * @return the relay addresses, in the order they were written
+   */
+  public List<String> getRelays() {
+    return new ArrayList<>(relays);
+  }
+
+  public void setRelays(List<String> relays) {
+    this.relays = new ArrayList<>(relays);
+  }
+
   public int getStreamPort() {
     return streamPort;
   }
@@ -742,6 +766,7 @@ public class Config {
     copy.webPort = this.webPort;
     copy.webSocketPort = this.webSocketPort;
     copy.streamPort = this.streamPort;
+    copy.relays = new ArrayList<>(this.relays);
     copy.webPassword = this.webPassword;
     return copy;
   }
@@ -791,6 +816,7 @@ public class Config {
     this.webPort = other.webPort;
     this.webSocketPort = other.webSocketPort;
     this.streamPort = other.streamPort;
+    this.relays = new ArrayList<>(other.relays);
     this.webPassword = other.webPassword;
   }
 

@@ -1,0 +1,154 @@
+# Share-by-link: status (audit)
+
+Written from the code and the tests, not from SHARE_REPORT.md. Legend: ✅ implemented and tested, ⚠️ implemented but weakly tested or only partly wired, ❌ missing. The spec is the share-anywhere prompt (items N0 to N18). Branch `feat/share`, PR #3.
+
+Audit taken at commit `deb5b66`.
+
+## Summary table
+
+| Item | Status | Commit |
+|---|---|---|
+| N0a root folder layout | Done | `73edb76` |
+| N0b fork timeout | Done | `c840025` |
+| N0c process rule | Done (followed; T0 and T4 were found by it) | n/a |
+| N1 node identity | Done | `5809930` |
+| N2 create a share | Done (one v1 limit, see open items) | `4c421fa` |
+| N3 share link | Partial: link, QR, .torrent export, scheme snippet files done; entry points and installer not | `f325758` |
+| T4 no public trackers for shares | Done | `deb5b66` |
+| N4 receiving | Done | 4a `be644f2`, 4b `64540a4`, 4c `f02545d` |
+| N5 relay | Done (two bullets continue in N10 and N14, see the N5 section) | `34fee72` |
+| N6 DHT records | Done (receiving through the locator is wired in N12) | `6476b7f` |
+| N7 LSD and direct dial | Not started | |
+| N8 Noise transport | Not started | |
+| N9 uTP | Not started | |
+| N10 hole punching | Not started | |
+| N11 NAT emulator and matrix | Not started | |
+| N12 connection ladder | Not started | |
+| N13 doctor | Not started | |
+| N14 using it (CLI, REST, GUI) | Not started (only `ShareService` and `AppServices.shares()` exist) | |
+| N15 private shares | Not started (the link carries `k=`, nothing uses it) | |
+| N16 performance | Not started (one 2 GiB hashing stress test from N2) | |
+| Installer pipeline | Not started | |
+| N17 docs and relay deploy files | Not started (only `packaging/README.md`) | |
+| N18 real-world plan, `doctor --report` | Not started | |
+
+## 1. CI on PR #3
+
+- `deb5b66`: CodeQL success, PR Preview success, CI in progress at the time of writing (result recorded at the end of this file).
+- `f325758`: the CI run was **cancelled** (superseded by the next push, not a failure); CodeQL and PR Preview succeeded.
+- `09bb738`: CI, CodeQL and PR Preview all succeeded.
+- No failing job exists, so there is no CI-fix task at the start of Phase 2.
+
+## 2. The headline capability today
+
+**It does not work, and cannot be run by two processes.** There is no way to create a share or receive a link from a process: `Cli` has no `share` or `get` command (only `id` exists), the REST API has no `/api/shares` and `POST /api/torrents` does not take `link`, and the GUI has no share dialog or "Open link". `ShareService` is reachable only through `AppServices.shares()` in tests. Receiving a link also cannot work in principle yet: a magnet session only learns peers from trackers and the DHT (`TorrentSession.loadMagnetLink`), and nothing dials the `a=` / `x.pe` addresses of a link. Paths that work today: none. LAN candidate, direct, DHT record, relay: all not implemented. (Session-to-session transfer of an N2 share by info hash works in tests only through the existing `.torrent` path.)
+
+## 3. Weak-test check (break the code on purpose)
+
+| Item | Test | Mutant | Result |
+|---|---|---|---|
+| N1 | `IdentityStoreTest` owner-only tests | removed `permissions.restrict(temp)` before the keys are written | 3 tests failed (POSIX order, Windows ACL, unrestrictable file system) |
+| N2 | `ShareServiceTest.changingAFileStopsTheShareAndNeverServesMismatchedData` | `checkNow` no longer stops the session | failed at the assertion |
+| N2 | `ShareHashingStressTest` (earlier, in the N2 commit) | heap limit lowered to 1 MiB | failed `heap growth while hashing 2 GiB` |
+| N3 | `ShareLinkTest` | `&` and `=` left unencoded | 5 tests failed (exact shape, round trips, special-character names, magnet, unknown parameters) |
+
+All mutants were reverted; the tree was clean afterwards.
+
+## 4. Spec check
+
+### N0a, N0b, N0c
+- ✅ Root folder named after the torrent; ✅ existing downloads keep the old layout (`RootFolderLayoutIntegrationTest`, 3 tests).
+- ✅ `forkedProcessTimeoutInSeconds` 1800 on surefire and failsafe (`BuildTimeoutGuardTest`).
+- ✅ N0c followed: every item verified on its own tree.
+
+### N1 node identity (`NodeIdentity`, `IdentityStore`, `OwnerOnlyFiles`, `IdentityPresenter`, `Cli id`)
+- ✅ Ed25519 keypair on first run, stored with owner-only permissions; ✅ NodeId is the public key.
+- ✅ Shown in the About dialog (`#node-id`) and `peernexus id`.
+- ✅ Separate X25519 key (no conversion).
+- ✅ Persists across restarts; ✅ corrupted file is an error, never silently replaced; ✅ `--reset-identity` (CLI) and confirmation state (presenter); old file kept as `.bak`.
+- ✅ Permissions tested through injected POSIX and ACL views on every OS.
+- Gaps: none.
+
+### N2 create a share (`ShareService`, `TorrentCreator`, `PieceSizes`, `ShareFingerprint`)
+- ✅ File or recursive folder; ✅ empty files kept; ⚠️ empty folders cannot be stored in a v1 torrent (reported in `Share.warnings()`, tested); ✅ symlinks skipped with a warning.
+- ✅ Seed in place, no copy (`theDataIsNeverCopied...`).
+- ✅ Streaming hashing in constant memory (stress test), progress with ETA, cancel leaves nothing, one piece stream across a folder.
+- ✅ Piece size table in one function.
+- ✅ Changed content stops the share (size, mtime, deleted, periodic check).
+- ✅ Non-private by default.
+- ✅ Tests: piece sizes, 50 MB against an independent hash, folder with nested/unicode/empty files, no copy, 2 GiB heap bound, monotonic progress, cancel, modified content.
+- Gaps: `ShareOptions` has only `pieceSize` (no name, private, expiry; those belong to N14 and N15).
+
+### N3 share link (`ShareLink`, `ShareQr`, `ShareService.linksFor/qrPng/exportTorrent`, `packaging/`)
+- ✅ `peernexus://s/...` with `n`, `r`, `a`, `dn`, `xl`, `k`; ✅ magnet form; ✅ `https://relay/s/...` string form (the relay page that serves it is N5).
+- ✅ `.torrent` export and QR (decode test) at service level; ❌ not reachable from GUI/CLI/REST (N14).
+- ⚠️ URI scheme registration: snippet files plus a guard test only; no installer installs them (Installer pipeline).
+- ❌ Accept links pasted into the GUI, `peernexus get <link>`, `POST /api/torrents {"link"}` (N4).
+- ✅ Tests: round trips, special characters, hostile links, QR.
+- Gaps: the three entry points; a link-handling unit that turns a link into a download (N4).
+
+### T4
+- ✅ Share sessions do not use the built-in public tracker list.
+- Gap: a magnet/link session still uses the public fallback list (`loadMagnetLink`); N4 must switch it off for share links.
+
+### N4 receiving (4a and 4b done)
+- ✅ Link entry points: `peernexus get <link> [dir]` (`CliGetTest`, `CliGetThroughMainIntegrationTest`), `POST /api/torrents {"link"}` (`TorrentControllerLinkTest`), GUI "Open Link..." box, drag and drop and `AppServices.addDownload` (`AddLinkPresenterTest`, `AppServicesLinkTest`). A broken link is refused with the reason, nothing is added.
+- ✅ Metadata over the first path that connects: today that is the link's direct addresses (`a=` / `x.pe`). PeerNexus did not serve BEP 9 metadata at all, so no PeerNexus sender could feed a link receiver; it does now (`MetadataServer`, 4 tests, size-bounded and 512 requests per connection). Relay, DHT and LSD paths come with N5, N6, N7, N12.
+- ✅ Headline: session A shares 64 MB, session B receives from the link alone, byte-identical (`ShareReceiveIntegrationTest`, ~90 s: throughput is a N16 item). ✅ Folder share with nested, unicode and empty files.
+- ✅ Found and fixed on the way: pieces were never finished because every request started a new random piece (strict priority, `RequestSchedulerStrictPriorityTest`: 14 pieces touched, now at most 4); empty files of a torrent were never created (`DiskManagerEmptyFilesTest`).
+- ✅ A link session uses no public trackers.
+- ✅ File list and choice of files before the download starts: CLI `get <link> --files` (`CliGetFilesIntegrationTest`), REST `chooseFiles` + `POST /api/torrents/{hash}/files/confirm` (`FileChoiceRestTest`), GUI dialog driven by `FileSelectionPresenter` (`FileSelectionPresenterTest`; the JavaFX dialog itself is thin and not unit tested), `FileChoice` parsing (`FileChoiceTest`). Files not chosen are SKIP and are never created. `ShareFileSelectionIntegrationTest`.
+- ✅ Path sanitisation per target OS (`PathSanitizer`, 33 tests; `TorrentFilePathSafetyTest`): rejects `..`, absolute, drive and UNC paths; Windows reserved names/characters, trailing dots, 255/240 limits; collisions get `~hash8`; NFC on Windows/macOS only. Known limit: a decomposed (NFD) *root folder* name on Windows is not mapped back to the sender's name.
+- ✅ Disk-space check before the first byte (`TorrentSessionDiskSpaceTest`, message names needed and free bytes) and pre-allocation of the wanted files (`DiskManagerPreallocateTest`; sparse where the file system supports holes, NTFS allocates by writing, so on NTFS it is a real reservation).
+- ✅ Resume: restart carries on from verified pieces without asking for them again, sender offline then back, connection lost mid-transfer (`ShareResumeIntegrationTest`, mutation-checked); the download list persists (`DownloadList`, `TorrentSessionManagerRestoreTest`, `AppServicesRestoreTest`). A "network change" is simulated as a dropped connection; a real address change needs N10/N12.
+- ✅ Streaming on a link session: a Range request returns the source bytes while the rest is still missing (`ShareStreamingIntegrationTest`, mutation-checked: 206 forced to 200 fails it).
+- ✅ A folder the file system lists in another Unicode form (NFD against the sender's NFC) is found again (`RootFolder`, `RootFolderTest`, `TorrentSessionRootFolderTest`; injected lister so it runs on every OS).
+- ✅ GUI file-choice dialog driven headless (`FileChoiceDialogTest`, TestFX + Monocle: link added, file untick, OK, priorities asserted; mutation-checked).
+- ✅ The reconnect race has a deterministic unit test (`TorrentSessionReconnectTest`, no sockets; two fakes from one address, fails with the old remove-by-address).
+- ✅ CodeQL: `PathSanitizer` suffix now SHA-256 (`PathSanitizerTest`), `PieceSizes` loop compares long with long. Notes left: `ShareLink` number parsing (caught by the caller, low).
+- Also: scheduler tick 250 ms to 50 ms (a tick refills at most 15 requests per peer, so it capped throughput near 1 MB/s); receive tests got about twice as fast.
+
+### N5 relay (`relay/`: `RelayServer`, `RelayClient`, `HomeRelay`, `WebSocketSocket`, `RelaySettings`, `RelayMain`; `Config.relays`)
+- ✅ Home relay over TCP, over WebSocket (`ws://` for a TLS-terminating proxy, `wss://` with a PKCS12 keystore) and UDP for address discovery. Ed25519 challenge-response; a node cannot claim another's NodeId (`RelayServerTest`, `RelayWebSocketTest` with a self-signed certificate made by `keytool`: bytes flow both ways between a `wss` node and a `tcp` node, an untrusted or wrong-name certificate never registers, a non-upgrade request gets a 400, a plain client on the TLS port cannot register).
+- ✅ Rendezvous only to a registered node that accepts; unknown, offline, refusing and over-limit all give the identical `unavailable` answer (`RelayServerTest.anUnknownNodeAnOfflineNodeAndARefusingNodeAreIndistinguishable`).
+- ⚠️ Address discovery: the relay tells a node its observed address over TCP and WebSocket (the `WELCOME` frame) and over UDP (`RelayClient.observedUdpAddress`, rate limited, short or noisy datagrams ignored). Addresses carry their length so IPv6 fits the format, but the tests only run on IPv4 loopback.
+- ✅ Frames are forwarded byte-exact in both directions under load (2 MiB each way at once; 1 MiB over wss) and the relay never reads them.
+- ❌ (N10) "send a synchronised punch now" and RTT measurement: the relay forwards frames and answers address queries, hole-punch coordination is part of N10.
+- ✅ Limits, each with a test and a mutant that fails it (`RelayLimitsTest`, 15): per-node and global bandwidth (token bucket), per-session byte cap, sessions per node and globally, idle timeout, per-IP registration and connect rate limits, bounded queue with backpressure (a slow reader stalls its sender, `maxQueueDepth` stays at the bound), hostile frame lengths, a refused client still reads the reason (found by the new test: closing with unread bytes made Windows reset the connection, the relay now half-closes and drains first).
+- ✅ Ops: settings by JSON file, `PEERNEXUS_RELAY_*` variables and options in that order (`RelaySettingsTest`, unknown names and bad values are errors that name the setting), `/healthz` and `/metrics` (Prometheus), graceful shutdown tells every node to reconnect elsewhere (`shutdownGracefully`, `HomeRelayTest`), `peernexus relay` in the CLI and the Docker image (`docker/peernexus`: `docker run ... peernexus relay`). The relay logs one start line and never anything per node or share.
+- ✅ TLS: keystore and password configurable, README "Running a relay" has the Let's Encrypt via Caddy recipe, the settings table and the ports.
+- ✅ Client: `HomeRelay` picks the lowest-latency configured relay, re-checks (a gain of 30% and 15 ms is needed to move), reconnects with jittered exponential backoff (`Backoff`), moves at once when a relay says it is shutting down or dies, and registers again after a network change (`NetworkWatcher` polls this computer's addresses every 5 s; `AppServices` starts both when sharing starts). Tests: `HomeRelayTest` (8), `BackoffTest`, `NetworkWatcherTest`, `AppServicesRelayTest`.
+- ✅ `relays` comes only from configuration (`Config.relays`, empty by default, validated on load, `ConfigRelaysTest`); nothing is hard-coded. `https://` addresses as in a link and `tcp://`, `ws://`, `wss://` all parse (`RelayEndpointTest`).
+- ⚠️ "If no relay is configured the GUI and CLI explain plainly": the text exists (`AppServices.relayAdvice`, tested) but the GUI and CLI have no share screen to show it on until N14.
+- ⚠️ A relayed connection does not carry a transfer yet: `AppServices` declines connect requests until the connection ladder (N12) hands relay sessions to a torrent session; N8 puts the encryption on them.
+- Equivalent mutant: the "unknown setting" check in the settings file reader is repeated by the switch's default branch, so removing either one alone changes nothing.
+
+### N6 DHT records (`dht/MutableItem`, `ItemStore`, `DhtNode.putMutable/getMutable`; `share/SenderRecord`, `RecordPublisher`, `SenderLocator`)
+- ✅ BEP 44 mutable items in `DhtNode`: `get` and `put` queries, token required for `put`, signature checked, sequence number must not go backwards (error 302; same number with the same value is a refresh), value at most 1000 bytes (205), salt at most 64 (207), bad signature 206. The store holds at most 2000 items for two hours (`ItemStore`, injected clock). The BEP's own test vectors verify (`MutableItemTest`: targets and both signatures).
+- ✅ Put/get round trip across a 30-node loopback DHT joined in a chain (`DhtMutableItemsTest`); a forged signature is rejected on the wire and nothing is stored; a lower sequence number never overwrites a higher one (by every node, and answered with 302); a reader verifies every reply, so a node that answers with a forged item and sequence 999 is not believed (mutant: skipping the check failed it).
+- ✅ The sender publishes its home relay (then its other configured relays) as a record under its NodeId with the salt `pnx1` (`SenderRecord`: at most 4 relays and 8 addresses, 1000 bytes, hostile input refused or cut). `RecordPublisher` republishes every 30 minutes and in the background whenever the home relay connects, which includes every move to another relay and every re-registration after a network change; the sequence number follows the clock but always moves forward, and goes past a higher one found in the DHT after a clock step back (`RecordPublisherTest`, `AppServicesRelayTest`).
+- ✅ A recipient whose link names a stale relay finds the sender's current relay in the DHT and gets an open session to the sender through it (`SenderLocatorTest`: dead link relay, a link relay where the sender is not registered, none working gives "could not be reached"; mutant: no DHT fallback failed 2 tests).
+- ⚠️ `SenderLocator` is not yet what a receive session uses to find its peers: until the connection ladder (N12) wires it in, `get <link>` still dials the link's direct addresses only. Address candidates in the record stay empty until N7 supplies them.
+- ⚠️ The node that publishes is a separate DHT node on a free UDP port bootstrapped from the configured `dhtBootstrapNodes` (the existing setting), because each torrent session owns its own DHT node.
+
+### N7 to N18 and the installer pipeline
+Every bullet of these items is ❌ (nothing is implemented). The bullet lists are the spec's own; Phase 2 ticks them one by one in this file.
+
+## 5. Open items carried over
+1. No installer pipeline; the URI scheme files are not installed by anything.
+2. (done in N4a)
+3. Empty folders cannot exist in a v1 torrent.
+4. A magnet session ignores `x.pe` addresses and uses public trackers.
+
+## 6. Prioritised task list for Phase 2
+
+1. CI: see the result line at the end of this file.
+2. N4: link entry points and the receiving flow, then path sanitisation, disk space, resume, headline test.
+3. N5 relay (needed by N8 to N13), then N8 Noise, N6 DHT records, N7 LSD and dial.
+4. N9 uTP, N10 hole punching, N11 emulator and matrix, N12 ladder, N13 doctor.
+5. N14 CLI/REST/GUI, N15 private shares, N16 numbers.
+6. Installer pipeline, N17 docs and deploy files, N18 test plan and `doctor --report`.
+7. Live demo (three processes) and the final report.
+
+## CI log
+- `7e412f0` (audit): CI run 48958180476 success, CodeQL success, PR Preview success.

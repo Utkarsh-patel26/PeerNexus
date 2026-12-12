@@ -40,5 +40,6 @@
   "requestQueueSize": 15,
   "webPort": 8080,
   "webSocketPort": 8081,
-  "streamPort": 8082
+  "streamPort": 8082,
+  "relays": []
 }

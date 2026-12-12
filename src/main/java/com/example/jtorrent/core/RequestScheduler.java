@@ -17,7 +17,10 @@ import java.util.List;
  */
 public class RequestScheduler {
     private static final int PIPELINE_GOAL = 200; // Increased from 50 for better throughput
+    private static final int MAX_PIECE_PICKS = 32; // picks of a piece per block before the peer is left for next tick
     private static final int MAX_REQUESTS_PER_PEER = 15; // Increased from 5 for better pipelining
+    private final java.util.concurrent.ConcurrentSkipListSet<Integer> startedPieces =
+            new java.util.concurrent.ConcurrentSkipListSet<>();
 
     private final java.util.function.IntSupplier requestQueueSize;
     private final BlockRequestTracker requestTracker;
@@ -238,13 +241,36 @@ public class RequestScheduler {
                 return block;
             }
         }
-        PieceSelectionStrategy strategy = pieceManager.getRecommendedStrategy();
-        int pieceIndex = pieceManager.selectPiece(peerBitfield, strategy);
-        if (pieceIndex < 0) {
-            logger.debug("[ISSUE_REQUEST] No suitable piece for peer %s (strategy: %s)", peerAddress, strategy);
-            return null;
+        // Strict priority: finish a piece that was started before starting another, so pieces complete (and can be
+        // verified, shared and streamed) instead of every request opening a new piece.
+        for (Integer started : startedPieces) {
+            if (!peerBitfield.get(started) || !pieceManager.isWanted(started)) {
+                continue;
+            }
+            BlockInfo block = firstUnrequestedBlock(started);
+            if (block != null) {
+                return block;
+            }
+            if (pieceManager.getMissingBlocks(started).isEmpty()) {
+                startedPieces.remove(started);
+            }
         }
-        return firstUnrequestedBlock(pieceIndex);
+        PieceSelectionStrategy strategy = pieceManager.getRecommendedStrategy();
+        // The strategy may pick a piece whose blocks were all asked for already (a random pick, or a piece another
+        // peer is on): ask again, a bounded number of times, instead of giving the peer nothing this tick.
+        for (int attempt = 0; attempt < MAX_PIECE_PICKS; attempt++) {
+            int pieceIndex = pieceManager.selectPiece(peerBitfield, strategy);
+            if (pieceIndex < 0) {
+                logger.debug("[ISSUE_REQUEST] No suitable piece for peer %s (strategy: %s)", peerAddress, strategy);
+                return null;
+            }
+            BlockInfo block = firstUnrequestedBlock(pieceIndex);
+            if (block != null) {
+                startedPieces.add(pieceIndex);
+                return block;
+            }
+        }
+        return null;
     }
 
     /** First missing block of a piece that nobody has been asked for yet, or null. */

@@ -48,6 +48,7 @@ public final class FakeSeeder implements AutoCloseable {
     private volatile boolean duplicateBlocks;
     private volatile boolean corrupt;
     private volatile int piecesOffered = Integer.MAX_VALUE;
+    private volatile boolean offline;
     private final java.util.concurrent.atomic.AtomicInteger keepAlives = new java.util.concurrent.atomic.AtomicInteger();
     private volatile byte[] metadata;
     private volatile int clientMetadataId = 1;
@@ -172,6 +173,31 @@ public final class FakeSeeder implements AutoCloseable {
         return this;
     }
 
+    /** Drop every connection and refuse new ones, like a sender whose machine has been switched off. */
+    public FakeSeeder goOffline() {
+        offline = true;
+        for (Socket socket : sockets) {
+            try {
+                socket.close();
+            } catch (IOException ignored) {
+                // dropping
+            }
+        }
+        return this;
+    }
+
+    /**
+     * Accept connections again, offering only the first {@code count} pieces from now on.
+     *
+     * @param count pieces offered to connections made from now on
+     * @return this
+     */
+    public FakeSeeder comeBack(int count) {
+        piecesOffered = count;
+        offline = false;
+        return this;
+    }
+
     /** Answer every block request twice, like a peer whose reply crosses a retransmitted request. */
     public FakeSeeder duplicatingBlocks() {
         duplicateBlocks = true;
@@ -221,6 +247,10 @@ public final class FakeSeeder implements AutoCloseable {
         while (!server.isClosed()) {
             try {
                 Socket socket = server.accept();
+                if (offline) {
+                    socket.close();
+                    continue;
+                }
                 sockets.add(socket);
                 pool.submit(() -> serve(socket));
             } catch (IOException e) {

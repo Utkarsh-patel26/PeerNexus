@@ -18,6 +18,16 @@ public final class AppServices {
   private final Config config;
   private final TorrentSessionManager sessions;
   private StreamingManager streaming;
+  private com.example.jtorrent.share.ShareService shares;
+  private java.util.concurrent.ExecutorService shareExecutor;
+  private com.example.jtorrent.relay.HomeRelay homeRelay;
+  private com.example.jtorrent.relay.NetworkWatcher networkWatcher;
+  private com.example.jtorrent.share.RecordPublisher recordPublisher;
+  private com.example.jtorrent.dht.DhtNode ownedRecordDht;
+  private java.util.function.Supplier<com.example.jtorrent.dht.DhtNode> recordDhtSource;
+  private java.util.function.Supplier<java.util.Set<String>> networkAddresses =
+      com.example.jtorrent.relay.NetworkWatcher::systemAddresses;
+  private PeriodicRunner networkRunner = PeriodicRunner.system();
 
   /**
    * Create the services around settings that are already loaded.
@@ -61,7 +71,12 @@ public final class AppServices {
     Config config = store.load();
     com.example.jtorrent.cli.LaunchOptions.apply(config, overrides);
     LoggingSettings.apply(config);
-    return new AppServices(store, config);
+    AppServices services = new AppServices(store, config);
+    // the application keeps its downloads between runs; services made by tests do not
+    services.sessions.setDownloadList(new com.example.jtorrent.persistence.DownloadList(
+        Path.of(config.getStateDirectory(), "downloads.json")));
+    services.sessions.restoreDownloads();
+    return services;
   }
 
   public ConfigStore store() {
@@ -82,6 +97,197 @@ public final class AppServices {
   }
 
   /**
+   * The service that makes shares of files and folders and serves them through the shared session manager.
+   *
+   * @return the share service
+   */
+  public synchronized com.example.jtorrent.share.ShareService shares() {
+    if (shares == null) {
+      shareExecutor = java.util.concurrent.Executors.newCachedThreadPool(r -> {
+        Thread t = new Thread(r, "Share-Hashing");
+        t.setDaemon(true);
+        return t;
+      });
+      shares = new com.example.jtorrent.share.ShareService(sessions, config, PeriodicRunner.system(),
+          java.time.Clock.systemUTC(), shareExecutor);
+      startHomeRelay();
+    }
+    return shares;
+  }
+
+  /**
+   * The connection to this node's home relay, once sharing has started and relays are configured.
+   *
+   * @return the manager, or empty when no relay is configured or sharing has not started
+   */
+  public synchronized java.util.Optional<com.example.jtorrent.relay.HomeRelay> homeRelay() {
+    return java.util.Optional.ofNullable(homeRelay);
+  }
+
+  /** Connect to the best configured relay so that links to this node's shares can reach it from the internet. */
+  private void startHomeRelay() {
+    if (homeRelay != null || config.getRelays().isEmpty()) {
+      return;
+    }
+    java.util.List<com.example.jtorrent.relay.RelayEndpoint> endpoints = new java.util.ArrayList<>();
+    for (String relay : config.getRelays()) {
+      endpoints.add(com.example.jtorrent.relay.RelayEndpoint.parse(relay));
+    }
+    try {
+      com.example.jtorrent.identity.NodeIdentity identity =
+          new com.example.jtorrent.identity.IdentityStore(Path.of(config.getStateDirectory())).loadOrCreate();
+      // A relayed connection carries a transfer only once the connection ladder (N12) hands it to a session, so until
+      // then connect requests are declined and the relay tells the asker the node is unavailable.
+      com.example.jtorrent.relay.RelayClient.Incoming declineAll = new com.example.jtorrent.relay.RelayClient.Incoming() {
+        @Override
+        public boolean accept(byte[] fromNodeId, byte[] tag) {
+          return false;
+        }
+
+        @Override
+        public void opened(com.example.jtorrent.relay.RelaySession session, byte[] fromNodeId, byte[] tag) {
+          session.close();
+        }
+      };
+      com.example.jtorrent.dht.DhtNode dht = recordDht();
+      if (dht != null) {
+        recordPublisher = new com.example.jtorrent.share.RecordPublisher(dht, identity,
+            () -> senderRecord(endpoints), PeriodicRunner.system(), System::currentTimeMillis);
+        recordPublisher.start();
+      }
+      homeRelay = new com.example.jtorrent.relay.HomeRelay(endpoints, identity, declineAll,
+          new com.example.jtorrent.relay.HomeRelay.Options().listener(
+              new com.example.jtorrent.relay.HomeRelay.Listener() {
+                @Override
+                public void connected(com.example.jtorrent.relay.RelayEndpoint endpoint,
+                    com.example.jtorrent.relay.RelayClient client) {
+                  publishRecord();
+                }
+
+                @Override
+                public void disconnected(com.example.jtorrent.relay.RelayEndpoint endpoint) {
+                  // the next connection publishes the new home relay
+                }
+              }));
+      homeRelay.start();
+      networkWatcher = new com.example.jtorrent.relay.NetworkWatcher(networkAddresses, networkRunner, 5000,
+          homeRelay::networkChanged);
+      networkWatcher.start();
+    } catch (IOException e) {
+      throw new java.io.UncheckedIOException("The node identity could not be read, so no relay was joined", e);
+    }
+  }
+
+  /**
+   * Use another source of this computer's addresses and another clock for the check that notices network changes
+   * (the application uses the system's; tests pass their own). Call before sharing starts.
+   *
+   * @param addresses lists the current addresses
+   * @param runner runs the check periodically
+   */
+  public synchronized void watchNetwork(java.util.function.Supplier<java.util.Set<String>> addresses,
+      PeriodicRunner runner) {
+    this.networkAddresses = addresses;
+    this.networkRunner = runner;
+  }
+
+  /**
+   * Use this DHT node to publish the sender record instead of starting one (tests pass a node of their own network).
+   * Call before sharing starts.
+   *
+   * @param dht gives the node to publish through
+   */
+  public synchronized void useRecordDht(java.util.function.Supplier<com.example.jtorrent.dht.DhtNode> dht) {
+    this.recordDhtSource = dht;
+  }
+
+  /**
+   * Finds senders for links: through the relays of the link and, when those are stale, through the sender's record in
+   * the DHT.
+   *
+   * @return a locator that uses this node's identity
+   * @throws IOException if the identity cannot be read
+   */
+  public synchronized com.example.jtorrent.share.SenderLocator senderLocator() throws IOException {
+    com.example.jtorrent.identity.NodeIdentity identity =
+        new com.example.jtorrent.identity.IdentityStore(Path.of(config.getStateDirectory())).loadOrCreate();
+    return new com.example.jtorrent.share.SenderLocator(recordDht(), identity, java.time.Duration.ofSeconds(15));
+  }
+
+  /** The DHT node that publishes and reads sender records; null when DHT is switched off. */
+  private com.example.jtorrent.dht.DhtNode recordDht() {
+    if (!config.isDhtEnabled()) {
+      return null;
+    }
+    if (recordDhtSource != null) {
+      return recordDhtSource.get();
+    }
+    if (ownedRecordDht == null) {
+      try {
+        ownedRecordDht = new com.example.jtorrent.dht.DhtNode(com.example.jtorrent.dht.DhtSettings.onPort(0));
+      } catch (java.net.SocketException e) {
+        throw new java.io.UncheckedIOException("The DHT node for sender records could not open its socket", e);
+      }
+      java.util.List<java.net.InetSocketAddress> bootstrap = new java.util.ArrayList<>();
+      for (String entry : config.getDhtBootstrapNodes()) {
+        int colon = entry.lastIndexOf(':');
+        if (colon > 0) {
+          try {
+            bootstrap.add(new java.net.InetSocketAddress(entry.substring(0, colon),
+                Integer.parseInt(entry.substring(colon + 1).trim())));
+          } catch (NumberFormatException e) {
+            // an entry that is not host:port was already reported when the configuration was read
+            continue;
+          }
+        }
+      }
+      com.example.jtorrent.dht.DhtNode created = ownedRecordDht;
+      Thread.ofVirtual().name("record-dht-bootstrap").start(() -> created.bootstrap(bootstrap));
+    }
+    return ownedRecordDht;
+  }
+
+  /** What this node tells the DHT: its home relay first, then the other configured relays (up to four). */
+  private com.example.jtorrent.share.SenderRecord senderRecord(
+      java.util.List<com.example.jtorrent.relay.RelayEndpoint> endpoints) {
+    java.util.List<String> relays = new java.util.ArrayList<>();
+    com.example.jtorrent.relay.HomeRelay home;
+    synchronized (this) {
+      home = homeRelay;
+    }
+    if (home != null) {
+      home.endpoint().ifPresent(endpoint -> relays.add(endpoint.url()));
+    }
+    for (com.example.jtorrent.relay.RelayEndpoint endpoint : endpoints) {
+      if (relays.size() < com.example.jtorrent.share.SenderRecord.MAX_RELAYS && !relays.contains(endpoint.url())) {
+        relays.add(endpoint.url());
+      }
+    }
+    return new com.example.jtorrent.share.SenderRecord(relays, java.util.List.of());
+  }
+
+  private synchronized void publishRecord() {
+    if (recordPublisher != null) {
+      recordPublisher.changed();
+    }
+  }
+
+  /**
+   * What to tell the user when sharing over the internet is not possible because no relay is configured.
+   *
+   * @return the explanation, or empty when a relay is configured
+   */
+  public java.util.Optional<String> relayAdvice() {
+    if (!config.getRelays().isEmpty()) {
+      return java.util.Optional.empty();
+    }
+    return java.util.Optional.of("No relay is configured. Sharing over the internet needs a relay: without one a link "
+        + "only works on the same network or where the other side can reach this computer directly. Add the address "
+        + "of a relay you run (or were given) under \"relays\" in config.json; the README explains how to run one "
+        + "under \"Running a relay\".");
+  }
+
+  /**
    * Add a torrent file or magnet link to the shared manager and start it.
    *
    * @param input path of a .torrent file or a magnet link
@@ -90,7 +296,9 @@ public final class AppServices {
    * @throws Exception if the input is invalid or the torrent is already in the list
    */
   public TorrentSession addDownload(String input, String outputDir) throws Exception {
-    String hash = sessions.addTorrent(input, outputDir);
+    String hash = com.example.jtorrent.share.ShareLink.isShareLink(input)
+        ? new com.example.jtorrent.share.ShareReceiver(sessions).add(input, java.nio.file.Path.of(outputDir), true)
+        : sessions.addTorrent(input, outputDir);
     if (config.isAutoStart()) {
       sessions.startTorrent(hash);
     }
@@ -188,8 +396,27 @@ public final class AppServices {
   }
 
   public synchronized void shutdown() {
+    if (networkWatcher != null) {
+      networkWatcher.close();
+      networkWatcher = null;
+    }
+    if (recordPublisher != null) {
+      recordPublisher.close();
+      recordPublisher = null;
+    }
+    if (ownedRecordDht != null) {
+      ownedRecordDht.close();
+      ownedRecordDht = null;
+    }
+    if (homeRelay != null) {
+      homeRelay.close();
+      homeRelay = null;
+    }
     if (streaming != null) {
       streaming.stop();
+    }
+    if (shareExecutor != null) {
+      shareExecutor.shutdownNow();
     }
     sessions.shutdown();
   }

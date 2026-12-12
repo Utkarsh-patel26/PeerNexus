@@ -33,6 +33,7 @@ class HeadlessServerQueueTest {
     Path tempDir;
 
     private HeadlessServer server;
+    private Thread runner;
     private FakeHttpTracker tracker;
     private final HttpClient client = HttpClient.newHttpClient();
     private final List<String> hashes = new ArrayList<>();
@@ -50,7 +51,7 @@ class HeadlessServerQueueTest {
         config.setMaxActiveDownloads(2);
         config.setStateDirectory(tempDir.resolve("state").toString());
         server = new HeadlessServer(config, new ConfigStore(tempDir.resolve("config.json")));
-        Thread runner = new Thread(() -> {
+        runner = new Thread(() -> {
             try {
                 server.start();
             } catch (Exception ignored) {
@@ -73,8 +74,10 @@ class HeadlessServerQueueTest {
     }
 
     @AfterEach
-    void stop() {
+    void stop() throws InterruptedException {
         server.stop();
+        runner.join(30_000);
+        assertThat(runner.isAlive()).as("the server thread has ended before the folder is deleted").isFalse();
         tracker.close();
     }
 

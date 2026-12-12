@@ -26,7 +26,6 @@ public class DhtNode implements AutoCloseable {
 
   private static final int K = 8; // K-bucket size
   private static final int ALPHA = 3; // Parallel lookup count
-  private static final int DHT_PORT = 6881;
   private static final int MAX_PACKET_SIZE = 8192;
   private static final long REFRESH_CHECK_MILLIS = 60_000;
 
@@ -45,6 +44,7 @@ public class DhtNode implements AutoCloseable {
   private final RoutingTable routingTable;
   private final Map<String, List<InetSocketAddress>> peerStorage;
   private final Map<String, PendingRequest> pendingRequests;
+  private final ItemStore items;
   private final AtomicInteger transactionCounter;
   private static final long TOKEN_ROTATION_MILLIS = 5 * 60 * 1000L;
   private byte[] secretCurrent;
@@ -78,6 +78,7 @@ public class DhtNode implements AutoCloseable {
     this.socket = settings.socketOpener().open();
     this.peerStorage = new ConcurrentHashMap<>();
     this.pendingRequests = new ConcurrentHashMap<>();
+    this.items = new ItemStore(settings.clock(), 2000, 2 * 60 * 60 * 1000L);
     this.transactionCounter = new AtomicInteger(settings.random().nextInt());
     // a full bucket pings its oldest contact before replacing it
     this.routingTable = new RoutingTable(nodeId, settings.clock(),
@@ -146,15 +147,6 @@ public class DhtNode implements AutoCloseable {
     } catch (Exception e) {
       LOGGER.warn("Could not save DHT state to %s: %s", file, e.getMessage());
     }
-  }
-
-  /**
-   * Create a DHT node on default port.
-   *
-   * @throws SocketException if socket cannot be created
-   */
-  public DhtNode() throws SocketException {
-    this(DHT_PORT);
   }
 
   /**
@@ -350,6 +342,86 @@ public class DhtNode implements AutoCloseable {
         LOGGER.debug("announce_peer to %s failed: %s", node.address, e.getMessage());
       }
     }
+  }
+
+  /**
+   * Publish a mutable item (BEP 44) on the nodes closest to its target.
+   *
+   * @param identity the publisher; its public key is the item's key
+   * @param salt optional salt, at most 64 bytes
+   * @param value the value, at most 1000 bytes
+   * @param seq the sequence number; nodes keep the item with the highest one
+   * @return how many nodes stored it
+   */
+  public int putMutable(com.example.jtorrent.identity.NodeIdentity identity, byte[] salt, byte[] value, long seq) {
+    MutableItem item = MutableItem.sign(identity, salt, value, seq);
+    if (items.put(item) != ItemStore.Outcome.STORED) {
+      return 0;
+    }
+    IterativeLookup.Result result = itemLookup(item.target(), new java.util.ArrayList<>());
+    int stored = 0;
+    for (Contact node : result.closest()) {
+      byte[] token = result.tokens().get(node.address);
+      if (token == null) {
+        continue;
+      }
+      Map<String, Object> args = new HashMap<>();
+      args.put("k", item.key());
+      args.put("seq", item.seq());
+      args.put("sig", item.signature());
+      args.put("token", token);
+      args.put("v", item.value());
+      if (item.salt().length > 0) {
+        args.put("salt", item.salt());
+      }
+      try {
+        query(node.address, "put", args).get();
+        stored++;
+      } catch (Exception e) {
+        LOGGER.debug("put to %s failed: %s", node.address, e.getMessage());
+      }
+    }
+    return stored;
+  }
+
+  /** A get lookup that keeps every reply, so the caller can pick the best signed item among them. */
+  private IterativeLookup.Result itemLookup(byte[] target, List<Map<String, Object>> replies) {
+    return IterativeLookup.run(nodeId, target, false, routingTable.closest(target, K), (to, method, args) -> {
+      CompletableFuture<Map<String, Object>> future = query(to, "get", args);
+      future.thenAccept(reply -> {
+        synchronized (replies) {
+          replies.add(reply);
+        }
+      });
+      return future;
+    });
+  }
+
+  /**
+   * Look an item up: the one with the highest sequence number whose signature is valid.
+   *
+   * @param key the publisher's public key
+   * @param salt the salt it was published with
+   * @return the item, or empty when no node has one
+   */
+  public java.util.Optional<MutableItem> getMutable(byte[] key, byte[] salt) {
+    byte[] target = new MutableItem(key, salt, new byte[0], 0, new byte[64]).target();
+    List<Map<String, Object>> replies = new ArrayList<>();
+    itemLookup(target, replies);
+    MutableItem best = items.get(target).orElse(null);
+    synchronized (replies) {
+      for (Map<String, Object> reply : replies) {
+        if (reply.get("v") instanceof byte[] value && reply.get("sig") instanceof byte[] signature
+            && reply.get("seq") instanceof Long seq && reply.get("k") instanceof byte[] replyKey
+            && java.util.Arrays.equals(replyKey, key)) {
+          MutableItem candidate = new MutableItem(key, salt, value, seq, signature);
+          if ((best == null || candidate.seq() > best.seq()) && candidate.verify()) {
+            best = candidate;
+          }
+        }
+      }
+    }
+    return java.util.Optional.ofNullable(best);
   }
 
   private IterativeLookup.Result lookup(byte[] target, boolean forPeers) {
@@ -558,6 +630,12 @@ public class DhtNode implements AutoCloseable {
         case "find_node":
           handleFindNodeQuery(dict, sender, txnId);
           break;
+        case "get":
+          handleGetItemQuery(dict, sender, txnId);
+          break;
+        case "put":
+          handlePutItemQuery(dict, sender, txnId);
+          break;
         default:
           sendError(sender, txnId, 204, "Method Unknown");
           break;
@@ -703,6 +781,82 @@ public class DhtNode implements AutoCloseable {
       socket.send(new DatagramPacket(encoded, encoded.length, sender));
     } catch (Exception e) {
       LOGGER.debug("Ignoring bad find_node from %s: %s", sender, e.getMessage());
+    }
+  }
+
+  /** BEP 44 get: the item when we hold it, always a token and the closest nodes. */
+  @SuppressWarnings("unchecked")
+  private void handleGetItemQuery(Map<String, Object> dict, InetSocketAddress sender, byte[] txnId) {
+    try {
+      Map<String, Object> args = (Map<String, Object>) dict.get("a");
+      Object target = args == null ? null : args.get("target");
+      if (!(target instanceof byte[] wanted) || wanted.length != 20) {
+        sendError(sender, txnId, 203, "Protocol Error: invalid target");
+        return;
+      }
+      Map<String, Object> r = new HashMap<>();
+      r.put("id", nodeId);
+      r.put("token", tokenFor(sender.getAddress()));
+      putClosestNodes(r, wanted);
+      java.util.Optional<MutableItem> held = items.get(wanted);
+      if (held.isPresent()) {
+        MutableItem item = held.get();
+        r.put("seq", item.seq());
+        boolean readerHasIt = args.get("seq") instanceof Long known && known >= item.seq();
+        if (!readerHasIt) {
+          r.put("v", item.value());
+          r.put("k", item.key());
+          r.put("sig", item.signature());
+        }
+      }
+      Map<String, Object> response = new HashMap<>();
+      response.put("y", "r");
+      response.put("t", txnId);
+      response.put("r", r);
+      byte[] encoded = BencodeParser.encode(response);
+      socket.send(new DatagramPacket(encoded, encoded.length, sender));
+    } catch (Exception e) {
+      LOGGER.debug("Ignoring bad get from %s: %s", sender, e.getMessage());
+    }
+  }
+
+  /** BEP 44 put: needs the token we gave this address, a valid signature and a sequence number that moves forward. */
+  @SuppressWarnings("unchecked")
+  private void handlePutItemQuery(Map<String, Object> dict, InetSocketAddress sender, byte[] txnId) {
+    try {
+      Map<String, Object> args = (Map<String, Object>) dict.get("a");
+      if (args == null || !(args.get("token") instanceof byte[] token) || !validToken(sender.getAddress(), token)) {
+        sendError(sender, txnId, 203, "Bad Token");
+        return;
+      }
+      if (!(args.get("k") instanceof byte[] key) || !(args.get("sig") instanceof byte[] signature)
+          || !(args.get("seq") instanceof Long seq) || !(args.get("v") instanceof byte[] value)
+          || args.containsKey("salt") && !(args.get("salt") instanceof byte[])) {
+        sendError(sender, txnId, 203, "Protocol Error: missing or malformed field");
+        return;
+      }
+      byte[] salt = args.get("salt") instanceof byte[] given ? given : new byte[0];
+      ItemStore.Outcome outcome = items.put(new MutableItem(key, salt, value, seq, signature));
+      if (outcome != ItemStore.Outcome.STORED) {
+        sendError(sender, txnId, outcome.errorCode, switch (outcome) {
+          case BAD_SIGNATURE -> "Invalid signature";
+          case SEQUENCE_TOO_LOW -> "Sequence number less than current";
+          case VALUE_TOO_BIG -> "Message (v field) too big";
+          case SALT_TOO_BIG -> "Salt (salt field) too big";
+          default -> "Protocol Error: bad key";
+        });
+        return;
+      }
+      Map<String, Object> r = new HashMap<>();
+      r.put("id", nodeId);
+      Map<String, Object> response = new HashMap<>();
+      response.put("y", "r");
+      response.put("t", txnId);
+      response.put("r", r);
+      byte[] encoded = BencodeParser.encode(response);
+      socket.send(new DatagramPacket(encoded, encoded.length, sender));
+    } catch (Exception e) {
+      LOGGER.debug("Ignoring bad put from %s: %s", sender, e.getMessage());
     }
   }
 
