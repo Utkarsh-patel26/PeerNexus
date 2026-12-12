@@ -107,4 +107,32 @@ class RequestSchedulerPriorityTest {
         assertThat(requested).doesNotContain(50);
         verify(connection, org.mockito.Mockito.atLeastOnce()).send(any());
     }
+
+    @Test
+    void aRandomPickOfAPieceThatIsAlreadyFullyRequestedDoesNotEndTheTick() throws Exception {
+        // two pieces of one block each; piece 0 was asked from somebody else. Before any piece is complete the
+        // strategy picks at random, so over many fresh schedulers the pick lands on piece 0 about half the time.
+        for (int round = 0; round < 200; round++) {
+            PieceManager pieces = new PieceManager(2, PIECE, 2L * PIECE);
+            BlockRequestTracker requests = new BlockRequestTracker();
+            requests.addRequest(new com.example.jtorrent.storage.BlockRequest(0, 0, PIECE,
+                    new InetSocketAddress("127.0.0.2", 6881)));
+            PeerConnection conn = mock(PeerConnection.class);
+            BitSet both = new BitSet(2);
+            both.set(0, 2);
+            when(conn.isConnected()).thenReturn(true);
+            when(conn.peerChoking()).thenReturn(false);
+            when(conn.getPeerBitfield()).thenReturn(both);
+            ActivePeer active = new ActivePeer(address, conn, new PeerStats("p", address));
+            RequestScheduler fresh = new RequestScheduler(requests, pieces, new TransferStats(logger, "Download"),
+                    logger);
+
+            fresh.tick(List.of(active));
+
+            ArgumentCaptor<Message> sent = ArgumentCaptor.forClass(Message.class);
+            verify(conn, org.mockito.Mockito.atLeastOnce()).send(sent.capture());
+            assertThat(sent.getAllValues()).as("round " + round + ": piece 1 must be requested")
+                    .anyMatch(m -> m.type() == Message.REQUEST && ByteBuffer.wrap(m.payload()).getInt() == 1);
+        }
+    }
 }
