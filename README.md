@@ -379,6 +379,15 @@ java -jar target/jtorrent-gui.jar magnet \
   ./downloads
 ```
 
+#### Download a share link
+
+```bash
+java -jar target/jtorrent-gui.jar get <link> [output-dir]
+```
+
+The link is a `peernexus://s/...` link, the same link behind `https://<relay>/s/...`, or a magnet link. The same link
+can be sent to the REST API: `POST /api/torrents` with `{"link": "...", "outputDir": "..."}`.
+
 #### Create a torrent file
 
 ```bash
@@ -576,6 +585,7 @@ Commands:
   serve, headless                  Start the headless server (REST, WebSocket, streaming)
   download <torrent> [output-dir]  Download a .torrent file and exit when it is complete
   magnet <uri> [output-dir]        Download from a magnet link
+  get <link> [output-dir]          Download a share link (peernexus://, https:// or magnet:)
   create <source> <out.torrent> [announce-url]
                                    Create a torrent (--add-tracker, --comment, --piece-size,
                                    --private, -f to overwrite)

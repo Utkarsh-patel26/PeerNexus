@@ -153,6 +153,7 @@ public final class Cli {
             case "serve", "headless" -> checkOptions(rest, SERVE_VALUE_OPTIONS, 0, 0, first);
             case "download" -> checkOptions(rest, TRANSFER_VALUE_OPTIONS, 1, 2, "download <torrent-file> [output-dir]");
             case "magnet" -> checkOptions(rest, TRANSFER_VALUE_OPTIONS, 1, 2, "magnet <magnet-uri> [output-dir]");
+            case "get" -> checkOptions(rest, TRANSFER_VALUE_OPTIONS, 1, 2, "get <link> [output-dir]");
             case "create" -> checkOptions(rest, CREATE_VALUE_OPTIONS, 2, 3,
                     "create <source> <output.torrent> [announce-url]");
             case "validate-torrent", "validate" -> checkOptions(rest, Set.of(), 1, 1, "validate-torrent <torrent-file>");
@@ -270,7 +271,7 @@ public final class Cli {
 
     private int execute(Invocation invocation) throws Exception {
         return switch (invocation.command()) {
-            case "download", "magnet" -> download(invocation);
+            case "download", "magnet", "get" -> download(invocation);
             case "create" -> create(invocation);
             case "validate-torrent", "validate" -> validate(invocation.positionals().get(0));
             case "id" -> identity(invocation);
@@ -281,7 +282,17 @@ public final class Cli {
 
     private int download(Invocation invocation) throws Exception {
         String input = invocation.positionals().get(0);
-        boolean magnet = invocation.command().equals("magnet");
+        boolean get = invocation.command().equals("get");
+        com.example.jtorrent.share.ShareLink link = null;
+        if (get) {
+            try {
+                link = com.example.jtorrent.share.ShareLink.parse(input);
+            } catch (com.example.jtorrent.share.ShareLinkException e) {
+                err.println("Error: " + e.getMessage());
+                return 1;
+            }
+        }
+        boolean magnet = invocation.command().equals("magnet") || get;
         if (!magnet && !new File(input).isFile()) {
             err.println("Error: Torrent file not found: " + input);
             return 1;
@@ -295,8 +306,12 @@ public final class Cli {
         config.setSeedAfterComplete(false); // the command ends when the download does
         LoggingSettings.apply(config);
         Logger logger = Logger.getLogger("download");
-        URI uri = magnet ? URI.create(input) : new File(input).toURI();
+        URI uri = get ? URI.create(com.example.jtorrent.share.ShareReceiver.magnetOf(link))
+                : magnet ? URI.create(input) : new File(input).toURI();
         TorrentSession session = new TorrentSession(uri, Path.of(config.getDownloadDirectory()), config, logger);
+        if (get) {
+            com.example.jtorrent.share.ShareReceiver.configure(session, link);
+        }
         Thread hook = new Thread(session::stop, "Shutdown-Hook");
         Runtime.getRuntime().addShutdownHook(hook);
         try {
@@ -472,6 +487,7 @@ public final class Cli {
                 "  serve, headless                  Start the headless server (REST, WebSocket, streaming)",
                 "  download <torrent> [output-dir]  Download a .torrent file and exit when it is complete",
                 "  magnet <uri> [output-dir]        Download from a magnet link",
+                "  get <link> [output-dir]          Download a share link (peernexus://, https:// or magnet:)",
                 "  create <source> <out.torrent> [announce-url]",
                 "                                   Create a torrent (--add-tracker, --comment, --piece-size,",
                 "                                   --private, -f to overwrite)",

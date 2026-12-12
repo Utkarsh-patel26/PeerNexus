@@ -15,7 +15,7 @@ Audit taken at commit `deb5b66`.
 | N2 create a share | Done (one v1 limit, see open items) | `4c421fa` |
 | N3 share link | Partial: link, QR, .torrent export, scheme snippet files done; entry points and installer not | `f325758` |
 | T4 no public trackers for shares | Done | `deb5b66` |
-| N4 receiving | Not started | |
+| N4 receiving | Partial (4a: link receiving done; sanitisation, disk space, resume to do) | 4a: see log |
 | N5 relay | Not started | |
 | N6 DHT records | Not started | |
 | N7 LSD and direct dial | Not started | |
@@ -91,7 +91,15 @@ All mutants were reverted; the tree was clean afterwards.
 - ✅ Share sessions do not use the built-in public tracker list.
 - Gap: a magnet/link session still uses the public fallback list (`loadMagnetLink`); N4 must switch it off for share links.
 
-### N4 to N18 and the installer pipeline
+### N4 receiving (in progress; 4a committed)
+- ✅ Link entry points: `peernexus get <link> [dir]` (`CliGetTest`, `CliGetThroughMainIntegrationTest`), `POST /api/torrents {"link"}` (`TorrentControllerLinkTest`), GUI "Open Link..." box, drag and drop and `AppServices.addDownload` (`AddLinkPresenterTest`, `AppServicesLinkTest`). A broken link is refused with the reason, nothing is added.
+- ✅ Metadata over the first path that connects: today that is the link's direct addresses (`a=` / `x.pe`). PeerNexus did not serve BEP 9 metadata at all, so no PeerNexus sender could feed a link receiver; it does now (`MetadataServer`, 4 tests, size-bounded and 512 requests per connection). Relay, DHT and LSD paths come with N5, N6, N7, N12.
+- ✅ Headline: session A shares 64 MB, session B receives from the link alone, byte-identical (`ShareReceiveIntegrationTest`, ~90 s: throughput is a N16 item). ✅ Folder share with nested, unicode and empty files.
+- ✅ Found and fixed on the way: pieces were never finished because every request started a new random piece (strict priority, `RequestSchedulerStrictPriorityTest`: 14 pieces touched, now at most 4); empty files of a torrent were never created (`DiskManagerEmptyFilesTest`).
+- ✅ A link session uses no public trackers.
+- ❌ File list and choice of files before the download starts; ❌ path sanitisation per target OS; ❌ disk-space check and sparse pre-allocation; ❌ resume after restart, network change, sender offline and back; ⚠️ streaming of a received video not tested on a link session.
+
+### N5 to N18 and the installer pipeline
 Every bullet of these items is ❌ (nothing is implemented). The bullet lists are the spec's own; Phase 2 ticks them one by one in this file.
 
 ## 5. Open items carried over
@@ -102,10 +110,13 @@ Every bullet of these items is ❌ (nothing is implemented). The bullet lists ar
 
 ## 6. Prioritised task list for Phase 2
 
-1. (CI is green; record the final result of run 48957502161.)
+1. CI: see the result line at the end of this file.
 2. N4: link entry points and the receiving flow, then path sanitisation, disk space, resume, headline test.
 3. N5 relay (needed by N8 to N13), then N8 Noise, N6 DHT records, N7 LSD and dial.
 4. N9 uTP, N10 hole punching, N11 emulator and matrix, N12 ladder, N13 doctor.
 5. N14 CLI/REST/GUI, N15 private shares, N16 numbers.
 6. Installer pipeline, N17 docs and deploy files, N18 test plan and `doctor --report`.
 7. Live demo (three processes) and the final report.
+
+## CI log
+- `7e412f0` (audit): CI run 48958180476 success, CodeQL success, PR Preview success.

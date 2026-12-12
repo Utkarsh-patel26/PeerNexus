@@ -98,7 +98,7 @@ public class DownloadManagerPanel {
     // Secondary action: Add Magnet
     Button addMagnetBtn = new Button("🔗 Magnet");
     addMagnetBtn.getStyleClass().add("btn-secondary");
-    addMagnetBtn.setTooltip(new Tooltip("Add a magnet link"));
+    addMagnetBtn.setTooltip(new Tooltip("Open a share link or a magnet link"));
     addMagnetBtn.setOnAction(e -> showAddMagnetDialog());
 
     // Separator
@@ -299,15 +299,19 @@ public class DownloadManagerPanel {
    */
   public void showAddMagnetDialog() {
     TextInputDialog dialog = new TextInputDialog();
-    dialog.setTitle("Add Magnet Link");
-    dialog.setHeaderText("Enter Magnet Link");
-    dialog.setContentText("Magnet URI:");
+    dialog.setTitle("Open Link");
+    dialog.setHeaderText("Paste a share link (peernexus://...) or a magnet link");
+    dialog.setContentText("Link:");
     dialog.getDialogPane().setPrefWidth(500);
 
-    dialog.showAndWait().ifPresent(magnet -> {
-      if (!magnet.isEmpty() && magnet.startsWith("magnet:")) {
-        String outputDir = getOutputDirectory();
-        addDownload(magnet, outputDir);
+    dialog.showAndWait().ifPresent(text -> {
+      com.example.jtorrent.gui.presenter.AddLinkPresenter.Result result =
+          new com.example.jtorrent.gui.presenter.AddLinkPresenter().check(text);
+      switch (result.status()) {
+        case ACCEPTED -> addDownload(result.link(), getOutputDirectory());
+        case REJECTED -> new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.ERROR,
+            result.message()).showAndWait();
+        default -> { }
       }
     });
   }

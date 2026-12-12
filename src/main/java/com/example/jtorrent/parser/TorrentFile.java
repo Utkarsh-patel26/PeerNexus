@@ -21,6 +21,7 @@ public class TorrentFile {
   private final Map<String, Object> rootDict;
   private final Map<String, Object> infoDict;
   private final byte[] infoHash;
+  private byte[] infoBytes;
   private final String name;
   private final byte[] nameRaw;
   private final long totalLength;
@@ -195,7 +196,7 @@ public class TorrentFile {
       announceList.add(primaryAnnounce);
     }
 
-    return new TorrentFile(
+    TorrentFile result = new TorrentFile(
         rootDict,
         infoDict,
         infoHash,
@@ -207,6 +208,8 @@ public class TorrentFile {
         files,
         primaryAnnounce,
         announceList);
+    result.infoBytes = infoBytesOf(data);
+    return result;
   }
 
   /**
@@ -315,7 +318,7 @@ public class TorrentFile {
       rootDict.put("announce", primaryAnnounce.toString().getBytes(StandardCharsets.UTF_8));
     }
 
-    return new TorrentFile(
+    TorrentFile result = new TorrentFile(
         rootDict,
         infoDict,
         infoHash,
@@ -327,6 +330,26 @@ public class TorrentFile {
         files,
         primaryAnnounce,
         announceList);
+    result.infoBytes = infoDictBytes.clone();
+    return result;
+  }
+
+  private static byte[] infoBytesOf(byte[] data) throws BencodeException {
+    int[] range = new BencodeParser(data).findDictionaryValueRange("info");
+    if (range == null) {
+      throw new BencodeException("Could not find 'info' dictionary");
+    }
+    return java.util.Arrays.copyOfRange(data, range[0], range[1]);
+  }
+
+  /**
+   * The exact bytes of the info dictionary (what the info hash is the SHA-1 of); peers that ask for the metadata (BEP 9)
+   * get these.
+   *
+   * @return a copy of the bytes
+   */
+  public byte[] infoBytes() {
+    return infoBytes.clone();
   }
 
   private static byte[] computeInfoHash(byte[] data) throws BencodeException {

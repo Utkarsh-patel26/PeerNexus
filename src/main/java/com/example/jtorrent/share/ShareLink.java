@@ -145,6 +145,18 @@ public final class ShareLink {
   }
 
   /**
+   * Whether a text is meant as a share link (a peernexus:// or https:// link), as opposed to a path, a .torrent or a
+   * plain magnet; a text that is meant as one but is broken is reported by {@link #parse}.
+   *
+   * @param text what the user typed or dropped
+   * @return true for peernexus:// and https:// texts
+   */
+  public static boolean isShareLink(String text) {
+    String lower = text == null ? "" : text.strip().toLowerCase(Locale.ROOT);
+    return lower.startsWith("peernexus://") || lower.startsWith("https://");
+  }
+
+  /**
    * Parse a link in any of the three forms.
    *
    * @param text what the user pasted or clicked
@@ -477,6 +489,24 @@ public final class ShareLink {
 
   public List<String> addresses() {
     return addresses;
+  }
+
+  /** The direct addresses as socket addresses; they are IP literals, so no name lookup happens. */
+  public List<java.net.InetSocketAddress> socketAddresses() {
+    List<java.net.InetSocketAddress> out = new ArrayList<>();
+    for (String address : addresses) {
+      int colon = address.lastIndexOf(':');
+      String host = address.substring(0, colon);
+      if (host.startsWith("[")) {
+        host = host.substring(1, host.length() - 1);
+      }
+      try {
+        out.add(new java.net.InetSocketAddress(InetAddress.getByName(host), Integer.parseInt(address.substring(colon + 1))));
+      } catch (java.net.UnknownHostException e) {
+        throw new ShareLinkException("Not a usable address: " + address);
+      }
+    }
+    return out;
   }
 
   /** The display name, or null. */

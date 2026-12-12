@@ -110,7 +110,9 @@ public final class AppServices {
    * @throws Exception if the input is invalid or the torrent is already in the list
    */
   public TorrentSession addDownload(String input, String outputDir) throws Exception {
-    String hash = sessions.addTorrent(input, outputDir);
+    String hash = com.example.jtorrent.share.ShareLink.isShareLink(input)
+        ? new com.example.jtorrent.share.ShareReceiver(sessions).add(input, java.nio.file.Path.of(outputDir))
+        : sessions.addTorrent(input, outputDir);
     if (config.isAutoStart()) {
       sessions.startTorrent(hash);
     }

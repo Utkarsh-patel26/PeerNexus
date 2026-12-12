@@ -52,6 +52,10 @@ public class DiskManager implements AutoCloseable {
     for (FileEntry file : files) {
       Path filePath = baseDir.resolve(file.path());
       Files.createDirectories(filePath.getParent());
+      if (file.length() == 0 && !Files.exists(filePath)) {
+        // no piece ever covers an empty file, so nothing else would create it
+        Files.createFile(filePath);
+      }
     }
   }
 

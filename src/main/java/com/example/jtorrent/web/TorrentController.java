@@ -25,7 +25,14 @@ public class TorrentController {
         try {
             Map<String, Object> request = JsonResponse.parse(body);
             String input = (String) request.get("input");
+            String link = (String) request.get("link");
             String outputDir = (String) request.getOrDefault("outputDir", "./downloads");
+
+            if (link != null && !link.isEmpty()) {
+                String received = new com.example.jtorrent.share.ShareReceiver(sessionManager).receive(link,
+                        java.nio.file.Path.of(outputDir));
+                return JsonResponse.success(Map.of("hash", received, "status", "added"));
+            }
 
             if (input == null || input.isEmpty()) {
                 return JsonResponse.error("Missing input parameter");

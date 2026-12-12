@@ -155,7 +155,8 @@ public class JTorrentApplication extends Application {
 
         if (db.hasString()) {
           String text = db.getString();
-          if (text != null && text.toLowerCase().startsWith("magnet:")) {
+          if (text != null && (text.toLowerCase().startsWith("magnet:")
+              || com.example.jtorrent.share.ShareLink.isShareLink(text))) {
             accept = true;
           }
         }
@@ -199,7 +200,8 @@ public class JTorrentApplication extends Application {
 
       if (db.hasString()) {
         String text = db.getString();
-        if (text != null && text.toLowerCase().startsWith("magnet:")) {
+        if (text != null && (text.toLowerCase().startsWith("magnet:")
+            || com.example.jtorrent.share.ShareLink.isShareLink(text))) {
           mainController.addMagnetLink(text);
           success = true;
         }

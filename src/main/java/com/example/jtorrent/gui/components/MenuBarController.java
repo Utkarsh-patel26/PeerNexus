@@ -31,7 +31,7 @@ public class MenuBarController {
     Menu fileMenu = new Menu("File");
     MenuItem addTorrent = new MenuItem("Add Torrent...");
     addTorrent.setOnAction(e -> mainController.getDownloadManager().showAddTorrentDialog());
-    MenuItem addMagnet = new MenuItem("Add Magnet Link...");
+    MenuItem addMagnet = new MenuItem("Open Link...");
     addMagnet.setOnAction(e -> mainController.getDownloadManager().showAddMagnetDialog());
     MenuItem createTorrent = new MenuItem("Create Torrent...");
     createTorrent.setOnAction(e -> showCreateTorrent());

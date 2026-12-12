@@ -66,6 +66,7 @@ public class TorrentSession implements PeerControl, TransferView {
   private final Path outputDir;
   private volatile Path contentDir;
   private volatile boolean fallbackTrackers = true;
+  private volatile List<InetSocketAddress> initialPeers = List.of();
   private final Config config;
   private final Logger logger;
   private final AtomicBoolean running = new AtomicBoolean(false);
@@ -163,6 +164,7 @@ public class TorrentSession implements PeerControl, TransferView {
       new java.util.concurrent.ConcurrentHashMap<>();
   private static final long PEX_ROUND_MILLIS = 60_000;
   private static final int LOCAL_PEX_ID = 1;
+  private static final int LOCAL_METADATA_ID = 2;
   private static final int MAX_PEX_PEERS = 50;
   private volatile Runnable cancelPexTimer = () -> { };
   private volatile Runnable cancelKeepAliveTimer = () -> { };
@@ -174,6 +176,8 @@ public class TorrentSession implements PeerControl, TransferView {
   /** What we know of a peer's peer exchange: the id it wants ut_pex under, its listening address and what we told it. */
   private static final class PexPeer {
     volatile int remoteId;
+    volatile int remoteMetadataId;
+    final java.util.concurrent.atomic.AtomicInteger metadataRequests = new java.util.concurrent.atomic.AtomicInteger();
     volatile InetSocketAddress listenAddress;
     final Set<InetSocketAddress> sent = ConcurrentHashMap.newKeySet();
   }
@@ -599,6 +603,7 @@ public class TorrentSession implements PeerControl, TransferView {
       }
     }
 
+    peers.addAll(initialPeers);
     peers = withoutBanned(peers);
     if (peers.isEmpty()) {
       throw new IOException("No peers found for metadata exchange. "
@@ -1020,17 +1025,33 @@ public class TorrentSession implements PeerControl, TransferView {
     if (listenAddress != null) {
       state.listenAddress = listenAddress;
     }
-    java.util.Map<String, Integer> extensions = pexAllowed()
-        ? java.util.Map.of(com.example.jtorrent.peer.UtPex.NAME, LOCAL_PEX_ID) : java.util.Map.of();
+    java.util.Map<String, Integer> extensions = new java.util.HashMap<>();
+    if (pexAllowed()) {
+      extensions.put(com.example.jtorrent.peer.UtPex.NAME, LOCAL_PEX_ID);
+    }
+    com.example.jtorrent.peer.MetadataServer metadata = metadataServer();
+    if (metadata != null) {
+      extensions.put("ut_metadata", LOCAL_METADATA_ID);
+    }
     try {
       peer.send(com.example.jtorrent.peer.ExtendedMessage
-          .createHandshake(extensions, 0, config.getPort() > 0 ? config.getPort() : 6881).toMessage());
+          .createHandshake(extensions, metadata == null ? 0 : metadata.size(),
+              config.getPort() > 0 ? config.getPort() : 6881).toMessage());
     } catch (IOException e) {
       logger.warn("Could not send the extended handshake: %s", e.getMessage());
     }
   }
 
-  /** React to an extension message: the peer's extended handshake or a ut_pex message. */
+  /** Serves BEP 9 metadata once the torrent is known; a private torrent's metadata is not served (BEP 27). */
+  private com.example.jtorrent.peer.MetadataServer metadataServer() {
+    TorrentFile torrent = torrentFile;
+    if (torrent == null || torrent.isPrivate()) {
+      return null;
+    }
+    return new com.example.jtorrent.peer.MetadataServer(torrent.infoBytes());
+  }
+
+  /** React to an extension message: the peer's extended handshake, a ut_pex message or a metadata request. */
   private void handleExtended(PeerConnection peer, InetSocketAddress remote,
       Message message) {
     com.example.jtorrent.peer.ExtendedMessage extended;
@@ -1047,15 +1068,35 @@ public class TorrentSession implements PeerControl, TransferView {
             && m.get(com.example.jtorrent.peer.UtPex.NAME) instanceof Long id && id > 0 && id < 256) {
           state.remoteId = id.intValue();
         }
+        if (handshake.get("m") instanceof java.util.Map<?, ?> m
+            && m.get("ut_metadata") instanceof Long id && id > 0 && id < 256) {
+          state.remoteMetadataId = id.intValue();
+        }
         if (state.listenAddress == null && handshake.get("p") instanceof Long port && port > 0 && port < 65536
             && remote.getAddress() != null) {
           state.listenAddress = new InetSocketAddress(remote.getAddress(), port.intValue());
         }
+      } else if (extended.getExtensionId() == LOCAL_METADATA_ID) {
+        answerMetadataRequest(peer, state, extended);
       } else if (extended.getExtensionId() == LOCAL_PEX_ID && pexAllowed()) {
         onPexPeers(com.example.jtorrent.peer.UtPex.decode(extended.getPayload()), remote);
       }
     } catch (Exception e) {
       logger.warn("Ignoring a bad extension message from %s: %s", remote, e.getMessage());
+    }
+  }
+
+  private void answerMetadataRequest(PeerConnection peer, PexPeer state,
+      com.example.jtorrent.peer.ExtendedMessage extended) throws Exception {
+    com.example.jtorrent.peer.MetadataServer server = metadataServer();
+    if (server == null || state.remoteMetadataId <= 0) {
+      return;
+    }
+    com.example.jtorrent.peer.MetadataMessage request =
+        com.example.jtorrent.peer.MetadataMessage.fromExtendedMessage(extended);
+    com.example.jtorrent.peer.MetadataMessage answer = server.answer(request, state.metadataRequests.getAndIncrement());
+    if (answer != null) {
+      peer.send(answer.toExtendedMessage(state.remoteMetadataId).toMessage());
     }
   }
 
@@ -1223,6 +1264,10 @@ public class TorrentSession implements PeerControl, TransferView {
    *
    * @param enabled false to use only the trackers the torrent itself names
    */
+  public void setInitialPeers(java.util.Collection<InetSocketAddress> peers) {
+    this.initialPeers = List.copyOf(peers);
+  }
+
   public void setFallbackTrackersEnabled(boolean enabled) {
     this.fallbackTrackers = enabled;
   }
@@ -1603,6 +1648,7 @@ public class TorrentSession implements PeerControl, TransferView {
       logger.info("DHT disabled or not initialized");
     }
 
+    peers.addAll(initialPeers);
     Set<InetSocketAddress> allowed = withoutBanned(peers);
     logger.info("Peer discovery complete: found %d total peer(s), %d after removing banned addresses",
         peers.size(), allowed.size());
