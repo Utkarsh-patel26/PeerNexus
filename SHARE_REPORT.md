@@ -18,6 +18,7 @@ nothing useful was written first, so the RED is an assertion and not a compile e
 | `b5c032d` | T1 CI fix: no test binds the fixed DHT port | CI run 48818151355 on main: `DhtNodeTest.testCreateDefaultDhtNode ... java.net.BindException: Address already in use` | 1377 / 13 |
 | `d43e9fe` | T2 scheduler gave up on a tick when the random piece pick was fully requested | `RequestSchedulerPriorityTest` (200 fresh rounds): piece 1 never requested; seen in a full verify as `[a full pipeline was sent] Expecting size of: [57, 58, 59] to be greater than 3 but was 3` | 1379 / 13 |
 | `45d0917` | T3 workflows lower-case the image name | `WorkflowImageNameGuardTest`: `Expecting empty but was: [deploy.yml, preview.yml, release.yml]`; PR Preview run 48878884384: `invalid tag ghcr.io/Utkarsh-patel26/PeerNexus:pr-3: repository name must be lowercase` | 1379 / 13 |
+| (next commit fills this in) | N2 create a share, seed in place | `TorrentCreatorStreamingTest`: `expected 16384 ... was 0` (piece size stub), `Expecting code to raise a throwable` (cancel), no symlink/empty-folder warnings; `ShareServiceTest`: 8 failures + 3 errors on the stub (`Share.torrentFile()` is null); `AppServicesSharesTest`: `Expecting actual not to be null` | 1399 / 13, stress 4 |
 
 ## N0a, N0b notes
 
@@ -69,3 +70,31 @@ The only failure of CI run 48818151355 (and of the PR run before it) was `DhtNod
 
 - **T2.** While no piece is complete the strategy picks a piece at random. If that piece's blocks were all already requested, `RequestScheduler` returned nothing and the peer got no request that tick (about 5% of ticks in the priority test). It now picks again, up to 32 times, before giving up on the tick.
 - **T3.** The PR Preview, deploy and release workflows built the image tag from the mixed-case repository name, which Docker refuses. Each job now lower-cases it into `IMAGE_NAME` first; a guard test checks every workflow.
+
+## N2: creating a share (seed in place, any size)
+
+- **`metadata/PieceSizes.forTotalLength`** is the one table: a power of two from 16 KiB to 16 MiB, about 750 to 1500
+  pieces where the range allows (1 GiB gives 1 MiB, 4 GiB 4 MiB, 20 GiB and 100 GiB 16 MiB).
+- **`TorrentCreator`** (extended, not duplicated) now hashes in 64 KiB chunks straight into the digest, so memory does not
+  depend on the size or the piece size; it can be cancelled (nothing is written until the end), skips symbolic links
+  and says so, reports empty folders, fails if a file changes while it is read, and reports progress at every piece.
+  File attributes are read through an injectable reader so the symlink test runs on Windows without privileges.
+- **`share/ShareService.createShare(path, options, listener)`** hashes on the given executor, writes the `.torrent` to
+  `<state>/shares/<hash>.torrent`, and writes a state file with every piece complete (they were just hashed from these
+  bytes), so the session starts seeding at once with no second pass. The session's save path is the parent of what the
+  user picked: no copy. `ShareJob` gives progress (with an estimate), cancel and the result. A cancelled or failed job
+  removes its temp file, torrent, state file and the `shares` folder if it is empty.
+- **Changed content**: `ShareFingerprint` (size and modification time of every file) is compared by `checkNow()`, which
+  the service schedules every 60 s through the injected `PeriodicRunner`. A changed or deleted file sets the share to
+  `CONTENT_CHANGED` and stops the session; the queue does not restart it, and `DiskManager.closeForGood` (T0) means a
+  stopped session cannot read again.
+- `AppServices.shares()` is the application's instance, built on its session manager.
+- Tests: pure piece-size table and bounds; hashes against an independent computation on a 50 MB file; folder with nested
+  folders, an empty file and unicode names; no copy (state directory under 256 KiB, original untouched); cancel leaves
+  nothing; modified, touched-only and deleted files stop the share; empty file or folder, missing path and a second
+  share of the same content are refused. Stress: `ShareHashingStressTest` shares a 2 GiB file in about 8 s, heap
+  growth under 96 MiB, 100+ monotonic progress reports; proven able to fail by lowering the limit to 1 MiB.
+- **Open item**: an empty folder cannot be stored in a BitTorrent v1 torrent, so it is reported in `Share.warnings()` and
+  not recreated by a receiver. The spec asked for empty folders to be preserved; that is not possible in the format.
+- **Found while testing**: `TorrentSession.getContentDirectory()` is only the root folder once the session thread has
+  started, so a test that reads it straight after `createShare` raced; the test now waits for it.

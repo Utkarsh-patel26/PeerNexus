@@ -18,6 +18,8 @@ public final class AppServices {
   private final Config config;
   private final TorrentSessionManager sessions;
   private StreamingManager streaming;
+  private com.example.jtorrent.share.ShareService shares;
+  private java.util.concurrent.ExecutorService shareExecutor;
 
   /**
    * Create the services around settings that are already loaded.
@@ -79,6 +81,24 @@ public final class AppServices {
 
   public TorrentSessionManager sessions() {
     return sessions;
+  }
+
+  /**
+   * The service that makes shares of files and folders and serves them through the shared session manager.
+   *
+   * @return the share service
+   */
+  public synchronized com.example.jtorrent.share.ShareService shares() {
+    if (shares == null) {
+      shareExecutor = java.util.concurrent.Executors.newCachedThreadPool(r -> {
+        Thread t = new Thread(r, "Share-Hashing");
+        t.setDaemon(true);
+        return t;
+      });
+      shares = new com.example.jtorrent.share.ShareService(sessions, config, PeriodicRunner.system(),
+          java.time.Clock.systemUTC(), shareExecutor);
+    }
+    return shares;
   }
 
   /**
@@ -190,6 +210,9 @@ public final class AppServices {
   public synchronized void shutdown() {
     if (streaming != null) {
       streaming.stop();
+    }
+    if (shareExecutor != null) {
+      shareExecutor.shutdownNow();
     }
     sessions.shutdown();
   }

@@ -1,0 +1,56 @@
+package com.example.jtorrent.share;
+
+import java.nio.file.Path;
+import java.util.List;
+
+/** A file or folder that is being shared from where it is. */
+public final class Share {
+
+  private final String infoHash;
+  private final Path root;
+  private final Path torrentFile;
+  private final long totalBytes;
+  private final List<String> warnings;
+  private volatile ShareStatus status;
+
+  Share(String infoHash, Path root, Path torrentFile, long totalBytes, List<String> warnings, ShareStatus status) {
+    this.infoHash = infoHash;
+    this.root = root;
+    this.torrentFile = torrentFile;
+    this.totalBytes = totalBytes;
+    this.warnings = warnings;
+    this.status = status;
+  }
+
+  /** The info hash in lower-case hex. */
+  public String infoHash() {
+    return infoHash;
+  }
+
+  /** The file or folder the user picked, where it stays. */
+  public Path root() {
+    return root;
+  }
+
+  /** The .torrent kept in the state directory. */
+  public Path torrentFile() {
+    return torrentFile;
+  }
+
+  public long totalBytes() {
+    return totalBytes;
+  }
+
+  /** What was left out (symbolic links, empty folders). */
+  public List<String> warnings() {
+    return warnings;
+  }
+
+  public ShareStatus status() {
+    return status;
+  }
+
+  void status(ShareStatus status) {
+    this.status = status;
+  }
+}
