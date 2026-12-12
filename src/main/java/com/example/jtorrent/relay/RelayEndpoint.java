@@ -78,6 +78,16 @@ public record RelayEndpoint(String scheme, String host, int port, String path) {
         + (port == standard ? "" : ":" + port)));
   }
 
+  /**
+   * The address in the form that {@link #parse} reads back.
+   *
+   * @return for example {@code tcp://relay.example.org:7700} or {@code wss://relay.example.org:443/relay}
+   */
+  public String url() {
+    String shownHost = host.contains(":") ? "[" + host + "]" : host;
+    return scheme + "://" + shownHost + ":" + port + path;
+  }
+
   public boolean isWebSocket() {
     return !scheme.equals("tcp");
   }

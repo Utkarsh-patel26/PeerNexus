@@ -28,6 +28,7 @@ nothing useful was written first, so the RED is an assertion and not a compile e
 | `f051cd6` | CodeQL high alerts: SHA-256 name suffix, long loop | `PathSanitizerTest.theSuffixOfARenamedFileIsTheStartOfASha256OfItsOriginalPath`: `expected a_b~51bfffbf but was a_b~4ef331a7` | 1612 / 26 |
 | `f02545d` | N4c link streaming, Unicode folder, file dialog, reconnect race test | `RootFolderTest` 6 failures on the stub; `TorrentSessionRootFolderTest` ConditionTimeout when the wiring was reverted; `ShareStreamingIntegrationTest` mutant (206 forced to 200) failed it; `FileChoiceDialogTest` mutant (no SKIP) failed it; `TorrentSessionReconnectTest` mutant (remove by address) failed 2 of 4 | 1612 / 26 |
 | `34fee72` | N5 relay: server, client, WebSocket+TLS, home relay, network watcher, `peernexus relay`, Docker command, `Config.relays`, README | see the N5 section below | 1700 / 26 |
+| `PENDING6` | N6 BEP 44 DHT records, sender record, publisher, locator | `MutableItemTest` 5 failures and `ItemStoreTest` 7 on the stub (e.g. `expected 4a533d47... but was 0000...`); `DhtMutableItemsTest`: `nodes that took it` expected >= 2 but was 0, `NoSuchElement` on every get; `SenderRecordTest` 6 failures; `RecordPublisherTest` 3 failures and 2 `NoSuchElement`; `SenderLocatorTest`: `IOException: not implemented`; `AppServicesRelayTest`: `ConditionTimeout` (record never published) | PENDING |
 
 ## N0a, N0b notes
 
@@ -165,3 +166,7 @@ Bugs found by the tests on the way:
 - The README must contain `Cli.usage()` word for word and may not use the words proxy/proxies (`ReadmeCliExamplesTest`, `ReadmeScopeTest` failed the first full run); the Caddyfile moved to `deploy/relay/Caddyfile`.
 
 Slips: `rootFolderName` in N4c was written after its test needed it (test-after for that one field); the reconnect race now has a deterministic unit test, so the earlier "no unit test" wording is out of date.
+
+## N6: DHT records
+
+Mutants killed: no signature check in the store (2 tests), lower sequence number accepted (4 tests), `put` token not checked, a reader that does not verify replies (**survived the first version of the tests**: nothing in them ever served a forged item; `aNodeThatAnswersWithAForgedItem...` now plants a lying node next to the target and the mutant fails it), no DHT fallback in the locator (2 tests), record not published when the relay connects, DHT switch ignored.

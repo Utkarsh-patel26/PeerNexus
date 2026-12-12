@@ -22,6 +22,9 @@ public final class AppServices {
   private java.util.concurrent.ExecutorService shareExecutor;
   private com.example.jtorrent.relay.HomeRelay homeRelay;
   private com.example.jtorrent.relay.NetworkWatcher networkWatcher;
+  private com.example.jtorrent.share.RecordPublisher recordPublisher;
+  private com.example.jtorrent.dht.DhtNode ownedRecordDht;
+  private java.util.function.Supplier<com.example.jtorrent.dht.DhtNode> recordDhtSource;
   private java.util.function.Supplier<java.util.Set<String>> networkAddresses =
       com.example.jtorrent.relay.NetworkWatcher::systemAddresses;
   private PeriodicRunner networkRunner = PeriodicRunner.system();
@@ -146,8 +149,26 @@ public final class AppServices {
           session.close();
         }
       };
+      com.example.jtorrent.dht.DhtNode dht = recordDht();
+      if (dht != null) {
+        recordPublisher = new com.example.jtorrent.share.RecordPublisher(dht, identity,
+            () -> senderRecord(endpoints), PeriodicRunner.system(), System::currentTimeMillis);
+        recordPublisher.start();
+      }
       homeRelay = new com.example.jtorrent.relay.HomeRelay(endpoints, identity, declineAll,
-          new com.example.jtorrent.relay.HomeRelay.Options());
+          new com.example.jtorrent.relay.HomeRelay.Options().listener(
+              new com.example.jtorrent.relay.HomeRelay.Listener() {
+                @Override
+                public void connected(com.example.jtorrent.relay.RelayEndpoint endpoint,
+                    com.example.jtorrent.relay.RelayClient client) {
+                  publishRecord();
+                }
+
+                @Override
+                public void disconnected(com.example.jtorrent.relay.RelayEndpoint endpoint) {
+                  // the next connection publishes the new home relay
+                }
+              }));
       homeRelay.start();
       networkWatcher = new com.example.jtorrent.relay.NetworkWatcher(networkAddresses, networkRunner, 5000,
           homeRelay::networkChanged);
@@ -168,6 +189,87 @@ public final class AppServices {
       PeriodicRunner runner) {
     this.networkAddresses = addresses;
     this.networkRunner = runner;
+  }
+
+  /**
+   * Use this DHT node to publish the sender record instead of starting one (tests pass a node of their own network).
+   * Call before sharing starts.
+   *
+   * @param dht gives the node to publish through
+   */
+  public synchronized void useRecordDht(java.util.function.Supplier<com.example.jtorrent.dht.DhtNode> dht) {
+    this.recordDhtSource = dht;
+  }
+
+  /**
+   * Finds senders for links: through the relays of the link and, when those are stale, through the sender's record in
+   * the DHT.
+   *
+   * @return a locator that uses this node's identity
+   * @throws IOException if the identity cannot be read
+   */
+  public synchronized com.example.jtorrent.share.SenderLocator senderLocator() throws IOException {
+    com.example.jtorrent.identity.NodeIdentity identity =
+        new com.example.jtorrent.identity.IdentityStore(Path.of(config.getStateDirectory())).loadOrCreate();
+    return new com.example.jtorrent.share.SenderLocator(recordDht(), identity, java.time.Duration.ofSeconds(15));
+  }
+
+  /** The DHT node that publishes and reads sender records; null when DHT is switched off. */
+  private com.example.jtorrent.dht.DhtNode recordDht() {
+    if (!config.isDhtEnabled()) {
+      return null;
+    }
+    if (recordDhtSource != null) {
+      return recordDhtSource.get();
+    }
+    if (ownedRecordDht == null) {
+      try {
+        ownedRecordDht = new com.example.jtorrent.dht.DhtNode(com.example.jtorrent.dht.DhtSettings.onPort(0));
+      } catch (java.net.SocketException e) {
+        throw new java.io.UncheckedIOException("The DHT node for sender records could not open its socket", e);
+      }
+      java.util.List<java.net.InetSocketAddress> bootstrap = new java.util.ArrayList<>();
+      for (String entry : config.getDhtBootstrapNodes()) {
+        int colon = entry.lastIndexOf(':');
+        if (colon > 0) {
+          try {
+            bootstrap.add(new java.net.InetSocketAddress(entry.substring(0, colon),
+                Integer.parseInt(entry.substring(colon + 1).trim())));
+          } catch (NumberFormatException e) {
+            // an entry that is not host:port was already reported when the configuration was read
+            continue;
+          }
+        }
+      }
+      com.example.jtorrent.dht.DhtNode created = ownedRecordDht;
+      Thread.ofVirtual().name("record-dht-bootstrap").start(() -> created.bootstrap(bootstrap));
+    }
+    return ownedRecordDht;
+  }
+
+  /** What this node tells the DHT: its home relay first, then the other configured relays (up to four). */
+  private com.example.jtorrent.share.SenderRecord senderRecord(
+      java.util.List<com.example.jtorrent.relay.RelayEndpoint> endpoints) {
+    java.util.List<String> relays = new java.util.ArrayList<>();
+    com.example.jtorrent.relay.HomeRelay home;
+    synchronized (this) {
+      home = homeRelay;
+    }
+    if (home != null) {
+      home.endpoint().ifPresent(endpoint -> relays.add(endpoint.url()));
+    }
+    for (com.example.jtorrent.relay.RelayEndpoint endpoint : endpoints) {
+      if (relays.size() < com.example.jtorrent.share.SenderRecord.MAX_RELAYS && !relays.contains(endpoint.url())) {
+        relays.add(endpoint.url());
+      }
+    }
+    return new com.example.jtorrent.share.SenderRecord(relays, java.util.List.of());
+  }
+
+  private synchronized void publishRecord() {
+    if (recordPublisher != null) {
+      recordPublisher.changed();
+    }
   }
 
   /**
@@ -297,6 +399,14 @@ public final class AppServices {
     if (networkWatcher != null) {
       networkWatcher.close();
       networkWatcher = null;
+    }
+    if (recordPublisher != null) {
+      recordPublisher.close();
+      recordPublisher = null;
+    }
+    if (ownedRecordDht != null) {
+      ownedRecordDht.close();
+      ownedRecordDht = null;
     }
     if (homeRelay != null) {
       homeRelay.close();

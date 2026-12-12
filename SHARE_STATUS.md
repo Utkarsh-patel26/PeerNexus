@@ -17,7 +17,7 @@ Audit taken at commit `deb5b66`.
 | T4 no public trackers for shares | Done | `deb5b66` |
 | N4 receiving | Done | 4a `be644f2`, 4b `64540a4`, 4c `f02545d` |
 | N5 relay | Done (two bullets continue in N10 and N14, see the N5 section) | `34fee72` |
-| N6 DHT records | Not started | |
+| N6 DHT records | Done (receiving through the locator is wired in N12) | see report |
 | N7 LSD and direct dial | Not started | |
 | N8 Noise transport | Not started | |
 | N9 uTP | Not started | |
@@ -123,7 +123,15 @@ All mutants were reverted; the tree was clean afterwards.
 - ⚠️ A relayed connection does not carry a transfer yet: `AppServices` declines connect requests until the connection ladder (N12) hands relay sessions to a torrent session; N8 puts the encryption on them.
 - Equivalent mutant: the "unknown setting" check in the settings file reader is repeated by the switch's default branch, so removing either one alone changes nothing.
 
-### N6 to N18 and the installer pipeline
+### N6 DHT records (`dht/MutableItem`, `ItemStore`, `DhtNode.putMutable/getMutable`; `share/SenderRecord`, `RecordPublisher`, `SenderLocator`)
+- ✅ BEP 44 mutable items in `DhtNode`: `get` and `put` queries, token required for `put`, signature checked, sequence number must not go backwards (error 302; same number with the same value is a refresh), value at most 1000 bytes (205), salt at most 64 (207), bad signature 206. The store holds at most 2000 items for two hours (`ItemStore`, injected clock). The BEP's own test vectors verify (`MutableItemTest`: targets and both signatures).
+- ✅ Put/get round trip across a 30-node loopback DHT joined in a chain (`DhtMutableItemsTest`); a forged signature is rejected on the wire and nothing is stored; a lower sequence number never overwrites a higher one (by every node, and answered with 302); a reader verifies every reply, so a node that answers with a forged item and sequence 999 is not believed (mutant: skipping the check failed it).
+- ✅ The sender publishes its home relay (then its other configured relays) as a record under its NodeId with the salt `pnx1` (`SenderRecord`: at most 4 relays and 8 addresses, 1000 bytes, hostile input refused or cut). `RecordPublisher` republishes every 30 minutes and in the background whenever the home relay connects, which includes every move to another relay and every re-registration after a network change; the sequence number follows the clock but always moves forward, and goes past a higher one found in the DHT after a clock step back (`RecordPublisherTest`, `AppServicesRelayTest`).
+- ✅ A recipient whose link names a stale relay finds the sender's current relay in the DHT and gets an open session to the sender through it (`SenderLocatorTest`: dead link relay, a link relay where the sender is not registered, none working gives "could not be reached"; mutant: no DHT fallback failed 2 tests).
+- ⚠️ `SenderLocator` is not yet what a receive session uses to find its peers: until the connection ladder (N12) wires it in, `get <link>` still dials the link's direct addresses only. Address candidates in the record stay empty until N7 supplies them.
+- ⚠️ The node that publishes is a separate DHT node on a free UDP port bootstrapped from the configured `dhtBootstrapNodes` (the existing setting), because each torrent session owns its own DHT node.
+
+### N7 to N18 and the installer pipeline
 Every bullet of these items is ❌ (nothing is implemented). The bullet lists are the spec's own; Phase 2 ticks them one by one in this file.
 
 ## 5. Open items carried over

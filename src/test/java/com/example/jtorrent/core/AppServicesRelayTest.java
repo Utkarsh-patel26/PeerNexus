@@ -84,6 +84,64 @@ class AppServicesRelayTest {
                 && relay.registeredNodes() == 1);
     }
 
+    private java.util.List<com.example.jtorrent.dht.DhtNode> dhtNetwork() throws Exception {
+        java.util.List<com.example.jtorrent.dht.DhtNode> nodes = new java.util.ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            com.example.jtorrent.dht.DhtNode node = new com.example.jtorrent.dht.DhtNode(
+                    com.example.jtorrent.dht.DhtSettings.loopback().random(new java.util.Random(9_500 + i))
+                            .requestTimeoutMillis(1_500).bootstrapBackoffMillis(10));
+            nodes.add(node);
+            if (i > 0) {
+                node.bootstrap(List.of(new java.net.InetSocketAddress(java.net.InetAddress.getLoopbackAddress(),
+                        nodes.get(i - 1).getPort())));
+            }
+        }
+        return nodes;
+    }
+
+    @Test
+    void theHomeRelayIsPublishedInTheDhtWhenSharingStartsAndFollowsTheRelayWhenItChanges() throws Exception {
+        java.util.List<com.example.jtorrent.dht.DhtNode> network = dhtNetwork();
+        try {
+            relay = new RelayServer(RelayConfig.defaults().bindAddress("127.0.0.1").ports(0, 0, 0).ipRates(0, 0));
+            relay.start();
+            String address = "tcp://127.0.0.1:" + relay.tcpPort();
+            services(List.of(address));
+            services.useRecordDht(() -> network.get(0));
+            com.example.jtorrent.identity.NodeIdentity me =
+                    new com.example.jtorrent.identity.IdentityStore(tempDir.resolve("state")).loadOrCreate();
+
+            services.shares();
+
+            await().atMost(Duration.ofSeconds(30)).until(() -> network.get(3).getMutable(me.nodeId(),
+                    com.example.jtorrent.share.RecordPublisher.SALT).isPresent());
+            com.example.jtorrent.share.SenderRecord record = com.example.jtorrent.share.SenderRecord.decode(
+                    network.get(3).getMutable(me.nodeId(), com.example.jtorrent.share.RecordPublisher.SALT)
+                            .orElseThrow().value());
+            assertThat(record.relays()).containsExactly(address);
+        } finally {
+            network.forEach(com.example.jtorrent.dht.DhtNode::close);
+        }
+    }
+
+    @Test
+    void withDhtSwitchedOffNothingIsPublished() throws Exception {
+        relay = new RelayServer(RelayConfig.defaults().bindAddress("127.0.0.1").ports(0, 0, 0).ipRates(0, 0));
+        relay.start();
+        services(List.of("tcp://127.0.0.1:" + relay.tcpPort()));
+        services.config().setDhtEnabled(false);
+        java.util.concurrent.atomic.AtomicInteger asked = new java.util.concurrent.atomic.AtomicInteger();
+        services.useRecordDht(() -> {
+            asked.incrementAndGet();
+            return null;
+        });
+
+        services.shares();
+
+        await().atMost(Duration.ofSeconds(20)).until(() -> relay.registeredNodes() == 1);
+        assertThat(asked).hasValue(0);
+    }
+
     @Test
     void withNoRelayConfiguredThereIsNoConnectionAndAPlainExplanation() {
         services(List.of());
