@@ -175,4 +175,15 @@ class PathSanitizerTest {
             }
         }
     }
+
+    @Test
+    void theSuffixOfARenamedFileIsTheStartOfASha256OfItsOriginalPath() throws Exception {
+        PathSanitizer.Result result = PathSanitizer.all(
+                List.of(List.of("dir", "a:b"), List.of("dir", "a_b")), TargetOs.WINDOWS);
+
+        byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                .digest("dir/a:b#0".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        String expected = String.format("%02x%02x%02x%02x", digest[0], digest[1], digest[2], digest[3]);
+        assertThat(result.paths().get(0).get(1)).isEqualTo("a_b~" + expected);
+    }
 }

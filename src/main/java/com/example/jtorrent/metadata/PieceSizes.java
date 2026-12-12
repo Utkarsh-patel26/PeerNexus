@@ -22,10 +22,10 @@ public final class PieceSizes {
       throw new IllegalArgumentException("A size cannot be negative: " + totalLength);
     }
     long target = totalLength / 1500;
-    int size = MIN;
+    long size = MIN;
     while (size < target && size < MAX) {
       size *= 2;
     }
-    return size;
+    return (int) size;
   }
 }
