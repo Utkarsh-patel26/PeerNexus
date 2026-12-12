@@ -1494,7 +1494,7 @@ public class TorrentSession implements PeerControl, TransferView {
           evictSlowPeersIfNeeded();
 
           // Sleep for scheduler interval
-          Thread.sleep(250); // 250ms scheduler tick
+          Thread.sleep(50); // 50ms scheduler tick: one tick refills at most 15 requests per peer, so this bounds throughput
 
         } catch (InterruptedException e) {
           break;
