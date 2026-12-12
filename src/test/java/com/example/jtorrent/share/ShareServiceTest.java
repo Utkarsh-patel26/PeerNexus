@@ -288,4 +288,17 @@ class ShareServiceTest {
         assertThat(TorrentFile.parse(target.toFile()).infoHashHex()).isEqualTo(share.infoHash());
         assertThatThrownBy(() -> service.exportTorrent(share, target)).hasMessageContaining("exists");
     }
+
+    @Test
+    void aSharedTorrentNeverAnnouncesToPublicTrackers() throws Exception {
+        Path file = tempDir.resolve("quiet.bin");
+        fillRandom(file, 1024 * 1024, 30);
+
+        Share share = share(file);
+
+        TorrentSession session = sessions.getSession(share.infoHash());
+        await().atMost(Duration.ofSeconds(30)).until(() -> session.getTorrentFile() != null);
+        assertThat(session.getTrackerStatuses())
+                .as("a share has no tracker: peers come from the link, the DHT and the relay").isEmpty();
+    }
 }

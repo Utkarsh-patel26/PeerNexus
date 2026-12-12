@@ -124,11 +124,26 @@ public class TorrentSessionManager {
     }
 
     public String addTorrent(String input, String outputDir) throws Exception {
+        return addTorrent(input, outputDir, session -> { });
+    }
+
+    /**
+     * Add a torrent, letting the caller set up its session before anything can start it.
+     *
+     * @param input path of a .torrent file or a magnet link
+     * @param outputDir where the files are saved
+     * @param setup called with the new session before it is registered
+     * @return the info hash (hex)
+     * @throws Exception if the input is invalid or the torrent is already in the list
+     */
+    public String addTorrent(String input, String outputDir, java.util.function.Consumer<TorrentSession> setup)
+            throws Exception {
         URI uri = input.startsWith("magnet:") ? URI.create(input) : Paths.get(input).toUri();
         Path output = Paths.get(outputDir);
 
         TorrentSession session = new TorrentSession(uri, output, config, Logger.getLogger("TorrentSession"));
         session.useSharedLimits(bandwidthLimiter, connectionManager);
+        setup.accept(session);
 
         String hash = null;
         com.example.jtorrent.parser.TorrentFile parsed = null;

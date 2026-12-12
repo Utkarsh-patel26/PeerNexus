@@ -1,4 +1,4 @@
-# SHARE_REPORT
+﻿# SHARE_REPORT
 
 Branch: `feat/share` (from `main`, which contains the merged `fix/placeholders-and-wiring`). Not pushed.
 Workflow as in FIX_REPORT.md: RED test, implementation, a full `mvn -B clean verify -Dbuild.dir=target-cli`
@@ -19,7 +19,8 @@ nothing useful was written first, so the RED is an assertion and not a compile e
 | `d43e9fe` | T2 scheduler gave up on a tick when the random piece pick was fully requested | `RequestSchedulerPriorityTest` (200 fresh rounds): piece 1 never requested; seen in a full verify as `[a full pipeline was sent] Expecting size of: [57, 58, 59] to be greater than 3 but was 3` | 1379 / 13 |
 | `45d0917` | T3 workflows lower-case the image name | `WorkflowImageNameGuardTest`: `Expecting empty but was: [deploy.yml, preview.yml, release.yml]`; PR Preview run 48878884384: `invalid tag ghcr.io/Utkarsh-patel26/PeerNexus:pr-3: repository name must be lowercase` | 1379 / 13 |
 | `4c421fa` | N2 create a share, seed in place | `TorrentCreatorStreamingTest`: `expected 16384 ... was 0` (piece size stub), `Expecting code to raise a throwable` (cancel), no symlink/empty-folder warnings; `ShareServiceTest`: 8 failures + 3 errors on the stub (`Share.torrentFile()` is null); `AppServicesSharesTest`: `Expecting actual not to be null` | 1399 / 13, stress 4 |
-| (next commit fills this in) | N3 the share link, QR, scheme registration | `ShareLinkTest`: 73 failures on the stub (e.g. exact link string `expected ... but was ""`), `ShareServiceTest.theLinksOfAShare...`: `Expecting actual: null to start with "peernexus://s/"`; `UriSchemeRegistrationTest`: `NoSuchFileException: packaging\linux\peernexus.desktop` | 1481 / 13 |
+| `f325758` | N3 the share link, QR, scheme registration | `ShareLinkTest`: 73 failures on the stub (e.g. exact link string `expected ... but was ""`), `ShareServiceTest.theLinksOfAShare...`: `Expecting actual: null to start with "peernexus://s/"`; `UriSchemeRegistrationTest`: `NoSuchFileException: packaging\linux\peernexus.desktop` | 1481 / 13 |
+| (next commit fills this in) | T4 shares never announce to public trackers | `ShareServiceTest.aSharedTorrentNeverAnnouncesToPublicTrackers`: session listed ten public udp:// trackers and got peers back from them | 1482 / 13 |
 
 ## N0a, N0b notes
 

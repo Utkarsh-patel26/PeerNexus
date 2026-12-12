@@ -142,7 +142,7 @@ public final class ShareService {
       statePath = stateDir.resolve(state.getStateFileName());
       state.save(statePath);
 
-      sessions.addTorrent(torrentPath.toString(), parent.toString());
+      sessions.addTorrent(torrentPath.toString(), parent.toString(), session -> session.setFallbackTrackersEnabled(false));
       sessions.startTorrent(hash);
       Share share = new Share(hash, root, torrentPath, torrent.totalLength(), creator.warnings(),
           ShareStatus.SHARING);

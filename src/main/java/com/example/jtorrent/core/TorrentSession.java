@@ -65,6 +65,7 @@ public class TorrentSession implements PeerControl, TransferView {
   private final URI input;
   private final Path outputDir;
   private volatile Path contentDir;
+  private volatile boolean fallbackTrackers = true;
   private final Config config;
   private final Logger logger;
   private final AtomicBoolean running = new AtomicBoolean(false);
@@ -504,7 +505,7 @@ public class TorrentSession implements PeerControl, TransferView {
     }
 
     // Fallback trackers for robust peer discovery
-    List<String> fallbackTrackers = getFallbackTrackers();
+    List<String> fallbackTrackers = this.fallbackTrackers ? getFallbackTrackers() : List.of();
 
     // Merge magnet trackers with fallback trackers (preserving order, no
     // duplicates)
@@ -1215,6 +1216,17 @@ public class TorrentSession implements PeerControl, TransferView {
     this.peerConnectionFactory = factory;
   }
 
+  /**
+   * Whether a torrent without trackers (or a magnet link) may be announced to a built-in list of public trackers.
+   * On by default; a share is found through its link, the DHT and the relay, so it turns this off: it must not tell
+   * public servers what is being shared.
+   *
+   * @param enabled false to use only the trackers the torrent itself names
+   */
+  public void setFallbackTrackersEnabled(boolean enabled) {
+    this.fallbackTrackers = enabled;
+  }
+
   public void useSharedLimits(BandwidthLimiter limiter, PeerConnectionManager manager) {
     this.bandwidthLimiter = limiter;
     this.connectionManager = manager;
@@ -1706,7 +1718,7 @@ public class TorrentSession implements PeerControl, TransferView {
         urls.add(tracker.toString());
       }
     }
-    if (urls.isEmpty() && !torrentFile.isPrivate()) {
+    if (urls.isEmpty() && !torrentFile.isPrivate() && fallbackTrackers) {
       urls.addAll(getFallbackTrackers());
     }
     return urls;
@@ -3317,7 +3329,9 @@ public class TorrentSession implements PeerControl, TransferView {
     }
 
     // Add fallback trackers
-    allTrackers.addAll(getFallbackTrackers());
+    if (fallbackTrackers) {
+      allTrackers.addAll(getFallbackTrackers());
+    }
 
     if (allTrackers.isEmpty()) {
       logger.warn("No trackers configured for reannounce");
