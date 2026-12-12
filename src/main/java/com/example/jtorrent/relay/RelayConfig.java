@@ -1,0 +1,106 @@
+package com.example.jtorrent.relay;
+
+/** Settings of a relay. Defaults suit a small VM; every limit can be turned off with zero. */
+public final class RelayConfig {
+
+  String bindAddress = "0.0.0.0";
+  int tcpPort = 7700;
+  int udpPort = 7700;
+  int httpPort = 7701;
+  long nodeBytesPerSecond = 2_000_000;
+  long globalBytesPerSecond = 50_000_000;
+  long sessionByteCap = 4L * 1024 * 1024 * 1024;
+  int maxSessionsPerNode = 16;
+  int maxSessionsGlobal = 2000;
+  long idleTimeoutMillis = 120_000;
+  int registrationsPerIpPerMinute = 30;
+  int connectsPerIpPerMinute = 60;
+  int queueFrames = 64;
+  long pendingConnectMillis = 15_000;
+  int webSocketPort = -1;
+  java.nio.file.Path tlsKeystore;
+  String tlsKeystorePassword = "";
+  boolean trustForwardedFor;
+
+  public static RelayConfig defaults() {
+    return new RelayConfig();
+  }
+
+  public RelayConfig bindAddress(String value) {
+    this.bindAddress = value;
+    return this;
+  }
+
+  public RelayConfig ports(int tcp, int udp, int http) {
+    this.tcpPort = tcp;
+    this.udpPort = udp;
+    this.httpPort = http;
+    return this;
+  }
+
+  public RelayConfig bandwidth(long perNodeBytesPerSecond, long globalBytesPerSecond) {
+    this.nodeBytesPerSecond = perNodeBytesPerSecond;
+    this.globalBytesPerSecond = globalBytesPerSecond;
+    return this;
+  }
+
+  public RelayConfig sessionByteCap(long bytes) {
+    this.sessionByteCap = bytes;
+    return this;
+  }
+
+  public RelayConfig sessions(int perNode, int global) {
+    this.maxSessionsPerNode = perNode;
+    this.maxSessionsGlobal = global;
+    return this;
+  }
+
+  public RelayConfig idleTimeoutMillis(long millis) {
+    this.idleTimeoutMillis = millis;
+    return this;
+  }
+
+  public RelayConfig ipRates(int registrationsPerMinute, int connectsPerMinute) {
+    this.registrationsPerIpPerMinute = registrationsPerMinute;
+    this.connectsPerIpPerMinute = connectsPerMinute;
+    return this;
+  }
+
+  public RelayConfig queueFrames(int frames) {
+    this.queueFrames = frames;
+    return this;
+  }
+
+  public RelayConfig pendingConnectMillis(long millis) {
+    this.pendingConnectMillis = millis;
+    return this;
+  }
+
+  /**
+   * Also serve nodes over WebSocket, the transport that passes restrictive networks.
+   *
+   * @param port the port, 0 for any free one, negative for off
+   * @param keystore a PKCS12 file with the certificate and key, or null to speak plain ws:// behind a TLS-terminating
+   *     reverse proxy such as Caddy
+   * @param password the keystore password
+   * @return this
+   */
+  public RelayConfig webSocket(int port, java.nio.file.Path keystore, String password) {
+    this.webSocketPort = port;
+    this.tlsKeystore = keystore;
+    this.tlsKeystorePassword = password == null ? "" : password;
+    return this;
+  }
+
+  /**
+   * Believe the X-Forwarded-For header of WebSocket upgrades. Only turn this on when the port can be reached through
+   * your own reverse proxy alone; otherwise anybody could pick the address the rate limits are counted against.
+   *
+   * @param trust whether to believe it
+   * @return this
+   */
+  public RelayConfig trustForwardedFor(boolean trust) {
+    this.trustForwardedFor = trust;
+    return this;
+  }
+}

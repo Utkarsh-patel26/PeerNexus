@@ -20,6 +20,11 @@ public final class AppServices {
   private StreamingManager streaming;
   private com.example.jtorrent.share.ShareService shares;
   private java.util.concurrent.ExecutorService shareExecutor;
+  private com.example.jtorrent.relay.HomeRelay homeRelay;
+  private com.example.jtorrent.relay.NetworkWatcher networkWatcher;
+  private java.util.function.Supplier<java.util.Set<String>> networkAddresses =
+      com.example.jtorrent.relay.NetworkWatcher::systemAddresses;
+  private PeriodicRunner networkRunner = PeriodicRunner.system();
 
   /**
    * Create the services around settings that are already loaded.
@@ -102,8 +107,82 @@ public final class AppServices {
       });
       shares = new com.example.jtorrent.share.ShareService(sessions, config, PeriodicRunner.system(),
           java.time.Clock.systemUTC(), shareExecutor);
+      startHomeRelay();
     }
     return shares;
+  }
+
+  /**
+   * The connection to this node's home relay, once sharing has started and relays are configured.
+   *
+   * @return the manager, or empty when no relay is configured or sharing has not started
+   */
+  public synchronized java.util.Optional<com.example.jtorrent.relay.HomeRelay> homeRelay() {
+    return java.util.Optional.ofNullable(homeRelay);
+  }
+
+  /** Connect to the best configured relay so that links to this node's shares can reach it from the internet. */
+  private void startHomeRelay() {
+    if (homeRelay != null || config.getRelays().isEmpty()) {
+      return;
+    }
+    java.util.List<com.example.jtorrent.relay.RelayEndpoint> endpoints = new java.util.ArrayList<>();
+    for (String relay : config.getRelays()) {
+      endpoints.add(com.example.jtorrent.relay.RelayEndpoint.parse(relay));
+    }
+    try {
+      com.example.jtorrent.identity.NodeIdentity identity =
+          new com.example.jtorrent.identity.IdentityStore(Path.of(config.getStateDirectory())).loadOrCreate();
+      // A relayed connection carries a transfer only once the connection ladder (N12) hands it to a session, so until
+      // then connect requests are declined and the relay tells the asker the node is unavailable.
+      com.example.jtorrent.relay.RelayClient.Incoming declineAll = new com.example.jtorrent.relay.RelayClient.Incoming() {
+        @Override
+        public boolean accept(byte[] fromNodeId, byte[] tag) {
+          return false;
+        }
+
+        @Override
+        public void opened(com.example.jtorrent.relay.RelaySession session, byte[] fromNodeId, byte[] tag) {
+          session.close();
+        }
+      };
+      homeRelay = new com.example.jtorrent.relay.HomeRelay(endpoints, identity, declineAll,
+          new com.example.jtorrent.relay.HomeRelay.Options());
+      homeRelay.start();
+      networkWatcher = new com.example.jtorrent.relay.NetworkWatcher(networkAddresses, networkRunner, 5000,
+          homeRelay::networkChanged);
+      networkWatcher.start();
+    } catch (IOException e) {
+      throw new java.io.UncheckedIOException("The node identity could not be read, so no relay was joined", e);
+    }
+  }
+
+  /**
+   * Use another source of this computer's addresses and another clock for the check that notices network changes
+   * (the application uses the system's; tests pass their own). Call before sharing starts.
+   *
+   * @param addresses lists the current addresses
+   * @param runner runs the check periodically
+   */
+  public synchronized void watchNetwork(java.util.function.Supplier<java.util.Set<String>> addresses,
+      PeriodicRunner runner) {
+    this.networkAddresses = addresses;
+    this.networkRunner = runner;
+  }
+
+  /**
+   * What to tell the user when sharing over the internet is not possible because no relay is configured.
+   *
+   * @return the explanation, or empty when a relay is configured
+   */
+  public java.util.Optional<String> relayAdvice() {
+    if (!config.getRelays().isEmpty()) {
+      return java.util.Optional.empty();
+    }
+    return java.util.Optional.of("No relay is configured. Sharing over the internet needs a relay: without one a link "
+        + "only works on the same network or where the other side can reach this computer directly. Add the address "
+        + "of a relay you run (or were given) under \"relays\" in config.json; the README explains how to run one "
+        + "under \"Running a relay\".");
   }
 
   /**
@@ -215,6 +294,14 @@ public final class AppServices {
   }
 
   public synchronized void shutdown() {
+    if (networkWatcher != null) {
+      networkWatcher.close();
+      networkWatcher = null;
+    }
+    if (homeRelay != null) {
+      homeRelay.close();
+      homeRelay = null;
+    }
     if (streaming != null) {
       streaming.stop();
     }

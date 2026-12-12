@@ -15,8 +15,8 @@ Audit taken at commit `deb5b66`.
 | N2 create a share | Done (one v1 limit, see open items) | `4c421fa` |
 | N3 share link | Partial: link, QR, .torrent export, scheme snippet files done; entry points and installer not | `f325758` |
 | T4 no public trackers for shares | Done | `deb5b66` |
-| N4 receiving | Done | 4a `be644f2`, 4b `64540a4` |
-| N5 relay | Not started | |
+| N4 receiving | Done | 4a `be644f2`, 4b `64540a4`, 4c `f02545d` |
+| N5 relay | Done (two bullets continue in N10 and N14, see the N5 section) | see report |
 | N6 DHT records | Not started | |
 | N7 LSD and direct dial | Not started | |
 | N8 Noise transport | Not started | |
@@ -108,7 +108,22 @@ All mutants were reverted; the tree was clean afterwards.
 - ✅ CodeQL: `PathSanitizer` suffix now SHA-256 (`PathSanitizerTest`), `PieceSizes` loop compares long with long. Notes left: `ShareLink` number parsing (caught by the caller, low).
 - Also: scheduler tick 250 ms to 50 ms (a tick refills at most 15 requests per peer, so it capped throughput near 1 MB/s); receive tests got about twice as fast.
 
-### N5 to N18 and the installer pipeline
+### N5 relay (`relay/`: `RelayServer`, `RelayClient`, `HomeRelay`, `WebSocketSocket`, `RelaySettings`, `RelayMain`; `Config.relays`)
+- ✅ Home relay over TCP, over WebSocket (`ws://` for a TLS-terminating proxy, `wss://` with a PKCS12 keystore) and UDP for address discovery. Ed25519 challenge-response; a node cannot claim another's NodeId (`RelayServerTest`, `RelayWebSocketTest` with a self-signed certificate made by `keytool`: bytes flow both ways between a `wss` node and a `tcp` node, an untrusted or wrong-name certificate never registers, a non-upgrade request gets a 400, a plain client on the TLS port cannot register).
+- ✅ Rendezvous only to a registered node that accepts; unknown, offline, refusing and over-limit all give the identical `unavailable` answer (`RelayServerTest.anUnknownNodeAnOfflineNodeAndARefusingNodeAreIndistinguishable`).
+- ⚠️ Address discovery: the relay tells a node its observed address over TCP and WebSocket (the `WELCOME` frame) and over UDP (`RelayClient.observedUdpAddress`, rate limited, short or noisy datagrams ignored). Addresses carry their length so IPv6 fits the format, but the tests only run on IPv4 loopback.
+- ✅ Frames are forwarded byte-exact in both directions under load (2 MiB each way at once; 1 MiB over wss) and the relay never reads them.
+- ❌ (N10) "send a synchronised punch now" and RTT measurement: the relay forwards frames and answers address queries, hole-punch coordination is part of N10.
+- ✅ Limits, each with a test and a mutant that fails it (`RelayLimitsTest`, 15): per-node and global bandwidth (token bucket), per-session byte cap, sessions per node and globally, idle timeout, per-IP registration and connect rate limits, bounded queue with backpressure (a slow reader stalls its sender, `maxQueueDepth` stays at the bound), hostile frame lengths, a refused client still reads the reason (found by the new test: closing with unread bytes made Windows reset the connection, the relay now half-closes and drains first).
+- ✅ Ops: settings by JSON file, `PEERNEXUS_RELAY_*` variables and options in that order (`RelaySettingsTest`, unknown names and bad values are errors that name the setting), `/healthz` and `/metrics` (Prometheus), graceful shutdown tells every node to reconnect elsewhere (`shutdownGracefully`, `HomeRelayTest`), `peernexus relay` in the CLI and the Docker image (`docker/peernexus`: `docker run ... peernexus relay`). The relay logs one start line and never anything per node or share.
+- ✅ TLS: keystore and password configurable, README "Running a relay" has the Let's Encrypt via Caddy recipe, the settings table and the ports.
+- ✅ Client: `HomeRelay` picks the lowest-latency configured relay, re-checks (a gain of 30% and 15 ms is needed to move), reconnects with jittered exponential backoff (`Backoff`), moves at once when a relay says it is shutting down or dies, and registers again after a network change (`NetworkWatcher` polls this computer's addresses every 5 s; `AppServices` starts both when sharing starts). Tests: `HomeRelayTest` (8), `BackoffTest`, `NetworkWatcherTest`, `AppServicesRelayTest`.
+- ✅ `relays` comes only from configuration (`Config.relays`, empty by default, validated on load, `ConfigRelaysTest`); nothing is hard-coded. `https://` addresses as in a link and `tcp://`, `ws://`, `wss://` all parse (`RelayEndpointTest`).
+- ⚠️ "If no relay is configured the GUI and CLI explain plainly": the text exists (`AppServices.relayAdvice`, tested) but the GUI and CLI have no share screen to show it on until N14.
+- ⚠️ A relayed connection does not carry a transfer yet: `AppServices` declines connect requests until the connection ladder (N12) hands relay sessions to a torrent session; N8 puts the encryption on them.
+- Equivalent mutant: the "unknown setting" check in the settings file reader is repeated by the switch's default branch, so removing either one alone changes nothing.
+
+### N6 to N18 and the installer pipeline
 Every bullet of these items is ❌ (nothing is implemented). The bullet lists are the spec's own; Phase 2 ticks them one by one in this file.
 
 ## 5. Open items carried over

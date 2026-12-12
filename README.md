@@ -41,6 +41,7 @@
   - [CLI Commands](#3-cli-commands)
   - [Docker](#4-docker)
   - [Docker Compose (Staging)](#5-docker-compose-staging)
+- [Running a relay](#running-a-relay)
 - [CLI Reference](#cli-reference)
 - [Configuration](#configuration)
 - [Testing](#testing)
@@ -574,6 +575,88 @@ The staging compose file pre-configures:
 
 ---
 
+## Running a relay
+
+A relay lets two computers that cannot reach each other directly (home routers, company firewalls, mobile networks)
+exchange a share. It **stores no files and sees no file names or share hashes**: both sides connect out to it, it
+checks that each one owns the NodeId it claims (an Ed25519 signature over a challenge it issues), and then forwards
+opaque, already encrypted frames between two authenticated PeerNexus nodes. It does not forward for strangers. PeerNexus ships
+**no relay address**; you run one (a small free-tier VM is enough) or use one someone gave you, and put its address
+in `relays` in `config.json`. Without a relay, links still work on the same network and wherever the other side can
+reach you directly.
+
+### Start one
+
+```bash
+# Docker (the image's command is `peernexus`)
+docker run -d --name relay --restart unless-stopped \
+  -p 7700:7700 -p 7700:7700/udp -p 7701:7701 \
+  peernexus relay
+
+# or from the jar
+java -jar jtorrent-gui.jar relay --tcp-port 7700 --http-port 7701
+```
+
+| Port | Used for |
+|---|---|
+| 7700/tcp | nodes keep one outbound connection here |
+| 7700/udp | "which address do you see me at" (address discovery) |
+| 7701/tcp | `GET /healthz` and `GET /metrics` (Prometheus); keep this one private |
+| `--ws-port` (443) | the same service over WebSocket, for networks that only let web traffic out |
+
+Settings come from a JSON file (`--config relay.json`), then from `PEERNEXUS_RELAY_*` environment variables, then
+from the options; the last one wins. A misspelled name or an unusable value stops the relay with a message that names
+it.
+
+| Setting (file / option) | Environment variable | Default | Meaning |
+|---|---|---|---|
+| `bind` / `--bind` | `PEERNEXUS_RELAY_BIND` | `0.0.0.0` | address to listen on |
+| `tcpPort`, `udpPort`, `httpPort` | `PEERNEXUS_RELAY_TCP_PORT` ... | 7700, 7700, 7701 | ports |
+| `webSocketPort` / `--ws-port` | `PEERNEXUS_RELAY_WEB_SOCKET_PORT` | off | WebSocket port, `0` = any free port |
+| `tlsKeystore` / `--tls-keystore` | `PEERNEXUS_RELAY_TLS_KEYSTORE` | none | PKCS12 file; without it the WebSocket port speaks plain `ws://` |
+| `tlsKeystorePassword` | `PEERNEXUS_RELAY_TLS_KEYSTORE_PASSWORD` | | keep it in the environment, not in a file |
+| `trustForwardedFor` | `PEERNEXUS_RELAY_TRUST_FORWARDED_FOR` | false | believe `X-Forwarded-For` (only behind your own front-end web server) |
+| `nodeKbps`, `globalKbps` | `PEERNEXUS_RELAY_NODE_KBPS`, `..._GLOBAL_KBPS` | 2000, 50000 | bandwidth per node and in total (0 = unlimited) |
+| `sessionMb` | `PEERNEXUS_RELAY_SESSION_MB` | 4096 | most one relayed connection may carry |
+| `maxSessionsPerNode`, `maxSessionsGlobal` | `..._MAX_SESSIONS_PER_NODE`, `..._MAX_SESSIONS_GLOBAL` | 16, 2000 | open connections |
+| `idleSeconds` | `PEERNEXUS_RELAY_IDLE_SECONDS` | 120 | a silent connection is closed |
+| `registrationsPerIpPerMinute`, `connectsPerIpPerMinute` | `..._REGISTRATIONS_PER_IP_PER_MINUTE`, `..._CONNECTS_PER_IP_PER_MINUTE` | 30, 60 | per-address rate limits |
+| `queueFrames` | `PEERNEXUS_RELAY_QUEUE_FRAMES` | 64 | frames waiting for a slow node; beyond it the sender is paused |
+
+A node that asks to be connected to another one that is unknown, offline or unwilling always gets the same
+"unavailable" answer, so the relay cannot be used to find out who is online or what they share. When the relay stops
+(`docker stop`, SIGTERM) it first tells every node to reconnect to a backup relay.
+
+### A free certificate for port 443 (Let's Encrypt through Caddy)
+
+Point a DNS name at the VM, then let [Caddy](https://caddyserver.com) get and renew the certificate and pass
+WebSocket traffic to the relay's plain WebSocket port:
+
+```bash
+# the relay: plain ws:// on localhost only, behind the web server
+docker run -d --name relay --restart unless-stopped --network host \
+  -e PEERNEXUS_RELAY_WEB_SOCKET_PORT=8443 -e PEERNEXUS_RELAY_BIND=127.0.0.1 \
+  -e PEERNEXUS_RELAY_TRUST_FORWARDED_FOR=true peernexus relay
+```
+
+Then give Caddy [`deploy/relay/Caddyfile`](deploy/relay/Caddyfile) (replace the name in it with yours): it fetches and
+renews the Let's Encrypt certificate by itself and passes `/relay` to the relay on `127.0.0.1:8443`.
+
+Nodes then use `"relays": ["https://relay.example.org"]`. (Caddy replaces any `X-Forwarded-For` a
+client sends, which is why `trustForwardedFor` is safe only when nothing but Caddy can reach that port.) With the
+relay bound to `127.0.0.1` the raw TCP port is not reachable from outside; if you also want nodes to use `tcp://`, run
+a second relay process without `--bind`, or bind to the public address and let Caddy use `127.0.0.1` through a port
+mapping. To terminate TLS in the relay instead, create a PKCS12 file from the certificate and give it with
+`--tls-keystore` and `PEERNEXUS_RELAY_TLS_KEYSTORE_PASSWORD`.
+
+### Several relays
+
+List a few under `relays`. A node joins the quickest one that answers, checks again every ten minutes, moves when
+another is clearly faster (a gain of at least 30% and 15 ms), reconnects with a jittered, growing delay when the
+connection drops, and registers again when the network changes.
+
+---
+
 ## CLI Reference
 
 The same text is printed by `--help`:
@@ -584,6 +667,7 @@ Usage: java -jar jtorrent-gui.jar [command] [options]
 Commands:
   (none), gui                      Start the desktop application
   serve, headless                  Start the headless server (REST, WebSocket, streaming)
+  relay [options]                  Run a relay for other nodes to be reached through (see below)
   download <torrent> [output-dir]  Download a .torrent file and exit when it is complete
   magnet <uri> [output-dir]        Download from a magnet link
   get <link> [output-dir] [--files] Download a share link (peernexus://, https:// or magnet:);
@@ -607,6 +691,17 @@ Options (gui, serve, download, magnet):
   --max-download <KB/s>            Download limit, 0 = unlimited
   --stream-port <port>             Port of the media stream server
   -v, --verbose                    Debug logging
+
+Options (relay): settings come from a JSON file, then PEERNEXUS_RELAY_* variables, then these:
+  -c, --config <file>              Relay settings file (JSON)
+  --bind <address>                 Address to listen on (default 0.0.0.0)
+  --tcp-port, --udp-port, --http-port <port>
+                                   Node connections, address discovery, /healthz and /metrics
+                                   (defaults 7700, 7700, 7701)
+  --ws-port <port>                 Also serve WebSocket (443 for wss://); off by default
+  --tls-keystore <file>            PKCS12 certificate for --ws-port; password in
+                                   PEERNEXUS_RELAY_TLS_KEYSTORE_PASSWORD. Without it the port speaks
+                                   plain ws:// for a web server in front of it such as Caddy
 
 Options (serve only):
   --port <port>                    REST API port (default 8080)
@@ -646,6 +741,9 @@ cp config.example.json config.json
   // Peer discovery
   "dhtEnabled": true,
   "pexEnabled": true,
+
+  // Reaching this computer from the internet (see "Running a relay"; empty = LAN and direct connections only)
+  "relays": [],                      // e.g. ["https://relay.example.org", "tcp://203.0.113.5:7700"]
 
   // Security
   "encryption": "disabled",           // MSE message stream encryption: disabled, enabled (prefer, fall back) or forced

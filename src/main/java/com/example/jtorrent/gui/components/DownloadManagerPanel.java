@@ -302,15 +302,13 @@ public class DownloadManagerPanel {
   private void offerFileChoice(TorrentSession session) {
     Thread waiter = new Thread(() -> {
       try {
-        while (session.isRunning() && !session.isAwaitingFileSelection()) {
-          Thread.sleep(100);
+        // a session is handed back before it has started running, so "not running" alone does not mean "gone"
+        if (com.example.jtorrent.gui.presenter.FileChoiceWait.await(session::isAwaitingFileSelection,
+            session::isRunning, System::currentTimeMillis, Thread::sleep, 60_000)) {
+          Platform.runLater(() -> showFileChoice(session));
         }
       } catch (InterruptedException e) {
         Thread.currentThread().interrupt();
-        return;
-      }
-      if (session.isAwaitingFileSelection()) {
-        Platform.runLater(() -> showFileChoice(session));
       }
     }, "file-choice-waiter");
     waiter.setDaemon(true);

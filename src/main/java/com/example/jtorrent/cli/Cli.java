@@ -46,6 +46,8 @@ public final class Cli {
 
     private static final Set<String> SERVE_VALUE_OPTIONS = Set.of("--config", "-c", "--port", "--ws-port",
             "--stream-port", "--password", "--download-dir", "-o", "--output", "--max-upload", "--max-download");
+    private static final Set<String> RELAY_VALUE_OPTIONS = Set.of("--config", "-c", "--bind", "--tcp-port",
+            "--udp-port", "--http-port", "--ws-port", "--tls-keystore");
     private static final Set<String> GUI_VALUE_OPTIONS = Set.of("--config", "-c", "-o", "--output", "--max-upload",
             "--max-download", "--stream-port");
     private static final Set<String> TRANSFER_VALUE_OPTIONS = Set.of("--config", "-c", "-o", "--output",
@@ -56,13 +58,14 @@ public final class Cli {
     private static final Set<String> FLAGS = Set.of("--verbose", "-v", "--private", "-f", "--force",
             "--reset-identity", "--files");
     private static final Set<String> NUMERIC = Set.of("--max-upload", "--max-download", "--stream-port", "--port",
-            "--ws-port", "--piece-size");
+            "--ws-port", "--piece-size", "--tcp-port", "--udp-port", "--http-port");
 
     private final java.io.InputStream in;
     private final PrintStream out;
     private final PrintStream err;
     private final Launcher gui;
     private final Launcher headless;
+    private Launcher relay;
 
     /**
      * Create the command line.
@@ -91,6 +94,18 @@ public final class Cli {
         this.err = err;
         this.gui = gui;
         this.headless = headless;
+        this.relay = args -> com.example.jtorrent.relay.RelayMain.run(args, System.getenv(), out, err);
+    }
+
+    /**
+     * Replace what the relay command starts (the tests use this).
+     *
+     * @param launcher starts the relay with the arguments after the command word
+     * @return this
+     */
+    public Cli withRelay(Launcher launcher) {
+        this.relay = launcher;
+        return this;
     }
 
     /** What a command line asks for, after checking. */
@@ -142,6 +157,7 @@ public final class Cli {
         switch (first) {
             case "--gui", "gui" -> gui.launch(rest);
             case "serve", "headless" -> headless.launch(rest);
+            case "relay" -> relay.launch(rest);
             default -> {
                 if (first.startsWith("-")) {
                     gui.launch(List.of(args));
@@ -169,6 +185,7 @@ public final class Cli {
             case "--help", "-h", "help", "--version", "version" -> Optional.empty();
             case "--gui", "gui" -> checkOptions(rest, GUI_VALUE_OPTIONS, 0, 0, "gui");
             case "serve", "headless" -> checkOptions(rest, SERVE_VALUE_OPTIONS, 0, 0, first);
+            case "relay" -> checkOptions(rest, RELAY_VALUE_OPTIONS, 0, 0, "relay");
             case "download" -> checkOptions(rest, TRANSFER_VALUE_OPTIONS, 1, 2, "download <torrent-file> [output-dir]");
             case "magnet" -> checkOptions(rest, TRANSFER_VALUE_OPTIONS, 1, 2, "magnet <magnet-uri> [output-dir]");
             case "get" -> checkOptions(rest, GET_VALUE_OPTIONS, 1, 2, "get <link> [output-dir] [--files]");
@@ -239,7 +256,7 @@ public final class Cli {
         try {
             long number = Long.parseLong(value);
             long max = switch (option) {
-                case "--stream-port", "--port", "--ws-port" -> 65535;
+                case "--stream-port", "--port", "--ws-port", "--tcp-port", "--udp-port", "--http-port" -> 65535;
                 case "--piece-size" -> 16_777_216;
                 default -> Long.MAX_VALUE / 1024;
             };
@@ -567,6 +584,7 @@ public final class Cli {
                 "Commands:",
                 "  (none), gui                      Start the desktop application",
                 "  serve, headless                  Start the headless server (REST, WebSocket, streaming)",
+                "  relay [options]                  Run a relay for other nodes to be reached through (see below)",
                 "  download <torrent> [output-dir]  Download a .torrent file and exit when it is complete",
                 "  magnet <uri> [output-dir]        Download from a magnet link",
                 "  get <link> [output-dir] [--files] Download a share link (peernexus://, https:// or magnet:);",
@@ -590,6 +608,17 @@ public final class Cli {
                 "  --max-download <KB/s>            Download limit, 0 = unlimited",
                 "  --stream-port <port>             Port of the media stream server",
                 "  -v, --verbose                    Debug logging",
+                "",
+                "Options (relay): settings come from a JSON file, then PEERNEXUS_RELAY_* variables, then these:",
+                "  -c, --config <file>              Relay settings file (JSON)",
+                "  --bind <address>                 Address to listen on (default 0.0.0.0)",
+                "  --tcp-port, --udp-port, --http-port <port>",
+                "                                   Node connections, address discovery, /healthz and /metrics",
+                "                                   (defaults 7700, 7700, 7701)",
+                "  --ws-port <port>                 Also serve WebSocket (443 for wss://); off by default",
+                "  --tls-keystore <file>            PKCS12 certificate for --ws-port; password in",
+                "                                   PEERNEXUS_RELAY_TLS_KEYSTORE_PASSWORD. Without it the port speaks",
+                "                                   plain ws:// for a web server in front of it such as Caddy",
                 "",
                 "Options (serve only):",
                 "  --port <port>                    REST API port (default 8080)",

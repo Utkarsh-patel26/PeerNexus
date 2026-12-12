@@ -18,6 +18,7 @@ import static org.mockito.Mockito.*;
  * Comprehensive tests for WebServer.
  */
 @DisplayName("WebServer Tests")
+@org.junit.jupiter.api.Timeout(value = 90, threadMode = org.junit.jupiter.api.Timeout.ThreadMode.SEPARATE_THREAD)
 class WebServerTest {
 
     private Config config;

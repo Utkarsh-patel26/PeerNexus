@@ -25,6 +25,9 @@ nothing useful was written first, so the RED is an assertion and not a compile e
 | `1118177` | build: cap test JVM memory (forkCount 1, -Xmx1536m, MAVEN_OPTS -Xmx1g) | the earlier full verify was stopped by the OS for low memory; the cap run exposed a teardown race in `HeadlessServerQueueTest` (temp dir not deletable): the test now joins the server thread | 1505 / 16 |
 | `a34b0c1` | perf: 50 ms scheduler tick | `ShareReceiveIntegrationTest` timed out at 4 minutes under load (250 ms tick caps a peer near 1 MB/s); both receive tests now take 57 s together | 1505 / 16 |
 | `64540a4` | N4b path sanitising, disk space, file choice, resume | `PathSanitizerTest` 28 failures on the identity stub; `TorrentFilePathSafetyTest` 4; `DiskManagerOriginalNameTest` read case; `TorrentSessionDiskSpaceTest` timeout (no check); `ShareFileSelectionIntegrationTest` timeout; `FileChoiceRestTest` 5; `FileChoiceTest` 22; `FileSelectionPresenterTest` 3; `DiskManagerPreallocateTest` size 0 vs 1000; `DownloadListTest` 6; `TorrentSessionManagerRestoreTest` 2; `AppServicesRestoreTest` list missing; `CliGetFilesIntegrationTest`: `Unknown option: --files`. `ShareResumeIntegrationTest` was green on first run, so I broke restore and the initial peers on purpose: 3 of 3 errored. `RootFolderNameTest` was written after the code (a test-first slip); mutation proof: 3 failures when the body returns the name unchanged | 1598 / 25 |
+| `f051cd6` | CodeQL high alerts: SHA-256 name suffix, long loop | `PathSanitizerTest.theSuffixOfARenamedFileIsTheStartOfASha256OfItsOriginalPath`: `expected a_b~51bfffbf but was a_b~4ef331a7` | 1612 / 26 |
+| `f02545d` | N4c link streaming, Unicode folder, file dialog, reconnect race test | `RootFolderTest` 6 failures on the stub; `TorrentSessionRootFolderTest` ConditionTimeout when the wiring was reverted; `ShareStreamingIntegrationTest` mutant (206 forced to 200) failed it; `FileChoiceDialogTest` mutant (no SKIP) failed it; `TorrentSessionReconnectTest` mutant (remove by address) failed 2 of 4 | 1612 / 26 |
+| `PENDING` | N5 relay: server, client, WebSocket+TLS, home relay, network watcher, `peernexus relay`, Docker command, `Config.relays`, README | see the N5 section below | 1700 / 26 |
 
 ## N0a, N0b notes
 
@@ -139,3 +142,26 @@ The only failure of CI run 48818151355 (and of the PR run before it) was `DhtNod
 - A dropped connection's cleanup removed the active-peer entry by address, so it could deregister a newer connection from the same address, and its outstanding requests were never released. `ShareResumeIntegrationTest` failed in about 2 of 3 full-class runs before the fix, 4 of 4 passed after. No separate unit test: the race needs two connections from one address, which the integration test produces.
 - `TorrentSessionManager.shutdown()` did not wait for sessions that were still starting, so a late file write could race the temp-folder delete in tests.
 - Pre-allocation creates sparse files (`StandardOpenOption.SPARSE`); a plain `setLength` on NTFS makes a late write zero-fill everything before it.
+
+## N5: the relay
+
+RED messages (each item written against a stub first):
+- `RelayServerTest` (stub server): 4 assertion failures and one `connect` error.
+- `RelayEndpointTest` (stub parser): 3 `UnsupportedOperation` errors and one assertion failure; later `https://` form: `A relay address starts with tcp://, ws:// or wss://, not https://relay.example.org`.
+- `RelayWebSocketTest` (stub transport): `IOException: not implemented`, then `port out of range:-1` on the stub port.
+- `BackoffTest` (stub returning 0): 4 assertion failures. `HomeRelayTest` (stub manager): 8 `ConditionTimeout`s.
+- `ConfigRelaysTest` (stub getter): 4 assertion failures. `RelaySettingsTest` (stub builder): 6 assertion failures. `RelayMainTest` (stub `start`): `UnsupportedOperation` plus 2 assertion failures.
+- `NetworkWatcherTest` and `AppServicesRelayTest` (stubs): a `NullPointerException` because nothing was scheduled, `ConditionTimeout` because nothing registered, and `NoSuchElement` for the missing advice.
+- `RelayLimitsTest` and `LimitersTest`/`RelayFrameTest` were written together with their code (no RED run); they were checked afterwards by mutants instead (below).
+
+Mutants that were killed (each run only the targeted class, under `timeout 300`, restored by a trap): no signature check, no bandwidth wait, no session byte cap, queue of one million frames instead of 64 (the backpressure test timed out), frame length check dropped, token-bucket debt dropped (2 tests), window limit off by one (2 tests), WebSocket mask check dropped, WebSocket length bound dropped, hostname verification dropped, `X-Forwarded-For` always trusted, "always switch relay", "ignore network change", backoff ceiling dropped, "no relay dispatch" in the CLI, environment variables ignored, `NetworkWatcher` never reporting, the watcher not started, the home relay not started when sharing starts. **Three mutants survived the first versions of the WebSocket tests** (mask check, length bound, hostname check) because the hostile frame was also rejected later by the relay protocol and the test certificate matched; the tests were tightened (the server must answer with a close frame carrying 1002 or 1009; a keystore for another name must be refused) and the mutants then failed. One equivalent mutant is listed in SHARE_STATUS.
+
+Bugs found by the tests on the way:
+- A refused client could miss the reason on Windows: closing a socket that still holds unread bytes resets the connection and drops the reply already sent (`aRefusedClientStillReadsTheReasonEvenWhenItAlreadySentItsHello`, RED `SocketException: An established connection was aborted by the software in your host machine`). The relay now sends, half-closes and drains up to 1 MB for at most a second.
+- Closing a relay while sessions were still being set up threw `RejectedExecutionException` from the timer (`HomeRelayTest.aRelayThatDiesWithoutWarningIsReplacedByTheBackupToo`); late timers are dropped once the relay is closed.
+- The byte-cap mutant run hung for ten minutes because a test looped forever on `receive`, which returns null on timeout; the loop is bounded now and every relay test class has `@Timeout` with a separate thread so a broken limit fails in seconds. The same timeout was added to the other test classes that open sockets and had none (`WebServerTest`, `SettingsPresenterTest`, `RequestSchedulerSettingsTest`, `TransferStatsTest`, `PerformanceMetricsTest`).
+
+- The GUI waited for the file list with `while (running && !awaiting)`, but `addDownload` hands back the session before it runs, so under load the waiter ended at once and the dialog never appeared (`FileChoiceDialogTest` timed out in the first full run of N5, passed alone). `FileChoiceWait` waits for the session to start (RED: `FileChoiceWaitTest`, 3 failures on the stub).
+- The README must contain `Cli.usage()` word for word and may not use the words proxy/proxies (`ReadmeCliExamplesTest`, `ReadmeScopeTest` failed the first full run); the Caddyfile moved to `deploy/relay/Caddyfile`.
+
+Slips: `rootFolderName` in N4c was written after its test needed it (test-after for that one field); the reconnect race now has a deterministic unit test, so the earlier "no unit test" wording is out of date.
