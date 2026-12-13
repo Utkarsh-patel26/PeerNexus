@@ -283,7 +283,9 @@ class RelayLimitsTest {
         RelayTestSupport.Acceptor acceptorB = new RelayTestSupport.Acceptor();
         client(b, acceptorB);
         RelaySession[] sessions = pair(client("a", new RelayTestSupport.Acceptor()), b, acceptorB);
-        int frames = 600;
+        // more than every socket buffer on the way can hold: Linux auto-tunes each one to several megabytes, and the
+        // two hops (sender to relay, relay to reader) have four of them
+        int frames = 4000;
         AtomicInteger sent = new AtomicInteger();
         Thread sender = Thread.ofPlatform().start(() -> {
             for (int i = 0; i < frames; i++) {
@@ -297,7 +299,12 @@ class RelayLimitsTest {
 
         assertThat(stalledAt).as("the sender is held back while nobody reads").isLessThan(frames);
         assertThat(server.maxQueueDepth()).isLessThanOrEqualTo(8);
-        readAll(sessions[1], frames * 16 * 1024);
+        long drained = 0;
+        while (drained < (long) frames * 16 * 1024) {
+            byte[] chunk = sessions[1].receive(Duration.ofSeconds(30));
+            assertThat(chunk).as("data arrived in time").isNotNull();
+            drained += chunk.length;
+        }
         sender.join();
         assertThat(sent.get()).isEqualTo(frames);
     }
