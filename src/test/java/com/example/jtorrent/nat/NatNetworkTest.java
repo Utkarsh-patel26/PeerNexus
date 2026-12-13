@@ -217,6 +217,47 @@ class NatNetworkTest {
         }
     }
 
+    @Test
+    void manyPairsOfSimultaneousDialsEachGetTheTwoHalvesOfTheSameConnection() throws Exception {
+        try (NatNetwork net = network()) {
+            for (int round = 0; round < 120; round++) {
+                String a = "198.51." + (round % 100) + "." + (10 + round / 100);
+                String b = "198.52." + (round % 100) + "." + (10 + round / 100);
+                NatNetwork.Node nodeA = net.node("a" + round, "192.168.1.2",
+                        net.nat(NatBox.Type.PORT_RESTRICTED, a).allocation(NatBox.Allocation.PRESERVING));
+                NatNetwork.Node nodeB = net.node("b" + round, "192.168.1.2",
+                        net.nat(NatBox.Type.PORT_RESTRICTED, b).allocation(NatBox.Allocation.PRESERVING));
+                java.util.concurrent.CyclicBarrier together = new java.util.concurrent.CyclicBarrier(2);
+                CompletableFuture<Socket> fromA = CompletableFuture.supplyAsync(() -> {
+                    rendezvous(together);
+                    return dial(nodeA, b);
+                });
+                CompletableFuture<Socket> fromB = CompletableFuture.supplyAsync(() -> {
+                    rendezvous(together);
+                    return dial(nodeB, a);
+                });
+
+                try (Socket sa = fromA.get(20, TimeUnit.SECONDS); Socket sb = fromB.get(20, TimeUnit.SECONDS)) {
+                    sa.getOutputStream().write(new byte[] {(byte) round});
+                    sb.setSoTimeout(5_000);
+                    assertThat(sb.getInputStream().read()).as("round %d: what A sends reaches B", round)
+                            .isEqualTo(round);
+                    sb.getOutputStream().write(new byte[] {(byte) (round + 1)});
+                    sa.setSoTimeout(5_000);
+                    assertThat(sa.getInputStream().read()).as("round %d: and back", round).isEqualTo(round + 1);
+                }
+            }
+        }
+    }
+
+    private static void rendezvous(java.util.concurrent.CyclicBarrier barrier) {
+        try {
+            barrier.await(10, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     private static Socket dial(NatNetwork.Node node, String to) {
         try {
             return node.dialer().dial(6881, at(to, 6881), 8_000);

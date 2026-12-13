@@ -250,19 +250,27 @@ public final class NatNetwork implements AutoCloseable {
 
     private void completeBoth(PendingDial from, Node to, int toPort, InetSocketAddress fromPublic,
             PendingDial crossing) {
-        EmulatedSocket.Pair pair = EmulatedSocket.pair(fromPublic, new InetSocketAddress(to.address, toPort),
-                from.node.inside(from.localPort), to.inside(toPort));
-        if (crossing != null) {
-            if (crossing.result.complete(pair.second())) {
-                from.result.complete(pair.first());
+        // Two SYNs that cross arrive on two threads, each seeing the other's dial: only one connection may result, and
+        // both ends must get the two halves of the same pair
+        synchronized (connectLock) {
+            if (from.result.isDone() || (crossing != null && crossing.result.isDone())) {
+                return;
             }
-        } else {
-            BlockingQueue<Socket> queue = to.listeners.get(toPort);
-            if (queue != null && from.result.complete(pair.first())) {
-                queue.add(pair.second());
+            EmulatedSocket.Pair pair = EmulatedSocket.pair(fromPublic, new InetSocketAddress(to.address, toPort),
+                    from.node.inside(from.localPort), to.inside(toPort));
+            if (crossing != null) {
+                crossing.result.complete(pair.second());
+                from.result.complete(pair.first());
+            } else {
+                BlockingQueue<Socket> queue = to.listeners.get(toPort);
+                if (queue != null && from.result.complete(pair.first())) {
+                    queue.add(pair.second());
+                }
             }
         }
     }
+
+    private final Object connectLock = new Object();
 
     private void synArrived(Node node, int port, InetSocketAddress from, PendingDial dial) {
         // a node that is listening accepts at once
