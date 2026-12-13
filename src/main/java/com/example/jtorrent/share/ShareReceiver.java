@@ -7,6 +7,17 @@ import java.nio.file.Path;
 /** Turns a pasted or clicked share link into a running download. */
 public final class ShareReceiver {
 
+  /**
+   * What became of a private share after it was downloaded.
+   *
+   * @param path where the decrypted content is, or null
+   * @param error what went wrong, or null
+   */
+  public record Outcome(Path path, String error) {
+  }
+
+  private static final java.util.Map<String, Outcome> OUTCOMES = new java.util.concurrent.ConcurrentHashMap<>();
+
   private final TorrentSessionManager sessions;
 
   public ShareReceiver(TorrentSessionManager sessions) {
@@ -49,6 +60,7 @@ public final class ShareReceiver {
     session.setInitialPeers(link.socketAddresses());
     session.setLinkSender(link.nodeId());
     session.setSenderPaths(paths);
+    session.setPrivateShare(link.contentKey() != null);
   }
 
   /**
@@ -100,7 +112,79 @@ public final class ShareReceiver {
     });
     sessions.remember(hash, new com.example.jtorrent.persistence.DownloadList.Entry("link", linkText.strip(),
         saveDirectory.toAbsolutePath().toString()));
+    watchCompletion(hash, link.contentKey(), saveDirectory);
     return hash;
+  }
+
+  /**
+   * What became of a private share that was received.
+   *
+   * @param hash the info hash in hex
+   * @return the outcome, or empty while it is still downloading
+   */
+  public static java.util.Optional<Outcome> outcome(String hash) {
+    return java.util.Optional.ofNullable(OUTCOMES.get(hash));
+  }
+
+  /**
+   * Decrypt a downloaded private share into {@code saveDirectory}. The encrypted copy stays until
+   * {@link #discard(Path)} (a session may still hold its files open).
+   *
+   * @param downloaded the folder the torrent was saved in
+   * @param key the key from the link
+   * @param saveDirectory where the content goes
+   * @return what became of it
+   */
+  public static Outcome decrypt(Path downloaded, byte[] key, Path saveDirectory) {
+    try {
+      return new Outcome(PrivateShareFiles.decrypt(downloaded, key, saveDirectory), null);
+    } catch (java.io.IOException | RuntimeException e) {
+      // the message never carries the key; the encrypted copy stays so nothing is lost
+      return new Outcome(null, e.getMessage());
+    }
+  }
+
+  /**
+   * Remove the encrypted copy of a private share once it has been decrypted.
+   *
+   * @param downloaded the folder the torrent was saved in
+   */
+  public static void discard(Path downloaded) {
+    PrivateShareFiles.delete(downloaded);
+  }
+
+  private void watchCompletion(String hash, byte[] key, Path saveDirectory) {
+    java.util.concurrent.atomic.AtomicBoolean once = new java.util.concurrent.atomic.AtomicBoolean();
+    com.example.jtorrent.events.EventBus.getInstance().subscribe(
+        com.example.jtorrent.events.TorrentStateChangedEvent.class, event -> {
+          if (!hash.equals(java.util.HexFormat.of().formatHex(event.getInfoHash()))
+              || event.getNewStatus() != com.example.jtorrent.persistence.DownloadState.DownloadStatus.COMPLETED
+              || !once.compareAndSet(false, true)) {
+            return;
+          }
+          Thread.ofVirtual().name("private-share-decrypt").start(() -> {
+            TorrentSession session = sessions.getSession(hash);
+            String name = session == null ? "" : session.getName();
+            if (key == null) {
+              if (PrivateShareFiles.looksPrivate(name)) {
+                OUTCOMES.put(hash, new Outcome(null, "This is a private share and the link is missing its key (k=): "
+                    + "ask the sender for the whole link"));
+              }
+              return;
+            }
+            Path downloaded = saveDirectory.resolve(name);
+            Outcome outcome = decrypt(downloaded, key, saveDirectory);
+            if (outcome.error() == null) {
+              try {
+                sessions.removeTorrent(hash); // closes the files, so the encrypted copy can go
+                discard(downloaded);
+              } catch (Exception e) {
+                // it stays in the list; the content is already in place
+              }
+            }
+            OUTCOMES.put(hash, outcome);
+          });
+        });
   }
 
   /**

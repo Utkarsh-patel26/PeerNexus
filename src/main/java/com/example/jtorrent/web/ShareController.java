@@ -60,7 +60,7 @@ public class ShareController {
   /**
    * Share a file or folder inside one of the allowed roots.
    *
-   * @param body {@code {"path": "...", "expiresAt": "2030-01-01T00:00:00Z", "maxCopies": 3}}
+   * @param body {@code {"path": "...", "private": true, "expiresAt": "2030-01-01T00:00:00Z", "maxCopies": 3}}
    * @return JSON envelope with the share and its links
    */
   public String create(String body) {
@@ -73,7 +73,8 @@ public class ShareController {
     ShareTerms terms = terms(request);
     return guarded(() -> {
       ShareService shares = services.shares();
-      ShareJob job = shares.createShare(real, ShareOptions.defaults(), null);
+      ShareJob job = shares.createShare(real,
+          Boolean.TRUE.equals(request.get("private")) ? ShareOptions.encrypted() : ShareOptions.defaults(), null);
       Share share;
       try {
         share = job.result().get();

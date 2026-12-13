@@ -12,6 +12,7 @@ import javafx.geometry.Insets;
 import javafx.scene.Scene;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
+import javafx.scene.control.CheckBox;
 import javafx.scene.control.ListView;
 import javafx.scene.control.TextArea;
 import javafx.scene.layout.HBox;
@@ -55,7 +56,22 @@ public final class MySharesDialog {
     pause.setOnAction(e -> act(info -> services.shares().pause(info.infoHash())));
     resume.setOnAction(e -> act(info -> services.shares().resume(info.infoHash())));
     remove.setOnAction(e -> act(info -> services.shares().unshare(info.infoHash())));
-    HBox buttons = new HBox(8, pause, resume, remove);
+    Button shareFile = new Button("Share file...");
+    Button shareFolder = new Button("Share folder...");
+    CheckBox encrypted = new CheckBox("Private (encrypted)");
+    shareFile.setOnAction(e -> {
+      java.io.File chosen = new javafx.stage.FileChooser().showOpenDialog(stage);
+      if (chosen != null) {
+        create(chosen.toPath(), encrypted.isSelected());
+      }
+    });
+    shareFolder.setOnAction(e -> {
+      java.io.File chosen = new javafx.stage.DirectoryChooser().showDialog(stage);
+      if (chosen != null) {
+        create(chosen.toPath(), encrypted.isSelected());
+      }
+    });
+    HBox buttons = new HBox(8, shareFile, shareFolder, encrypted, pause, resume, remove);
     VBox root = new VBox(8, list, buttons, details);
     root.setPadding(new Insets(12));
     VBox.setVgrow(list, javafx.scene.layout.Priority.ALWAYS);
@@ -87,6 +103,37 @@ public final class MySharesDialog {
     resume.setDisable(info == null || !SharesPresenter.canResume(info));
     remove.setDisable(info == null);
     details.setText(info == null ? "" : String.join("\n", SharesPresenter.details(info)));
+  }
+
+  /** Share a file or folder on a background thread and show the link to send when it is ready. */
+  private void create(java.nio.file.Path path, boolean encrypted) {
+    Thread.ofVirtual().name("share-create").start(() -> {
+      try {
+        ShareService shares = services.shares();
+        com.example.jtorrent.share.Share share = shares.createShare(path,
+            encrypted ? com.example.jtorrent.share.ShareOptions.encrypted()
+                : com.example.jtorrent.share.ShareOptions.defaults(), null).result().get();
+        com.example.jtorrent.identity.NodeIdentity me = new com.example.jtorrent.identity.IdentityStore(
+            java.nio.file.Path.of(services.config().getStateDirectory())).loadOrCreate();
+        String link = shares.linksFor(share, me, services.linkRelays(), services.linkAddresses()).peerNexus();
+        Platform.runLater(() -> {
+          refresh();
+          TextArea text = new TextArea(link);
+          text.setEditable(false);
+          text.setWrapText(true);
+          Alert alert = new Alert(Alert.AlertType.INFORMATION);
+          alert.setTitle("Share ready");
+          alert.setHeaderText(encrypted ? "Send this whole link: it holds the key" : "Send this link");
+          alert.getDialogPane().setContent(text);
+          alert.show();
+        });
+      } catch (java.util.concurrent.ExecutionException e) {
+        String message = e.getCause() == null ? e.getMessage() : e.getCause().getMessage();
+        Platform.runLater(() -> new Alert(Alert.AlertType.WARNING, message).show());
+      } catch (Exception e) {
+        Platform.runLater(() -> new Alert(Alert.AlertType.WARNING, e.getMessage()).show());
+      }
+    });
   }
 
   private interface Action {

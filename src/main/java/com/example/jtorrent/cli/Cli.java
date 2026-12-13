@@ -56,6 +56,8 @@ public final class Cli {
             "--max-upload", "--max-download", "--stream-port");
     /** Same options as a transfer, kept as its own set so that --files is allowed for get only. */
     private static final Set<String> GET_VALUE_OPTIONS = new java.util.HashSet<>(TRANSFER_VALUE_OPTIONS);
+    /** The options of share: its own instance, so that --private can be allowed for it alone. */
+    private static final Set<String> SHARE_VALUE_OPTIONS = new java.util.HashSet<>(Set.of("--config", "-c"));
     private static final Set<String> CREATE_VALUE_OPTIONS = Set.of("--add-tracker", "--comment", "--piece-size");
     private static final Set<String> FLAGS = Set.of("--verbose", "-v", "--private", "-f", "--force",
             "--reset-identity", "--files", "--json");
@@ -196,7 +198,7 @@ public final class Cli {
             case "validate-torrent", "validate" -> checkOptions(rest, Set.of(), 1, 1, "validate-torrent <torrent-file>");
             case "debug" -> checkDebug(rest);
             case "id" -> checkOptions(rest, Set.of("--config", "-c"), 0, 0, "id [--reset-identity]");
-            case "share" -> checkOptions(rest, Set.of("--config", "-c"), 1, 1, "share <file-or-folder>");
+            case "share" -> checkOptions(rest, SHARE_VALUE_OPTIONS, 1, 1, "share [--private] <file-or-folder>");
             case "doctor" -> checkOptions(rest, Set.of("--config", "-c"), 0, 0, "doctor [--json]");
             case "shares" -> checkOptions(rest, Set.of("--config", "-c"), 0, 0, "shares [--json]");
             default -> first.startsWith("-") ? checkOptions(List.of(args), GUI_VALUE_OPTIONS, 0, 0, "gui")
@@ -250,7 +252,8 @@ public final class Cli {
     private static boolean flagAllowed(String flag, Set<String> valueOptions) {
         boolean creating = valueOptions.equals(CREATE_VALUE_OPTIONS);
         return switch (flag) {
-            case "--private", "-f", "--force" -> creating;
+            case "--private" -> creating || valueOptions == SHARE_VALUE_OPTIONS;
+            case "-f", "--force" -> creating;
             case "--reset-identity" -> valueOptions.equals(Set.of("--config", "-c"));
             case "--files" -> valueOptions == GET_VALUE_OPTIONS;
             default -> true;
@@ -378,6 +381,20 @@ public final class Cli {
                 // the JVM is already shutting down
             }
         }
+        if (session.isComplete() && link != null && link.contentKey() != null) {
+            com.example.jtorrent.share.ShareReceiver.Outcome outcome = com.example.jtorrent.share.ShareReceiver.decrypt(
+                    Path.of(config.getDownloadDirectory()).resolve(session.getName()), link.contentKey(),
+                    Path.of(config.getDownloadDirectory()));
+            if (outcome.error() != null) {
+                err.println("Error: the download finished but could not be decrypted: " + outcome.error()
+                        + ". Check that the whole link was copied.");
+                return 1;
+            }
+            com.example.jtorrent.share.ShareReceiver.discard(Path.of(config.getDownloadDirectory())
+                    .resolve(session.getName()));
+            out.println("Download complete: " + outcome.path());
+            return 0;
+        }
         if (session.isComplete()) {
             out.println("Download complete: " + session.getName() + " -> " + config.getDownloadDirectory());
             return 0;
@@ -448,7 +465,8 @@ public final class Cli {
             LoggingSettings.apply(services.config());
             com.example.jtorrent.share.ShareService shares = services.shares();
             com.example.jtorrent.share.ShareJob job = shares.createShare(path,
-                    com.example.jtorrent.share.ShareOptions.defaults(), null);
+                    invocation.options().contains("--private") ? com.example.jtorrent.share.ShareOptions.encrypted()
+                            : com.example.jtorrent.share.ShareOptions.defaults(), null);
             com.example.jtorrent.share.Share share;
             try {
                 share = job.result().get();
@@ -727,8 +745,10 @@ public final class Cli {
                 "                                   Create a torrent (--add-tracker, --comment, --piece-size,",
                 "                                   --private, -f to overwrite)",
                 "  validate-torrent <torrent>       Check a torrent file and print what it contains",
-                "  share <file-or-folder>           Share a file or folder: prints the link to give the recipient and",
-                "                                   keeps sharing until you press Ctrl+C",
+                "  share [--private] <file-or-folder>",
+                "                                   Share a file or folder: prints the link to give the recipient and",
+                "                                   keeps sharing until you press Ctrl+C; --private shares an encrypted",
+                "                                   copy that only someone holding the whole link can read",
                 "  doctor [--json]                  Check how this computer can be reached: NAT, addresses, relay,",
                 "                                   and whether direct connections or the relay are to be expected",
                 "  shares [--json]                  List what this node shares, with status, limits and recipients",

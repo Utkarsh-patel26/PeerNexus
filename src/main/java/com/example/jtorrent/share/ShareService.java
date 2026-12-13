@@ -7,6 +7,7 @@ import com.example.jtorrent.logging.Logger;
 import com.example.jtorrent.metadata.TorrentCreator;
 import com.example.jtorrent.parser.TorrentFile;
 import com.example.jtorrent.persistence.DownloadState;
+import com.example.jtorrent.util.FormatUtils;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -103,14 +104,34 @@ public final class ShareService {
     Path temp = sharesDir.resolve(".hashing-" + UUID.randomUUID() + ".tmp");
     Path torrentPath = null;
     Path statePath = null;
+    Path cache = null;
+    byte[] key = null;
     boolean finished = false;
     try {
       ShareFingerprint before = ShareFingerprint.capture(root);
       Files.createDirectories(sharesDir);
+      Path payload = root;
+      long plainBytes = -1;
+      if (options.privateShare()) {
+        key = PrivateShareFiles.newKey();
+        Path cacheParent = stateDir.resolve("private");
+        Files.createDirectories(cacheParent);
+        long needed = PrivateShareFiles.estimate(root);
+        long free = Files.getFileStore(cacheParent).getUsableSpace();
+        if (needed + (64L << 20) > free) {
+          throw new IOException("A private share keeps an encrypted copy of the content: it needs about "
+              + FormatUtils.formatSize(needed) + " in " + cacheParent + ", where only " + FormatUtils.formatSize(free)
+              + " is free");
+        }
+        PrivateShareFiles.Encrypted encrypted = PrivateShareFiles.encrypt(root, cacheParent, key, job::isCancelled);
+        cache = encrypted.folder();
+        payload = cache;
+        plainBytes = encrypted.plainBytes();
+      }
       TorrentCreator creator = new TorrentCreator.Builder().setPieceSize(options.pieceSize())
-          .setCancellation(job::isCancelled).build();
+          .setPrivate(options.privateShare()).setCancellation(job::isCancelled).build();
       Instant started = clock.instant();
-      creator.createTorrent(root, temp, (done, total, status) -> {
+      creator.createTorrent(payload, temp, (done, total, status) -> {
         Progress progress = Progress.at(done, total, Duration.between(started, clock.instant()));
         job.progress(progress);
         if (listener != null) {
@@ -146,10 +167,21 @@ public final class ShareService {
       statePath = stateDir.resolve(state.getStateFileName());
       state.save(statePath);
 
-      sessions.addTorrent(torrentPath.toString(), parent.toString(), session -> session.setFallbackTrackersEnabled(false));
+      boolean encrypted = key != null;
+      String saveParent = encrypted ? cache.getParent().toString() : parent.toString();
+      sessions.addTorrent(torrentPath.toString(), saveParent, session -> {
+        session.setFallbackTrackersEnabled(false);
+        session.setPrivateShare(encrypted);
+      });
       sessions.startTorrent(hash);
-      Share share = new Share(hash, root, torrentPath, torrent.totalLength(), creator.warnings(),
+      List<String> warnings = new java.util.ArrayList<>(creator.warnings());
+      if (encrypted) {
+        warnings.add("A private share keeps an encrypted copy of " + FormatUtils.formatSize(torrent.totalLength())
+            + " in " + cache.getParent());
+      }
+      Share share = new Share(hash, root, torrentPath, encrypted ? plainBytes : torrent.totalLength(), warnings,
           ShareStatus.SHARING);
+      share.privateData(key, cache);
       watched.add(new Watched(share, ShareFingerprint.capture(root)));
       persist();
       finished = true;
@@ -162,6 +194,9 @@ public final class ShareService {
         }
         if (statePath != null) {
           Files.deleteIfExists(statePath);
+        }
+        if (cache != null) {
+          PrivateShareFiles.delete(cache);
         }
         try (var left = Files.list(sharesDir)) {
           if (left.findAny().isEmpty()) {
@@ -378,9 +413,13 @@ public final class ShareService {
       throw new IOException("Could not stop the share: " + e.getMessage(), e);
     }
     watched.remove(entry);
+    persist();
     Files.deleteIfExists(entry.share().torrentFile());
     Files.deleteIfExists(Path.of(config.getStateDirectory()).resolve(infoHash + ".state"));
-    persist();
+    if (entry.share().cache() != null && !PrivateShareFiles.delete(entry.share().cache())) {
+      throw new IOException("The share was removed but its encrypted copy could not be deleted: "
+          + entry.share().cache());
+    }
   }
 
   /**
@@ -415,7 +454,7 @@ public final class ShareService {
     }
     return new ShareInfo(infoHash, share.root().getFileName().toString(), share.root().toString(), share.status(),
         share.totalBytes(), peers, rate, uploaded, ShareStats.copies(bitfields, pieces), share.finishedBy().size(),
-        ShareStats.availability(bitfields, pieces), ShareStats.safeToGoOffline(bitfields, pieces), share.terms());
+        ShareStats.availability(bitfields, pieces), ShareStats.safeToGoOffline(bitfields, pieces), share.terms(), share.isPrivate());
   }
 
   private void persist() {
@@ -423,7 +462,9 @@ public final class ShareService {
     for (Watched entry : watched) {
       Share share = entry.share();
       entries.add(new ShareStore.Entry(share.infoHash(), share.root().toString(), share.torrentFile().toString(),
-          share.totalBytes(), share.status(), share.terms(), share.finishedBy().size()));
+          share.totalBytes(), share.status(), share.terms(), share.finishedBy().size(),
+          share.contentKey() == null ? null : java.util.HexFormat.of().formatHex(share.contentKey()),
+          share.cache() == null ? null : share.cache().toString()));
     }
     try {
       store.save(entries);
@@ -443,6 +484,9 @@ public final class ShareService {
       ShareStatus status = entry.status() == ShareStatus.HASHING ? ShareStatus.SHARING : entry.status();
       Share share = new Share(entry.infoHash(), root, torrent, entry.bytes(), List.of(), status);
       share.terms(entry.terms());
+      if (entry.key() != null && entry.cache() != null) {
+        share.privateData(java.util.HexFormat.of().parseHex(entry.key()), Path.of(entry.cache()));
+      }
       ShareFingerprint fingerprint;
       try {
         fingerprint = ShareFingerprint.capture(root);
@@ -452,8 +496,12 @@ public final class ShareService {
       watched.add(new Watched(share, fingerprint));
       if (status == ShareStatus.SHARING && sessions.getSession(entry.infoHash()) == null) {
         try {
-          sessions.addTorrent(torrent.toString(), root.toAbsolutePath().getParent().toString(),
-              session -> session.setFallbackTrackersEnabled(false));
+          boolean encrypted = share.isPrivate();
+          sessions.addTorrent(torrent.toString(),
+              (encrypted ? share.cache().getParent() : root.toAbsolutePath().getParent()).toString(), session -> {
+                session.setFallbackTrackersEnabled(false);
+                session.setPrivateShare(encrypted);
+              });
           sessions.startTorrent(entry.infoHash());
         } catch (Exception e) {
           logger.warn("Could not bring back share %s: %s", entry.infoHash(), e.getMessage());

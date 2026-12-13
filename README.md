@@ -348,7 +348,7 @@ curl http://localhost:8080/api/stats
 | `PUT` | `/api/settings/queue` | Change them |
 | `POST` | `/api/blocklist` | Import a blocklist file: `{"path": "<file>"}` |
 | `GET` | `/api/shares` | Every share with status, peers, rates, availability and limits |
-| `POST` | `/api/shares` | Share a file or folder below `sharedRoots`: `{"path": "...", "expiresAt": "...", "maxCopies": 3}` |
+| `POST` | `/api/shares` | Share a file or folder below `sharedRoots`: `{"path": "...", "private": true, "expiresAt": "...", "maxCopies": 3}` |
 | `GET` | `/api/shares/{hash}` | One share |
 | `DELETE` | `/api/shares/{hash}` | Stop sharing and forget it (files stay) |
 | `POST` | `/api/shares/{hash}/pause` | Stop serving, keep the share |
@@ -411,12 +411,22 @@ after about half a minute rather than waited for.
 
 ```bash
 java -jar target/jtorrent-gui.jar share <file-or-folder>
+java -jar target/jtorrent-gui.jar share --private <file-or-folder>
 ```
 
 Prints the link to send and serves the share until you press Ctrl+C. Put the address of a relay you run (see
 [Running a relay](#running-a-relay)) under `relays` in `config.json` first, or the link only works where the other side
 can reach this computer directly. [docs/first-real-test.md](docs/first-real-test.md) walks through a first transfer
 between two networks.
+
+With `--private` the content is encrypted before it is shared: each file is split into 64 KiB chunks, encrypted with
+AES-256-GCM under a key derived (HKDF-SHA256) from a random 256-bit share key, and an encrypted copy is kept in the state
+directory under `private/` (it needs as much free disk space as the content; the command checks first). The key is part
+of the link (`k=`) and is written nowhere else: not to the DHT, not to a relay, tracker or log. A private share is
+announced to nobody (no DHT, no peer exchange, no local-network announcement, no tracker), so it is found only through
+the link. The receiving side decrypts when the download completes, checking every chunk: a wrong or incomplete link or
+changed data gives an error and no output. `get` writes the decrypted content to the download folder and removes the
+encrypted copy. Anyone holding the whole link can read the share, so send it the way you would send a password.
 
 #### My shares
 
@@ -734,8 +744,10 @@ Commands:
                                    Create a torrent (--add-tracker, --comment, --piece-size,
                                    --private, -f to overwrite)
   validate-torrent <torrent>       Check a torrent file and print what it contains
-  share <file-or-folder>           Share a file or folder: prints the link to give the recipient and
-                                   keeps sharing until you press Ctrl+C
+  share [--private] <file-or-folder>
+                                   Share a file or folder: prints the link to give the recipient and
+                                   keeps sharing until you press Ctrl+C; --private shares an encrypted
+                                   copy that only someone holding the whole link can read
   doctor [--json]                  Check how this computer can be reached: NAT, addresses, relay,
                                    and whether direct connections or the relay are to be expected
   shares [--json]                  List what this node shares, with status, limits and recipients

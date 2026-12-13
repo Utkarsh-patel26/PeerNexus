@@ -20,10 +20,11 @@ import java.util.Map;
  * @param availability the fewest peers holding any one piece (0: some piece is only here)
  * @param safeToGoOffline whether a whole copy exists elsewhere
  * @param terms when it stops by itself
+ * @param privateShare whether the content is shared encrypted
  */
 public record ShareInfo(String infoHash, String name, String path, ShareStatus status, long totalBytes,
     List<Peer> peers, double uploadRate, long totalUploaded, int copiesDistributed, int finishedCount,
-    int availability, boolean safeToGoOffline, ShareTerms terms) {
+    int availability, boolean safeToGoOffline, ShareTerms terms, boolean privateShare) {
 
   /**
    * One connected peer.
@@ -54,6 +55,7 @@ public record ShareInfo(String infoHash, String name, String path, ShareStatus s
     json.put("finishedCount", finishedCount);
     json.put("availability", availability);
     json.put("safeToGoOffline", safeToGoOffline);
+    json.put("private", privateShare);
     json.put("expiresAt", terms.expiresAt() == null ? null : terms.expiresAt().toString());
     json.put("maxCopies", terms.maxCopies());
     List<Object> list = new java.util.ArrayList<>();

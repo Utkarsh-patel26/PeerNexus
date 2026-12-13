@@ -123,7 +123,7 @@ public final class ShareLink {
       hash[i] = (byte) Integer.parseInt(share.infoHash().substring(2 * i, 2 * i + 2), 16);
     }
     return of(hash, identity.nodeId(), relays, addresses, displayName(share.root().getFileName().toString()),
-        share.totalBytes(), null);
+        share.totalBytes(), share.contentKey());
   }
 
   /** A file name as a display name: control characters replaced, cut to the limit on a character boundary. */

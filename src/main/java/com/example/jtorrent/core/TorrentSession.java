@@ -540,8 +540,8 @@ public class TorrentSession implements PeerControl, TransferView {
     logger.info("Discovering peers for metadata exchange...");
     Set<InetSocketAddress> peers = new LinkedHashSet<>();
 
-    // Start DHT if enabled
-    if (config.isDhtEnabled()) {
+    // Start DHT if enabled (never for a private share: its info hash is told to nobody but the sender)
+    if (config.isDhtEnabled() && !privateShare) {
       logger.info("Starting DHT for peer discovery...");
       dhtNode = new DhtNode(dhtSettings());
       bootstrapDht(dhtNode);
@@ -1089,7 +1089,7 @@ public class TorrentSession implements PeerControl, TransferView {
 
   private boolean pexAllowed() {
     TorrentFile torrent = torrentFile;
-    return config.isPexEnabled() && torrent != null && !torrent.isPrivate();
+    return config.isPexEnabled() && torrent != null && !privateDiscovery();
   }
 
   /**
@@ -1123,7 +1123,7 @@ public class TorrentSession implements PeerControl, TransferView {
       peer.send(com.example.jtorrent.peer.ExtendedMessage
           .createHandshake(extensions, metadata == null ? 0 : metadata.size(),
               config.getPort() > 0 ? config.getPort() : 6881,
-              me == null || torrentFile == null || torrentFile.isPrivate() ? null : bytesToHex(me.nodeId())).toMessage());
+              me == null || torrentFile == null || privateDiscovery() ? null : bytesToHex(me.nodeId())).toMessage());
     } catch (IOException e) {
       logger.warn("Could not send the extended handshake: %s", e.getMessage());
     }
@@ -1132,7 +1132,7 @@ public class TorrentSession implements PeerControl, TransferView {
   /** Serves BEP 9 metadata once the torrent is known; a private torrent's metadata is not served (BEP 27). */
   private com.example.jtorrent.peer.MetadataServer metadataServer() {
     TorrentFile torrent = torrentFile;
-    if (torrent == null || torrent.isPrivate()) {
+    if (torrent == null || (torrent.isPrivate() && !privateShare)) {
       return null;
     }
     return new com.example.jtorrent.peer.MetadataServer(torrent.infoBytes());
@@ -1632,7 +1632,7 @@ public class TorrentSession implements PeerControl, TransferView {
   /** Announce this torrent in the DHT so recipients (and other recipients) find this computer there. */
   private void announceToDht() {
     DhtNode node = dhtNode;
-    if (node == null || !running.get() || !config.isDhtEnabled() || torrentFile == null || torrentFile.isPrivate()) {
+    if (node == null || !running.get() || !config.isDhtEnabled() || torrentFile == null || privateDiscovery()) {
       return;
     }
     try {
@@ -1869,6 +1869,30 @@ public class TorrentSession implements PeerControl, TransferView {
 
   public void setFallbackTrackersEnabled(boolean enabled) {
     this.fallbackTrackers = enabled;
+  }
+
+  private volatile boolean privateShare;
+
+  /**
+   * Mark this session as one end of a private share: its info hash is kept out of the DHT, peer exchange, local
+   * discovery and fallback trackers from the first moment (before the torrent file is known), and its metadata is still
+   * served so the recipient can start from the link alone.
+   *
+   * @param privateShare true for a private share
+   */
+  public void setPrivateShare(boolean privateShare) {
+    this.privateShare = privateShare;
+  }
+
+  /** Whether this is one end of a private share. */
+  public boolean isPrivateShare() {
+    return privateShare;
+  }
+
+  /** True when this torrent must not be told to the DHT, to peers by exchange, to the local network or to trackers. */
+  private boolean privateDiscovery() {
+    TorrentFile torrent = torrentFile;
+    return privateShare || (torrent != null && torrent.isPrivate());
   }
 
   public void useSharedLimits(BandwidthLimiter limiter, PeerConnectionManager manager) {
@@ -2232,7 +2256,7 @@ public class TorrentSession implements PeerControl, TransferView {
     logger.info("Starting peer discovery (trackers + DHT)...");
 
     // Check if this is a private torrent
-    boolean isPrivateTorrent = torrentFile != null && torrentFile.isPrivate();
+    boolean isPrivateTorrent = privateDiscovery();
     if (isPrivateTorrent) {
       logger.info("Private torrent detected - DHT and PEX disabled");
     }
@@ -2389,7 +2413,7 @@ public class TorrentSession implements PeerControl, TransferView {
         urls.add(tracker.toString());
       }
     }
-    if (urls.isEmpty() && !torrentFile.isPrivate() && fallbackTrackers) {
+    if (urls.isEmpty() && !privateDiscovery() && fallbackTrackers) {
       urls.addAll(getFallbackTrackers());
     }
     return urls;

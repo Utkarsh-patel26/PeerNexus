@@ -12,6 +12,8 @@ public final class Share {
   private final long totalBytes;
   private final List<String> warnings;
   private volatile ShareStatus status;
+  private volatile byte[] contentKey;
+  private volatile Path cache;
   private volatile ShareTerms terms = ShareTerms.NONE;
   private final java.util.Set<String> finishedBy = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
@@ -64,6 +66,27 @@ public final class Share {
   /** The peers seen holding the whole share (by address), counted once however long they stay. */
   java.util.Set<String> finishedBy() {
     return finishedBy;
+  }
+
+  /** True when the content is shared encrypted. */
+  public boolean isPrivate() {
+    return contentKey != null;
+  }
+
+  /** The key of a private share (it goes into the link and nowhere else), or null. */
+  public byte[] contentKey() {
+    byte[] key = contentKey;
+    return key == null ? null : key.clone();
+  }
+
+  /** The folder holding the encrypted copy of a private share, or null. */
+  public Path cache() {
+    return cache;
+  }
+
+  void privateData(byte[] key, Path cache) {
+    this.contentKey = key == null ? null : key.clone();
+    this.cache = cache;
   }
 
   void status(ShareStatus status) {

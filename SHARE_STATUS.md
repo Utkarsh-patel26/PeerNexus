@@ -26,7 +26,7 @@ Audit taken at commit `deb5b66`.
 | N12 connection ladder | Done for the paths that exist (relay-carried transfer, background punch and upgrade, fallback, Noise on every discovered peer); the emulator-driven share matrix is open, see below | `a238b4d` |
 | N13 reachability doctor | Done (CLI, REST, GUI menu and status bar) | `79a9004` |
 | N14 My shares | Done (REST, CLI, GUI window) | `034d3f9` |
-| N15 private shares | Not started (the link carries `k=`, nothing uses it) | |
+| N15 Private shares | Done (sender, receiver, CLI, REST, GUI); Range reads of private files not done | PENDING15 |
 | N16 performance | Not started (one 2 GiB hashing stress test from N2) | |
 | Installer pipeline | Not started | |
 | N17 docs and relay deploy files | Not started (only `packaging/README.md`) | |
@@ -228,7 +228,16 @@ All mutants were reverted; the tree was clean afterwards.
 - Test stability (found while verifying N14, fixed in the same commit): `ConnectionLadderIntegrationTest` now turns local discovery off (peers found on this machine's LAN made the relay-only run slow and non-deterministic); `PexSessionTest` fired B's exchange round in the same poll in which it asserted that A knew only B, and its nodes took one another for PeerNexus nodes to reconnect over Noise (one shared state folder, one identity); `CliDoctorIntegrationTest` retries when its port number is taken. `NatNetworkTest.twoHostsBehindPortRestrictedRoutersThatConnectToEachOtherAtOnceGetOneConnection` timed out once in a full run (not seen again in 4 isolated runs and 3 full runs): open.
 - ➡️ Open: "finished" is counted from the peer's bitfield at the 60 s check, so a recipient that finishes and leaves within a minute is missed (the limit then stops later than asked); no GUI test (JavaFX dialog has no TestFX test); the GUI cannot set limits yet (REST only); private shares are N15.
 
-### N15 to N18 and the installer pipeline
+### N15 Private shares (`share/PrivateCipher`, `PrivateShareFiles`; `ShareReceiver.decrypt`)
+
+- ✅ `share --private`, `POST /api/shares {"private": true}`, "Private (encrypted)" box in My shares. Each file is encrypted in 64 KiB AES-256-GCM chunks (per-file key by HKDF-SHA256 from a random 256-bit share key; nonce = chunk number; the chunk number's last-chunk flag is authenticated, so reordering, cutting off or adding chunks fails the next read). The torrent is made from an encrypted copy under `<state>/private/pnx-<random>/` (`00000000.pnx` is the encrypted manifest holding names and sizes; the torrent holds no name or size of the content). The disk space needed is checked before anything is written; a cancelled or failed share removes its cache. Removing a share removes its cache. Keys are kept in `shares.json` (mode 600 where the file system has modes) so links can be given again after a restart.
+- ✅ The key is only in the link (`k=`). Private sessions skip the DHT (also before the metadata is known: a link-only receiver would otherwise look the hash up), PEX, LSD announcements, fallback trackers and the `pnx` extension key; the sender still serves metadata for a private share (BEP 27 would forbid it), because the link is all the recipient has.
+- ✅ Receiving: on completion the content is decrypted (every chunk checked before its bytes are written, written beside the destination and moved in place; an existing name is never overwritten: `name (1).ext`), the torrent is removed from the list and the encrypted copy deleted. A wrong key says "The key is wrong or the data was changed" and leaves no plaintext; a link without the key to a private share says so (`ShareReceiver.outcome`). A hostile manifest (the sender holds the key, so can write any) cannot name `..`, absolute, drive or control-character paths.
+- Tests: `PrivateCipherTest` (9), `PrivateShareFilesTest` (11), `PrivateShareIntegrationTest` (6, real sessions: byte-identical folder with nested/unicode/empty files, no plaintext or name at the sender or in the torrent, wrong key, missing key, key in no log line (hex, base64, base32 forms) and no DHT lookup, private from the first moment), one more in `ShareLifecycleTest`.
+- Mutants killed: last-chunk flag dropped, nonce not per chunk, one key for every file, `..` allowed in a name, file size check removed, DHT lookup before metadata, key left out of the link, receiver not private before metadata. (The plaintext length check after decrypting was removed: unreachable, the ciphertext length fixes the plaintext length.)
+- ➡️ Open: Range reads / streaming of a private file (the stream endpoint serves the encrypted file; it needs a chunk-aligned decrypting reader and is not done); a tampered chunk is detected and reported but not re-downloaded (a piece that passes the torrent hash is the sender's own data, so this needs an in-place recheck of the pieces of the failing file; not done); the decryption starts when the status turns COMPLETED in this run, so a restart between the end of the download and the decryption leaves the encrypted copy (not decrypted until re-added); a private share keeps a second copy of the data on the sender's disk.
+
+### N16 to N18 and the installer pipeline
 Every bullet of these items is ❌ (nothing is implemented). The bullet lists are the spec's own; Phase 2 ticks them one by one in this file.
 
 ## 5. Open items carried over

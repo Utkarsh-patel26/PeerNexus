@@ -114,7 +114,9 @@ public class TorrentSessionManager {
 
     private void startNow(String hash, TorrentSession session) {
         ensureListener();
-        announceLocally(hash);
+        if (!session.isPrivateShare()) {
+            announceLocally(hash);
+        }
         executor.submit(() -> {
             if (!queue.isWanted(hash)) {
                 return; // paused, removed or shut down while this start was waiting for a thread
@@ -641,7 +643,7 @@ public class TorrentSessionManager {
             return;
         }
         localDiscovery = new com.example.jtorrent.discovery.LocalServiceDiscovery(transports, this::getListenPort,
-                this::servedInfoHashes, (hash, peer) -> {
+                this::announcedInfoHashes, (hash, peer) -> {
                     TorrentSession session = runningSessionFor(hash);
                     if (session != null) {
                         session.addLocalPeer(peer);
@@ -745,6 +747,17 @@ public class TorrentSessionManager {
         }
         startLocalDiscovery();
         refreshPortMapping();
+    }
+
+    /** What is told to the local network: everything served except private shares. */
+    private java.util.Collection<byte[]> announcedInfoHashes() {
+        java.util.List<byte[]> hashes = new java.util.ArrayList<>();
+        for (Map.Entry<String, TorrentSession> entry : sessions.entrySet()) {
+            if (entry.getValue().isRunning() && !entry.getValue().isPrivateShare()) {
+                hashes.add(hexToBytes(entry.getKey()));
+            }
+        }
+        return hashes;
     }
 
     private java.util.Collection<byte[]> servedInfoHashes() {

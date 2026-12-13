@@ -13,7 +13,7 @@ class SharesPresenterTest {
 
     private static ShareInfo info(ShareStatus status, List<ShareInfo.Peer> peers, boolean safe, ShareTerms terms) {
         return new ShareInfo("ab".repeat(20), "report.pdf", "/data/report.pdf", status, 2048, peers, 0, 0,
-                safe ? 1 : 0, 1, 0, safe, terms);
+                safe ? 1 : 0, 1, 0, safe, terms, false);
     }
 
     @Test

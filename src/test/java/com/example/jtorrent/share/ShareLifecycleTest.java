@@ -192,4 +192,27 @@ class ShareLifecycleTest {
         assertThat(stillPaused.status()).isEqualTo(ShareStatus.PAUSED);
         assertThat(sessions.getSession(paused.infoHash())).as("a paused share is not started").isNull();
     }
+
+    @Test
+    void aPrivateShareKeepsItsKeyAndItsEncryptedCopyAcrossARestartAndRemovingItDeletesTheCopy() throws Exception {
+        Share share = service.createShare(data, ShareOptions.encrypted(), null).result().get(60, TimeUnit.SECONDS);
+        byte[] key = share.contentKey();
+        Path cache = share.cache();
+        assertThat(cache).isDirectory();
+        tearDown();
+
+        start();
+
+        Share again = service.shares().get(0);
+        assertThat(again.isPrivate()).isTrue();
+        assertThat(again.contentKey()).isEqualTo(key);
+        assertThat(again.cache()).isEqualTo(cache);
+        assertThat(sessions.getSession(again.infoHash()).isPrivateShare()).as("served as a private share").isTrue();
+        assertThat(service.info(again.infoHash()).toJson()).containsEntry("private", true);
+
+        service.unshare(again.infoHash());
+
+        assertThat(cache).as("the encrypted copy goes with the share").doesNotExist();
+        assertThat(data).exists();
+    }
 }

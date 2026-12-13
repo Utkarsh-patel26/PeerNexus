@@ -17,7 +17,7 @@ final class ShareStore {
 
   /** One remembered share. */
   record Entry(String infoHash, String root, String torrent, long bytes, ShareStatus status, ShareTerms terms,
-      int finished) {
+      int finished, String key, String cache) {
   }
 
   private final Path file;
@@ -53,7 +53,8 @@ final class ShareStore {
     return new Entry(String.valueOf(map.get("infoHash")), String.valueOf(map.get("root")),
         String.valueOf(map.get("torrent")), map.get("bytes") instanceof Number number ? number.longValue() : 0,
         ShareStatus.valueOf(String.valueOf(map.get("status"))),
-        new ShareTerms(expires == null ? null : Instant.parse(expires), max), finished);
+        new ShareTerms(expires == null ? null : Instant.parse(expires), max), finished,
+        map.get("key") instanceof String key ? key : null, map.get("cache") instanceof String cache ? cache : null);
   }
 
   void save(List<Entry> entries) throws IOException {
@@ -68,11 +69,19 @@ final class ShareStore {
       map.put("expiresAt", entry.terms().expiresAt() == null ? null : entry.terms().expiresAt().toString());
       map.put("maxCopies", entry.terms().maxCopies());
       map.put("finished", entry.finished());
+      map.put("key", entry.key());
+      map.put("cache", entry.cache());
       list.add(map);
     }
     Files.createDirectories(file.getParent());
     Path temp = file.resolveSibling("shares.json.tmp");
     Files.writeString(temp, Json.write(list), StandardCharsets.UTF_8);
+    try {
+      // it holds the keys of private shares: readable by this user only (best effort where the file system has no modes)
+      Files.setPosixFilePermissions(temp, java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"));
+    } catch (UnsupportedOperationException | IOException e) {
+      // no POSIX permissions here
+    }
     Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
   }
 }
