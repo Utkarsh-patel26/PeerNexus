@@ -76,6 +76,11 @@ public class TorrentSession implements PeerControl, TransferView {
       new java.util.concurrent.CompletableFuture<>();
   private volatile com.example.jtorrent.storage.DiskSpace diskSpace = com.example.jtorrent.storage.DiskSpace.SYSTEM;
   private volatile List<InetSocketAddress> initialPeers = List.of();
+  private volatile byte[] linkSender;
+  private volatile java.util.function.Supplier<com.example.jtorrent.identity.NodeIdentity> identitySource;
+  private com.example.jtorrent.identity.NodeIdentity ownIdentity;
+  private final java.util.concurrent.atomic.AtomicInteger noiseConnections =
+      new java.util.concurrent.atomic.AtomicInteger();
   private final Config config;
   private final Logger logger;
   private final AtomicBoolean running = new AtomicBoolean(false);
@@ -638,6 +643,13 @@ public class TorrentSession implements PeerControl, TransferView {
     // Fetch metadata using BEP-9
     logger.info("Starting metadata exchange via BEP-9 (ut_metadata)...");
     MetadataFetcher fetcher = new MetadataFetcher(magnet.getInfoHash(), getPeerId(), config, logger);
+    if (linkSender != null) {
+      com.example.jtorrent.identity.NodeIdentity me = identity();
+      if (me == null) {
+        throw new IOException("No node identity to open an encrypted connection to the sender with");
+      }
+      fetcher.useNoise(me, linkSender, initialPeers);
+    }
 
     byte[] metadata = null;
     IOException lastFailure = null;
@@ -1375,6 +1387,58 @@ public class TorrentSession implements PeerControl, TransferView {
     } catch (RuntimeException e) {
       logger.warn("DHT announce failed: %s", e.getMessage());
     }
+  }
+
+  /**
+   * The NodeId of the sender named in the link this download came from: its addresses are reached over the Noise
+   * channel, which proves the other side is that node.
+   *
+   * @param nodeId the sender's NodeId, or null for a download that did not come from a link
+   */
+  public void setLinkSender(byte[] nodeId) {
+    this.linkSender = nodeId == null ? null : nodeId.clone();
+  }
+
+  /**
+   * Where this node's identity comes from (the manager's); without one it is read from the state directory.
+   *
+   * @param source gives the identity
+   */
+  public void useIdentitySource(java.util.function.Supplier<com.example.jtorrent.identity.NodeIdentity> source) {
+    this.identitySource = source;
+  }
+
+  /**
+   * How many connections ran over the Noise channel.
+   *
+   * @return the count since the session started
+   */
+  public int noiseConnectionCount() {
+    return noiseConnections.get();
+  }
+
+  private com.example.jtorrent.identity.NodeIdentity identity() {
+    java.util.function.Supplier<com.example.jtorrent.identity.NodeIdentity> source = identitySource;
+    if (source != null) {
+      return source.get();
+    }
+    synchronized (this) {
+      if (ownIdentity == null) {
+        try {
+          ownIdentity = new com.example.jtorrent.identity.IdentityStore(
+              java.nio.file.Path.of(config.getStateDirectory())).loadOrCreate();
+        } catch (IOException e) {
+          logger.error("The node identity could not be read: %s", e.getMessage());
+          return null;
+        }
+      }
+      return ownIdentity;
+    }
+  }
+
+  /** Whether this address is the link's sender, which is always reached over Noise. */
+  private boolean isLinkSender(InetSocketAddress peer) {
+    return linkSender != null && initialPeers.contains(peer);
   }
 
   public void setInitialPeers(java.util.Collection<InetSocketAddress> peers) {
@@ -2158,7 +2222,7 @@ public class TorrentSession implements PeerControl, TransferView {
     try {
       ownListener = new InboundListener(port, address -> banlist().isBanned(address),
           hash -> java.util.Arrays.equals(hash, torrentFile.infoHash()) ? this : null, connectionManager,
-          config::getEncryption, () -> java.util.List.of(torrentFile.infoHash()));
+          config::getEncryption, () -> java.util.List.of(torrentFile.infoHash()), this::identity);
     } catch (IOException e) {
       logger.error("[UPLOAD] Failed to start incoming peer listener on port %d: %s", port, e.getMessage());
     }
@@ -2630,9 +2694,19 @@ public class TorrentSession implements PeerControl, TransferView {
       peer.setClock(clock);
       peer.setBandwidthLimiter(bandwidthLimiter, torrentId);
       peer.setEncryptionMode(config.getEncryption());
+      if (isLinkSender(peerAddress)) {
+        com.example.jtorrent.identity.NodeIdentity me = identity();
+        if (me == null) {
+          throw new IOException("No node identity to open an encrypted connection to the sender with");
+        }
+        peer.useNoise(me, linkSender);
+      }
       stats = new PeerStats(peerAddress.toString(), peerAddress);
 
       peer.connect(peerAddress, config.getConnectionTimeoutMs());
+      if (peer.isNoise()) {
+        noiseConnections.incrementAndGet();
+      }
       logger.info("Connected to peer: %s", peerAddress);
 
       // Perform handshake

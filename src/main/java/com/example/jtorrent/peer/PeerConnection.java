@@ -26,6 +26,10 @@ public class PeerConnection implements AutoCloseable {
   private final byte[] infoHash;
   private final byte[] localPeerId;
   private Socket socket;
+  private final Object sendLock = new Object();
+  private com.example.jtorrent.identity.NodeIdentity noiseIdentity;
+  private byte[] noiseExpected;
+  private volatile byte[] remoteNodeId;
   private volatile boolean encrypted;
   private EncryptionMode encryptionMode = EncryptionMode.DISABLED;
   private InputStream in;
@@ -144,7 +148,9 @@ public class PeerConnection implements AutoCloseable {
     while (attempts < maxAttempts) {
       try {
         openSocket(address, timeout);
-        if (encryptionMode != EncryptionMode.DISABLED) {
+        if (noiseIdentity != null) {
+          startNoise();
+        } else if (encryptionMode != EncryptionMode.DISABLED) {
           negotiateEncryption(address, timeout);
         }
         return; // Success!
@@ -211,6 +217,55 @@ public class PeerConnection implements AutoCloseable {
       }
       openSocket(address, timeout);
     }
+  }
+
+  /**
+   * Connect to a PeerNexus node over the Noise channel instead of plaintext or MSE (set before {@link #connect}): the
+   * handshake proves the other side is the given node, and there is no fallback.
+   *
+   * @param me this node
+   * @param expectedNodeId the node the other side must be (from the link), or null to learn who it is
+   */
+  public void useNoise(com.example.jtorrent.identity.NodeIdentity me, byte[] expectedNodeId) {
+    this.noiseIdentity = me;
+    this.noiseExpected = expectedNodeId == null ? null : expectedNodeId.clone();
+  }
+
+  private void startNoise() throws IOException {
+    try {
+      com.example.jtorrent.noise.NoiseChannel.Channel channel = com.example.jtorrent.noise.NoiseChannel.initiate(in,
+          out, noiseIdentity, noiseExpected, com.example.jtorrent.noise.NoiseChannel.Options.defaults());
+      in = channel.in();
+      out = channel.out();
+      encrypted = true;
+      remoteNodeId = channel.remoteNodeId();
+    } catch (IOException e) {
+      connected.set(false);
+      try {
+        socket.close();
+      } catch (IOException ignored) {
+        // already closed
+      }
+      throw e;
+    }
+  }
+
+  /**
+   * The other side's NodeId when the connection runs over the Noise channel.
+   *
+   * @return the NodeId, or null for a plaintext or MSE connection
+   */
+  public byte[] remoteNodeId() {
+    return remoteNodeId == null ? null : remoteNodeId.clone();
+  }
+
+  /**
+   * Whether the connection runs over the Noise channel.
+   *
+   * @return true after a Noise handshake
+   */
+  public boolean isNoise() {
+    return remoteNodeId != null;
   }
 
   /**
@@ -379,6 +434,10 @@ public class PeerConnection implements AutoCloseable {
     // Get remote peer ID
     remotePeerId = new byte[20];
     buf.get(remotePeerId);
+    if (Arrays.equals(remotePeerId, localPeerId)) {
+      // our own address came back from the DHT or a tracker: this "peer" is us
+      throw new IOException("Connected to ourselves");
+    }
   }
 
   /**
@@ -395,29 +454,33 @@ public class PeerConnection implements AutoCloseable {
       throw new IOException("Handshake not complete");
     }
 
-    byte[] data = message.serialize();
+    // one message at a time: the upload thread writes a piece in the chunks the limiter allows while other threads
+    // send HAVEs and keep-alives, and their bytes must never land in the middle of it
+    synchronized (sendLock) {
+      byte[] data = message.serialize();
 
-    // Apply the upload cap: write in the chunks the limiter allows, waiting for tokens between them
-    if (bandwidthLimiter != null && socketId != null) {
-      int offset = 0;
-      while (offset < data.length) {
-        long allowed;
-        try {
-          allowed = bandwidthLimiter.acquireUpload(socketId, data.length - offset);
-        } catch (InterruptedException e) {
-          Thread.currentThread().interrupt();
-          throw new IOException("Interrupted while waiting for bandwidth", e);
+      // Apply the upload cap: write in the chunks the limiter allows, waiting for tokens between them
+      if (bandwidthLimiter != null && socketId != null) {
+        int offset = 0;
+        while (offset < data.length) {
+          long allowed;
+          try {
+            allowed = bandwidthLimiter.acquireUpload(socketId, data.length - offset);
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Interrupted while waiting for bandwidth", e);
+          }
+          int chunkSize = (int) Math.min(allowed, data.length - offset);
+          out.write(data, offset, chunkSize);
+          offset += chunkSize;
         }
-        int chunkSize = (int) Math.min(allowed, data.length - offset);
-        out.write(data, offset, chunkSize);
-        offset += chunkSize;
+      } else {
+        // No bandwidth limiting - send directly
+        out.write(data);
       }
-    } else {
-      // No bandwidth limiting - send directly
-      out.write(data);
-    }
 
-    out.flush();
+      out.flush();
+    }
     lastSentAt = clock.getAsLong();
 
     // Update state based on message type

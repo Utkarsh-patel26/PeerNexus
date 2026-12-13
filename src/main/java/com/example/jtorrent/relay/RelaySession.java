@@ -58,6 +58,113 @@ public final class RelaySession {
     }
   }
 
+  /**
+   * This session as an input stream, for protocols that run over a byte stream (Noise, the BitTorrent wire protocol).
+   *
+   * @param readTimeout how long one read waits for data before failing with a timeout
+   * @return the stream; it ends when the session ends
+   */
+  public java.io.InputStream inputStream(Duration readTimeout) {
+    return new java.io.InputStream() {
+      private byte[] chunk = new byte[0];
+      private int at;
+      private boolean ended;
+
+      private boolean fill() throws java.io.IOException {
+        while (at >= chunk.length) {
+          if (ended) {
+            return false;
+          }
+          byte[] next;
+          try {
+            next = receive(readTimeout);
+          } catch (RelayException e) {
+            ended = true;
+            return false;
+          }
+          if (next == null) {
+            throw new java.net.SocketTimeoutException("Nothing arrived through the relay for "
+                + readTimeout.toSeconds() + " s");
+          }
+          chunk = next;
+          at = 0;
+        }
+        return true;
+      }
+
+      @Override
+      public int read() throws java.io.IOException {
+        return fill() ? chunk[at++] & 0xff : -1;
+      }
+
+      @Override
+      public int read(byte[] b, int off, int len) throws java.io.IOException {
+        if (len == 0) {
+          return 0;
+        }
+        if (!fill()) {
+          return -1;
+        }
+        int n = Math.min(len, chunk.length - at);
+        System.arraycopy(chunk, at, b, off, n);
+        at += n;
+        return n;
+      }
+
+      @Override
+      public int available() {
+        return chunk.length - at;
+      }
+
+      @Override
+      public void close() {
+        RelaySession.this.close();
+      }
+    };
+  }
+
+  /**
+   * This session as an output stream; data goes out on flush or once 16 KiB are buffered.
+   *
+   * @return the stream
+   */
+  public java.io.OutputStream outputStream() {
+    return new java.io.OutputStream() {
+      private final java.io.ByteArrayOutputStream pending = new java.io.ByteArrayOutputStream();
+
+      @Override
+      public synchronized void write(int b) throws java.io.IOException {
+        pending.write(b);
+        if (pending.size() >= CHUNK) {
+          flush();
+        }
+      }
+
+      @Override
+      public synchronized void write(byte[] b, int off, int len) throws java.io.IOException {
+        pending.write(b, off, len);
+        if (pending.size() >= CHUNK) {
+          flush();
+        }
+      }
+
+      @Override
+      public synchronized void flush() throws java.io.IOException {
+        if (pending.size() > 0) {
+          byte[] data = pending.toByteArray();
+          pending.reset();
+          send(data);
+        }
+      }
+
+      @Override
+      public void close() throws java.io.IOException {
+        flush();
+        RelaySession.this.close();
+      }
+    };
+  }
+
   /** End the session; the other node is told. */
   public void close() {
     if (!closed) {

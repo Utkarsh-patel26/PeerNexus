@@ -35,6 +35,7 @@ public final class ShareReceiver {
     session.setFallbackTrackersEnabled(false);
     session.setMetadataRetries(60, 2000);
     session.setInitialPeers(link.socketAddresses());
+    session.setLinkSender(link.nodeId());
   }
 
   /**

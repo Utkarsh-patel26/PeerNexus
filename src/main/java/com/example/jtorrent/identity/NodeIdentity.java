@@ -61,6 +61,63 @@ public final class NodeIdentity {
   }
 
   /**
+   * The private half of this node's static key for encrypted connections (Noise, X25519), derived from the Ed25519 key.
+   *
+   * @return 32 bytes
+   */
+  public byte[] noiseStaticPrivate() {
+    // as libsodium's crypto_sign_ed25519_sk_to_curve25519: the first half of SHA-512 of the seed (X25519 clamps it)
+    byte[] seed = ((java.security.interfaces.EdECPrivateKey) signing.getPrivate()).getBytes()
+        .orElseThrow(() -> new IllegalStateException("The Ed25519 private key cannot be read"));
+    try {
+      return Arrays.copyOf(java.security.MessageDigest.getInstance("SHA-512").digest(seed), 32);
+    } catch (GeneralSecurityException e) {
+      throw new IllegalStateException("SHA-512 is not available", e);
+    } finally {
+      Arrays.fill(seed, (byte) 0);
+    }
+  }
+
+  /**
+   * The public half of a node's static key for encrypted connections, computed from its NodeId alone, so a link (which
+   * names only the NodeId) is enough to check that a connection really ends at that node.
+   *
+   * @param nodeId the node's Ed25519 public key
+   * @return the X25519 public key, 32 bytes
+   * @throws IllegalArgumentException if the NodeId is not a usable curve point encoding
+   */
+  public static byte[] noiseStaticPublic(byte[] nodeId) {
+    // the Edwards point (x, y) maps to the Montgomery u = (1 + y) / (1 - y) mod p
+    if (nodeId.length != 32) {
+      throw new IllegalArgumentException("A NodeId is 32 bytes");
+    }
+    byte[] bigEndian = new byte[32];
+    for (int i = 0; i < 32; i++) {
+      bigEndian[i] = nodeId[31 - i];
+    }
+    bigEndian[0] &= 0x7f; // the top bit is the sign of x
+    java.math.BigInteger y = new java.math.BigInteger(1, bigEndian);
+    if (y.compareTo(FIELD_PRIME) >= 0) {
+      throw new IllegalArgumentException("The NodeId is not a canonical point encoding");
+    }
+    java.math.BigInteger denominator = java.math.BigInteger.ONE.subtract(y).mod(FIELD_PRIME);
+    if (denominator.signum() == 0) {
+      throw new IllegalArgumentException("The NodeId is the neutral point");
+    }
+    java.math.BigInteger u = java.math.BigInteger.ONE.add(y).multiply(denominator.modInverse(FIELD_PRIME))
+        .mod(FIELD_PRIME);
+    byte[] uBigEndian = u.toByteArray();
+    byte[] out = new byte[32];
+    for (int i = 0; i < Math.min(32, uBigEndian.length); i++) {
+      out[i] = uBigEndian[uBigEndian.length - 1 - i];
+    }
+    return out;
+  }
+
+  private static final java.math.BigInteger FIELD_PRIME = java.math.BigInteger.TWO.pow(255)
+      .subtract(java.math.BigInteger.valueOf(19));
+
+  /**
    * Sign a message with the Ed25519 key.
    *
    * @param message the message

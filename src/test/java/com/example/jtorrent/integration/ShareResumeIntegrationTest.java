@@ -43,9 +43,9 @@ class ShareResumeIntegrationTest {
     private FakeSeeder seeder(FakeHttpTracker tracker) throws Exception {
         fixture = TorrentFixture.create(Files.createDirectories(tempDir.resolve("src")), PIECES, PIECE,
                 tracker.announceUrl());
-        FakeSeeder seeder = new FakeSeeder(fixture.torrent.infoHash(), fixture.content, PIECE)
+        FakeSeeder seeder = new FakeSeeder(fixture.torrent.infoHash(), fixture.content, PIECE).noise(com.example.jtorrent.support.TestIdentity.sender(tempDir))
                 .withMetadata(fixture.torrent.infoBytes());
-        link = ShareLink.of(fixture.torrent.infoHash(), new byte[32], List.<URI>of(),
+        link = ShareLink.of(fixture.torrent.infoHash(), com.example.jtorrent.support.TestIdentity.sender(tempDir).nodeId(), List.<URI>of(),
                 List.of("127.0.0.1:" + seeder.address().getPort()), "payload.bin", fixture.content.length, null)
                 .toPeerNexusUri();
         return seeder;

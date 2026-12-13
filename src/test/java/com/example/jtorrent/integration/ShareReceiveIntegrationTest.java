@@ -60,7 +60,8 @@ class ShareReceiveIntegrationTest {
         receiverSessions = new TorrentSessionManager(config("receiver", "127.0.0.3"));
         executor = Executors.newSingleThreadExecutor();
         shares = new ShareService(senderSessions, senderConfig, new ManualPeriodic(), Clock.systemUTC(), executor);
-        identity = new IdentityStore(Files.createDirectories(tempDir.resolve("id"))).loadOrCreate();
+        // the link names the sender's own node, whose key its listener proves in the Noise handshake
+        identity = new IdentityStore(Path.of(senderConfig.getStateDirectory())).loadOrCreate();
     }
 
     @AfterEach
@@ -102,6 +103,8 @@ class ShareReceiveIntegrationTest {
         await().atMost(Duration.ofSeconds(240)).until(session::isComplete);
         assertThat(Files.mismatch(file, out.resolve("movie.bin"))).as("first differing byte, -1 if identical")
                 .isEqualTo(-1L);
+        assertThat(session.noiseConnectionCount()).as("the sender was reached over the Noise channel")
+                .isPositive();
     }
 
     @Test

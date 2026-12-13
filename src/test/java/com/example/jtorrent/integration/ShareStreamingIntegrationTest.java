@@ -41,9 +41,9 @@ class ShareStreamingIntegrationTest {
         try (FakeHttpTracker tracker = new FakeHttpTracker().withInterval(1800)) {
             TorrentFixture fixture = TorrentFixture.create(Files.createDirectories(tempDir.resolve("src")), PIECES,
                     PIECE, tracker.announceUrl());
-            try (FakeSeeder seeder = new FakeSeeder(fixture.torrent.infoHash(), fixture.content, PIECE)
+            try (FakeSeeder seeder = new FakeSeeder(fixture.torrent.infoHash(), fixture.content, PIECE).noise(com.example.jtorrent.support.TestIdentity.sender(tempDir))
                     .withMetadata(fixture.torrent.infoBytes()).servingOnlyFirst(6)) {
-                String link = ShareLink.of(fixture.torrent.infoHash(), new byte[32], List.<URI>of(),
+                String link = ShareLink.of(fixture.torrent.infoHash(), com.example.jtorrent.support.TestIdentity.sender(tempDir).nodeId(), List.<URI>of(),
                         List.of("127.0.0.1:" + seeder.address().getPort()), "payload.bin", fixture.content.length,
                         null).toPeerNexusUri();
                 Config config = new Config();

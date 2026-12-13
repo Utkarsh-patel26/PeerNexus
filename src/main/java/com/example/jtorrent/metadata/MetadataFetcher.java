@@ -36,6 +36,9 @@ public class MetadataFetcher {
   private static final int UT_METADATA_LOCAL_ID = 1; // Our local ID for ut_metadata
 
   private final byte[] infoHash;
+  private com.example.jtorrent.identity.NodeIdentity noiseIdentity;
+  private byte[] noiseNodeId;
+  private java.util.Set<InetSocketAddress> noisePeers = java.util.Set.of();
   private final byte[] peerId;
   private final Config config;
   private final Logger logger;
@@ -48,6 +51,20 @@ public class MetadataFetcher {
    * @param config configuration settings
    * @param logger logger instance
    */
+  /**
+   * Reach these addresses (the sender named in a link) over the Noise channel, checking they are that node.
+   *
+   * @param me this node
+   * @param nodeId the sender's NodeId
+   * @param peers the sender's addresses
+   */
+  public void useNoise(com.example.jtorrent.identity.NodeIdentity me, byte[] nodeId,
+      java.util.Collection<InetSocketAddress> peers) {
+    this.noiseIdentity = me;
+    this.noiseNodeId = nodeId.clone();
+    this.noisePeers = java.util.Set.copyOf(peers);
+  }
+
   public MetadataFetcher(byte[] infoHash, byte[] peerId, Config config, Logger logger) {
     this.infoHash = infoHash.clone();
     this.peerId = peerId.clone();
@@ -190,6 +207,9 @@ public class MetadataFetcher {
       logger.info("Connecting to peer %s for metadata exchange (timeout=%dms, retries=%d)...",
           peer, timeout, retries);
       conn.setEncryptionMode(config.getEncryption());
+      if (noiseIdentity != null && noisePeers.contains(peer)) {
+        conn.useNoise(noiseIdentity, noiseNodeId);
+      }
       conn.connect(peer, timeout, retries);
       logger.info("Connected successfully to %s", peer);
 

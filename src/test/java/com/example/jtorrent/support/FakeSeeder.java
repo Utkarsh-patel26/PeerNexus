@@ -58,6 +58,9 @@ public final class FakeSeeder implements AutoCloseable {
     private final List<Runnable> pendingReplies = new java.util.ArrayList<>();
     private volatile com.example.jtorrent.encryption.EncryptionMode encryption =
             com.example.jtorrent.encryption.EncryptionMode.DISABLED;
+    private volatile com.example.jtorrent.identity.NodeIdentity noiseIdentity;
+    private final java.util.concurrent.atomic.AtomicInteger noiseConnections =
+            new java.util.concurrent.atomic.AtomicInteger();
     private final java.util.concurrent.atomic.AtomicInteger encryptedConnections =
             new java.util.concurrent.atomic.AtomicInteger();
     private final java.util.concurrent.atomic.AtomicInteger plaintextConnections =
@@ -98,6 +101,19 @@ public final class FakeSeeder implements AutoCloseable {
     public FakeSeeder encryption(com.example.jtorrent.encryption.EncryptionMode mode) {
         this.encryption = mode;
         return this;
+    }
+
+    /**
+     * Answer PeerNexus nodes over the Noise channel as this node (a link's sender): a connection that opens with the
+     * Noise magic gets a Noise handshake, anything else is treated as before.
+     */
+    public FakeSeeder noise(com.example.jtorrent.identity.NodeIdentity identity) {
+        this.noiseIdentity = identity;
+        return this;
+    }
+
+    public int noiseConnections() {
+        return noiseConnections.get();
     }
 
     public int encryptedConnections() {
@@ -264,7 +280,28 @@ public final class FakeSeeder implements AutoCloseable {
             java.io.InputStream in = socket.getInputStream();
             java.io.OutputStream out = socket.getOutputStream();
             boolean encrypted = false;
-            if (encryption != com.example.jtorrent.encryption.EncryptionMode.DISABLED) {
+            boolean noise = false;
+            if (noiseIdentity != null) {
+                byte[] magic = in.readNBytes(4);
+                if (com.example.jtorrent.noise.NoiseChannel.startsLikeNoise(magic)) {
+                    try {
+                        var channel = com.example.jtorrent.noise.NoiseChannel.respond(in, out, magic, noiseIdentity,
+                                com.example.jtorrent.noise.NoiseChannel.Options.defaults());
+                        in = channel.in();
+                        out = channel.out();
+                        noise = true;
+                        encrypted = true;
+                    } catch (IOException e) {
+                        refusedConnections.incrementAndGet();
+                        return;
+                    }
+                } else {
+                    in = new java.io.SequenceInputStream(new java.io.ByteArrayInputStream(magic), in);
+                }
+            }
+            if (noise) {
+                noiseConnections.incrementAndGet();
+            } else if (encryption != com.example.jtorrent.encryption.EncryptionMode.DISABLED) {
                 byte[] first = in.readNBytes(20);
                 boolean plain = first.length == 20 && first[0] == 19 && new String(first, 1, 19,
                         java.nio.charset.StandardCharsets.US_ASCII).equals("BitTorrent protocol");

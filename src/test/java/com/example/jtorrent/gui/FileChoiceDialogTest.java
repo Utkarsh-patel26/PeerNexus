@@ -67,9 +67,9 @@ class FileChoiceDialogTest {
         try (FakeHttpTracker tracker = new FakeHttpTracker().withInterval(1800)) {
             TorrentFixture fixture = TorrentFixture.createMultiFile(Files.createDirectories(dir.resolve("src")),
                     new long[] {40_000, 100_000, 60_000}, 16384, tracker.announceUrl());
-            try (FakeSeeder seeder = new FakeSeeder(fixture.torrent.infoHash(), fixture.content, 16384)
+            try (FakeSeeder seeder = new FakeSeeder(fixture.torrent.infoHash(), fixture.content, 16384).noise(com.example.jtorrent.support.TestIdentity.sender(dir))
                     .withMetadata(fixture.torrent.infoBytes()).stalling()) {
-                String link = ShareLink.of(fixture.torrent.infoHash(), new byte[32], List.<URI>of(),
+                String link = ShareLink.of(fixture.torrent.infoHash(), com.example.jtorrent.support.TestIdentity.sender(dir).nodeId(), List.<URI>of(),
                         List.of("127.0.0.1:" + seeder.address().getPort()), "album", fixture.content.length, null)
                         .toPeerNexusUri();
                 DownloadManagerPanel panel = controller.getDownloadManager();

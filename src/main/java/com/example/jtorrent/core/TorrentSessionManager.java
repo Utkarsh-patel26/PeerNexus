@@ -152,6 +152,7 @@ public class TorrentSessionManager {
 
         TorrentSession session = new TorrentSession(uri, output, config, Logger.getLogger("TorrentSession"));
         session.useSharedLimits(bandwidthLimiter, connectionManager);
+        session.useIdentitySource(this::identity);
         setup.accept(session);
 
         String hash = null;
@@ -534,6 +535,34 @@ public class TorrentSessionManager {
         return !queueTicker.isShutdown();
     }
 
+    private com.example.jtorrent.identity.NodeIdentity identity;
+
+    /**
+     * Use this node identity for encrypted connections instead of the one in the state directory.
+     *
+     * @param identity the identity
+     */
+    public synchronized void useIdentity(com.example.jtorrent.identity.NodeIdentity identity) {
+        this.identity = identity;
+    }
+
+    /**
+     * This node's identity: the NodeId links name, and the key of its encrypted connections.
+     *
+     * @return the identity, or null if it cannot be read
+     */
+    public synchronized com.example.jtorrent.identity.NodeIdentity identity() {
+        if (identity == null) {
+            try {
+                identity = new com.example.jtorrent.identity.IdentityStore(Paths.get(config.getStateDirectory()))
+                        .loadOrCreate();
+            } catch (java.io.IOException e) {
+                logger.error("The node identity could not be read: %s", e.getMessage());
+            }
+        }
+        return identity;
+    }
+
     /**
      * Use these transports for local network discovery instead of the multicast groups (tests use a loopback network).
      * Call before the first torrent starts.
@@ -598,7 +627,7 @@ public class TorrentSessionManager {
         int port = config.getPort() > 0 ? config.getPort() : 6881;
         try {
             listener = new InboundListener(port, address -> getBanlist().isBanned(address), this::runningSessionFor,
-                    connectionManager, config::getEncryption, this::servedInfoHashes);
+                    connectionManager, config::getEncryption, this::servedInfoHashes, this::identity);
         } catch (java.io.IOException e) {
             logger.error("Could not listen for incoming peers on port %d: %s", port, e.getMessage());
         }
