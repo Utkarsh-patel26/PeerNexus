@@ -58,7 +58,7 @@ public final class Cli {
     private static final Set<String> GET_VALUE_OPTIONS = new java.util.HashSet<>(TRANSFER_VALUE_OPTIONS);
     private static final Set<String> CREATE_VALUE_OPTIONS = Set.of("--add-tracker", "--comment", "--piece-size");
     private static final Set<String> FLAGS = Set.of("--verbose", "-v", "--private", "-f", "--force",
-            "--reset-identity", "--files");
+            "--reset-identity", "--files", "--json");
     private static final Set<String> NUMERIC = Set.of("--max-upload", "--max-download", "--stream-port", "--port",
             "--ws-port", "--piece-size", "--tcp-port", "--udp-port", "--http-port");
 
@@ -197,6 +197,7 @@ public final class Cli {
             case "debug" -> checkDebug(rest);
             case "id" -> checkOptions(rest, Set.of("--config", "-c"), 0, 0, "id [--reset-identity]");
             case "share" -> checkOptions(rest, Set.of("--config", "-c"), 1, 1, "share <file-or-folder>");
+            case "doctor" -> checkOptions(rest, Set.of("--config", "-c"), 0, 0, "doctor [--json]");
             default -> first.startsWith("-") ? checkOptions(List.of(args), GUI_VALUE_OPTIONS, 0, 0, "gui")
                     : Optional.of("Unknown command: " + first);
         };
@@ -315,6 +316,7 @@ public final class Cli {
             case "validate-torrent", "validate" -> validate(invocation.positionals().get(0));
             case "id" -> identity(invocation);
             case "share" -> share(invocation);
+            case "doctor" -> doctor(invocation);
             case "debug" -> invocation.positionals().get(0).equals("dump") ? dump(invocation) : announce(invocation);
             default -> announce(invocation);
         };
@@ -380,6 +382,24 @@ public final class Cli {
         }
         err.println("Download did not complete.");
         return 1;
+    }
+
+    /** Check how this computer is connected and print what to expect. */
+    private int doctor(Invocation invocation) throws Exception {
+        AppServices services = AppServices.open(LaunchOptions.configFile(invocation.options()),
+                invocation.options());
+        try {
+            LoggingSettings.apply(services.config());
+            com.example.jtorrent.net.NetworkReport report = services.networkReport(true);
+            if (invocation.options().contains("--json")) {
+                out.println(com.example.jtorrent.util.Json.write(report.toJson()));
+            } else {
+                out.print(report.toText());
+            }
+            return 0;
+        } finally {
+            services.shutdown();
+        }
     }
 
     /** Share a file or folder and serve it until interrupted. */
@@ -676,6 +696,8 @@ public final class Cli {
                 "  validate-torrent <torrent>       Check a torrent file and print what it contains",
                 "  share <file-or-folder>           Share a file or folder: prints the link to give the recipient and",
                 "                                   keeps sharing until you press Ctrl+C",
+                "  doctor [--json]                  Check how this computer can be reached: NAT, addresses, relay,",
+                "                                   and whether direct connections or the relay are to be expected",
                 "  id [--reset-identity]            Print this node's id (made on first run); --reset-identity",
                 "                                   replaces a damaged identity file with a new one",
                 "  debug announce <torrent> --tracker <uri>",

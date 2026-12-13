@@ -54,6 +54,27 @@ In `config.json` (next to the jar; the file is created on first run) on **both**
 Keep the other settings as they are. Do not copy a relay address from somebody else's page: you are trusting the
 relay with the fact that the two of you talk, though not with what you send (the content is encrypted end to end).
 
+### Check each computer first
+
+On both computers run `java -jar jtorrent-gui.jar doctor` (add `--json` to send the result). It prints something like
+
+```
+IPv4:            available
+IPv6:            not available
+Public address:  203.0.113.45:6881, 203.0.113.45:6881
+NAT:             cone NAT (the same outside port for every destination)
+Port mapping:    not available (router did not open a port)
+Carrier-grade NAT: not detected
+Relay:           tcp://relay.example.org:7700 (reachable, 38 ms)
+
+Expected: Direct connections likely
+```
+
+What to look for: `Relay: ... reachable` on both sides (if not, fix that before anything else); `Expected: Will use
+relay for most peers` means a carrier-grade or symmetric NAT: the transfer will work but through the relay. Two
+different public addresses with different ports means a symmetric NAT. With one relay the doctor cannot tell cone from
+symmetric; it says so.
+
 ## 3. Share on one side
 
 ```bash
@@ -112,10 +133,9 @@ included):
 ```bash
 java -jar jtorrent-gui.jar debug dump --output ./dump
 java -jar jtorrent-gui.jar id
+java -jar jtorrent-gui.jar doctor --json
 ```
 
 and tell us: which provider and connection type each side is (Jio fibre, Airtel mobile hotspot, ...), the exact
 `Connected to the sender via ...` lines, how long each took, and the relay's `curl http://<relay>:7701/metrics` output.
 
-Note: a `doctor` command that checks all of this in one go is planned next (N13); until then the steps above are the
-check.

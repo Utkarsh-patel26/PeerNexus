@@ -271,6 +271,111 @@ public final class AppServices {
     this.recordDhtSource = dht;
   }
 
+  private volatile com.example.jtorrent.net.NetworkReport networkReport;
+  private volatile long networkReportAt;
+
+  /**
+   * Check how this computer is connected: addresses, NAT, port mapping, carrier-grade NAT, the relay. A result is kept
+   * for a minute, because the check waits for the router and the relay.
+   *
+   * @param refresh true to check again whatever the age of the last result
+   * @return the report
+   */
+  public com.example.jtorrent.net.NetworkReport networkReport(boolean refresh) {
+    synchronized (networkLock) {
+      return checkNetwork(refresh);
+    }
+  }
+
+  private final Object networkLock = new Object();
+
+  private com.example.jtorrent.net.NetworkReport checkNetwork(boolean refresh) {
+    if (!refresh && networkReport != null && System.nanoTime() - networkReportAt < 60_000_000_000L) {
+      return networkReport;
+    }
+    java.util.List<com.example.jtorrent.relay.RelayEndpoint> relays = new java.util.ArrayList<>();
+    for (String relay : config.getRelays()) {
+      try {
+        relays.add(com.example.jtorrent.relay.RelayEndpoint.parse(relay));
+      } catch (IllegalArgumentException e) {
+        // a relay that cannot be read is reported when it is connected to
+      }
+    }
+    sessions.startListening();
+    networkReport = com.example.jtorrent.net.NetworkDoctor.run(relays, new SystemProbes());
+    networkReportAt = System.nanoTime();
+    return networkReport;
+  }
+
+  /** The probes on the real network: the shared UDP port, the relays, the router. */
+  private final class SystemProbes implements com.example.jtorrent.net.NetworkDoctor.Probes {
+    @Override
+    public java.util.List<java.net.InetAddress> localAddresses() {
+      return punchAddresses.get();
+    }
+
+    @Override
+    public int localPort() {
+      com.example.jtorrent.utp.UdpPort udp = sessions.udpPort();
+      return udp == null ? 0 : udp.localPort();
+    }
+
+    @Override
+    public java.util.List<com.example.jtorrent.net.NetworkClassifier.Observation> observe(
+        java.util.List<com.example.jtorrent.relay.RelayEndpoint> relays) {
+      com.example.jtorrent.utp.UdpPort udp = sessions.udpPort();
+      java.util.List<com.example.jtorrent.net.NetworkClassifier.Observation> seen = new java.util.ArrayList<>();
+      if (udp == null) {
+        return seen;
+      }
+      for (com.example.jtorrent.relay.RelayEndpoint relay : relays) {
+        java.net.InetSocketAddress target = new java.net.InetSocketAddress(relay.host(), relay.udpPort());
+        com.example.jtorrent.holepunch.Reflexive.discover(udp, target, java.time.Duration.ofSeconds(3))
+            .ifPresent(mapped -> seen.add(new com.example.jtorrent.net.NetworkClassifier.Observation(
+                relay.host() + ":" + relay.udpPort(), mapped)));
+      }
+      return seen;
+    }
+
+    @Override
+    public java.util.Optional<String> portMappingMethod() {
+      awaitMapping();
+      return sessions.portMappingMethod();
+    }
+
+    @Override
+    public java.util.Optional<java.net.InetAddress> routerExternal() {
+      return sessions.portMappingExternalAddress();
+    }
+
+    /** The router is asked in the background when the port opens; wait a few seconds for its answer. */
+    private void awaitMapping() {
+      if (!config.isUpnpEnabled()) {
+        return;
+      }
+      long deadline = System.nanoTime() + 6_000_000_000L;
+      while (sessions.portMappingMethod().isEmpty() && System.nanoTime() < deadline) {
+        try {
+          Thread.sleep(200);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          return;
+        }
+      }
+    }
+
+    @Override
+    public long latencyMillis(com.example.jtorrent.relay.RelayEndpoint relay) {
+      long started = System.nanoTime();
+      try (java.net.Socket socket = new java.net.Socket()) {
+        socket.connect(new java.net.InetSocketAddress(relay.host(), relay.port()), 3_000);
+        return (System.nanoTime() - started) / 1_000_000;
+      } catch (IOException e) {
+        return -1;
+      }
+    }
+  }
+
   /**
    * The relays a link made here names: the web addresses of the configured relays (a raw TCP relay cannot be named in a
    * link; recipients find it in the DHT record instead).

@@ -80,6 +80,8 @@ public class RestRouter {
         register("POST", "/api/torrents/{hash}/peers/disconnect",
                 (ex, p) -> controller.disconnectPeer(p.get("hash"), readBody(ex)));
         register("POST", "/api/torrents/create", (ex, p) -> controller.createTorrent(readBody(ex)));
+        register("GET", "/api/network", (ex, p) -> controller.network(false));
+        register("POST", "/api/network/check", (ex, p) -> controller.network(true));
         register("POST", "/api/torrents/pause-all", (ex, p) -> controller.pauseAll());
         register("POST", "/api/torrents/resume-all", (ex, p) -> controller.resumeAll());
         register("GET", "/api/settings", (ex, p) -> controller.getSettings());

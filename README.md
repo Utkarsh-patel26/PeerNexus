@@ -347,6 +347,8 @@ curl http://localhost:8080/api/stats
 | `GET` | `/api/settings/queue` | Queue limits |
 | `PUT` | `/api/settings/queue` | Change them |
 | `POST` | `/api/blocklist` | Import a blocklist file: `{"path": "<file>"}` |
+| `GET` | `/api/network` | How this computer can be reached (NAT, addresses, relay, what to expect); kept for a minute |
+| `POST` | `/api/network/check` | Run that check again now |
 | `GET` | `/api/metrics` | Counters, gauges and histograms; Prometheus text with `Accept: text/plain` |
 | `GET` | `/api/diagnostics` | Text dump for bug reports (never contains the web password) |
 
@@ -408,6 +410,19 @@ Prints the link to send and serves the share until you press Ctrl+C. Put the add
 [Running a relay](#running-a-relay)) under `relays` in `config.json` first, or the link only works where the other side
 can reach this computer directly. [docs/first-real-test.md](docs/first-real-test.md) walks through a first transfer
 between two networks.
+
+#### Check how this computer can be reached
+
+```bash
+java -jar target/jtorrent-gui.jar doctor
+java -jar target/jtorrent-gui.jar doctor --json
+```
+
+Reports IPv4 and IPv6 availability, the public addresses the relay sees, the NAT type (cone or symmetric, told apart
+with two relays), whether the router opened a port (UPnP, NAT-PMP, PCP), whether a carrier-grade NAT or a second router
+is likely, the relay and how long it takes to answer, and what to expect: "Direct connections likely" or "Will use relay
+for most peers". The same report is `GET /api/network` (`POST /api/network/check` to run it again), and the Network
+item of the Tools menu, which also puts a one-line summary in the status bar.
 
 #### Create a torrent file
 
@@ -697,6 +712,8 @@ Commands:
   validate-torrent <torrent>       Check a torrent file and print what it contains
   share <file-or-folder>           Share a file or folder: prints the link to give the recipient and
                                    keeps sharing until you press Ctrl+C
+  doctor [--json]                  Check how this computer can be reached: NAT, addresses, relay,
+                                   and whether direct connections or the relay are to be expected
   id [--reset-identity]            Print this node's id (made on first run); --reset-identity
                                    replaces a damaged identity file with a new one
   debug announce <torrent> --tracker <uri>

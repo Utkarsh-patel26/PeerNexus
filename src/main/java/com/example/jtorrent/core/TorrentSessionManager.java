@@ -458,7 +458,7 @@ public class TorrentSessionManager {
                 return thread;
             });
     // touched only on the mapping thread
-    private com.example.jtorrent.network.PortMappingService portMapping;
+    private volatile com.example.jtorrent.network.PortMappingService portMapping;
     private List<com.example.jtorrent.network.PortMappingService.Mapping> mappedPorts = List.of();
 
     /** The ports that should be open on the router now: the listen port and the DHT port, when UPnP is enabled. */
@@ -511,6 +511,26 @@ public class TorrentSessionManager {
             logger.warn("Could not open the ports on the router: %s", result.error());
             service.close();
         }
+    }
+
+    /**
+     * How a port was opened on the router.
+     *
+     * @return {@code UPNP}, {@code NAT_PMP} or {@code PCP}, or empty when no mapping is active
+     */
+    public java.util.Optional<String> portMappingMethod() {
+        com.example.jtorrent.network.PortMappingService service = portMapping;
+        return service == null ? java.util.Optional.empty() : service.getActiveMethod().map(Enum::name);
+    }
+
+    /**
+     * The router's outside address as it reported it while opening a port.
+     *
+     * @return the address, or empty
+     */
+    public java.util.Optional<java.net.InetAddress> portMappingExternalAddress() {
+        com.example.jtorrent.network.PortMappingService service = portMapping;
+        return service == null ? java.util.Optional.empty() : service.getExternalAddress();
     }
 
     /** Open the port for incoming peers now instead of when the first torrent starts. */

@@ -49,7 +49,15 @@ public class MenuBarController {
     Menu toolsMenu = new Menu("Tools");
     MenuItem settings = new MenuItem("Settings");
     settings.setOnAction(e -> showSettings());
-    toolsMenu.getItems().add(settings);
+    MenuItem network = new MenuItem("Network...");
+    network.setOnAction(e -> mainController.checkNetwork(text -> {
+      javafx.scene.control.Alert alert = new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.INFORMATION,
+          text);
+      alert.setTitle("Network");
+      alert.setHeaderText("How this computer can be reached");
+      alert.show();
+    }));
+    toolsMenu.getItems().addAll(settings, network);
 
     // Help menu
     Menu helpMenu = new Menu("Help");

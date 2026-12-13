@@ -39,6 +39,20 @@ public class ManagementController {
   }
 
   /**
+   * How this computer is connected: NAT, addresses, port mapping, carrier-grade NAT, relay and what to expect.
+   *
+   * @param refresh true to check again instead of using the result of the last minute
+   * @return JSON envelope
+   */
+  public String network(boolean refresh) {
+    try {
+      return JsonResponse.success(services.networkReport(refresh).toJson());
+    } catch (RuntimeException e) {
+      return JsonResponse.error("The network check failed: " + e.getMessage());
+    }
+  }
+
+  /**
    * Details of one torrent: files with progress and priority, trackers and the piece map.
    *
    * @param hash info hash in hex

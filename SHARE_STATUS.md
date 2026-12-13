@@ -24,7 +24,7 @@ Audit taken at commit `deb5b66`.
 | N10 hole punching | Done (the node that wants a direct connection through the relay is wired in N12; see ⚠️) | `a1dcee1` (CI fix `2606565`) |
 | N11 NAT emulator and matrix | Partly done: emulator, punch matrix and the real-kernel nightly are in; the share-level matrix (`ShareConnectivityIntegrationTest`) moves to N12, see below | `88a8f7a` |
 | N12 connection ladder | Done for the paths that exist (relay-carried transfer, background punch and upgrade, fallback, Noise on every discovered peer); the emulator-driven share matrix is open, see below | `a238b4d` |
-| N13 doctor | Not started | |
+| N13 reachability doctor | Done (CLI, REST, GUI menu and status bar) | PENDING13 |
 | N14 using it (CLI, REST, GUI) | Not started (only `ShareService` and `AppServices.shares()` exist) | |
 | N15 private shares | Not started (the link carries `k=`, nothing uses it) | |
 | N16 performance | Not started (one 2 GiB hashing stress test from N2) | |
@@ -211,7 +211,15 @@ All mutants were reverted; the tree was clean afterwards.
   - Privacy: a node tells every peer of a public (non-private) torrent its NodeId, so a peer can recognise the same node across swarms. The NodeId is not a secret (it is in every link the node makes).
   - `docs/first-real-test.md` is written against what exists; the `doctor` command it mentions is N13.
 
-### N13 to N18 and the installer pipeline
+### N13 Reachability doctor (`net/NetworkClassifier`, `NetworkDoctor`, `NetworkReport`; `AppServices.networkReport`)
+
+- ✅ Classifies from what the probes saw: IPv4/IPv6 (global addresses only: link-local and unique-local do not count), public addresses the relay reports, NAT (none / cone / symmetric from two relays; one relay says "cannot tell" and advises a second), port mapping (UPnP / NAT-PMP / PCP), carrier-grade or double NAT (own address, router's outside address or relay-seen address in 100.64.0.0/10 or private, or the router's outside address differing from the one the relay sees), home relay and its latency, outcome ("Direct connections likely" / "Will use relay for most peers" / "Could not tell"), advice lines.
+- ✅ `peernexus doctor [--json]`, `GET /api/network` (kept one minute) and `POST /api/network/check`, Tools > Network... and a status-bar label in the GUI.
+- Tests: `NetworkClassifierScenarioTest` (11, built on the N11 emulator: public host, cone, symmetric, one relay, carrier-range router, private router address, differing router address, no relay, address families, JSON/text), `NetworkDoctorTest` (4), `CliDoctorIntegrationTest` (2, a real relay on loopback), `NetworkEndpointTest`.
+- Mutants killed: symmetric read as cone, one relay treated as enough, carrier-range router ignored, private router address ignored, differing router address ignored, unique-local counted as global. First run of the carrier-range mutant survived because the "differs from the relay" rule gave the same verdict; the test now checks the reason text.
+- ➡️ Open: telling cone from symmetric needs two relays (a relay with a second UDP discovery port would allow it with one); filtering (full-cone vs restricted) is not probed; the GUI panel is an alert dialog, not a docked panel; no TestFX test.
+
+### N14 to N18 and the installer pipeline
 Every bullet of these items is ❌ (nothing is implemented). The bullet lists are the spec's own; Phase 2 ticks them one by one in this file.
 
 ## 5. Open items carried over

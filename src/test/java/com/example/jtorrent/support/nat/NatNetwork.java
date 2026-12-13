@@ -136,6 +136,15 @@ public final class NatNetwork implements AutoCloseable {
         }
 
         /**
+         * The address this host has on its own network (private behind a NAT).
+         *
+         * @return the address
+         */
+        public InetAddress address() {
+            return address;
+        }
+
+        /**
          * Bind a UDP port.
          *
          * @param port the port, or 0 for any free one

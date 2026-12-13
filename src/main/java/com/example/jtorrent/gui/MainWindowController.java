@@ -59,6 +59,7 @@ public class MainWindowController {
   private Label downloadSpeedLabel;
   private Label uploadSpeedLabel;
   private Label peersCountLabel;
+  private Label networkLabel;
 
   // Stats tracking
   private int downloadingCount = 0;
@@ -277,6 +278,10 @@ public class MainWindowController {
     Region spacer = new Region();
     HBox.setHgrow(spacer, Priority.ALWAYS);
 
+    networkLabel = new Label("Network: not checked");
+    networkLabel.getStyleClass().add("status-text");
+    networkLabel.setStyle("-fx-text-fill: #72767d;");
+
     // App version/name on right
     Label appLabel = new Label("JTorrent v1.0");
     appLabel.getStyleClass().add("status-text");
@@ -286,6 +291,7 @@ public class MainWindowController {
         downloadingSection,
         seedingSection,
         sep1,
+        networkLabel,
         downSpeedSection,
         upSpeedSection,
         sep2,
@@ -532,5 +538,32 @@ public class MainWindowController {
         pieceMapPanel.setSession(session);
       }
     }
+  }
+
+  /**
+   * Run the reachability check in the background, show its summary in the status bar and give the full report.
+   *
+   * @param show receives the report text on the JavaFX thread
+   */
+  public void checkNetwork(java.util.function.Consumer<String> show) {
+    networkLabel.setText("Network: checking...");
+    Thread.ofVirtual().name("network-check").start(() -> {
+      String summary;
+      String text;
+      try {
+        com.example.jtorrent.net.NetworkReport report = services.networkReport(true);
+        summary = "Network: " + report.outcome().text();
+        text = report.toText();
+      } catch (RuntimeException e) {
+        summary = "Network: check failed";
+        text = "The network check failed: " + e.getMessage();
+      }
+      String finalSummary = summary;
+      String finalText = text;
+      javafx.application.Platform.runLater(() -> {
+        networkLabel.setText(finalSummary);
+        show.accept(finalText);
+      });
+    });
   }
 }
