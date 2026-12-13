@@ -26,6 +26,7 @@ public class PeerConnection implements AutoCloseable {
   private final byte[] infoHash;
   private final byte[] localPeerId;
   private Socket socket;
+  private java.util.List<java.util.function.Supplier<Socket>> transports = java.util.List.of(Socket::new);
   private final Object sendLock = new Object();
   private com.example.jtorrent.identity.NodeIdentity noiseIdentity;
   private byte[] noiseExpected;
@@ -186,9 +187,49 @@ public class PeerConnection implements AutoCloseable {
     throw new IOException("Failed to connect after " + attempts + " attempts", lastException);
   }
 
+  /**
+   * Dial over these transports, in order, until one connects (set before {@link #connect}); TCP by default.
+   *
+   * @param factories each makes an unconnected socket: a TCP {@link Socket} or a uTP one
+   */
+  public void useTransports(java.util.List<java.util.function.Supplier<Socket>> factories) {
+    this.transports = java.util.List.copyOf(factories);
+  }
+
+  /**
+   * Whether the connection runs over uTP.
+   *
+   * @return true for uTP, false for TCP
+   */
+  public boolean isUtp() {
+    return socket instanceof com.example.jtorrent.utp.UtpSocket;
+  }
+
   private void openSocket(InetSocketAddress address, int timeout) throws IOException {
-    socket = new Socket();
-    socket.connect(address, timeout);
+    if (transports.isEmpty()) {
+      throw new IOException("No transport to reach " + address + " with");
+    }
+    IOException last = null;
+    Socket opened = null;
+    for (java.util.function.Supplier<Socket> transport : transports) {
+      Socket candidate = transport.get();
+      try {
+        candidate.connect(address, timeout);
+        opened = candidate;
+        break;
+      } catch (IOException e) {
+        last = e;
+        try {
+          candidate.close();
+        } catch (IOException ignored) {
+          // it never opened
+        }
+      }
+    }
+    if (opened == null) {
+      throw last;
+    }
+    socket = opened;
     socket.setSoTimeout(timeout);
     in = socket.getInputStream();
     out = socket.getOutputStream();

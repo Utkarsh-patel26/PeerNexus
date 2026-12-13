@@ -153,6 +153,7 @@ public class TorrentSessionManager {
         TorrentSession session = new TorrentSession(uri, output, config, Logger.getLogger("TorrentSession"));
         session.useSharedLimits(bandwidthLimiter, connectionManager);
         session.useIdentitySource(this::identity);
+        session.useUdpPortSource(this::udpPort);
         setup.accept(session);
 
         String hash = null;
@@ -536,14 +537,27 @@ public class TorrentSessionManager {
     }
 
     private com.example.jtorrent.identity.NodeIdentity identity;
+    private final Object identityLock = new Object();
+    private volatile com.example.jtorrent.utp.UdpPort udpPort;
+
+    /**
+     * The UDP port that carries uTP (and the DHT when it runs on the same port number).
+     *
+     * @return the port, or null before the listener starts or with {@code transport = tcp}
+     */
+    public com.example.jtorrent.utp.UdpPort udpPort() {
+        return udpPort;
+    }
 
     /**
      * Use this node identity for encrypted connections instead of the one in the state directory.
      *
      * @param identity the identity
      */
-    public synchronized void useIdentity(com.example.jtorrent.identity.NodeIdentity identity) {
-        this.identity = identity;
+    public void useIdentity(com.example.jtorrent.identity.NodeIdentity identity) {
+        synchronized (identityLock) {
+            this.identity = identity;
+        }
     }
 
     /**
@@ -551,7 +565,13 @@ public class TorrentSessionManager {
      *
      * @return the identity, or null if it cannot be read
      */
-    public synchronized com.example.jtorrent.identity.NodeIdentity identity() {
+    public com.example.jtorrent.identity.NodeIdentity identity() {
+        synchronized (identityLock) {
+            return loadIdentity();
+        }
+    }
+
+    private com.example.jtorrent.identity.NodeIdentity loadIdentity() {
         if (identity == null) {
             try {
                 identity = new com.example.jtorrent.identity.IdentityStore(Paths.get(config.getStateDirectory()))
@@ -631,6 +651,16 @@ public class TorrentSessionManager {
         } catch (java.io.IOException e) {
             logger.error("Could not listen for incoming peers on port %d: %s", port, e.getMessage());
         }
+        if (listener != null && udpPort == null && !"tcp".equals(config.getTransport())) {
+            try {
+                com.example.jtorrent.utp.UdpPort bound = com.example.jtorrent.utp.UdpPort.bind(
+                        new java.net.InetSocketAddress(port));
+                bound.utp().onAccept(listener::serveAccepted);
+                udpPort = bound;
+            } catch (java.net.SocketException e) {
+                logger.warn("uTP is off: UDP port %d could not be bound: %s", port, e.getMessage());
+            }
+        }
         startLocalDiscovery();
         refreshPortMapping();
     }
@@ -660,6 +690,10 @@ public class TorrentSessionManager {
         if (listener != null && listener.getPort() != (config.getPort() > 0 ? config.getPort() : 6881)) {
             listener.close();
             listener = null;
+            if (udpPort != null) {
+                udpPort.close();
+                udpPort = null;
+            }
             if (!sessions.isEmpty()) {
                 ensureListener();
             }
@@ -781,6 +815,10 @@ public class TorrentSessionManager {
             if (listener != null) {
                 listener.close();
                 listener = null;
+            }
+            if (udpPort != null) {
+                udpPort.close();
+                udpPort = null;
             }
             if (localDiscovery != null) {
                 localDiscovery.close();

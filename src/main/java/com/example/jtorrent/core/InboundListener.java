@@ -104,6 +104,31 @@ public final class InboundListener implements AutoCloseable {
     return server.getLocalPort();
   }
 
+  /**
+   * Serve a connection accepted elsewhere (uTP, on the UDP port) exactly like one accepted on the TCP port.
+   *
+   * @param socket the accepted connection
+   */
+  public void serveAccepted(Socket socket) {
+    if (!open.get()) {
+      try {
+        socket.close();
+      } catch (IOException ignored) {
+        // closing anyway
+      }
+      return;
+    }
+    try {
+      handlers.submit(() -> serve(socket));
+    } catch (java.util.concurrent.RejectedExecutionException e) {
+      try {
+        socket.close();
+      } catch (IOException ignored) {
+        // closing anyway
+      }
+    }
+  }
+
   private void acceptLoop() {
     while (open.get()) {
       try {

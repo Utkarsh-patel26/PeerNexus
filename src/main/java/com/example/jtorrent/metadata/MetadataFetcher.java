@@ -39,6 +39,17 @@ public class MetadataFetcher {
   private com.example.jtorrent.identity.NodeIdentity noiseIdentity;
   private byte[] noiseNodeId;
   private java.util.Set<InetSocketAddress> noisePeers = java.util.Set.of();
+  private java.util.List<java.util.function.Supplier<java.net.Socket>> transports =
+      java.util.List.of(java.net.Socket::new);
+
+  /**
+   * Dial peers over these transports, in order (TCP by default).
+   *
+   * @param transports each makes an unconnected socket
+   */
+  public void useTransports(java.util.List<java.util.function.Supplier<java.net.Socket>> transports) {
+    this.transports = java.util.List.copyOf(transports);
+  }
   private final byte[] peerId;
   private final Config config;
   private final Logger logger;
@@ -207,6 +218,7 @@ public class MetadataFetcher {
       logger.info("Connecting to peer %s for metadata exchange (timeout=%dms, retries=%d)...",
           peer, timeout, retries);
       conn.setEncryptionMode(config.getEncryption());
+      conn.useTransports(transports);
       if (noiseIdentity != null && noisePeers.contains(peer)) {
         conn.useNoise(noiseIdentity, noiseNodeId);
       }

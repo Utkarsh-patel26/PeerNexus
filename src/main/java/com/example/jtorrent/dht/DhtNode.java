@@ -41,6 +41,9 @@ public class DhtNode implements AutoCloseable {
   private final DhtSettings settings;
   private final byte[] nodeId;
   private final DatagramSocket socket;
+  /** The UDP port shared with uTP, when the node runs on one (then {@link #socket} is null). */
+  private final com.example.jtorrent.utp.UdpPort sharedPort;
+  private final java.util.function.BiConsumer<byte[], InetSocketAddress> sharedHandler = this::handleMessage;
   private final RoutingTable routingTable;
   private final Map<String, List<InetSocketAddress>> peerStorage;
   private final Map<String, PendingRequest> pendingRequests;
@@ -75,7 +78,14 @@ public class DhtNode implements AutoCloseable {
     this.settings = settings;
     LoadedState saved = loadState(settings.stateFile());
     this.nodeId = saved != null ? saved.id : generateNodeId(settings);
-    this.socket = settings.socketOpener().open();
+    com.example.jtorrent.utp.UdpPort port = settings.sharedPort();
+    if (port != null && port.attachOther(sharedHandler)) {
+      this.sharedPort = port;
+      this.socket = null;
+    } else {
+      this.sharedPort = null;
+      this.socket = settings.socketOpener().open();
+    }
     this.peerStorage = new ConcurrentHashMap<>();
     this.pendingRequests = new ConcurrentHashMap<>();
     this.items = new ItemStore(settings.clock(), 2000, 2 * 60 * 60 * 1000L);
@@ -87,9 +97,13 @@ public class DhtNode implements AutoCloseable {
     this.secretPrevious = newSecret();
     this.lastSecretRotation = settings.clock().getAsLong();
     this.running = new AtomicBoolean(true);
-    this.receiveThread = new Thread(this::receiveLoop, "DHT-Receive");
-    this.receiveThread.setDaemon(true);
-    this.receiveThread.start();
+    if (socket != null) {
+      this.receiveThread = new Thread(this::receiveLoop, "DHT-Receive");
+      this.receiveThread.setDaemon(true);
+      this.receiveThread.start();
+    } else {
+      this.receiveThread = null;
+    }
     if (saved != null) {
       saved.contacts.forEach(c -> routingTable.seen(c.id, c.address));
     }
@@ -197,7 +211,24 @@ public class DhtNode implements AutoCloseable {
    * @return UDP port
    */
   public int getPort() {
-    return socket.getLocalPort();
+    return socket != null ? socket.getLocalPort() : sharedPort.localPort();
+  }
+
+  /**
+   * Whether the node shares its UDP socket with uTP.
+   *
+   * @return true on a shared port
+   */
+  public boolean sharesPortWithUtp() {
+    return sharedPort != null;
+  }
+
+  private void sendDatagram(byte[] encoded, InetSocketAddress to) throws IOException {
+    if (socket != null) {
+      socket.send(new DatagramPacket(encoded, encoded.length, to));
+    } else {
+      sharedPort.send(encoded, to);
+    }
   }
 
   /**
@@ -471,7 +502,7 @@ public class DhtNode implements AutoCloseable {
     message.put("a", arguments);
     try {
       byte[] encoded = BencodeParser.encode(message);
-      socket.send(new DatagramPacket(encoded, encoded.length, address));
+      sendDatagram(encoded, address);
     } catch (Exception e) {
       future.completeExceptionally(e);
     }
@@ -712,8 +743,7 @@ public class DhtNode implements AutoCloseable {
     response.put("r", r);
 
     byte[] encoded = BencodeParser.encode(response);
-    DatagramPacket packet = new DatagramPacket(encoded, encoded.length, address);
-    socket.send(packet);
+    sendDatagram(encoded, address);
   }
 
   /**
@@ -750,8 +780,7 @@ public class DhtNode implements AutoCloseable {
       response.put("r", r);
 
       byte[] encoded = BencodeParser.encode(response);
-      DatagramPacket packet = new DatagramPacket(encoded, encoded.length, sender);
-      socket.send(packet);
+      sendDatagram(encoded, sender);
     } catch (Exception e) {
       // Ignore
     }
@@ -778,7 +807,7 @@ public class DhtNode implements AutoCloseable {
       response.put("t", txnId);
       response.put("r", r);
       byte[] encoded = BencodeParser.encode(response);
-      socket.send(new DatagramPacket(encoded, encoded.length, sender));
+      sendDatagram(encoded, sender);
     } catch (Exception e) {
       LOGGER.debug("Ignoring bad find_node from %s: %s", sender, e.getMessage());
     }
@@ -814,7 +843,7 @@ public class DhtNode implements AutoCloseable {
       response.put("t", txnId);
       response.put("r", r);
       byte[] encoded = BencodeParser.encode(response);
-      socket.send(new DatagramPacket(encoded, encoded.length, sender));
+      sendDatagram(encoded, sender);
     } catch (Exception e) {
       LOGGER.debug("Ignoring bad get from %s: %s", sender, e.getMessage());
     }
@@ -854,7 +883,7 @@ public class DhtNode implements AutoCloseable {
       response.put("t", txnId);
       response.put("r", r);
       byte[] encoded = BencodeParser.encode(response);
-      socket.send(new DatagramPacket(encoded, encoded.length, sender));
+      sendDatagram(encoded, sender);
     } catch (Exception e) {
       LOGGER.debug("Ignoring bad put from %s: %s", sender, e.getMessage());
     }
@@ -904,7 +933,7 @@ public class DhtNode implements AutoCloseable {
       response.put("r", r);
 
       byte[] encoded = BencodeParser.encode(response);
-      socket.send(new DatagramPacket(encoded, encoded.length, sender));
+      sendDatagram(encoded, sender);
     } catch (Exception e) {
       LOGGER.debug("Ignoring bad announce_peer from %s: %s", sender, e.getMessage());
     }
@@ -916,7 +945,7 @@ public class DhtNode implements AutoCloseable {
     response.put("t", txnId);
     response.put("e", List.of(code, message));
     byte[] encoded = BencodeParser.encode(response);
-    socket.send(new DatagramPacket(encoded, encoded.length, to));
+    sendDatagram(encoded, to);
   }
 
   /** Token for a requester: SHA-1 of its IP bytes followed by the current secret. */
@@ -1019,12 +1048,18 @@ public class DhtNode implements AutoCloseable {
     closed.countDown();
     cancelMaintenance.run();
     saveState();
-    socket.close();
+    if (socket != null) {
+      socket.close();
+    } else {
+      sharedPort.detachOther(sharedHandler);
+    }
     for (PendingRequest pending : pendingRequests.values()) {
       pending.future.completeExceptionally(new IOException("DHT node closed"));
     }
     try {
-      receiveThread.join(1000);
+      if (receiveThread != null) {
+        receiveThread.join(1000);
+      }
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
     }

@@ -77,6 +77,10 @@ public class TorrentSession implements PeerControl, TransferView {
   private volatile com.example.jtorrent.storage.DiskSpace diskSpace = com.example.jtorrent.storage.DiskSpace.SYSTEM;
   private volatile List<InetSocketAddress> initialPeers = List.of();
   private volatile byte[] linkSender;
+  private volatile java.util.function.Supplier<com.example.jtorrent.utp.UdpPort> udpPortSource;
+  private volatile com.example.jtorrent.utp.UdpPort ownUdpPort;
+  private final java.util.concurrent.atomic.AtomicInteger utpConnections =
+      new java.util.concurrent.atomic.AtomicInteger();
   private volatile java.util.function.Supplier<com.example.jtorrent.identity.NodeIdentity> identitySource;
   private com.example.jtorrent.identity.NodeIdentity ownIdentity;
   private final java.util.concurrent.atomic.AtomicInteger noiseConnections =
@@ -409,9 +413,14 @@ public class TorrentSession implements PeerControl, TransferView {
 
   /** DHT environment: the session's periodic runner and a state file next to the download state. */
   private com.example.jtorrent.dht.DhtSettings dhtSettings() {
-    return com.example.jtorrent.dht.DhtSettings.onPort(config.getDhtPort())
+    com.example.jtorrent.dht.DhtSettings settings = com.example.jtorrent.dht.DhtSettings.onPort(config.getDhtPort())
         .timer(chokeTimer)
         .stateFile(Paths.get(config.getStateDirectory(), "dht.state"));
+    com.example.jtorrent.utp.UdpPort port = udpPort();
+    if (port != null && port.localPort() == config.getDhtPort()) {
+      settings.sharing(port); // BEP 29: uTP and the DHT on one socket
+    }
+    return settings;
   }
 
   /**
@@ -452,6 +461,10 @@ public class TorrentSession implements PeerControl, TransferView {
       if (ownListener != null) {
         ownListener.close();
         ownListener = null;
+      }
+      if (ownUdpPort != null) {
+        ownUdpPort.close();
+        ownUdpPort = null;
       }
 
       // Shutdown connection manager (closes all peer connections)
@@ -643,6 +656,7 @@ public class TorrentSession implements PeerControl, TransferView {
     // Fetch metadata using BEP-9
     logger.info("Starting metadata exchange via BEP-9 (ut_metadata)...");
     MetadataFetcher fetcher = new MetadataFetcher(magnet.getInfoHash(), getPeerId(), config, logger);
+    fetcher.useTransports(transports());
     if (linkSender != null) {
       com.example.jtorrent.identity.NodeIdentity me = identity();
       if (me == null) {
@@ -1406,6 +1420,44 @@ public class TorrentSession implements PeerControl, TransferView {
    */
   public void useIdentitySource(java.util.function.Supplier<com.example.jtorrent.identity.NodeIdentity> source) {
     this.identitySource = source;
+  }
+
+  /**
+   * Where the UDP port shared by uTP and the DHT comes from (the manager's); without one the session binds its own
+   * next to its own listener.
+   *
+   * @param source gives the port, or null while there is none
+   */
+  public void useUdpPortSource(java.util.function.Supplier<com.example.jtorrent.utp.UdpPort> source) {
+    this.udpPortSource = source;
+  }
+
+  private com.example.jtorrent.utp.UdpPort udpPort() {
+    java.util.function.Supplier<com.example.jtorrent.utp.UdpPort> source = udpPortSource;
+    return source != null ? source.get() : ownUdpPort;
+  }
+
+  /** The transports to dial peers over, in order, as the {@code transport} setting says. */
+  private List<java.util.function.Supplier<java.net.Socket>> transports() {
+    String mode = config.getTransport();
+    List<java.util.function.Supplier<java.net.Socket>> list = new ArrayList<>();
+    if (!"utp".equals(mode)) {
+      list.add(java.net.Socket::new);
+    }
+    com.example.jtorrent.utp.UdpPort port = "tcp".equals(mode) ? null : udpPort();
+    if (port != null) {
+      list.add(port.utp()::newSocket);
+    }
+    return list;
+  }
+
+  /**
+   * How many connections ran over uTP.
+   *
+   * @return the count since the session started
+   */
+  public int utpConnectionCount() {
+    return utpConnections.get();
   }
 
   /**
@@ -2226,6 +2278,14 @@ public class TorrentSession implements PeerControl, TransferView {
     } catch (IOException e) {
       logger.error("[UPLOAD] Failed to start incoming peer listener on port %d: %s", port, e.getMessage());
     }
+    if (ownListener != null && !"tcp".equals(config.getTransport())) {
+      try {
+        ownUdpPort = com.example.jtorrent.utp.UdpPort.bind(new InetSocketAddress(port));
+        ownUdpPort.utp().onAccept(ownListener::serveAccepted);
+      } catch (java.net.SocketException e) {
+        logger.warn("uTP is off: UDP port %d could not be bound: %s", port, e.getMessage());
+      }
+    }
   }
 
   /**
@@ -2694,6 +2754,7 @@ public class TorrentSession implements PeerControl, TransferView {
       peer.setClock(clock);
       peer.setBandwidthLimiter(bandwidthLimiter, torrentId);
       peer.setEncryptionMode(config.getEncryption());
+      peer.useTransports(transports());
       if (isLinkSender(peerAddress)) {
         com.example.jtorrent.identity.NodeIdentity me = identity();
         if (me == null) {
@@ -2706,6 +2767,9 @@ public class TorrentSession implements PeerControl, TransferView {
       peer.connect(peerAddress, config.getConnectionTimeoutMs());
       if (peer.isNoise()) {
         noiseConnections.incrementAndGet();
+      }
+      if (peer.isUtp()) {
+        utpConnections.incrementAndGet();
       }
       logger.info("Connected to peer: %s", peerAddress);
 

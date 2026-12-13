@@ -60,6 +60,7 @@ public class Config {
   private boolean seedAfterComplete = true;
   private boolean pexEnabled = DEFAULT_PEX_ENABLED;
   private boolean lsdEnabled = DEFAULT_LSD_ENABLED;
+  private String transport = "auto";
   private int dhtPort = DEFAULT_DHT_PORT;
   private List<String> dhtBootstrapNodes = getDefaultBootstrapNodes();
 
@@ -130,6 +131,14 @@ public class Config {
     config.dhtEnabled = booleanValue(map, "dhtEnabled", config.dhtEnabled);
     config.pexEnabled = booleanValue(map, "pexEnabled", config.pexEnabled);
     config.lsdEnabled = booleanValue(map, "lsdEnabled", config.lsdEnabled);
+    if (map.containsKey("transport")) {
+      String transport = textValue(map, "transport", config.transport);
+      if (!TRANSPORTS.contains(transport)) {
+        throw new IllegalArgumentException("Invalid configuration: \"transport\" must be auto, tcp or utp but is \""
+            + transport + "\"");
+      }
+      config.transport = transport;
+    }
     config.logLevel = textValue(map, "logLevel", config.logLevel);
     config.blocklistPath = textValue(map, "blocklistPath", config.blocklistPath);
     config.logFile = textValue(map, "logFile", config.logFile);
@@ -256,6 +265,7 @@ public class Config {
     map.put("dhtEnabled", dhtEnabled);
     map.put("pexEnabled", pexEnabled);
     map.put("lsdEnabled", lsdEnabled);
+    map.put("transport", transport);
     map.put("logLevel", logLevel);
     if (logFile != null) {
       map.put("logFile", logFile);
@@ -440,6 +450,31 @@ public class Config {
 
   public void setLsdEnabled(boolean lsdEnabled) {
     this.lsdEnabled = lsdEnabled;
+  }
+
+  /** The values {@link #getTransport} may have. */
+  public static final java.util.List<String> TRANSPORTS = java.util.List.of("auto", "tcp", "utp");
+
+  /**
+   * How peers are dialled: {@code tcp}, {@code utp} (BEP 29, on the UDP port shared with the DHT), or {@code auto}
+   * (TCP, then uTP when TCP cannot connect). Incoming uTP is accepted unless this is {@code tcp}.
+   *
+   * @return auto, tcp or utp
+   */
+  public String getTransport() {
+    return transport;
+  }
+
+  /**
+   * Choose how peers are dialled.
+   *
+   * @param transport auto, tcp or utp
+   */
+  public void setTransport(String transport) {
+    if (!TRANSPORTS.contains(transport)) {
+      throw new IllegalArgumentException("transport must be auto, tcp or utp");
+    }
+    this.transport = transport;
   }
 
   public int getDhtPort() {
@@ -758,6 +793,7 @@ public class Config {
     copy.seedAfterComplete = this.seedAfterComplete;
     copy.pexEnabled = this.pexEnabled;
     copy.lsdEnabled = this.lsdEnabled;
+    copy.transport = this.transport;
     copy.dhtPort = this.dhtPort;
     copy.dhtBootstrapNodes = new ArrayList<>(this.dhtBootstrapNodes);
     copy.logLevel = this.logLevel;
@@ -809,6 +845,7 @@ public class Config {
     this.seedAfterComplete = other.seedAfterComplete;
     this.pexEnabled = other.pexEnabled;
     this.lsdEnabled = other.lsdEnabled;
+    this.transport = other.transport;
     this.dhtPort = other.dhtPort;
     this.dhtBootstrapNodes = new ArrayList<>(other.dhtBootstrapNodes);
     this.logLevel = other.logLevel;
