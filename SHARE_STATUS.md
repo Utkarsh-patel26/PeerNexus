@@ -21,7 +21,7 @@ Audit taken at commit `deb5b66`.
 | N7 LSD and direct dial | Done | ca2f21f |
 | N8 Noise transport | Done (relayed connections carry it from N12; see ⚠️) | `3bc5c11` (fixes `3832a4d`) |
 | N9 uTP | Done | `3660702` |
-| N10 hole punching | Done (the node that wants a direct connection through the relay is wired in N12; see ⚠️) | PENDING10 |
+| N10 hole punching | Done (the node that wants a direct connection through the relay is wired in N12; see ⚠️) | `a1dcee1` (CI fix `2606565`) |
 | N11 NAT emulator and matrix | Not started | |
 | N12 connection ladder | Not started | |
 | N13 doctor | Not started | |
