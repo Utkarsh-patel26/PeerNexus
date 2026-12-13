@@ -19,7 +19,7 @@ Audit taken at commit `deb5b66`.
 | N5 relay | Done (two bullets continue in N10 and N14, see the N5 section) | `34fee72` |
 | N6 DHT records | Done (receiving through the locator is wired in N12) | `6476b7f` |
 | N7 LSD and direct dial | Done | ca2f21f |
-| N8 Noise transport | Done (relayed connections carry it from N12; see ⚠️) | PENDING8 |
+| N8 Noise transport | Done (relayed connections carry it from N12; see ⚠️) | `3bc5c11` (fixes `3832a4d`) |
 | N9 uTP | Not started | |
 | N10 hole punching | Not started | |
 | N11 NAT emulator and matrix | Not started | |
