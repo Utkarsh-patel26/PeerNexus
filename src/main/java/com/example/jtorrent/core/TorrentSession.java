@@ -3602,10 +3602,27 @@ public class TorrentSession implements PeerControl, TransferView {
     }
   }
 
+  /** One lock per piece: two connections delivering the same block must not both complete (and announce) it. */
+  private final java.util.concurrent.ConcurrentHashMap<Integer, java.util.concurrent.locks.ReentrantLock> pieceLocks =
+      new java.util.concurrent.ConcurrentHashMap<>();
+
   /**
-   * Handle received piece data.
+   * Handle received piece data. Blocks of different pieces are handled in parallel; blocks of one piece one at a time,
+   * so that in the end game, when the same last block arrives from two connections together, the piece is verified
+   * and announced once.
    */
   private void handlePieceData(Message msg, int pieceIndex, InetSocketAddress from) throws Exception {
+    java.util.concurrent.locks.ReentrantLock lock = pieceLocks.computeIfAbsent(pieceIndex,
+        k -> new java.util.concurrent.locks.ReentrantLock());
+    lock.lock();
+    try {
+      handlePieceDataLocked(msg, pieceIndex, from);
+    } finally {
+      lock.unlock();
+    }
+  }
+
+  private void handlePieceDataLocked(Message msg, int pieceIndex, InetSocketAddress from) throws Exception {
     byte[] payload = msg.payload();
     if (payload.length < 8)
       return;
