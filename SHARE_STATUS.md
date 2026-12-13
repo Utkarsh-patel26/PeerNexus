@@ -18,7 +18,7 @@ Audit taken at commit `deb5b66`.
 | N4 receiving | Done | 4a `be644f2`, 4b `64540a4`, 4c `f02545d` |
 | N5 relay | Done (two bullets continue in N10 and N14, see the N5 section) | `34fee72` |
 | N6 DHT records | Done (receiving through the locator is wired in N12) | `6476b7f` |
-| N7 LSD and direct dial | Not started | |
+| N7 LSD and direct dial | Done | PENDING7 |
 | N8 Noise transport | Not started | |
 | N9 uTP | Not started | |
 | N10 hole punching | Not started | |
@@ -131,7 +131,14 @@ All mutants were reverted; the tree was clean afterwards.
 - ⚠️ `SenderLocator` is not yet what a receive session uses to find its peers: until the connection ladder (N12) wires it in, `get <link>` still dials the link's direct addresses only. Address candidates in the record stay empty until N7 supplies them.
 - ⚠️ The node that publishes is a separate DHT node on a free UDP port bootstrapped from the configured `dhtBootstrapNodes` (the existing setting), because each torrent session owns its own DHT node.
 
-### N7 to N18 and the installer pipeline
+### N7 LSD and direct dial (`discovery/LsdMessage`, `LocalServiceDiscovery`, `MulticastLsdTransport`; `TorrentSessionManager`, `TorrentSession`)
+- ✅ BEP 14 Local Service Discovery: the exact `BT-SEARCH * HTTP/1.1` layout with Host, Port, Infohash and cookie (`LsdMessageTest`, byte for byte), on 239.192.152.143:6771 and [ff15::efc0:988f]:6771 (`MulticastLsdTransport`, TTL 1, every multicast interface). Each torrent is announced when it starts and every 5 minutes, at most once a minute; a node answers another's announcement for a torrent it has (at most once per 10 seconds per torrent), so a node that starts seconds after another still hears of it; announcements heard before a download starts are remembered for 15 minutes and handed over when it starts. Hostile input: datagrams over 1400 bytes, malformed headers, port 0 or above 65535, bad hashes are dropped; at most 16 hashes per message, 20 messages per source per 10 seconds, bounded memory; a node ignores its own announcements by cookie (`LocalServiceDiscoveryTest`, 9).
+- ✅ LSD between two sessions with no internet: a link with no address and no relay is received byte-identical from a sender on the same (loopback) network, and the receiver's session lists the sender as a local peer (`LocalDiscoverySessionTest`). `lsdEnabled` (default true, in `config.example.json` and README) switches it off: then nothing is announced. The test transport is a loopback UDP network behind one interface (`LoopbackLsdNetwork`); nothing is skipped.
+- ⚠️ The real multicast transport is not exercised by a test: multicast routing on the CI runners and on Windows loopback is not dependable, so the tests use the loopback transport through the same `LsdTransport` interface. The live demo (N16/DoD) covers it on a real LAN.
+- ✅ The link's `a=` / `x.pe` candidates are dialled first, then peers on the local network, then tracker/DHT/PEX peers (`TorrentSession.dialOrder`, `DialOrderTest`), both for the metadata fetch and for the download; a local peer arriving mid-download triggers discovery at once instead of at the next 30-second round, and a magnet/link download without any peer yet waits for one (up to its metadata retries) instead of failing at once. Banned addresses are not taken from LSD; at most 64 local peers (`LocalPeersTest`).
+- ✅ DHT announce and get_peers stay on for shares: a session now announces its torrent in the DHT when it starts and every 30 minutes (before this, sessions only looked peers up and never announced, so other recipients could not find a sender or each other there) (`ShareDhtAnnounceTest`). Magnet downloads now bootstrap the DHT from the configured `dhtBootstrapNodes` instead of three hard-coded routers. PEX was already on for shares and stays on.
+
+### N8 to N18 and the installer pipeline
 Every bullet of these items is ❌ (nothing is implemented). The bullet lists are the spec's own; Phase 2 ticks them one by one in this file.
 
 ## 5. Open items carried over

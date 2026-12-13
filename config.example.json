@@ -10,6 +10,7 @@
   "stateDirectory": "./state",
   "seedAfterComplete": true,
   "dhtEnabled": true,
+  "lsdEnabled": true,
   "pexEnabled": true,
   "logLevel": "INFO",
   "logFile": "./logs/jtorrent.log",

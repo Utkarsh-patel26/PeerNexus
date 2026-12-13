@@ -741,6 +741,7 @@ cp config.example.json config.json
   // Peer discovery
   "dhtEnabled": true,
   "pexEnabled": true,
+  "lsdEnabled": true,                 // find peers on the local network (BEP 14): same-network transfers need no internet
 
   // Reaching this computer from the internet (see "Running a relay"; empty = LAN and direct connections only)
   "relays": [],                      // e.g. ["https://relay.example.org", "tcp://203.0.113.5:7700"]

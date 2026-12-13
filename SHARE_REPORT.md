@@ -31,6 +31,7 @@ nothing useful was written first, so the RED is an assertion and not a compile e
 | `6476b7f` | N6 BEP 44 DHT records, sender record, publisher, locator | `MutableItemTest` 5 failures and `ItemStoreTest` 7 on the stub (e.g. `expected 4a533d47... but was 0000...`); `DhtMutableItemsTest`: `nodes that took it` expected >= 2 but was 0, `NoSuchElement` on every get; `SenderRecordTest` 6 failures; `RecordPublisherTest` 3 failures and 2 `NoSuchElement`; `SenderLocatorTest`: `IOException: not implemented`; `AppServicesRelayTest`: `ConditionTimeout` (record never published) | 1740 / 26 |
 | `4b10746` | CI fix: PR Preview image build | `DockerContextGuardTest`: `[copied by the Dockerfile but excluded by .dockerignore]` | 2 |
 | `e7f83bb` | N5 follow-up: IPv6 address discovery | passed first time; mutants cutting the TCP or the UDP address to 4 bytes each failed it (`expected ::1 but was 0.0.0.0`-style failure at lines 70 and 72) | 1743 / 26 |
+| `PENDING7` | N7 LSD (BEP 14), candidates first, DHT announce | `LsdMessageTest`/`LocalServiceDiscoveryTest` 6 failures and 7 errors on the stubs (`NoSuchElement`, `ConditionTimeout`); the 10-second answer: `ConditionTimeout` (newcomer never heard the older node); `DialOrderTest` order mismatch; `LocalDiscoverySessionTest` `ConditionTimeout` (never completed); `ShareDhtAnnounceTest` `ConditionTimeout` (no peer in the DHT) | 1763 / 26 |
 
 ## N0a, N0b notes
 
@@ -172,3 +173,7 @@ Slips: `rootFolderName` in N4c was written after its test needed it (test-after 
 ## N6: DHT records
 
 Mutants killed: no signature check in the store (2 tests), lower sequence number accepted (4 tests), `put` token not checked, a reader that does not verify replies (**survived the first version of the tests**: nothing in them ever served a forged item; `aNodeThatAnswersWithAForgedItem...` now plants a lying node next to the target and the mutant fails it), no DHT fallback in the locator (2 tests), record not published when the relay connects, DHT switch ignored.
+
+## N7: LSD and direct dial
+
+Mutants killed (each in its own targeted run under `timeout 300`, file restored by a trap): LSD switch ignored, no announcement when a torrent starts, dial order reversed, no DHT announce at start, own cookie not dropped (3 tests), unserved torrent reported (2 tests), no per-source limit, banned LAN peer taken. Bug found while wiring: sessions never sent `announce_peer`, so nothing was ever announced in the DHT; magnet downloads bootstrapped from three hard-coded routers instead of the configured ones.

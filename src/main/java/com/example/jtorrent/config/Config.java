@@ -26,6 +26,7 @@ public class Config {
   private static final String DEFAULT_STATE_DIR = "./state";
   private static final boolean DEFAULT_DHT_ENABLED = true;
   private static final boolean DEFAULT_PEX_ENABLED = true;
+  private static final boolean DEFAULT_LSD_ENABLED = true;
   private static final int DEFAULT_DHT_PORT = 6881;
   /** How long a requested block may stay unanswered before it is asked for again. */
   public static final int DEFAULT_PIECE_TIMEOUT_MS = 15000;
@@ -58,6 +59,7 @@ public class Config {
   private boolean dhtEnabled = DEFAULT_DHT_ENABLED;
   private boolean seedAfterComplete = true;
   private boolean pexEnabled = DEFAULT_PEX_ENABLED;
+  private boolean lsdEnabled = DEFAULT_LSD_ENABLED;
   private int dhtPort = DEFAULT_DHT_PORT;
   private List<String> dhtBootstrapNodes = getDefaultBootstrapNodes();
 
@@ -127,6 +129,7 @@ public class Config {
     config.seedAfterComplete = booleanValue(map, "seedAfterComplete", config.seedAfterComplete);
     config.dhtEnabled = booleanValue(map, "dhtEnabled", config.dhtEnabled);
     config.pexEnabled = booleanValue(map, "pexEnabled", config.pexEnabled);
+    config.lsdEnabled = booleanValue(map, "lsdEnabled", config.lsdEnabled);
     config.logLevel = textValue(map, "logLevel", config.logLevel);
     config.blocklistPath = textValue(map, "blocklistPath", config.blocklistPath);
     config.logFile = textValue(map, "logFile", config.logFile);
@@ -252,6 +255,7 @@ public class Config {
     map.put("seedAfterComplete", seedAfterComplete);
     map.put("dhtEnabled", dhtEnabled);
     map.put("pexEnabled", pexEnabled);
+    map.put("lsdEnabled", lsdEnabled);
     map.put("logLevel", logLevel);
     if (logFile != null) {
       map.put("logFile", logFile);
@@ -423,6 +427,19 @@ public class Config {
 
   public void setPexEnabled(boolean pexEnabled) {
     this.pexEnabled = pexEnabled;
+  }
+
+  /**
+   * Whether torrents are announced to, and peers found on, the local network (BEP 14 Local Service Discovery).
+   *
+   * @return true by default
+   */
+  public boolean isLsdEnabled() {
+    return lsdEnabled;
+  }
+
+  public void setLsdEnabled(boolean lsdEnabled) {
+    this.lsdEnabled = lsdEnabled;
   }
 
   public int getDhtPort() {
@@ -740,6 +757,7 @@ public class Config {
     copy.dhtEnabled = this.dhtEnabled;
     copy.seedAfterComplete = this.seedAfterComplete;
     copy.pexEnabled = this.pexEnabled;
+    copy.lsdEnabled = this.lsdEnabled;
     copy.dhtPort = this.dhtPort;
     copy.dhtBootstrapNodes = new ArrayList<>(this.dhtBootstrapNodes);
     copy.logLevel = this.logLevel;
@@ -790,6 +808,7 @@ public class Config {
     this.dhtEnabled = other.dhtEnabled;
     this.seedAfterComplete = other.seedAfterComplete;
     this.pexEnabled = other.pexEnabled;
+    this.lsdEnabled = other.lsdEnabled;
     this.dhtPort = other.dhtPort;
     this.dhtBootstrapNodes = new ArrayList<>(other.dhtBootstrapNodes);
     this.logLevel = other.logLevel;

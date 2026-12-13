@@ -114,6 +114,7 @@ public class TorrentSessionManager {
 
     private void startNow(String hash, TorrentSession session) {
         ensureListener();
+        announceLocally(hash);
         executor.submit(() -> {
             if (!queue.isWanted(hash)) {
                 return; // paused, removed or shut down while this start was waiting for a thread
@@ -533,6 +534,63 @@ public class TorrentSessionManager {
         return !queueTicker.isShutdown();
     }
 
+    /**
+     * Use these transports for local network discovery instead of the multicast groups (tests use a loopback network).
+     * Call before the first torrent starts.
+     *
+     * @param transports the transports
+     */
+    public synchronized void useLocalDiscovery(List<com.example.jtorrent.discovery.LsdTransport> transports) {
+        this.lsdTransports = List.copyOf(transports);
+    }
+
+    private List<com.example.jtorrent.discovery.LsdTransport> lsdTransports;
+    private com.example.jtorrent.discovery.LocalServiceDiscovery localDiscovery;
+
+    /** Start local network discovery with the listener, when it is switched on. */
+    private void startLocalDiscovery() {
+        if (localDiscovery != null || listener == null || !config.isLsdEnabled()) {
+            return;
+        }
+        List<com.example.jtorrent.discovery.LsdTransport> transports = lsdTransports;
+        if (transports == null) {
+            transports = new java.util.ArrayList<>();
+            try {
+                transports.add(com.example.jtorrent.discovery.MulticastLsdTransport.ipv4());
+            } catch (java.io.IOException e) {
+                logger.info("Local network discovery over IPv4 is not available: %s", e.getMessage());
+            }
+            try {
+                transports.add(com.example.jtorrent.discovery.MulticastLsdTransport.ipv6());
+            } catch (java.io.IOException e) {
+                logger.info("Local network discovery over IPv6 is not available: %s", e.getMessage());
+            }
+        }
+        if (transports.isEmpty()) {
+            return;
+        }
+        localDiscovery = new com.example.jtorrent.discovery.LocalServiceDiscovery(transports, this::getListenPort,
+                this::servedInfoHashes, (hash, peer) -> {
+                    TorrentSession session = runningSessionFor(hash);
+                    if (session != null) {
+                        session.addLocalPeer(peer);
+                    }
+                }, System::currentTimeMillis, PeriodicRunner.system(), new java.security.SecureRandom());
+        localDiscovery.start();
+    }
+
+    /** Tell the local network at once that this torrent is here, and hand the session peers already heard. */
+    private void announceLocally(String hash) {
+        com.example.jtorrent.discovery.LocalServiceDiscovery discovery;
+        synchronized (this) {
+            discovery = localDiscovery;
+        }
+        if (discovery != null) {
+            byte[] infoHash = hexToBytes(hash);
+            Thread.ofVirtual().name("lsd-announce").start(() -> discovery.announce(infoHash));
+        }
+    }
+
     private synchronized void ensureListener() {
         if (listener != null) {
             return;
@@ -544,6 +602,7 @@ public class TorrentSessionManager {
         } catch (java.io.IOException e) {
             logger.error("Could not listen for incoming peers on port %d: %s", port, e.getMessage());
         }
+        startLocalDiscovery();
         refreshPortMapping();
     }
 
@@ -693,6 +752,10 @@ public class TorrentSessionManager {
             if (listener != null) {
                 listener.close();
                 listener = null;
+            }
+            if (localDiscovery != null) {
+                localDiscovery.close();
+                localDiscovery = null;
             }
         }
         try {

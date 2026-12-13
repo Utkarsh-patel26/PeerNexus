@@ -176,6 +176,12 @@ public class TorrentSession implements PeerControl, TransferView {
   private static final int LOCAL_METADATA_ID = 2;
   private static final int MAX_PEX_PEERS = 50;
   private volatile Runnable cancelPexTimer = () -> { };
+  private volatile Runnable cancelDhtAnnounceTimer = () -> { };
+  /** How often a torrent is announced in the DHT again (nodes forget announcements after about two hours). */
+  static final long DHT_ANNOUNCE_MILLIS = 30 * 60 * 1000L;
+  private static final int MAX_LOCAL_PEERS = 64;
+  private final java.util.Set<InetSocketAddress> localPeers = ConcurrentHashMap.newKeySet();
+  private final AtomicBoolean localPeersArrived = new AtomicBoolean();
   private volatile Runnable cancelKeepAliveTimer = () -> { };
   private volatile java.util.function.LongSupplier clock = System::currentTimeMillis;
   private static final long KEEP_ALIVE_ROUND_MILLIS = 30_000;
@@ -267,6 +273,8 @@ public class TorrentSession implements PeerControl, TransferView {
       if (config.isDhtEnabled() && dhtNode != null) {
         logger.info("Starting DHT node on port %d", config.getDhtPort());
         bootstrapDht(dhtNode);
+        cancelDhtAnnounceTimer = chokeTimer.schedule(DHT_ANNOUNCE_MILLIS, this::announceToDht);
+        Thread.ofVirtual().name("dht-announce").start(this::announceToDht);
       }
 
       // Start TUI
@@ -426,6 +434,7 @@ public class TorrentSession implements PeerControl, TransferView {
       selectionConfirmed.complete(null);
       cancelChokeTimer.run();
       cancelPexTimer.run();
+      cancelDhtAnnounceTimer.run();
       cancelKeepAliveTimer.run();
       stopSignal.countDown();
 
@@ -507,16 +516,13 @@ public class TorrentSession implements PeerControl, TransferView {
 
     // Discover peers from trackers and DHT
     logger.info("Discovering peers for metadata exchange...");
-    Set<InetSocketAddress> peers = new HashSet<>();
+    Set<InetSocketAddress> peers = new LinkedHashSet<>();
 
     // Start DHT if enabled
     if (config.isDhtEnabled()) {
       logger.info("Starting DHT for peer discovery...");
       dhtNode = new DhtNode(dhtSettings());
-      dhtNode.bootstrap(Arrays.asList(
-          new InetSocketAddress("router.bittorrent.com", 6881),
-          new InetSocketAddress("dht.transmissionbt.com", 6881),
-          new InetSocketAddress("router.utorrent.com", 6881)));
+      bootstrapDht(dhtNode);
 
       // Wait for DHT to bootstrap
       logger.info("Waiting for DHT to bootstrap...");
@@ -627,14 +633,7 @@ public class TorrentSession implements PeerControl, TransferView {
       }
     }
 
-    peers.addAll(initialPeers);
-    peers = withoutBanned(peers);
-    if (peers.isEmpty()) {
-      throw new IOException("No peers found for metadata exchange. "
-          + "Cannot download magnet link without peers.");
-    }
-
-    logger.info("Total peers discovered: %d", peers.size());
+    logger.info("Peers discovered for metadata: %d (plus %d from the link)", peers.size(), initialPeers.size());
 
     // Fetch metadata using BEP-9
     logger.info("Starting metadata exchange via BEP-9 (ut_metadata)...");
@@ -647,14 +646,21 @@ public class TorrentSession implements PeerControl, TransferView {
         logger.info("Metadata fetch failed, trying again in %d ms (attempt %d of %d)", metadataRetryDelayMillis,
             attempt, metadataRetries);
         try {
-          Thread.sleep(metadataRetryDelayMillis);
+          awaitLocalPeer(metadataRetryDelayMillis);
         } catch (InterruptedException e) {
           Thread.currentThread().interrupt();
           break;
         }
       }
+      localPeersArrived.set(false);
+      List<InetSocketAddress> candidates = new ArrayList<>(withoutBanned(dialOrder(initialPeers, localPeers, peers)));
+      if (candidates.isEmpty()) {
+        lastFailure = new IOException("No peers found for metadata exchange. "
+            + "Cannot download magnet link without peers.");
+        continue;
+      }
       try {
-        metadata = fetcher.fetchMetadata(new ArrayList<>(peers));
+        metadata = fetcher.fetchMetadata(candidates);
       } catch (IOException e) {
         lastFailure = e;
       }
@@ -1305,6 +1311,72 @@ public class TorrentSession implements PeerControl, TransferView {
    *
    * @param enabled false to use only the trackers the torrent itself names
    */
+  /**
+   * A peer on the local network announced this torrent (BEP 14).
+   *
+   * @param peer its address
+   */
+  public void addLocalPeer(InetSocketAddress peer) {
+    if (peer.getPort() < 1 || isBanned(peer) || localPeers.size() >= MAX_LOCAL_PEERS) {
+      return;
+    }
+    if (localPeers.add(peer)) {
+      logger.info("Found a peer on the local network: %s", peer);
+      localPeersArrived.set(true);
+      synchronized (localPeers) {
+        localPeers.notifyAll();
+      }
+    }
+  }
+
+  /** Wait up to the given time for a peer on the local network to turn up (returns at once if one did). */
+  private void awaitLocalPeer(long millis) throws InterruptedException {
+    synchronized (localPeers) {
+      if (!localPeersArrived.get()) {
+        localPeers.wait(millis);
+      }
+    }
+  }
+
+  /**
+   * The peers found on the local network.
+   *
+   * @return their addresses
+   */
+  public java.util.Set<InetSocketAddress> getLocalPeers() {
+    return java.util.Set.copyOf(localPeers);
+  }
+
+  /**
+   * The order peers are dialled in: the link's own candidates first, then peers on the local network, then the rest.
+   *
+   * @param candidates the addresses from the link
+   * @param local the peers found on the local network
+   * @param discovered the peers from trackers, the DHT and peer exchange
+   * @return all of them, each once, in that order
+   */
+  static java.util.Set<InetSocketAddress> dialOrder(java.util.Collection<InetSocketAddress> candidates,
+      java.util.Collection<InetSocketAddress> local, java.util.Collection<InetSocketAddress> discovered) {
+    java.util.Set<InetSocketAddress> order = new LinkedHashSet<>(candidates);
+    order.addAll(local);
+    order.addAll(discovered);
+    return order;
+  }
+
+  /** Announce this torrent in the DHT so recipients (and other recipients) find this computer there. */
+  private void announceToDht() {
+    DhtNode node = dhtNode;
+    if (node == null || !running.get() || !config.isDhtEnabled() || torrentFile == null || torrentFile.isPrivate()) {
+      return;
+    }
+    try {
+      node.announcePeer(torrentFile.infoHash(), config.getPort() > 0 ? config.getPort() : 6881);
+      logger.debug("Announced %s in the DHT", torrentFile.name());
+    } catch (RuntimeException e) {
+      logger.warn("DHT announce failed: %s", e.getMessage());
+    }
+  }
+
   public void setInitialPeers(java.util.Collection<InetSocketAddress> peers) {
     this.initialPeers = List.copyOf(peers);
   }
@@ -1817,8 +1889,7 @@ public class TorrentSession implements PeerControl, TransferView {
       logger.info("DHT disabled or not initialized");
     }
 
-    peers.addAll(initialPeers);
-    Set<InetSocketAddress> allowed = withoutBanned(peers);
+    Set<InetSocketAddress> allowed = withoutBanned(dialOrder(initialPeers, localPeers, peers));
     logger.info("Peer discovery complete: found %d total peer(s), %d after removing banned addresses",
         peers.size(), allowed.size());
     return allowed;
@@ -2301,7 +2372,7 @@ public class TorrentSession implements PeerControl, TransferView {
     logger.info("Starting download with peer workers...");
 
     // Discover initial peers
-    Set<InetSocketAddress> peers = new HashSet<>();
+    Set<InetSocketAddress> peers = new LinkedHashSet<>();
     try {
       Set<InetSocketAddress> discovered = discoverPeers();
       peers.addAll(discovered);
@@ -2318,7 +2389,8 @@ public class TorrentSession implements PeerControl, TransferView {
       long startTime = System.currentTimeMillis();
       while (running.get() && peers.isEmpty() && System.currentTimeMillis() - startTime < 30000) {
         try {
-          Thread.sleep(5000);
+          awaitLocalPeer(5000);
+          localPeersArrived.set(false);
           Set<InetSocketAddress> retry = discoverPeers();
           if (!retry.isEmpty()) {
             peers.addAll(retry);
@@ -2383,7 +2455,7 @@ public class TorrentSession implements PeerControl, TransferView {
         }
 
         // Periodic peer discovery every 30 seconds
-        if (now - lastPeerDiscovery > 30000) {
+        if (now - lastPeerDiscovery > 30000 || localPeersArrived.getAndSet(false)) {
           logger.info("Periodic peer discovery...");
           try {
             // Count active (non-completed) workers
