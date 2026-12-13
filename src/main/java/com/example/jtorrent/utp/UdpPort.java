@@ -2,8 +2,8 @@ package com.example.jtorrent.utp;
 
 import com.example.jtorrent.logging.Logger;
 import java.io.IOException;
-import java.net.DatagramPacket;
-import java.net.DatagramSocket;
+import com.example.jtorrent.net.DatagramLink;
+import com.example.jtorrent.net.SystemDatagramLink;
 import java.net.InetSocketAddress;
 import java.net.SocketException;
 import java.util.function.BiConsumer;
@@ -14,14 +14,9 @@ import java.util.function.BiConsumer;
  */
 public final class UdpPort implements AutoCloseable {
 
-  /** Largest datagram read. */
-  static final int MAX_DATAGRAM = 65_535;
-  /** Socket receive buffer asked for, so bursts of a full congestion window are not dropped by the OS. */
-  static final int RECEIVE_BUFFER_BYTES = 4 << 20;
-
   private static final Logger LOGGER = Logger.getLogger(UdpPort.class);
 
-  private final DatagramSocket socket;
+  private final DatagramLink link;
   private final UtpMultiplexer utp;
   private final Thread reader;
   private volatile BiConsumer<byte[], InetSocketAddress> other;
@@ -37,23 +32,23 @@ public final class UdpPort implements AutoCloseable {
    * @throws SocketException if it cannot be bound
    */
   public static UdpPort bind(InetSocketAddress address) throws SocketException {
-    DatagramSocket socket = new DatagramSocket(null);
-    try {
-      socket.setReuseAddress(false);
-      socket.setReceiveBufferSize(RECEIVE_BUFFER_BYTES);
-      socket.setSendBufferSize(RECEIVE_BUFFER_BYTES);
-      socket.bind(address);
-    } catch (SocketException e) {
-      socket.close();
-      throw e;
-    }
-    return new UdpPort(socket);
+    return over(SystemDatagramLink.bind(address));
   }
 
-  private UdpPort(DatagramSocket socket) {
-    this.socket = socket;
+  /**
+   * Carry uTP and the rest over any datagram link (the system's, or an emulated network's) on the system clock.
+   *
+   * @param link the port's link
+   * @return the port
+   */
+  public static UdpPort over(DatagramLink link) {
+    return new UdpPort(link);
+  }
+
+  private UdpPort(DatagramLink link) {
+    this.link = link;
     this.utp = UtpMultiplexer.onSystemClock(this::send);
-    this.reader = new Thread(this::readLoop, "udp-port-" + socket.getLocalPort());
+    this.reader = new Thread(this::readLoop, "udp-port-" + link.localPort());
     this.reader.setDaemon(true);
     this.reader.start();
   }
@@ -124,7 +119,7 @@ public final class UdpPort implements AutoCloseable {
    * @throws IOException if it cannot be sent
    */
   public void send(byte[] data, InetSocketAddress to) throws IOException {
-    socket.send(new DatagramPacket(data, data.length, to));
+    link.send(data, to);
   }
 
   /**
@@ -133,31 +128,35 @@ public final class UdpPort implements AutoCloseable {
    * @return the port number
    */
   public int localPort() {
-    return socket.getLocalPort();
+    return link.localPort();
   }
 
   private void readLoop() {
-    byte[] buffer = new byte[MAX_DATAGRAM];
     while (!closed) {
-      DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
+      DatagramLink.Received packet;
       try {
-        socket.receive(packet);
+        packet = link.receive();
       } catch (IOException e) {
         if (!closed) {
-          LOGGER.debug("UDP receive on port %d failed: %s", socket.getLocalPort(), e.getMessage());
+          LOGGER.debug("UDP receive on port %d failed: %s", link.localPort(), e.getMessage());
         }
         continue;
       }
-      InetSocketAddress from = new InetSocketAddress(packet.getAddress(), packet.getPort());
+      if (packet == null) {
+        return; // the link is closed
+      }
+      byte[] buffer = packet.data();
+      int length = packet.length();
+      InetSocketAddress from = packet.from();
       try {
-        if (!utp.offer(buffer, packet.getLength(), from)) {
-          BiConsumer<byte[], InetSocketAddress> handler = packet.getLength() >= 4
+        if (!utp.offer(buffer, length, from)) {
+          BiConsumer<byte[], InetSocketAddress> handler = length >= 4
               ? byMagic.get(java.nio.ByteBuffer.wrap(buffer, 0, 4).getInt()) : null;
           if (handler == null) {
             handler = other;
           }
           if (handler != null) {
-            handler.accept(java.util.Arrays.copyOf(buffer, packet.getLength()), from);
+            handler.accept(java.util.Arrays.copyOf(buffer, length), from);
           }
         }
       } catch (RuntimeException e) {
@@ -170,6 +169,6 @@ public final class UdpPort implements AutoCloseable {
   public void close() {
     closed = true;
     utp.close();
-    socket.close();
+    link.close();
   }
 }

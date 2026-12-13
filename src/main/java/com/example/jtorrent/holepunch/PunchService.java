@@ -1,5 +1,6 @@
 package com.example.jtorrent.holepunch;
 
+import com.example.jtorrent.net.TcpDialer;
 import com.example.jtorrent.relay.RelaySession;
 import com.example.jtorrent.utp.UdpPort;
 import com.example.jtorrent.utp.UtpSocket;
@@ -41,6 +42,7 @@ public final class PunchService implements AutoCloseable {
   private final LongSupplier nanos;
   private final RandomGenerator random;
   private final Duration punchTime;
+  private final TcpDialer dialer;
   private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(r -> {
     Thread t = new Thread(r, "punch-timer");
     t.setDaemon(true);
@@ -65,6 +67,23 @@ public final class PunchService implements AutoCloseable {
    */
   public PunchService(Supplier<UdpPort> udp, IntSupplier tcpPort, Supplier<List<Candidate>> local, LongSupplier nanos,
       RandomGenerator random, Duration punchTime) {
+    this(udp, tcpPort, local, nanos, random, punchTime, TcpDialer.system());
+  }
+
+  /**
+   * Create the service with another way to open TCP connections (an emulated network in tests).
+   *
+   * @param udp the shared UDP port, or null when uTP is off (then only TCP is tried)
+   * @param tcpPort the listening port TCP simultaneous opens leave from, or 0 to leave TCP out
+   * @param local this node's addresses
+   * @param nanos a monotonic clock
+   * @param random picks nonces
+   * @param punchTime how long the probes and attempts run
+   * @param dialer opens the TCP attempts
+   */
+  public PunchService(Supplier<UdpPort> udp, IntSupplier tcpPort, Supplier<List<Candidate>> local, LongSupplier nanos,
+      RandomGenerator random, Duration punchTime, TcpDialer dialer) {
+    this.dialer = dialer;
     this.udp = udp;
     this.tcpPort = tcpPort;
     this.local = local;
@@ -170,7 +189,7 @@ public final class PunchService implements AutoCloseable {
     }
     int tcp = tcpPort.getAsInt();
     if (tcp > 0) {
-      done.submit(() -> TcpPuncher.simultaneousOpen(tcp, go.remote(), punchTime));
+      done.submit(() -> TcpPuncher.simultaneousOpen(dialer, tcp, go.remote(), punchTime));
       started++;
     }
     if (started == 0) {

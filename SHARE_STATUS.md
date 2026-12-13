@@ -22,7 +22,7 @@ Audit taken at commit `deb5b66`.
 | N8 Noise transport | Done (relayed connections carry it from N12; see ⚠️) | `3bc5c11` (fixes `3832a4d`) |
 | N9 uTP | Done | `3660702` |
 | N10 hole punching | Done (the node that wants a direct connection through the relay is wired in N12; see ⚠️) | `a1dcee1` (CI fix `2606565`) |
-| N11 NAT emulator and matrix | Not started | |
+| N11 NAT emulator and matrix | Partly done: emulator, punch matrix and the real-kernel nightly are in; the share-level matrix (`ShareConnectivityIntegrationTest`) moves to N12, see below | PENDING11 |
 | N12 connection ladder | Not started | |
 | N13 doctor | Not started | |
 | N14 using it (CLI, REST, GUI) | Not started (only `ShareService` and `AppServices.shares()` exist) | |
@@ -180,7 +180,18 @@ All mutants were reverted; the tree was clean afterwards.
 - ⚠️ The node that *asks* for the direct connection (`PunchService.initiate`) is exercised by tests but nothing in the application calls it yet: `get <link>` through the relay and the ladder that tries paths in order arrive in N12. A punched connection still needs the Noise handshake on top (N12 does it, since the link names the sender).
 - ⚠️ No real NAT was available: the NAT behaviour (cone, symmetric, port prediction) is covered from N11, with an emulator; real routers only by the test plan (N18).
 
-### N11 to N18 and the installer pipeline
+### N11 NAT emulator and the punch matrix (`net/DatagramLink`, `SystemDatagramLink`, `TcpDialer`; test support `support/nat/`; `scripts/netns-nat-test.sh`; `nightly.yml`)
+
+- ✅ The seam: `UdpPort` now sits on a `DatagramLink` (the system's UDP socket is one, `SystemDatagramLink`) and the TCP punch dials through a `TcpDialer` (the system's is the default). `PeerConnection.useTransports` already took socket factories, so an emulated socket plugs in there too. Nothing else in production changed to make it testable.
+- ✅ `NatBox`: full cone, address-restricted, port-restricted, symmetric and an IPv6 stateful firewall; mapping timeout with refresh on send, sequential, random or port-preserving allocation, hairpinning on/off. The injected clock and a seeded generator make every run the same (`NatBoxTest`, a manual clock moves time).
+- ✅ `NatNetwork`: nodes on the public network or behind a chain of devices (a home router, a home router behind a carrier-grade NAT, a firewall), UDP delivery with loss and latency, TCP connection attempts with SYN retransmission, so that listening, refused-by-filter and the two SYNs crossing (simultaneous open) behave as on the real thing; emulated sockets with streams, timeouts and close (`NatNetworkTest`). Two households with the same private address behind one carrier are kept apart.
+- ✅ `PunchMatrixTest`: thirteen network pairs, each tried over UDP alone and over TCP alone through the real `PunchService`, `UdpPuncher`, `TcpPuncher` and `Reflexive` (the emulated relay answers "which address did this come from"): public, full cone, address- and port-restricted, symmetric, carrier-grade (cone and symmetric), IPv6 firewall. Expected: cone pairs connect; a symmetric NAT connects over UDP to full-cone and address-restricted peers (the probe it sends opens the way and the address it comes from is the one dialled) but not to a port-restricted one; symmetric with symmetric, carrier-grade symmetric on both sides and carrier-grade symmetric against a port-restricted home fail cleanly within the time and leave the relay as the path; both IPv6 firewalls connect. TCP needs a port-preserving NAT (the mapped port is the one the relay saw the UDP port at), so a symmetric NAT never connects over TCP.
+- Mutants killed: port filter weakened to address-only (2 pairs flip), symmetric mapped like a cone (6 flip), households mixed up, hairpin ignored, loss ignored, crossing SYNs never matched.
+- ✅ `scripts/netns-nat-test.sh` and the nightly job `real-nat`: six network namespaces (relay, internet router, two NAT routers, two hosts), the kernel's iptables MASQUERADE as cone and `--random-fully` as symmetric. Phase `nat` checks the kernel really maps as `NatBox` assumes and punches UDP through it (cone/cone connects, symmetric/symmetric does not). The topology part was run for real in WSL (namespaces, veth pairs, routing, forwarding, clean-up) and the Python helpers were run there on loopback; the iptables part has **not** run anywhere yet (this WSL has no iptables or JDK), so the first nightly is its first run.
+- ➡️ Phase `peernexus` (relay plus real sharing and receiving nodes in the namespaces) needs `peernexus share`, which comes with N14; until then it reports that plainly, and the nightly runs `--phase nat` only. N14 switches the job to `--phase all`.
+- ➡️ moved to N12: `ShareConnectivityIntegrationTest` (share, link, byte-identical download per network pair, with the path asserted; both sides on carrier-grade NAT through the relay; the sender's network changing mid-transfer; the relay restarting; three recipients swarming). It needs the connection ladder and the relayed transfer, which are N12; writing it before would only test paths that cannot exist yet.
+
+### N12 to N18 and the installer pipeline
 Every bullet of these items is ❌ (nothing is implemented). The bullet lists are the spec's own; Phase 2 ticks them one by one in this file.
 
 ## 5. Open items carried over

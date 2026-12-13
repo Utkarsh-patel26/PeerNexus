@@ -1,9 +1,8 @@
 package com.example.jtorrent.holepunch;
 
+import com.example.jtorrent.net.TcpDialer;
 import java.io.IOException;
-import java.net.InetSocketAddress;
 import java.net.Socket;
-import java.net.StandardSocketOptions;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
@@ -35,27 +34,29 @@ public final class TcpPuncher {
    */
   public static Optional<Socket> simultaneousOpen(int localPort, List<Candidate> remote, Duration timeout)
       throws InterruptedException {
+    return simultaneousOpen(TcpDialer.system(), localPort, remote, timeout);
+  }
+
+  /**
+   * Connect to the other node from the given local port through a dialer.
+   *
+   * @param dialer opens each attempt
+   * @param localPort the port this node listens on
+   * @param remote the other node's addresses, in the order to try them
+   * @param timeout how long to keep trying
+   * @return the connected socket, or empty if no attempt worked
+   * @throws InterruptedException if the thread is interrupted
+   */
+  public static Optional<Socket> simultaneousOpen(TcpDialer dialer, int localPort, List<Candidate> remote,
+      Duration timeout) throws InterruptedException {
     long deadline = System.nanoTime() + timeout.toNanos();
     while (System.nanoTime() < deadline) {
       for (Candidate c : remote.subList(0, Math.min(Candidate.MAX, remote.size()))) {
-        Socket socket = new Socket();
         try {
-          socket.setReuseAddress(true);
-          try {
-            socket.setOption(StandardSocketOptions.SO_REUSEPORT, true);
-          } catch (UnsupportedOperationException | IOException e) {
-            // not everywhere: SO_REUSEADDR is enough where the listener shares the port
-          }
-          socket.bind(new InetSocketAddress(localPort));
           long left = Math.max(1, (deadline - System.nanoTime()) / 1_000_000);
-          socket.connect(c.address(), (int) Math.min(ATTEMPT_MILLIS, left));
-          return Optional.of(socket);
+          return Optional.of(dialer.dial(localPort, c.address(), (int) Math.min(ATTEMPT_MILLIS, left)));
         } catch (IOException e) {
-          try {
-            socket.close();
-          } catch (IOException ignored) {
-            // nothing to close
-          }
+          // refused, filtered or timed out: the next candidate, and the next round
         }
       }
       Thread.sleep(PAUSE_MILLIS);
