@@ -25,7 +25,7 @@ Audit taken at commit `deb5b66`.
 | N11 NAT emulator and matrix | Partly done: emulator, punch matrix and the real-kernel nightly are in; the share-level matrix (`ShareConnectivityIntegrationTest`) moves to N12, see below | `88a8f7a` |
 | N12 connection ladder | Done for the paths that exist (relay-carried transfer, background punch and upgrade, fallback, Noise on every discovered peer); the emulator-driven share matrix is open, see below | `a238b4d` |
 | N13 reachability doctor | Done (CLI, REST, GUI menu and status bar) | `79a9004` |
-| N14 My shares | Done (REST, CLI, GUI window) | PENDING14 |
+| N14 My shares | Done (REST, CLI, GUI window) | `034d3f9` |
 | N15 private shares | Not started (the link carries `k=`, nothing uses it) | |
 | N16 performance | Not started (one 2 GiB hashing stress test from N2) | |
 | Installer pipeline | Not started | |
@@ -225,6 +225,7 @@ All mutants were reverted; the tree was clean afterwards.
 - ✅ REST: `GET/POST /api/shares`, `GET/DELETE /api/shares/{hash}`, `POST .../pause`, `POST .../resume`, `PUT .../terms`; `POST` only below the folders in `sharedRoots` (paths resolved with `toRealPath`, so `..` and symbolic links cannot leave a root; empty list = off, 403). CLI `shares [--json]`. GUI: Tools > My shares.
 - Tests: `ShareStatsTest` (4), `ShareLifecycleTest` (7), `ShareEndpointTest` (6, real headless server), `SharesPresenterTest` (3).
 - Mutants killed: root check without the prefix test, expiry off by one, max copies off by one, copy detection by cardinality, restore starting paused shares, resume allowed for changed content.
+- Test stability (found while verifying N14, fixed in the same commit): `ConnectionLadderIntegrationTest` now turns local discovery off (peers found on this machine's LAN made the relay-only run slow and non-deterministic); `PexSessionTest` fired B's exchange round in the same poll in which it asserted that A knew only B, and its nodes took one another for PeerNexus nodes to reconnect over Noise (one shared state folder, one identity); `CliDoctorIntegrationTest` retries when its port number is taken. `NatNetworkTest.twoHostsBehindPortRestrictedRoutersThatConnectToEachOtherAtOnceGetOneConnection` timed out once in a full run (not seen again in 4 isolated runs and 3 full runs): open.
 - ➡️ Open: "finished" is counted from the peer's bitfield at the 60 s check, so a recipient that finishes and leaves within a minute is missed (the limit then stops later than asked); no GUI test (JavaFX dialog has no TestFX test); the GUI cannot set limits yet (REST only); private shares are N15.
 
 ### N15 to N18 and the installer pipeline
