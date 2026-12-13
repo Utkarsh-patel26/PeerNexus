@@ -1,6 +1,6 @@
 ﻿# SHARE_REPORT
 
-Branch: `feat/share` (from `main`, which contains the merged `fix/placeholders-and-wiring`). Not pushed.
+Branch: `feat/share` (from `main`, which contains the merged `fix/placeholders-and-wiring`). Pushed; PR #3 to `main`.
 Workflow as in FIX_REPORT.md: RED test, implementation, a full `mvn -B clean verify -Dbuild.dir=target-cli`
 (0 failures / 0 errors / 0 skipped) on the item's own tree, one commit per item. Each commit's row below is filled in
 by the next commit, which knows its hash. Where a new class had to exist for a test to compile, a stub that returns
