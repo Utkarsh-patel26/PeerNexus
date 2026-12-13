@@ -22,7 +22,7 @@ Audit taken at commit `deb5b66`.
 | N8 Noise transport | Done (relayed connections carry it from N12; see ⚠️) | `3bc5c11` (fixes `3832a4d`) |
 | N9 uTP | Done | `3660702` |
 | N10 hole punching | Done (the node that wants a direct connection through the relay is wired in N12; see ⚠️) | `a1dcee1` (CI fix `2606565`) |
-| N11 NAT emulator and matrix | Partly done: emulator, punch matrix and the real-kernel nightly are in; the share-level matrix (`ShareConnectivityIntegrationTest`) moves to N12, see below | PENDING11 |
+| N11 NAT emulator and matrix | Partly done: emulator, punch matrix and the real-kernel nightly are in; the share-level matrix (`ShareConnectivityIntegrationTest`) moves to N12, see below | `88a8f7a` |
 | N12 connection ladder | Not started | |
 | N13 doctor | Not started | |
 | N14 using it (CLI, REST, GUI) | Not started (only `ShareService` and `AppServices.shares()` exist) | |
