@@ -25,6 +25,8 @@ public final class UdpPort implements AutoCloseable {
   private final UtpMultiplexer utp;
   private final Thread reader;
   private volatile BiConsumer<byte[], InetSocketAddress> other;
+  private final java.util.Map<Integer, BiConsumer<byte[], InetSocketAddress>> byMagic =
+      new java.util.concurrent.ConcurrentHashMap<>();
   private volatile boolean closed;
 
   /**
@@ -80,6 +82,30 @@ public final class UdpPort implements AutoCloseable {
   }
 
   /**
+   * Send datagrams that start with these four bytes to a handler instead of the DHT (hole-punch probes, address
+   * discovery answers). The bytes must not look like uTP (the first byte's low nibble is not 1).
+   *
+   * @param magic four bytes
+   * @param handler gets each datagram and its sender
+   */
+  public void onMagic(byte[] magic, BiConsumer<byte[], InetSocketAddress> handler) {
+    if (magic.length != 4 || UtpPacket.looksLikeUtp(java.util.Arrays.copyOf(magic, UtpPacket.HEADER_SIZE),
+        UtpPacket.HEADER_SIZE)) {
+      throw new IllegalArgumentException("A magic of four bytes that is not uTP is needed");
+    }
+    byMagic.put(java.nio.ByteBuffer.wrap(magic).getInt(), handler);
+  }
+
+  /**
+   * Stop handing datagrams with this magic to a handler.
+   *
+   * @param magic the four bytes given to {@link #onMagic}
+   */
+  public void removeMagic(byte[] magic) {
+    byMagic.remove(java.nio.ByteBuffer.wrap(magic).getInt());
+  }
+
+  /**
    * Stop sending datagrams to this handler.
    *
    * @param handler the handler attached before
@@ -125,7 +151,11 @@ public final class UdpPort implements AutoCloseable {
       InetSocketAddress from = new InetSocketAddress(packet.getAddress(), packet.getPort());
       try {
         if (!utp.offer(buffer, packet.getLength(), from)) {
-          BiConsumer<byte[], InetSocketAddress> handler = other;
+          BiConsumer<byte[], InetSocketAddress> handler = packet.getLength() >= 4
+              ? byMagic.get(java.nio.ByteBuffer.wrap(buffer, 0, 4).getInt()) : null;
+          if (handler == null) {
+            handler = other;
+          }
           if (handler != null) {
             handler.accept(java.util.Arrays.copyOf(buffer, packet.getLength()), from);
           }

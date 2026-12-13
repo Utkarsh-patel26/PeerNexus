@@ -183,6 +183,7 @@ public class TorrentSession implements PeerControl, TransferView {
   private static final long PEX_ROUND_MILLIS = 60_000;
   private static final int LOCAL_PEX_ID = 1;
   private static final int LOCAL_METADATA_ID = 2;
+  private static final int LOCAL_HOLEPUNCH_ID = 3;
   private static final int MAX_PEX_PEERS = 50;
   private volatile Runnable cancelPexTimer = () -> { };
   private volatile Runnable cancelDhtAnnounceTimer = () -> { };
@@ -201,6 +202,7 @@ public class TorrentSession implements PeerControl, TransferView {
   private static final class PexPeer {
     volatile int remoteId;
     volatile int remoteMetadataId;
+    volatile int remoteHolepunchId;
     final java.util.concurrent.atomic.AtomicInteger metadataRequests = new java.util.concurrent.atomic.AtomicInteger();
     volatile InetSocketAddress listenAddress;
     final Set<InetSocketAddress> sent = ConcurrentHashMap.newKeySet();
@@ -1106,6 +1108,9 @@ public class TorrentSession implements PeerControl, TransferView {
     if (metadata != null) {
       extensions.put("ut_metadata", LOCAL_METADATA_ID);
     }
+    if (holepunchAllowed()) {
+      extensions.put(com.example.jtorrent.holepunch.HolepunchMessage.NAME, LOCAL_HOLEPUNCH_ID);
+    }
     try {
       peer.send(com.example.jtorrent.peer.ExtendedMessage
           .createHandshake(extensions, metadata == null ? 0 : metadata.size(),
@@ -1145,6 +1150,10 @@ public class TorrentSession implements PeerControl, TransferView {
             && m.get("ut_metadata") instanceof Long id && id > 0 && id < 256) {
           state.remoteMetadataId = id.intValue();
         }
+        if (handshake.get("m") instanceof java.util.Map<?, ?> m
+            && m.get(com.example.jtorrent.holepunch.HolepunchMessage.NAME) instanceof Long id && id > 0 && id < 256) {
+          state.remoteHolepunchId = id.intValue();
+        }
         if (state.listenAddress == null && handshake.get("p") instanceof Long port && port > 0 && port < 65536
             && remote.getAddress() != null) {
           state.listenAddress = new InetSocketAddress(remote.getAddress(), port.intValue());
@@ -1152,7 +1161,9 @@ public class TorrentSession implements PeerControl, TransferView {
       } else if (extended.getExtensionId() == LOCAL_METADATA_ID) {
         answerMetadataRequest(peer, state, extended);
       } else if (extended.getExtensionId() == LOCAL_PEX_ID && pexAllowed()) {
-        onPexPeers(com.example.jtorrent.peer.UtPex.decode(extended.getPayload()), remote);
+        onPexPeers(com.example.jtorrent.peer.UtPex.decode(extended.getPayload()), remote, peer);
+      } else if (extended.getExtensionId() == LOCAL_HOLEPUNCH_ID && holepunchAllowed()) {
+        onHolepunch(peer, state, extended);
       }
     } catch (Exception e) {
       logger.warn("Ignoring a bad extension message from %s: %s", remote, e.getMessage());
@@ -1174,7 +1185,8 @@ public class TorrentSession implements PeerControl, TransferView {
   }
 
   /** Peers a neighbour told us about go through the same checks as tracker peers before they are dialled. */
-  private void onPexPeers(com.example.jtorrent.peer.UtPex.Message message, InetSocketAddress from) {
+  private void onPexPeers(com.example.jtorrent.peer.UtPex.Message message, InetSocketAddress from,
+      PeerConnection source) {
     int accepted = 0;
     for (InetSocketAddress candidate : message.added()) {
       if (accepted >= MAX_PEX_PEERS) {
@@ -1185,9 +1197,101 @@ public class TorrentSession implements PeerControl, TransferView {
         continue;
       }
       accepted++;
+      pexSource.put(candidate, source);
       deferPeer(candidate);
     }
     logger.info("Peer exchange from %s: %d new peer(s) of %d", from, accepted, message.added().size());
+  }
+
+  /** Where peers learned through peer exchange were learned from, so a peer that cannot be reached can be asked for. */
+  private final java.util.Map<InetSocketAddress, PeerConnection> pexSource = new ConcurrentHashMap<>();
+  /** Peers a hole punch was already tried for: one attempt each, so a failure never loops. */
+  private final Set<InetSocketAddress> holepunchTried = ConcurrentHashMap.newKeySet();
+  private final com.example.jtorrent.holepunch.HolepunchRendezvous rendezvous =
+      new com.example.jtorrent.holepunch.HolepunchRendezvous(this::holepunchPeer, this::isKnownPeer);
+
+  /** BEP 55 needs a UDP port to punch from, and, like peer exchange, is not used on a private torrent. */
+  private boolean holepunchAllowed() {
+    return pexAllowed() && udpPort() != null;
+  }
+
+  private boolean isKnownPeer(InetSocketAddress address) {
+    return pexSource.containsKey(address) || activePeers.containsKey(address)
+        || pexPeers.values().stream().anyMatch(p -> address.equals(p.listenAddress));
+  }
+
+  /** The connected peer that listens at an address and speaks ut_holepunch, as the rendezvous logic sees it. */
+  private com.example.jtorrent.holepunch.HolepunchRendezvous.Peer holepunchPeer(InetSocketAddress address) {
+    for (java.util.Map.Entry<PeerConnection, PexPeer> entry : pexPeers.entrySet()) {
+      PeerConnection connection = entry.getKey();
+      PexPeer state = entry.getValue();
+      if (address.equals(state.listenAddress) && connection.isConnected()) {
+        return holepunchAdapter(connection, state);
+      }
+    }
+    return null;
+  }
+
+  private com.example.jtorrent.holepunch.HolepunchRendezvous.Peer holepunchAdapter(PeerConnection connection,
+      PexPeer state) {
+    return new com.example.jtorrent.holepunch.HolepunchRendezvous.Peer() {
+      @Override
+      public boolean supportsHolepunch() {
+        return state.remoteHolepunchId > 0;
+      }
+
+      @Override
+      public void send(com.example.jtorrent.holepunch.HolepunchMessage message) throws IOException {
+        connection.send(new com.example.jtorrent.peer.ExtendedMessage(state.remoteHolepunchId, message.encode())
+            .toMessage());
+      }
+    };
+  }
+
+  /** A peer could not be reached: ask the peer that told us about it to introduce us (once). */
+  private void askForHolepunch(InetSocketAddress target) {
+    PeerConnection source = pexSource.get(target);
+    if (source == null || !holepunchAllowed() || !source.isConnected() || !holepunchTried.add(target)) {
+      return;
+    }
+    PexPeer state = pexPeers.get(source);
+    if (state == null || state.remoteHolepunchId <= 0) {
+      return;
+    }
+    try {
+      holepunchAdapter(source, state).send(new com.example.jtorrent.holepunch.HolepunchMessage(
+          com.example.jtorrent.holepunch.HolepunchMessage.RENDEZVOUS, target, 0));
+      logger.info("Asked %s to introduce us to %s", source.getRemoteAddress(), target);
+    } catch (IOException e) {
+      logger.warn("Could not ask for a hole punch to %s: %s", target, e.getMessage());
+    }
+  }
+
+  /** A ut_holepunch message: a request to introduce two peers (we are the middle one), or the signal to connect. */
+  private void onHolepunch(PeerConnection peer, PexPeer state, com.example.jtorrent.peer.ExtendedMessage extended)
+      throws IOException {
+    java.util.Optional<com.example.jtorrent.holepunch.HolepunchMessage> parsed =
+        com.example.jtorrent.holepunch.HolepunchMessage.decode(extended.getPayload());
+    if (parsed.isEmpty()) {
+      return;
+    }
+    com.example.jtorrent.holepunch.HolepunchMessage message = parsed.get();
+    switch (message.type()) {
+      case com.example.jtorrent.holepunch.HolepunchMessage.RENDEZVOUS -> {
+        if (state.listenAddress != null) {
+          rendezvous.handle(holepunchAdapter(peer, state), state.listenAddress, message);
+        }
+      }
+      case com.example.jtorrent.holepunch.HolepunchMessage.CONNECT -> {
+        InetSocketAddress target = message.address();
+        if (!isBanned(target) && !isOwnListener(target) && !activePeers.containsKey(target) && running.get()) {
+          holepunchTried.add(target);
+          logger.info("Introduced to %s: connecting now", target);
+          Thread.ofVirtual().name("holepunch-" + target).start(() -> downloadFromPeer(target));
+        }
+      }
+      default -> logger.info("Hole punch to %s failed: error %d", message.address(), message.errorCode());
+    }
   }
 
   private boolean isOwnListener(InetSocketAddress candidate) {
@@ -1212,7 +1316,7 @@ public class TorrentSession implements PeerControl, TransferView {
     java.util.Map<InetSocketAddress, Integer> current = new java.util.LinkedHashMap<>();
     for (ActivePeer active : activePeers.values()) {
       if (active.isConnected() && !isBanned(active.getAddress())) {
-        current.put(active.getAddress(), 0x10 | (active.getConnection().isPeerSeeder() ? 0x02 : 0));
+        current.put(active.getAddress(), 0x10 | (active.getConnection().isPeerSeeder() ? 0x02 : 0) | (holepunchAllowed() ? 0x0c : 0));
       }
     }
     for (java.util.Map.Entry<PeerConnection, PexPeer> entry : pexPeers.entrySet()) {
@@ -3235,6 +3339,9 @@ public class TorrentSession implements PeerControl, TransferView {
 
     Exception e) {
       logger.warn("Failed to connect to peer %s: %s", peerAddress, e.getMessage());
+      if (peer == null || !peer.isConnected()) {
+        askForHolepunch(peerAddress);
+      }
       if (peer != null) {
         try {
           peer.close();

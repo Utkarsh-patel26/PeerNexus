@@ -35,7 +35,7 @@ class MulticastLsdTransportTest {
         }
     }
 
-    private static void roundTrip(boolean ipv6) throws Exception {
+    private static LsdMessage roundTrip(boolean ipv6) throws Exception {
         Pair pair = pair(ipv6);
         try {
             String host = ipv6 ? LsdMessage.IPV6_HOST : LsdMessage.IPV4_HOST;
@@ -66,6 +66,7 @@ class MulticastLsdTransportTest {
             if (!pair.realMulticast()) {
                 assertThat(pair.joinFailure()).as("why the real group could not be joined").isNotBlank();
             }
+            return parsed;
         } finally {
             pair.a().close();
             pair.b().close();
@@ -74,12 +75,16 @@ class MulticastLsdTransportTest {
 
     @Test
     void anIpv4AnnouncementReachesAnotherMemberOfTheGroup() throws Exception {
-        roundTrip(false);
+        LsdMessage heard = roundTrip(false);
+
+        assertThat(heard.infoHashes()).containsExactly(HASH);
     }
 
     @Test
     void anIpv6AnnouncementReachesAnotherMemberOfTheGroup() throws Exception {
-        roundTrip(true);
+        LsdMessage heard = roundTrip(true);
+
+        assertThat(heard.infoHashes()).containsExactly(HASH);
     }
 
     @Test

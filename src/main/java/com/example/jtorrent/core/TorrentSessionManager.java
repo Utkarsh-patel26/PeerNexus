@@ -539,6 +539,7 @@ public class TorrentSessionManager {
     private com.example.jtorrent.identity.NodeIdentity identity;
     private final Object identityLock = new Object();
     private volatile com.example.jtorrent.utp.UdpPort udpPort;
+    private volatile java.util.function.Predicate<java.net.Socket> inboundTaker;
 
     /**
      * The UDP port that carries uTP (and the DHT when it runs on the same port number).
@@ -640,6 +641,38 @@ public class TorrentSessionManager {
         }
     }
 
+    /**
+     * Let something look at each incoming uTP connection first (a hole punch waiting for the other node takes its
+     * connection; every other one is served as usual).
+     *
+     * @param taker returns true when it took the connection
+     */
+    public void takeInboundFirst(java.util.function.Predicate<java.net.Socket> taker) {
+        this.inboundTaker = taker;
+    }
+
+    /**
+     * Serve a connection that was made some other way (a hole punch, a relay session) as an incoming peer.
+     *
+     * @param socket the connected socket; it is closed if nothing is listening
+     */
+    public void serveInbound(java.net.Socket socket) {
+        InboundListener current;
+        synchronized (this) {
+            ensureListener();
+            current = listener;
+        }
+        if (current != null) {
+            current.serveAccepted(socket);
+        } else {
+            try {
+                socket.close();
+            } catch (java.io.IOException ignored) {
+                // closing anyway
+            }
+        }
+    }
+
     private synchronized void ensureListener() {
         if (listener != null) {
             return;
@@ -655,7 +688,12 @@ public class TorrentSessionManager {
             try {
                 com.example.jtorrent.utp.UdpPort bound = com.example.jtorrent.utp.UdpPort.bind(
                         new java.net.InetSocketAddress(port));
-                bound.utp().onAccept(listener::serveAccepted);
+                bound.utp().onAccept(socket -> {
+                    java.util.function.Predicate<java.net.Socket> taker = inboundTaker;
+                    if (taker == null || !taker.test(socket)) {
+                        listener.serveAccepted(socket);
+                    }
+                });
                 udpPort = bound;
             } catch (java.net.SocketException e) {
                 logger.warn("uTP is off: UDP port %d could not be bound: %s", port, e.getMessage());

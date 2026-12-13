@@ -91,4 +91,17 @@ public record RelayEndpoint(String scheme, String host, int port, String path) {
   public boolean isWebSocket() {
     return !scheme.equals("tcp");
   }
+
+  /** The UDP port relays listen on unless set otherwise; a relay behind a web server proxy keeps it. */
+  public static final int DEFAULT_UDP_PORT = 7700;
+
+  /**
+   * Where the relay answers UDP questions (what address a datagram came from): the same number as a raw TCP relay's
+   * port, and the default for one that is reached through a web socket.
+   *
+   * @return the port
+   */
+  public int udpPort() {
+    return scheme.equals("tcp") ? port : DEFAULT_UDP_PORT;
+  }
 }

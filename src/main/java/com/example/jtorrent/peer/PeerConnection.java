@@ -209,31 +209,67 @@ public class PeerConnection implements AutoCloseable {
     if (transports.isEmpty()) {
       throw new IOException("No transport to reach " + address + " with");
     }
-    IOException last = null;
-    Socket opened = null;
-    for (java.util.function.Supplier<Socket> transport : transports) {
-      Socket candidate = transport.get();
-      try {
-        candidate.connect(address, timeout);
-        opened = candidate;
-        break;
-      } catch (IOException e) {
-        last = e;
-        try {
-          candidate.close();
-        } catch (IOException ignored) {
-          // it never opened
-        }
-      }
-    }
-    if (opened == null) {
-      throw last;
-    }
+    Socket opened = transports.size() == 1 ? dial(transports.get(0), address, timeout) : race(address, timeout);
     socket = opened;
     socket.setSoTimeout(timeout);
     in = socket.getInputStream();
     out = socket.getOutputStream();
     connected.set(true);
+  }
+
+  private static Socket dial(java.util.function.Supplier<Socket> transport, InetSocketAddress address, int timeout)
+      throws IOException {
+    Socket candidate = transport.get();
+    try {
+      candidate.connect(address, timeout);
+      return candidate;
+    } catch (IOException | RuntimeException e) {
+      closeQuietly(candidate);
+      throw e;
+    }
+  }
+
+  /**
+   * Try every transport at once (TCP and uTP: a path a NAT or firewall blocks can hang for the whole timeout) and keep
+   * the first that connects; a path that connects later is closed.
+   */
+  private Socket race(InetSocketAddress address, int timeout) throws IOException {
+    java.util.concurrent.CompletableFuture<Socket> first = new java.util.concurrent.CompletableFuture<>();
+    java.util.concurrent.atomic.AtomicInteger failures = new java.util.concurrent.atomic.AtomicInteger();
+    java.util.concurrent.atomic.AtomicReference<IOException> last = new java.util.concurrent.atomic.AtomicReference<>();
+    for (java.util.function.Supplier<Socket> transport : transports) {
+      Thread.ofVirtual().name("dial-" + address).start(() -> {
+        try {
+          Socket connected = dial(transport, address, timeout);
+          if (!first.complete(connected)) {
+            closeQuietly(connected);
+          }
+        } catch (IOException | RuntimeException e) {
+          last.set(e instanceof IOException io ? io : new IOException(e.getMessage(), e));
+          if (failures.incrementAndGet() == transports.size()) {
+            first.completeExceptionally(last.get());
+          }
+        }
+      });
+    }
+    try {
+      return first.get(2L * timeout + 5_000, java.util.concurrent.TimeUnit.MILLISECONDS);
+    } catch (java.util.concurrent.ExecutionException e) {
+      throw last.get() != null ? last.get() : new IOException("Could not connect to " + address, e.getCause());
+    } catch (java.util.concurrent.TimeoutException e) {
+      throw new java.net.SocketTimeoutException("No transport connected to " + address);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IOException("Interrupted while connecting to " + address, e);
+    }
+  }
+
+  private static void closeQuietly(Socket socket) {
+    try {
+      socket.close();
+    } catch (IOException ignored) {
+      // it never opened
+    }
   }
 
   /**

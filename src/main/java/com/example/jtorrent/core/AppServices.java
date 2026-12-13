@@ -23,6 +23,9 @@ public final class AppServices {
   private com.example.jtorrent.relay.HomeRelay homeRelay;
   private com.example.jtorrent.relay.NetworkWatcher networkWatcher;
   private com.example.jtorrent.share.RecordPublisher recordPublisher;
+  private com.example.jtorrent.holepunch.PunchService punchService;
+  private java.util.function.Supplier<java.util.List<java.net.InetAddress>> punchAddresses =
+      com.example.jtorrent.holepunch.CandidateGatherer::interfaceAddresses;
   private com.example.jtorrent.dht.DhtNode ownedRecordDht;
   private java.util.function.Supplier<com.example.jtorrent.dht.DhtNode> recordDhtSource;
   private java.util.function.Supplier<java.util.Set<String>> networkAddresses =
@@ -124,6 +127,42 @@ public final class AppServices {
     return java.util.Optional.ofNullable(homeRelay);
   }
 
+  /** The service that opens direct connections through NATs, using the shared UDP port and the home relay's view of it. */
+  private synchronized com.example.jtorrent.holepunch.PunchService punchService(
+      java.util.List<com.example.jtorrent.relay.RelayEndpoint> endpoints) {
+    if (punchService == null) {
+      java.util.function.IntSupplier port = () -> config.getPort() > 0 ? config.getPort() : 6881;
+      long[] cachedAt = {0};
+      java.util.concurrent.atomic.AtomicReference<java.util.Optional<java.net.InetSocketAddress>> cached =
+          new java.util.concurrent.atomic.AtomicReference<>(java.util.Optional.empty());
+      java.util.function.Supplier<java.util.Optional<java.net.InetSocketAddress>> reflexive = () -> {
+        com.example.jtorrent.utp.UdpPort udp = sessions.udpPort();
+        if (udp == null || endpoints.isEmpty()) {
+          return java.util.Optional.empty();
+        }
+        synchronized (cachedAt) {
+          if (cached.get().isEmpty() || System.nanoTime() - cachedAt[0] > 60_000_000_000L) {
+            com.example.jtorrent.relay.RelayEndpoint relay = endpoints.get(0);
+            cached.set(com.example.jtorrent.holepunch.Reflexive.discover(udp,
+                new java.net.InetSocketAddress(relay.host(), relay.udpPort()), java.time.Duration.ofSeconds(3)));
+            cachedAt[0] = System.nanoTime();
+          }
+          return cached.get();
+        }
+      };
+      com.example.jtorrent.holepunch.CandidateGatherer gatherer = new com.example.jtorrent.holepunch.CandidateGatherer(
+          punchAddresses, port, reflexive,
+          java.util.Optional::empty);
+      // the transport setting decides which paths are punched: auto both, tcp only TCP, utp only UDP
+      java.util.function.Supplier<com.example.jtorrent.utp.UdpPort> udp =
+          () -> "tcp".equals(config.getTransport()) ? null : sessions.udpPort();
+      java.util.function.IntSupplier tcp = () -> "utp".equals(config.getTransport()) ? 0 : port.getAsInt();
+      punchService = new com.example.jtorrent.holepunch.PunchService(udp, tcp, gatherer::gather,
+          System::nanoTime, new java.security.SecureRandom(), com.example.jtorrent.holepunch.PunchService.PUNCH_TIME);
+    }
+    return punchService;
+  }
+
   /** Connect to the best configured relay so that links to this node's shares can reach it from the internet. */
   private void startHomeRelay() {
     if (homeRelay != null || config.getRelays().isEmpty()) {
@@ -136,17 +175,37 @@ public final class AppServices {
     try {
       com.example.jtorrent.identity.NodeIdentity identity =
           new com.example.jtorrent.identity.IdentityStore(Path.of(config.getStateDirectory())).loadOrCreate();
-      // A relayed connection carries a transfer only once the connection ladder (N12) hands it to a session, so until
-      // then connect requests are declined and the relay tells the asker the node is unavailable.
+      // A node that wants a direct connection asks for a session tagged as a punch: the two coordinate over it and the
+      // connection that opens is served like any incoming one. Other requests are declined until the connection
+      // ladder (N12) hands relayed sessions to torrent sessions.
+      sessions.startListening(); // the port a punched connection arrives at, and the UDP port it is punched from
+      com.example.jtorrent.holepunch.PunchService punch = punchService(endpoints);
+      sessions.takeInboundFirst(punch::offerInbound);
       com.example.jtorrent.relay.RelayClient.Incoming declineAll = new com.example.jtorrent.relay.RelayClient.Incoming() {
         @Override
         public boolean accept(byte[] fromNodeId, byte[] tag) {
-          return false;
+          return com.example.jtorrent.holepunch.RelayTags.isPunch(tag);
         }
 
         @Override
         public void opened(com.example.jtorrent.relay.RelaySession session, byte[] fromNodeId, byte[] tag) {
-          session.close();
+          if (!com.example.jtorrent.holepunch.RelayTags.isPunch(tag)) {
+            session.close();
+            return;
+          }
+          Thread.ofVirtual().name("punch-respond").start(() -> {
+            try {
+              punch.respond(com.example.jtorrent.holepunch.PunchService.channel(session), java.time.Duration.ofSeconds(10))
+                  .ifPresent(sessions::serveInbound);
+            } catch (IOException | InterruptedException e) {
+              if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+              }
+              // the other node gave up or the relay dropped; it is dialled through the relay instead
+            } finally {
+              session.close();
+            }
+          });
         }
       };
       com.example.jtorrent.dht.DhtNode dht = recordDht();
@@ -176,6 +235,16 @@ public final class AppServices {
     } catch (IOException e) {
       throw new java.io.UncheckedIOException("The node identity could not be read, so no relay was joined", e);
     }
+  }
+
+  /**
+   * Use another list of this computer's addresses as the ones a direct connection can reach it at (tests pass the
+   * loopback address). Call before sharing starts.
+   *
+   * @param addresses lists the addresses
+   */
+  public synchronized void usePunchAddresses(java.util.function.Supplier<java.util.List<java.net.InetAddress>> addresses) {
+    this.punchAddresses = addresses;
   }
 
   /**
@@ -411,6 +480,10 @@ public final class AppServices {
     if (homeRelay != null) {
       homeRelay.close();
       homeRelay = null;
+    }
+    if (punchService != null) {
+      punchService.close();
+      punchService = null;
     }
     if (streaming != null) {
       streaming.stop();

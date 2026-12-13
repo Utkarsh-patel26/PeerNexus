@@ -21,7 +21,7 @@ Audit taken at commit `deb5b66`.
 | N7 LSD and direct dial | Done | ca2f21f |
 | N8 Noise transport | Done (relayed connections carry it from N12; see ⚠️) | `3bc5c11` (fixes `3832a4d`) |
 | N9 uTP | Done | `3660702` |
-| N10 hole punching | Not started | |
+| N10 hole punching | Done (the node that wants a direct connection through the relay is wired in N12; see ⚠️) | PENDING10 |
 | N11 NAT emulator and matrix | Not started | |
 | N12 connection ladder | Not started | |
 | N13 doctor | Not started | |
@@ -163,9 +163,24 @@ All mutants were reverted; the tree was clean afterwards.
 - ✅ A stream: `UtpSocket` is a `java.net.Socket`, so `PeerConnection`, MSE, Noise and the listener run on it unchanged. A whole share received with `transport = utp`: every connection over uTP with Noise on top, file identical (`UtpDownloadIntegrationTest`).
 - ✅ `transport = auto | tcp | utp` (default auto: TCP, then uTP when TCP cannot connect; incoming uTP is accepted unless `tcp`), in `config.example.json`, the README and `ConfigSettingsTest`.
 - Mutants killed: every datagram taken for uTP (2 tests), selective ACK ignored (survived at first, killed by a new resend test), delay ignored in LEDBAT, no reordering buffer, RTO not doubled, DHT never attached to the shared port (2 tests), FIN ignored.
-- ⚠️ `auto` dials TCP first and uTP only when TCP fails to connect; nothing yet races the two or punches UDP (N10, N12). The DHT shares the port only when `dhtPort` equals the listen `port` (both 6881 by default).
+- `auto` raced TCP and uTP from N10 (see below); before that it tried them in turn. The DHT shares the port only when `dhtPort` equals the listen `port` (both 6881 by default).
 
-### N10 to N18 and the installer pipeline
+### N10 Hole punching (`holepunch/`: `Candidate`, `CandidateGatherer`, `Reflexive`, `PunchMessage`, `PunchCoordinator`, `UdpPuncher`, `TcpPuncher`, `PunchService`, `RelayTags`, `HolepunchMessage`, `HolepunchRendezvous`; `PeerConnection`, `TorrentSession`, `AppServices`, `TorrentSessionManager`, `UdpPort`)
+
+- ✅ Candidates: mapped, reflexive (the address the relay sees the shared UDP port at: a question sent *from* that port, since a NAT gives each port its own mapping) and interface addresses, IPv4 and IPv6 (no link-local), at most 16, tried IPv6 first, then mapped, reflexive, host. The wire form is length-checked; ports of 0, multicast and unspecified addresses, truncated and over-long lists are refused whole (`PunchCodecTest`, with 2000 random inputs that must not throw).
+- ✅ Coordination in the DCUtR way, inside a relay session opened with a tag that says "punch" (`RelayTags`): the initiator sends addresses and a nonce, the other answers with its addresses, the initiator measures that round trip, sends SYNC and starts half a round trip later, so both start together. The clock and the delayer are injected (`PunchCoordinatorTest`: 40 ms each way gives a measured 80 ms and a 40 ms delay).
+- ✅ UDP: probes from the shared UDP port to every candidate every 100 ms, answered with an ACK; the address a probe comes from is the one dialled (a symmetric NAT picks another port). Probes of another exchange (another nonce) are ignored and not answered. The initiator then opens a uTP connection from the same port; the responder's side takes the incoming uTP connection from that address (`TorrentSessionManager.takeInboundFirst`) and serves it like any incoming one.
+- ✅ TCP: simultaneous open from the listening port with address and port reuse, retried until the time is up (`TcpPuncherTest`, including both nodes connecting at once on loopback). The two paths race and the first connection wins; the other is closed. The `transport` setting decides which paths are punched: `auto` both, `tcp` TCP only, `utp` UDP only.
+- ✅ BEP 55 `ut_holepunch`: advertised in the extension handshake when there is a UDP port and the torrent is not private; the PEX flags carry the uTP and holepunch bits. A session is the middle node (RENDEZVOUS: both sides get CONNECT, or the asker gets ERR_NO_SUCH_PEER / NOT_CONNECTED / NO_SUPPORT / NO_SELF), acts on CONNECT by dialling the address at once, and when a peer it learnt through PEX cannot be reached asks the peer that told it, once per peer, so a failure never loops (`HolepunchRendezvousTest`, `HolepunchIntegrationTest`).
+- ✅ `transport = auto` races: with more than one transport the connection tries all at once and keeps the first to connect; a late one is closed (`TransportRaceTest`: a path that hangs for 5 s no longer delays one that works; before, the connect waited for it).
+- ✅ The sharer's home relay accepts punch sessions (other requests are declined as before), punches, and serves the result (`AppServicesPunchTest`: a second node opens a punch session through a real relay, gets a uTP connection, and the sharer serves it; a normal tag is still declined).
+- Relay UDP port: for a `tcp://` relay it is the same number as the TCP port; for one behind a web server (`ws://`, `wss://`) it is 7700, the relay's default, which must be open (`RelayEndpoint.udpPort`).
+- Mutants killed: initiator starts at once (not half a round trip later), probe nonce not checked (survived until `UdpPuncherTest` was added), rendezvous tells only the asker, TCP gives up after one refusal, UDP dial to the wrong port, CONNECT ignored, PEX-learned peer never asked for, asked on every failure (survived until the CONNECT-then-fail step was added), punched socket not served, punch tags declined.
+- Found by CI on `12dae84` (`TorrentSessionMaxPeersTest` timed out): ten peers dialled at once closed each other, because a registered peer scoring 56.6 was "worse" than a stranger scoring 56.7, and the closed ones were not kept to refill from. A peer is now closed for a newcomer only when it scores at least 5 points below one (`PeerConnectionManagerLimitsTest`: failed before). Not reproduced locally under load; the CI log shows the closings.
+- ⚠️ The node that *asks* for the direct connection (`PunchService.initiate`) is exercised by tests but nothing in the application calls it yet: `get <link>` through the relay and the ladder that tries paths in order arrive in N12. A punched connection still needs the Noise handshake on top (N12 does it, since the link names the sender).
+- ⚠️ No real NAT was available: the NAT behaviour (cone, symmetric, port prediction) is covered from N11, with an emulator; real routers only by the test plan (N18).
+
+### N11 to N18 and the installer pipeline
 Every bullet of these items is ❌ (nothing is implemented). The bullet lists are the spec's own; Phase 2 ticks them one by one in this file.
 
 ## 5. Open items carried over
