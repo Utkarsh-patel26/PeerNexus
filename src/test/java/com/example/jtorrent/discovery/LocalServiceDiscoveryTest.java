@@ -122,6 +122,30 @@ class LocalServiceDiscoveryTest {
     }
 
     @Test
+    void aNewcomerArrivingOneSecondAfterTheOtherNodeStartedServingHearsAnAnswer() throws Exception {
+        Node old = new Node(6016).serving(HASH);
+        old.lsd.announce(HASH); // sent before the newcomer was listening
+        clock.addAndGet(1_000);
+        Node newcomer = new Node(6017).serving(HASH);
+
+        newcomer.lsd.announce(HASH);
+
+        await().atMost(Duration.ofSeconds(10)).until(() -> newcomer.found.contains(peer(HASH, 6016)));
+        assertThat(old.transport.sentCount()).as("the announcement and the answer").isEqualTo(2);
+    }
+
+    @Test
+    void anAnswerToOurOwnAnnouncementIsReportedEvenBeforeTheTorrentCountsAsServed() throws Exception {
+        Node old = new Node(6018).serving(HASH);
+        Node starting = new Node(6019); // announces while its session is still starting
+
+        starting.lsd.announce(HASH);
+
+        await().atMost(Duration.ofSeconds(10)).until(() -> starting.found.contains(peer(HASH, 6018)));
+        assertThat(old.found).contains(peer(HASH, 6019));
+    }
+
+    @Test
     void anAnnouncementHeardBeforeServingStartsIsReportedWhenItStarts() throws Exception {
         Node seeder = new Node(6021).serving(HASH);
         Node late = new Node(6022);

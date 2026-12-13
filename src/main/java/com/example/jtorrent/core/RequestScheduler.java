@@ -162,6 +162,8 @@ public class RequestScheduler {
      * @param activePeer The peer to send request to
      * @return true if request was issued, false otherwise
      */
+    private final Object reservationLock = new Object();
+
     private boolean issueRequestToPeer(ActivePeer activePeer) {
         if (activePeer == null) {
             logger.debug("[ISSUE_REQUEST] activePeer is null");
@@ -189,17 +191,25 @@ public class RequestScheduler {
             return false; // No bitfield yet
         }
 
-        BlockInfo block = nextRegularBlock(peerBitfield, peerAddress);
-        if (block == null && endgame.update()) {
-            // every remaining block is already requested: ask this peer for one somebody else was asked for
-            block = endgame.duplicateBlockFor(peerAddress, peerBitfield).orElse(null);
-            if (block != null) {
-                logger.debug("[ISSUE_REQUEST] endgame duplicate %d:%d to %s", block.pieceIndex(), block.offset(),
-                        peerAddress);
+        // choosing the block and recording the request are one step: the scheduler thread and a peer's receive
+        // thread both issue requests, and a block picked by one must never be picked by the other
+        BlockInfo block;
+        BlockRequest request;
+        synchronized (reservationLock) {
+            block = nextRegularBlock(peerBitfield, peerAddress);
+            if (block == null && endgame.update()) {
+                // every remaining block is already requested: ask this peer for one somebody else was asked for
+                block = endgame.duplicateBlockFor(peerAddress, peerBitfield).orElse(null);
+                if (block != null) {
+                    logger.debug("[ISSUE_REQUEST] endgame duplicate %d:%d to %s", block.pieceIndex(),
+                            block.offset(), peerAddress);
+                }
             }
-        }
-        if (block == null) {
-            return false;
+            if (block == null) {
+                return false;
+            }
+            request = new BlockRequest(block.pieceIndex(), block.offset(), block.length(), peerAddress);
+            requestTracker.addRequest(request);
         }
 
         // Create and send REQUEST message
@@ -211,11 +221,6 @@ public class RequestScheduler {
 
         try {
             peer.send(new Message(Message.REQUEST, payload));
-
-            // Track request
-            BlockRequest request = new BlockRequest(
-                    block.pieceIndex(), block.offset(), block.length(), peerAddress);
-            requestTracker.addRequest(request);
             transferStats.recordDownloadRequest();
 
             activePeer.setLastRequestTime(System.currentTimeMillis());
@@ -226,6 +231,9 @@ public class RequestScheduler {
             return true;
 
         } catch (IOException e) {
+            synchronized (reservationLock) {
+                requestTracker.cancelRequest(request);
+            }
             logger.warn("[ISSUE_REQUEST] FAILED to send REQUEST to peer %s: %s", peerAddress, e.getMessage());
             activePeer.recordFailure();
             return false;

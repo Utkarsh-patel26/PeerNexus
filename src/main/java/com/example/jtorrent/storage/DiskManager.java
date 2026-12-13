@@ -6,7 +6,6 @@ import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.locks.ReadWriteLock;
@@ -42,7 +41,7 @@ public class DiskManager implements AutoCloseable {
     this.pieceLength = pieceLength;
     this.pieceCount = pieceCount;
     this.totalLength = totalLength;
-    this.openFiles = new HashMap<>();
+    this.openFiles = new java.util.concurrent.ConcurrentHashMap<>();
     this.cache = cache;
 
     // Create base directory
@@ -264,12 +263,18 @@ public class DiskManager implements AutoCloseable {
         int bytesToRead = (int) Math.min(remaining, fileEndOffset - currentGlobalOffset);
 
         RandomAccessFile raf = getOrOpenFile(file);
-        raf.seek(offsetInFile);
-        int bytesRead = raf.read(result, resultOffset, bytesToRead);
-
-        if (bytesRead < 0) {
-          // File is empty or position beyond EOF, fill with zeros
-          bytesRead = 0;
+        // readers share the file under the read lock: the seek and the read must not be split by another upload
+        // thread's seek (a positional channel read would do, but an interrupted reader closes a channel for all)
+        int bytesRead = 0;
+        synchronized (raf) {
+          raf.seek(offsetInFile);
+          while (bytesRead < bytesToRead) {
+            int n = raf.read(result, resultOffset + bytesRead, bytesToRead - bytesRead);
+            if (n < 0) {
+              break; // past the end of what is written so far
+            }
+            bytesRead += n;
+          }
         }
 
         if (bytesRead < bytesToRead) {
@@ -301,7 +306,7 @@ public class DiskManager implements AutoCloseable {
    * @return the RandomAccessFile
    * @throws IOException if open fails
    */
-  private RandomAccessFile getOrOpenFile(FileEntry file) throws IOException {
+  private synchronized RandomAccessFile getOrOpenFile(FileEntry file) throws IOException {
     if (closed) {
       throw new IOException("The disk manager is closed: " + file.path());
     }

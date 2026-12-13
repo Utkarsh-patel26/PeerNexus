@@ -62,6 +62,9 @@ public final class LocalServiceDiscovery implements AutoCloseable {
   private final PeriodicRunner runner;
   private final String cookie;
   private final Map<String, Long> lastAnnounced = new HashMap<>();
+  private final Map<String, Long> lastAnswered = new HashMap<>();
+  /** Torrents this node announced lately: answers for them are reported even while the session is starting. */
+  private final Map<String, Long> asked = new HashMap<>();
   /** Recently heard (torrent, peer) pairs, oldest first, for torrents this node may start serving later. */
   private final LinkedHashMap<String, Long> heard = new LinkedHashMap<>();
   private final Map<java.net.InetAddress, RateLimiter> perSource;
@@ -115,10 +118,13 @@ public final class LocalServiceDiscovery implements AutoCloseable {
     if (closed) {
       return false;
     }
+    synchronized (this) {
+      asked.put(HexFormat.of().formatHex(infoHash), millis.getAsLong());
+    }
     for (InetSocketAddress peer : heardFor(infoHash)) {
       found.found(infoHash.clone(), peer);
     }
-    return send(List.of(infoHash), MIN_INTERVAL_MILLIS) > 0;
+    return send(List.of(infoHash), MIN_INTERVAL_MILLIS, lastAnnounced) > 0;
   }
 
   private void announceAll() {
@@ -127,20 +133,28 @@ public final class LocalServiceDiscovery implements AutoCloseable {
     }
     List<byte[]> due = new ArrayList<>(served.get());
     for (int from = 0; from < due.size(); from += LsdMessage.MAX_HASHES) {
-      send(due.subList(from, Math.min(due.size(), from + LsdMessage.MAX_HASHES)), MIN_INTERVAL_MILLIS);
+      send(due.subList(from, Math.min(due.size(), from + LsdMessage.MAX_HASHES)), MIN_INTERVAL_MILLIS,
+          lastAnnounced);
     }
   }
 
-  /** Send the hashes that were not announced within the interval; returns how many went out. */
-  private int send(List<byte[]> hashes, long interval) {
+  /**
+   * Send the hashes not sent within the interval, as recorded in {@code last} (announcements and answers are timed
+   * apart: an announcement made before a newcomer was listening must not hold back the answer it is asking for).
+   * Returns how many went out.
+   */
+  private int send(List<byte[]> hashes, long interval, Map<String, Long> last) {
     List<byte[]> due = new ArrayList<>();
     long now = millis.getAsLong();
     synchronized (this) {
+      if (last.size() > 4096) {
+        last.values().removeIf(sent -> now - sent >= interval);
+      }
       for (byte[] hash : hashes) {
         String key = HexFormat.of().formatHex(hash);
-        Long last = lastAnnounced.get(key);
-        if (last == null || now - last >= interval) {
-          lastAnnounced.put(key, now);
+        Long sent = last.get(key);
+        if (sent == null || now - sent >= interval) {
+          last.put(key, now);
           due.add(hash);
         }
       }
@@ -199,12 +213,15 @@ public final class LocalServiceDiscovery implements AutoCloseable {
       if (servedNow.contains(key)) {
         found.found(hash, peer);
         answer.add(hash);
+      } else if (recentlyAsked(key)) {
+        found.found(hash, peer);
+        remember(key, peer);
       } else {
         remember(key, peer);
       }
     }
     if (!answer.isEmpty()) {
-      send(answer, REPLY_INTERVAL_MILLIS);
+      send(answer, REPLY_INTERVAL_MILLIS, lastAnswered);
     }
   }
 
@@ -214,6 +231,18 @@ public final class LocalServiceDiscovery implements AutoCloseable {
     }
     return perSource.computeIfAbsent(source, s -> new RateLimiter(MAX_PER_SOURCE, 10_000, millis))
         .tryAcquire(source.getHostAddress());
+  }
+
+  private synchronized boolean recentlyAsked(String hash) {
+    Long when = asked.get(hash);
+    if (when == null) {
+      return false;
+    }
+    if (millis.getAsLong() - when > MIN_INTERVAL_MILLIS) {
+      asked.remove(hash);
+      return false;
+    }
+    return true;
   }
 
   private synchronized void remember(String hash, InetSocketAddress peer) {

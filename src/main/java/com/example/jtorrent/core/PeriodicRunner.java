@@ -32,7 +32,20 @@ public interface PeriodicRunner {
                 t.setDaemon(true);
                 return t;
             });
-            ScheduledFuture<?> future = executor.scheduleAtFixedRate(task, periodMillis, periodMillis,
+            // a run that throws would otherwise cancel every later run without a word
+            Runnable guarded = () -> {
+                try {
+                    task.run();
+                } catch (Throwable failure) {
+                    com.example.jtorrent.logging.Logger.getLogger(PeriodicRunner.class)
+                            .error("A periodic task failed (it runs again on schedule): %s", failure,
+                                    failure.toString());
+                    if (failure instanceof VirtualMachineError fatal) {
+                        throw fatal;
+                    }
+                }
+            };
+            ScheduledFuture<?> future = executor.scheduleAtFixedRate(guarded, periodMillis, periodMillis,
                     TimeUnit.MILLISECONDS);
             return () -> {
                 future.cancel(false);
