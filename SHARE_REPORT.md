@@ -29,6 +29,8 @@ nothing useful was written first, so the RED is an assertion and not a compile e
 | `f02545d` | N4c link streaming, Unicode folder, file dialog, reconnect race test | `RootFolderTest` 6 failures on the stub; `TorrentSessionRootFolderTest` ConditionTimeout when the wiring was reverted; `ShareStreamingIntegrationTest` mutant (206 forced to 200) failed it; `FileChoiceDialogTest` mutant (no SKIP) failed it; `TorrentSessionReconnectTest` mutant (remove by address) failed 2 of 4 | 1612 / 26 |
 | `34fee72` | N5 relay: server, client, WebSocket+TLS, home relay, network watcher, `peernexus relay`, Docker command, `Config.relays`, README | see the N5 section below | 1700 / 26 |
 | `6476b7f` | N6 BEP 44 DHT records, sender record, publisher, locator | `MutableItemTest` 5 failures and `ItemStoreTest` 7 on the stub (e.g. `expected 4a533d47... but was 0000...`); `DhtMutableItemsTest`: `nodes that took it` expected >= 2 but was 0, `NoSuchElement` on every get; `SenderRecordTest` 6 failures; `RecordPublisherTest` 3 failures and 2 `NoSuchElement`; `SenderLocatorTest`: `IOException: not implemented`; `AppServicesRelayTest`: `ConditionTimeout` (record never published) | 1740 / 26 |
+| `4b10746` | CI fix: PR Preview image build | `DockerContextGuardTest`: `[copied by the Dockerfile but excluded by .dockerignore]` | 2 |
+| `PENDINGX` | N5 follow-up: IPv6 address discovery | passed first time; mutants cutting the TCP or the UDP address to 4 bytes each failed it (`expected ::1 but was 0.0.0.0`-style failure at lines 70 and 72) | 1743 / 26 |
 
 ## N0a, N0b notes
 

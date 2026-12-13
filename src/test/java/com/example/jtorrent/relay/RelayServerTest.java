@@ -55,6 +55,25 @@ class RelayServerTest {
     }
 
     @Test
+    void overIpv6TheObservedAddressIsTheNodesIpv6AddressOverTcpAndUdp() throws Exception {
+        java.net.InetAddress v6 = java.net.InetAddress.getByName("::1");
+        server = new RelayServer(RelayConfig.defaults().bindAddress("::1").ports(0, 0, 0).ipRates(0, 0));
+        server.start();
+        NodeIdentity node = RelayTestSupport.identity(tempDir, "six");
+
+        RelayClient client = RelayClient.connect(new InetSocketAddress(v6, server.tcpPort()), node,
+                new RelayTestSupport.Acceptor());
+        open.add(client);
+        InetSocketAddress overUdp = RelayClient.observedUdpAddress(new InetSocketAddress(v6, server.udpPort()),
+                Duration.ofSeconds(5));
+
+        assertThat(client.observedAddress().getAddress()).isInstanceOf(java.net.Inet6Address.class)
+                .isEqualTo(v6);
+        assertThat(overUdp.getAddress()).isInstanceOf(java.net.Inet6Address.class).isEqualTo(v6);
+        assertThat(overUdp.getPort()).isPositive();
+    }
+
+    @Test
     void aSignatureFromAnotherKeyIsRefusedSoNobodyCanClaimSomeoneElsesNodeId() throws Exception {
         server = RelayTestSupport.started(RelayConfig.defaults());
         NodeIdentity victim = RelayTestSupport.identity(tempDir, "victim");
