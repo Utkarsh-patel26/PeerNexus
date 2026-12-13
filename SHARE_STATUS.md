@@ -26,7 +26,7 @@ Audit taken at commit `deb5b66`.
 | N12 connection ladder | Done for the paths that exist (relay-carried transfer, background punch and upgrade, fallback, Noise on every discovered peer); the emulator-driven share matrix is open, see below | `a238b4d` |
 | N13 reachability doctor | Done (CLI, REST, GUI menu and status bar) | `79a9004` |
 | N14 My shares | Done (REST, CLI, GUI window) | `034d3f9` |
-| N15 Private shares | Done (sender, receiver, CLI, REST, GUI); Range reads of private files not done | PENDING15 |
+| N15 Private shares | Done (sender, receiver, CLI, REST, GUI); Range reads of private files not done | 1124ee3 |
 | N16 performance | Not started (one 2 GiB hashing stress test from N2) | |
 | Installer pipeline | Not started | |
 | N17 docs and relay deploy files | Not started (only `packaging/README.md`) | |
