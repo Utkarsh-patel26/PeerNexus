@@ -24,7 +24,7 @@ Audit taken at commit `deb5b66`.
 | N10 hole punching | Done (the node that wants a direct connection through the relay is wired in N12; see ⚠️) | `a1dcee1` (CI fix `2606565`) |
 | N11 NAT emulator and matrix | Partly done: emulator, punch matrix and the real-kernel nightly are in; the share-level matrix (`ShareConnectivityIntegrationTest`) moves to N12, see below | `88a8f7a` |
 | N12 connection ladder | Done for the paths that exist (relay-carried transfer, background punch and upgrade, fallback, Noise on every discovered peer); the emulator-driven share matrix is open, see below | `a238b4d` |
-| N13 reachability doctor | Done (CLI, REST, GUI menu and status bar) | PENDING13 |
+| N13 reachability doctor | Done (CLI, REST, GUI menu and status bar) | `79a9004` |
 | N14 using it (CLI, REST, GUI) | Not started (only `ShareService` and `AppServices.shares()` exist) | |
 | N15 private shares | Not started (the link carries `k=`, nothing uses it) | |
 | N16 performance | Not started (one 2 GiB hashing stress test from N2) | |
