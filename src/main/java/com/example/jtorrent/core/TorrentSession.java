@@ -77,6 +77,8 @@ public class TorrentSession implements PeerControl, TransferView {
   private volatile com.example.jtorrent.storage.DiskSpace diskSpace = com.example.jtorrent.storage.DiskSpace.SYSTEM;
   private volatile List<InetSocketAddress> initialPeers = List.of();
   private volatile byte[] linkSender;
+  private volatile com.example.jtorrent.share.SenderPaths senderPaths;
+  private final java.util.concurrent.atomic.AtomicBoolean upgrading = new java.util.concurrent.atomic.AtomicBoolean();
   private volatile java.util.function.Supplier<com.example.jtorrent.utp.UdpPort> udpPortSource;
   private volatile com.example.jtorrent.utp.UdpPort ownUdpPort;
   private final java.util.concurrent.atomic.AtomicInteger utpConnections =
@@ -693,6 +695,11 @@ public class TorrentSession implements PeerControl, TransferView {
         lastFailure = e;
       }
     }
+    if (metadata == null && linkSender != null && senderPaths == null) {
+      throw new IOException("Can't reach the sender at " + initialPeers + ": it did not answer, and the link names no "
+          + "relay to connect through. A relay is needed when the sender is behind a carrier-grade NAT or a firewall: "
+          + "ask the sender for a link made while a relay is configured (\"relays\" in config.json).", lastFailure);
+    }
     if (metadata == null) {
       throw new IOException("Failed to fetch metadata from peers: "
           + (lastFailure == null ? "stopped" : lastFailure.getMessage()), lastFailure);
@@ -1112,9 +1119,11 @@ public class TorrentSession implements PeerControl, TransferView {
       extensions.put(com.example.jtorrent.holepunch.HolepunchMessage.NAME, LOCAL_HOLEPUNCH_ID);
     }
     try {
+      com.example.jtorrent.identity.NodeIdentity me = identity();
       peer.send(com.example.jtorrent.peer.ExtendedMessage
           .createHandshake(extensions, metadata == null ? 0 : metadata.size(),
-              config.getPort() > 0 ? config.getPort() : 6881).toMessage());
+              config.getPort() > 0 ? config.getPort() : 6881,
+              me == null || torrentFile == null || torrentFile.isPrivate() ? null : bytesToHex(me.nodeId())).toMessage());
     } catch (IOException e) {
       logger.warn("Could not send the extended handshake: %s", e.getMessage());
     }
@@ -1158,6 +1167,7 @@ public class TorrentSession implements PeerControl, TransferView {
             && remote.getAddress() != null) {
           state.listenAddress = new InetSocketAddress(remote.getAddress(), port.intValue());
         }
+        learnNodeId(peer, remote, state, handshake.get(com.example.jtorrent.peer.ExtendedMessage.NODE_ID_KEY));
       } else if (extended.getExtensionId() == LOCAL_METADATA_ID) {
         answerMetadataRequest(peer, state, extended);
       } else if (extended.getExtensionId() == LOCAL_PEX_ID && pexAllowed()) {
@@ -1168,6 +1178,49 @@ public class TorrentSession implements PeerControl, TransferView {
     } catch (Exception e) {
       logger.warn("Ignoring a bad extension message from %s: %s", remote, e.getMessage());
     }
+  }
+
+  private static byte[] hexToBytes(String text) {
+    byte[] out = new byte[text.length() / 2];
+    for (int i = 0; i < out.length; i++) {
+      out[i] = (byte) Integer.parseInt(text.substring(2 * i, 2 * i + 2), 16);
+    }
+    return out;
+  }
+
+  /** The NodeIds peers told us in their extension handshake, by the address they listen at. */
+  private final java.util.Map<InetSocketAddress, byte[]> peerNodes = new ConcurrentHashMap<>();
+  /** Addresses where a Noise connection to a node that named itself did not work: they are dialled as before. */
+  private final Set<InetSocketAddress> noiseRefused = ConcurrentHashMap.newKeySet();
+
+  /**
+   * A peer that names itself in its extension handshake is a PeerNexus node: a plaintext or MSE connection to it that
+   * we dialled is closed and made again over Noise, which proves the node is who it says it is. This is how peers found
+   * through LAN discovery, the DHT or peer exchange (whose addresses carry no NodeId) end up on Noise too.
+   */
+  private void learnNodeId(PeerConnection peer, InetSocketAddress remote, PexPeer state, Object value) {
+    String text = value instanceof byte[] bytes ? new String(bytes, java.nio.charset.StandardCharsets.US_ASCII)
+        : value instanceof String string ? string : null;
+    if (text == null || text.length() != 64 || peer.isNoise() || state.listenAddress == null) {
+      return;
+    }
+    byte[] nodeId;
+    try {
+      nodeId = hexToBytes(text);
+    } catch (RuntimeException e) {
+      return;
+    }
+    InetSocketAddress at = state.listenAddress;
+    if (noiseRefused.contains(at) || isLinkSender(at) || peerNodes.putIfAbsent(at, nodeId) != null) {
+      return;
+    }
+    com.example.jtorrent.identity.NodeIdentity me = identity();
+    if (me == null || java.util.Arrays.equals(me.nodeId(), nodeId) || !remote.equals(at)) {
+      return; // ourselves, or a connection that came in: its owner dials us again over Noise
+    }
+    logger.info("%s is a PeerNexus node; reconnecting over Noise", at);
+    peer.close();
+    Thread.ofVirtual().name("noise-redial").start(() -> downloadFromPeer(at));
   }
 
   private void answerMetadataRequest(PeerConnection peer, PexPeer state,
@@ -1406,6 +1459,89 @@ public class TorrentSession implements PeerControl, TransferView {
     }
   }
 
+  /**
+   * A path to the link's sender opened: say so, drop the relay when a direct path is up (the transfer carries on over
+   * the direct one: what the relay had asked for is asked again, and no block is written twice), and, while only the
+   * relay is up, keep trying for a direct path in the background.
+   */
+  private void senderPathUp(InetSocketAddress address, PeerConnection connection) {
+    com.example.jtorrent.net.PathKind kind = connection.pathKind();
+    publishPathChanged(address, kind);
+    if (kind == com.example.jtorrent.net.PathKind.RELAY) {
+      startUpgrade();
+      return;
+    }
+    for (ActivePeer other : getActivePeersSnapshot()) {
+      InetSocketAddress otherAddress = other.getAddress();
+      if (!otherAddress.equals(address) && isLinkSender(otherAddress) && other.getConnection() != null
+          && other.getConnection().pathKind() == com.example.jtorrent.net.PathKind.RELAY) {
+        logger.info("Moving the transfer from the relay to %s (%s)", address, kind.label());
+        other.getConnection().close();
+      }
+    }
+  }
+
+  /** A connection to the sender ended: when it was the last one, dial the relay again at once. */
+  private void senderPathDown(InetSocketAddress address) {
+    com.example.jtorrent.share.SenderPaths paths = senderPaths;
+    if (paths == null || !running.get() || pieceManager == null || pieceManager.isComplete()) {
+      return;
+    }
+    for (ActivePeer other : getActivePeersSnapshot()) {
+      if (!other.getAddress().equals(address) && isLinkSender(other.getAddress()) && other.isConnected()) {
+        return;
+      }
+    }
+    logger.info("The connection to the sender at %s ended; falling back to the relay", address);
+    InetSocketAddress relay = paths.relayAddress();
+    Thread.ofVirtual().name("sender-fallback").start(() -> {
+      if (running.get() && !activePeers.containsKey(relay)) {
+        downloadFromPeer(relay);
+      }
+    });
+  }
+
+  /** While the sender is reached through the relay only, try to open a direct connection now and then. */
+  private void startUpgrade() {
+    com.example.jtorrent.share.SenderPaths paths = senderPaths;
+    if (paths == null || !paths.canPunch() || !upgrading.compareAndSet(false, true)) {
+      return;
+    }
+    Thread.ofVirtual().name("sender-upgrade").start(() -> {
+      try {
+        while (running.get() && pieceManager != null && !pieceManager.isComplete() && !senderIsDirect()) {
+          java.util.Optional<InetSocketAddress> direct = paths.punchDirect();
+          if (direct.isPresent()) {
+            downloadFromPeer(direct.get());
+            continue;
+          }
+          Thread.sleep(paths.retryMillis());
+        }
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      } finally {
+        upgrading.set(false);
+      }
+    });
+  }
+
+  private boolean senderIsDirect() {
+    for (ActivePeer peer : getActivePeersSnapshot()) {
+      if (isLinkSender(peer.getAddress()) && peer.isConnected() && peer.getConnection() != null
+          && peer.getConnection().pathKind() != com.example.jtorrent.net.PathKind.RELAY) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private void publishPathChanged(InetSocketAddress address, com.example.jtorrent.net.PathKind kind) {
+    if (torrentFile != null) {
+      com.example.jtorrent.events.EventBus.getInstance().publish(
+          new com.example.jtorrent.events.PeerPathEvent(torrentFile.infoHash(), address, kind));
+    }
+  }
+
   private void publishPeerConnected(InetSocketAddress address, PeerConnection connection) {
     if (torrentFile == null) {
       return;
@@ -1518,6 +1654,21 @@ public class TorrentSession implements PeerControl, TransferView {
   }
 
   /**
+   * Let the sender be reached through a relay and by a punched direct connection as well as at the link's addresses:
+   * every path is tried at once and the first to finish its Noise handshake carries the transfer.
+   *
+   * @param paths the paths to the sender; needs {@link #setLinkSender} first
+   */
+  public void setSenderPaths(com.example.jtorrent.share.SenderPaths paths) {
+    this.senderPaths = paths;
+    if (paths != null) {
+      List<InetSocketAddress> all = new ArrayList<>(initialPeers);
+      all.add(paths.relayAddress());
+      this.initialPeers = List.copyOf(all);
+    }
+  }
+
+  /**
    * Where this node's identity comes from (the manager's); without one it is read from the state directory.
    *
    * @param source gives the identity
@@ -1536,6 +1687,15 @@ public class TorrentSession implements PeerControl, TransferView {
     this.udpPortSource = source;
   }
 
+  /**
+   * The UDP port uTP, the DHT and hole punching share, once the session has opened it.
+   *
+   * @return the port, or null while it is not open
+   */
+  public com.example.jtorrent.utp.UdpPort sharedUdpPort() {
+    return udpPort();
+  }
+
   private com.example.jtorrent.utp.UdpPort udpPort() {
     java.util.function.Supplier<com.example.jtorrent.utp.UdpPort> source = udpPortSource;
     return source != null ? source.get() : ownUdpPort;
@@ -1551,6 +1711,10 @@ public class TorrentSession implements PeerControl, TransferView {
     com.example.jtorrent.utp.UdpPort port = "tcp".equals(mode) ? null : udpPort();
     if (port != null) {
       list.add(port.utp()::newSocket);
+    }
+    com.example.jtorrent.share.SenderPaths paths = senderPaths;
+    if (paths != null) {
+      list.add(new com.example.jtorrent.net.RelayTransport(paths.opener()));
     }
     return list;
   }
@@ -1594,7 +1758,8 @@ public class TorrentSession implements PeerControl, TransferView {
 
   /** Whether this address is the link's sender, which is always reached over Noise. */
   private boolean isLinkSender(InetSocketAddress peer) {
-    return linkSender != null && initialPeers.contains(peer);
+    com.example.jtorrent.share.SenderPaths paths = senderPaths;
+    return linkSender != null && (initialPeers.contains(peer) || paths != null && paths.isSenderAddress(peer));
   }
 
   public void setInitialPeers(java.util.Collection<InetSocketAddress> peers) {
@@ -2837,6 +3002,7 @@ public class TorrentSession implements PeerControl, TransferView {
     String torrentId = bytesToHex(torrentFile.infoHash());
     java.util.concurrent.atomic.AtomicBoolean halfOpen = new java.util.concurrent.atomic.AtomicBoolean();
     long connectionStartTime = System.currentTimeMillis();
+    boolean learnedNoise = false;
 
     try {
       logger.info("Attempting to connect to peer: %s", peerAddress);
@@ -2865,10 +3031,21 @@ public class TorrentSession implements PeerControl, TransferView {
           throw new IOException("No node identity to open an encrypted connection to the sender with");
         }
         peer.useNoise(me, linkSender);
+      } else if (peerNodes.get(peerAddress) != null && !noiseRefused.contains(peerAddress)) {
+        com.example.jtorrent.identity.NodeIdentity me = identity();
+        if (me != null) {
+          peer.useNoise(me, peerNodes.get(peerAddress));
+          learnedNoise = true;
+        }
       }
       stats = new PeerStats(peerAddress.toString(), peerAddress);
 
-      peer.connect(peerAddress, config.getConnectionTimeoutMs());
+      java.net.Socket handed = senderPaths == null ? null : senderPaths.takePunched(peerAddress);
+      if (handed != null) {
+        peer.connectOver(handed, config.getConnectionTimeoutMs(), true);
+      } else {
+        peer.connect(peerAddress, config.getConnectionTimeoutMs());
+      }
       if (peer.isNoise()) {
         noiseConnections.incrementAndGet();
       }
@@ -3120,6 +3297,9 @@ public class TorrentSession implements PeerControl, TransferView {
       ownEntry = activePeer;
       onPeerHandshakeComplete(peerAddress);
       publishPeerConnected(peerAddress, peer);
+      if (isLinkSender(peerAddress)) {
+        senderPathUp(peerAddress, peer);
+      }
 
       // Download pieces - timeout after 5 minutes per peer
       long startTime = System.currentTimeMillis();
@@ -3339,6 +3519,11 @@ public class TorrentSession implements PeerControl, TransferView {
 
     Exception e) {
       logger.warn("Failed to connect to peer %s: %s", peerAddress, e.getMessage());
+      if (learnedNoise && peer != null && !peer.isNoise()) {
+        // the node that named itself did not answer Noise (it moved, or lied): dial it as any other peer from now on
+        noiseRefused.add(peerAddress);
+        peerNodes.remove(peerAddress);
+      }
       if (peer == null || !peer.isConnected()) {
         askForHolepunch(peerAddress);
       }
@@ -3354,6 +3539,9 @@ public class TorrentSession implements PeerControl, TransferView {
       boolean stillOurs = releaseActivePeer(peerAddress, ownEntry);
       if (stillOurs) {
         onPeerDisconnected(peerAddress);
+        if (ownEntry != null && isLinkSender(peerAddress)) {
+          senderPathDown(peerAddress);
+        }
       }
 
       // Clean shutdown - remove from connection manager

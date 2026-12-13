@@ -540,6 +540,7 @@ public class TorrentSessionManager {
     private final Object identityLock = new Object();
     private volatile com.example.jtorrent.utp.UdpPort udpPort;
     private volatile java.util.function.Predicate<java.net.Socket> inboundTaker;
+    private volatile java.util.function.Function<com.example.jtorrent.share.ShareLink, com.example.jtorrent.share.SenderPaths> senderPathsFactory;
 
     /**
      * The UDP port that carries uTP (and the DHT when it runs on the same port number).
@@ -647,6 +648,29 @@ public class TorrentSessionManager {
      *
      * @param taker returns true when it took the connection
      */
+    /**
+     * How the sender of a share link is reached other than at its addresses (through a relay, by a punched connection);
+     * set by the application that has the identity, the relays and the DHT.
+     *
+     * @param factory gives the paths for a link, or null for none
+     */
+    public void setSenderPathsFactory(
+            java.util.function.Function<com.example.jtorrent.share.ShareLink, com.example.jtorrent.share.SenderPaths> factory) {
+        this.senderPathsFactory = factory;
+    }
+
+    /**
+     * The paths to the sender of a link.
+     *
+     * @param link the share link
+     * @return the paths, or null when none can be opened from here
+     */
+    public com.example.jtorrent.share.SenderPaths senderPathsFor(com.example.jtorrent.share.ShareLink link) {
+        java.util.function.Function<com.example.jtorrent.share.ShareLink, com.example.jtorrent.share.SenderPaths> factory =
+                senderPathsFactory;
+        return factory == null ? null : factory.apply(link);
+    }
+
     public void takeInboundFirst(java.util.function.Predicate<java.net.Socket> taker) {
         this.inboundTaker = taker;
     }

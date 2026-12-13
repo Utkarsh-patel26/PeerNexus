@@ -13,7 +13,7 @@ public final class PeerRowPresenter {
 
     /** One row of the peer table: the same columns for inbound and outbound peers. */
     public record PeerRow(String address, String client, String flags, String downloadRate,
-            String uploadRate, double progress, boolean seeder, boolean choked) {
+            String uploadRate, double progress, boolean seeder, boolean choked, String via) {
     }
 
     private PeerRowPresenter() {
@@ -52,7 +52,8 @@ public final class PeerRowPresenter {
                 uploadRateText(peer.getStats()),
                 progress(connection.getPeerBitfield(), connection.getTotalPieces()),
                 connection.isPeerSeeder(),
-                connection.peerChoking());
+                connection.peerChoking(),
+                connection.pathKind().label());
     }
 
     private static double progress(BitSet bitfield, int totalPieces) {

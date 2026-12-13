@@ -11,6 +11,7 @@ import java.util.random.RandomGenerator;
 public final class RelayTags {
 
   private static final byte[] PUNCH = "PNXPUNCH".getBytes(StandardCharsets.US_ASCII);
+  private static final byte[] TRANSFER = "PNXXFER1".getBytes(StandardCharsets.US_ASCII);
 
   private RelayTags() {
   }
@@ -28,6 +29,31 @@ public final class RelayTags {
     }
     System.arraycopy(PUNCH, 0, tag, 0, PUNCH.length);
     return tag;
+  }
+
+  /**
+   * A tag asking for the session to carry the transfer itself (BitTorrent over Noise, through the relay).
+   *
+   * @param random source of the random part
+   * @return 32 bytes
+   */
+  public static byte[] transfer(RandomGenerator random) {
+    byte[] tag = new byte[32];
+    for (int i = TRANSFER.length; i < tag.length; i++) {
+      tag[i] = (byte) random.nextInt(256);
+    }
+    System.arraycopy(TRANSFER, 0, tag, 0, TRANSFER.length);
+    return tag;
+  }
+
+  /**
+   * Whether a tag asks for the session to carry a transfer.
+   *
+   * @param tag the 32 bytes of a connect request
+   * @return true for a transfer tag
+   */
+  public static boolean isTransfer(byte[] tag) {
+    return tag != null && tag.length >= TRANSFER.length && Arrays.equals(Arrays.copyOf(tag, TRANSFER.length), TRANSFER);
   }
 
   /**

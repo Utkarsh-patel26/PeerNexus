@@ -47,6 +47,27 @@ public final class AppServices {
     this.store = store;
     this.config = config;
     this.sessions = new TorrentSessionManager(config);
+    this.sessions.setSenderPathsFactory(this::senderPathsFor);
+  }
+
+  /**
+   * The paths to the sender of a link: through a relay of the link (or of the sender's DHT record) from the start, and
+   * a direct connection punched in the background.
+   */
+  private com.example.jtorrent.share.SenderPaths senderPathsFor(com.example.jtorrent.share.ShareLink link) {
+    java.util.List<com.example.jtorrent.relay.RelayEndpoint> relays =
+        com.example.jtorrent.share.ShareReceiver.relaysOf(link);
+    if (relays.isEmpty() && !config.isDhtEnabled()) {
+      return null;
+    }
+    try {
+      return com.example.jtorrent.share.SenderPaths.through(link.nodeId(), relays, senderLocator(), () -> {
+        sessions.startListening();
+        return punchService(relays);
+      });
+    } catch (IOException e) {
+      return null; // no identity to register at a relay with
+    }
   }
 
   /**
@@ -131,34 +152,8 @@ public final class AppServices {
   private synchronized com.example.jtorrent.holepunch.PunchService punchService(
       java.util.List<com.example.jtorrent.relay.RelayEndpoint> endpoints) {
     if (punchService == null) {
-      java.util.function.IntSupplier port = () -> config.getPort() > 0 ? config.getPort() : 6881;
-      long[] cachedAt = {0};
-      java.util.concurrent.atomic.AtomicReference<java.util.Optional<java.net.InetSocketAddress>> cached =
-          new java.util.concurrent.atomic.AtomicReference<>(java.util.Optional.empty());
-      java.util.function.Supplier<java.util.Optional<java.net.InetSocketAddress>> reflexive = () -> {
-        com.example.jtorrent.utp.UdpPort udp = sessions.udpPort();
-        if (udp == null || endpoints.isEmpty()) {
-          return java.util.Optional.empty();
-        }
-        synchronized (cachedAt) {
-          if (cached.get().isEmpty() || System.nanoTime() - cachedAt[0] > 60_000_000_000L) {
-            com.example.jtorrent.relay.RelayEndpoint relay = endpoints.get(0);
-            cached.set(com.example.jtorrent.holepunch.Reflexive.discover(udp,
-                new java.net.InetSocketAddress(relay.host(), relay.udpPort()), java.time.Duration.ofSeconds(3)));
-            cachedAt[0] = System.nanoTime();
-          }
-          return cached.get();
-        }
-      };
-      com.example.jtorrent.holepunch.CandidateGatherer gatherer = new com.example.jtorrent.holepunch.CandidateGatherer(
-          punchAddresses, port, reflexive,
-          java.util.Optional::empty);
-      // the transport setting decides which paths are punched: auto both, tcp only TCP, utp only UDP
-      java.util.function.Supplier<com.example.jtorrent.utp.UdpPort> udp =
-          () -> "tcp".equals(config.getTransport()) ? null : sessions.udpPort();
-      java.util.function.IntSupplier tcp = () -> "utp".equals(config.getTransport()) ? 0 : port.getAsInt();
-      punchService = new com.example.jtorrent.holepunch.PunchService(udp, tcp, gatherer::gather,
-          System::nanoTime, new java.security.SecureRandom(), com.example.jtorrent.holepunch.PunchService.PUNCH_TIME);
+      punchService = com.example.jtorrent.holepunch.PunchServices.create(config.getTransport(), sessions::udpPort,
+          () -> config.getPort() > 0 ? config.getPort() : 6881, endpoints, punchAddresses);
     }
     return punchService;
   }
@@ -184,11 +179,17 @@ public final class AppServices {
       com.example.jtorrent.relay.RelayClient.Incoming declineAll = new com.example.jtorrent.relay.RelayClient.Incoming() {
         @Override
         public boolean accept(byte[] fromNodeId, byte[] tag) {
-          return com.example.jtorrent.holepunch.RelayTags.isPunch(tag);
+          return com.example.jtorrent.holepunch.RelayTags.isPunch(tag)
+              || com.example.jtorrent.holepunch.RelayTags.isTransfer(tag);
         }
 
         @Override
         public void opened(com.example.jtorrent.relay.RelaySession session, byte[] fromNodeId, byte[] tag) {
+          if (com.example.jtorrent.holepunch.RelayTags.isTransfer(tag)) {
+            // the session carries the transfer itself: served like any incoming connection (Noise, then BitTorrent)
+            sessions.serveInbound(new com.example.jtorrent.net.RelaySocket(session, fromNodeId, null));
+            return;
+          }
           if (!com.example.jtorrent.holepunch.RelayTags.isPunch(tag)) {
             session.close();
             return;
@@ -268,6 +269,60 @@ public final class AppServices {
    */
   public synchronized void useRecordDht(java.util.function.Supplier<com.example.jtorrent.dht.DhtNode> dht) {
     this.recordDhtSource = dht;
+  }
+
+  /**
+   * The relays a link made here names: the web addresses of the configured relays (a raw TCP relay cannot be named in a
+   * link; recipients find it in the DHT record instead).
+   *
+   * @return http(s) addresses, in configuration order
+   */
+  public java.util.List<java.net.URI> linkRelays() {
+    java.util.List<java.net.URI> relays = new java.util.ArrayList<>();
+    for (String relay : config.getRelays()) {
+      try {
+        com.example.jtorrent.relay.RelayEndpoint.parse(relay).linkAddress().ifPresent(relays::add);
+      } catch (IllegalArgumentException e) {
+        // reported when the relay is connected to; a link just leaves it out
+      }
+    }
+    return relays;
+  }
+
+  /**
+   * The direct addresses a link made here carries: this computer's addresses and the ones the relay sees it at, those
+   * a link can hold, IPv6 first.
+   *
+   * @return {@code host:port} and {@code [v6]:port} texts
+   */
+  public java.util.List<String> linkAddresses() {
+    java.util.List<com.example.jtorrent.relay.RelayEndpoint> endpoints = new java.util.ArrayList<>();
+    for (String relay : config.getRelays()) {
+      try {
+        endpoints.add(com.example.jtorrent.relay.RelayEndpoint.parse(relay));
+      } catch (IllegalArgumentException e) {
+        // skipped, as above
+      }
+    }
+    sessions.startListening();
+    java.util.List<String> addresses = new java.util.ArrayList<>();
+    for (com.example.jtorrent.holepunch.Candidate candidate : punchService(endpoints).localCandidates()) {
+      java.net.InetSocketAddress address = candidate.address();
+      String host = address.getAddress().getHostAddress();
+      if (host.contains("%")) {
+        host = host.substring(0, host.indexOf('%'));
+      }
+      String text = (address.getAddress() instanceof java.net.Inet6Address ? "[" + host + "]" : host) + ":"
+          + address.getPort();
+      try {
+        com.example.jtorrent.share.ShareLink.of(new byte[20], null, java.util.List.of(), java.util.List.of(text), null,
+            -1, null);
+        addresses.add(text);
+      } catch (com.example.jtorrent.share.ShareLinkException e) {
+        // an address a link cannot hold (loopback is allowed, "any" is not)
+      }
+    }
+    return addresses;
   }
 
   /**

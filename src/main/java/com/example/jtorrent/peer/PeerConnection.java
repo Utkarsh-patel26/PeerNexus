@@ -30,6 +30,7 @@ public class PeerConnection implements AutoCloseable {
   private final Object sendLock = new Object();
   private com.example.jtorrent.identity.NodeIdentity noiseIdentity;
   private byte[] noiseExpected;
+  private volatile boolean punched;
   private volatile byte[] remoteNodeId;
   private volatile boolean encrypted;
   private EncryptionMode encryptionMode = EncryptionMode.DISABLED;
@@ -209,12 +210,50 @@ public class PeerConnection implements AutoCloseable {
     if (transports.isEmpty()) {
       throw new IOException("No transport to reach " + address + " with");
     }
-    Socket opened = transports.size() == 1 ? dial(transports.get(0), address, timeout) : race(address, timeout);
+    // a relayed peer's made-up address is reached through a relay only; every other address through TCP and uTP only
+    boolean relayed = com.example.jtorrent.net.RelaySocket.isRelayAddress(address);
+    java.util.List<java.util.function.Supplier<Socket>> usable = transports.stream()
+        .filter(t -> (t instanceof com.example.jtorrent.net.RelayTransport) == relayed).toList();
+    if (usable.isEmpty()) {
+      throw new IOException("No transport to reach " + address + " with");
+    }
+    adopt(usable.size() == 1 ? dial(usable.get(0), address, timeout) : race(usable, address, timeout), timeout);
+  }
+
+  private void adopt(Socket opened, int timeout) throws IOException {
     socket = opened;
     socket.setSoTimeout(timeout);
     in = socket.getInputStream();
     out = socket.getOutputStream();
     connected.set(true);
+  }
+
+  /**
+   * Use a connection that was made some other way (a hole punch) instead of dialling; the Noise handshake runs on it as
+   * on any outgoing connection.
+   *
+   * @param opened the connected socket
+   * @param timeout the socket timeout in milliseconds
+   * @param punched whether it came from a hole punch
+   * @throws IOException if the handshake fails
+   */
+  public void connectOver(Socket opened, int timeout, boolean punched) throws IOException {
+    this.punched = punched;
+    adopt(opened, timeout);
+    if (noiseIdentity != null) {
+      startNoise();
+    }
+  }
+
+  /**
+   * How this connection reaches the peer.
+   *
+   * @return the kind of path; direct IPv4 before a connection is open
+   */
+  public com.example.jtorrent.net.PathKind pathKind() {
+    Socket current = socket;
+    return current == null ? com.example.jtorrent.net.PathKind.DIRECT_IPV4
+        : com.example.jtorrent.net.PathKind.of(current, punched);
   }
 
   private static Socket dial(java.util.function.Supplier<Socket> transport, InetSocketAddress address, int timeout)
@@ -233,7 +272,8 @@ public class PeerConnection implements AutoCloseable {
    * Try every transport at once (TCP and uTP: a path a NAT or firewall blocks can hang for the whole timeout) and keep
    * the first that connects; a path that connects later is closed.
    */
-  private Socket race(InetSocketAddress address, int timeout) throws IOException {
+  private Socket race(java.util.List<java.util.function.Supplier<Socket>> transports, InetSocketAddress address,
+      int timeout) throws IOException {
     java.util.concurrent.CompletableFuture<Socket> first = new java.util.concurrent.CompletableFuture<>();
     java.util.concurrent.atomic.AtomicInteger failures = new java.util.concurrent.atomic.AtomicInteger();
     java.util.concurrent.atomic.AtomicReference<IOException> last = new java.util.concurrent.atomic.AtomicReference<>();

@@ -103,7 +103,27 @@ public class ExtendedMessage {
    * @return ExtendedMessage for handshake
    */
   public static ExtendedMessage createHandshake(Map<String, Integer> extensions, int metadataSize, int listenPort) {
+    return createHandshake(extensions, metadataSize, listenPort, null);
+  }
+
+  /** The key under which a PeerNexus node tells its NodeId (64 hex digits), so that the other side reconnects over Noise. */
+  public static final String NODE_ID_KEY = "pnx";
+
+  /**
+   * Create an extended handshake that also names this node (PeerNexus nodes only).
+   *
+   * @param extensions map of extension names to local IDs
+   * @param metadataSize metadata size in bytes (0 if not available)
+   * @param listenPort TCP port we accept connections on (0 to leave it out)
+   * @param nodeIdHex this node's NodeId in hex, or null to leave it out
+   * @return ExtendedMessage for handshake
+   */
+  public static ExtendedMessage createHandshake(Map<String, Integer> extensions, int metadataSize, int listenPort,
+      String nodeIdHex) {
     Map<String, Object> handshake = new HashMap<>();
+    if (nodeIdHex != null) {
+      handshake.put(NODE_ID_KEY, nodeIdHex);
+    }
     if (listenPort > 0) {
       handshake.put("p", (long) listenPort);
     }

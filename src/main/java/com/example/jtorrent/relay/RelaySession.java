@@ -65,6 +65,17 @@ public final class RelaySession {
    * @return the stream; it ends when the session ends
    */
   public java.io.InputStream inputStream(Duration readTimeout) {
+    return inputStream(() -> readTimeout);
+  }
+
+  /**
+   * This session as an input stream whose read timeout can change while it is in use (a socket's timeout is set after
+   * the stream is made).
+   *
+   * @param readTimeout gives how long one read waits for data before failing with a timeout
+   * @return the stream; it ends when the session ends
+   */
+  public java.io.InputStream inputStream(java.util.function.Supplier<Duration> readTimeout) {
     return new java.io.InputStream() {
       private byte[] chunk = new byte[0];
       private int at;
@@ -77,14 +88,14 @@ public final class RelaySession {
           }
           byte[] next;
           try {
-            next = receive(readTimeout);
+            next = receive(readTimeout.get());
           } catch (RelayException e) {
             ended = true;
             return false;
           }
           if (next == null) {
             throw new java.net.SocketTimeoutException("Nothing arrived through the relay for "
-                + readTimeout.toSeconds() + " s");
+                + readTimeout.get().toSeconds() + " s");
           }
           chunk = next;
           at = 0;

@@ -1,6 +1,7 @@
 package com.example.jtorrent.cli;
 
 import com.example.jtorrent.config.Config;
+import com.example.jtorrent.core.AppServices;
 import com.example.jtorrent.config.ConfigStore;
 import com.example.jtorrent.core.DiagnosticReport;
 import com.example.jtorrent.identity.IdentityCorruptedException;
@@ -27,6 +28,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.net.URI;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -194,6 +196,7 @@ public final class Cli {
             case "validate-torrent", "validate" -> checkOptions(rest, Set.of(), 1, 1, "validate-torrent <torrent-file>");
             case "debug" -> checkDebug(rest);
             case "id" -> checkOptions(rest, Set.of("--config", "-c"), 0, 0, "id [--reset-identity]");
+            case "share" -> checkOptions(rest, Set.of("--config", "-c"), 1, 1, "share <file-or-folder>");
             default -> first.startsWith("-") ? checkOptions(List.of(args), GUI_VALUE_OPTIONS, 0, 0, "gui")
                     : Optional.of("Unknown command: " + first);
         };
@@ -311,6 +314,7 @@ public final class Cli {
             case "create" -> create(invocation);
             case "validate-torrent", "validate" -> validate(invocation.positionals().get(0));
             case "id" -> identity(invocation);
+            case "share" -> share(invocation);
             case "debug" -> invocation.positionals().get(0).equals("dump") ? dump(invocation) : announce(invocation);
             default -> announce(invocation);
         };
@@ -346,7 +350,10 @@ public final class Cli {
                 : magnet ? URI.create(input) : new File(input).toURI();
         TorrentSession session = new TorrentSession(uri, Path.of(config.getDownloadDirectory()), config, logger);
         if (get) {
-            com.example.jtorrent.share.ShareReceiver.configure(session, link);
+            com.example.jtorrent.share.ShareReceiver.configure(session, link, pathsTo(link, config, session));
+            com.example.jtorrent.events.EventBus.getInstance().subscribe(
+                    com.example.jtorrent.events.PeerPathEvent.class,
+                    event -> err.println("Connected to the sender via " + event.getPath().label()));
         }
         Thread hook = new Thread(session::stop, "Shutdown-Hook");
         Runtime.getRuntime().addShutdownHook(hook);
@@ -373,6 +380,80 @@ public final class Cli {
         }
         err.println("Download did not complete.");
         return 1;
+    }
+
+    /** Share a file or folder and serve it until interrupted. */
+    private int share(Invocation invocation) throws Exception {
+        Path path = Path.of(invocation.positionals().get(0));
+        if (!Files.exists(path)) {
+            err.println("Error: Nothing to share at " + path);
+            return 1;
+        }
+        AppServices services = AppServices.open(LaunchOptions.configFile(invocation.options()),
+                invocation.options());
+        try {
+            LoggingSettings.apply(services.config());
+            com.example.jtorrent.share.ShareService shares = services.shares();
+            com.example.jtorrent.share.ShareJob job = shares.createShare(path,
+                    com.example.jtorrent.share.ShareOptions.defaults(), null);
+            com.example.jtorrent.share.Share share;
+            try {
+                share = job.result().get();
+            } catch (java.util.concurrent.ExecutionException e) {
+                err.println("Error: " + (e.getCause() == null ? e.getMessage() : e.getCause().getMessage()));
+                return 1;
+            }
+            com.example.jtorrent.identity.NodeIdentity me = new com.example.jtorrent.identity.IdentityStore(
+                    Path.of(services.config().getStateDirectory())).loadOrCreate();
+            com.example.jtorrent.share.ShareService.Links links = shares.linksFor(share, me, services.linkRelays(),
+                    services.linkAddresses());
+            out.println("Sharing " + path.getFileName() + " (" + share.totalBytes() + " bytes)");
+            out.println("Link: " + links.peerNexus());
+            if (links.https() != null) {
+                out.println("Web link: " + links.https());
+            }
+            services.relayAdvice().ifPresent(out::println);
+            out.println("Keep this running while the other side downloads. Press Ctrl+C to stop.");
+            out.flush();
+            java.util.concurrent.CountDownLatch stop = new java.util.concurrent.CountDownLatch(1);
+            Thread hook = new Thread(stop::countDown, "share-stop");
+            Runtime.getRuntime().addShutdownHook(hook);
+            try {
+                stop.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } finally {
+                try {
+                    Runtime.getRuntime().removeShutdownHook(hook);
+                } catch (IllegalStateException e) {
+                    // the JVM is already shutting down
+                }
+            }
+            return 0;
+        } finally {
+            services.shutdown();
+        }
+    }
+
+    /** The relay and punched paths to a link's sender: none when the link names no relay (its addresses are tried). */
+    private static com.example.jtorrent.share.SenderPaths pathsTo(com.example.jtorrent.share.ShareLink link,
+            Config config, TorrentSession session) throws java.io.IOException {
+        java.util.List<com.example.jtorrent.relay.RelayEndpoint> relays =
+                com.example.jtorrent.share.ShareReceiver.relaysOf(link);
+        if (relays.isEmpty()) {
+            return null;
+        }
+        com.example.jtorrent.identity.NodeIdentity me = new com.example.jtorrent.identity.IdentityStore(
+                Path.of(config.getStateDirectory())).loadOrCreate();
+        com.example.jtorrent.share.SenderLocator locator = new com.example.jtorrent.share.SenderLocator(null, me,
+                java.time.Duration.ofSeconds(15));
+        java.util.concurrent.atomic.AtomicReference<com.example.jtorrent.holepunch.PunchService> punch =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        return com.example.jtorrent.share.SenderPaths.through(link.nodeId(), relays, locator, () -> punch.updateAndGet(
+                current -> current != null ? current : com.example.jtorrent.holepunch.PunchServices.create(
+                        config.getTransport(), session::sharedUdpPort,
+                        () -> config.getPort() > 0 ? config.getPort() : 6881, relays,
+                        com.example.jtorrent.holepunch.CandidateGatherer::interfaceAddresses)));
     }
 
     /** Run the session, show the file list once it is known, read the choice and let the download go on. */
@@ -593,6 +674,8 @@ public final class Cli {
                 "                                   Create a torrent (--add-tracker, --comment, --piece-size,",
                 "                                   --private, -f to overwrite)",
                 "  validate-torrent <torrent>       Check a torrent file and print what it contains",
+                "  share <file-or-folder>           Share a file or folder: prints the link to give the recipient and",
+                "                                   keeps sharing until you press Ctrl+C",
                 "  id [--reset-identity]            Print this node's id (made on first run); --reset-identity",
                 "                                   replaces a damaged identity file with a new one",
                 "  debug announce <torrent> --tracker <uri>",

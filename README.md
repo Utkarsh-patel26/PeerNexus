@@ -390,6 +390,25 @@ java -jar target/jtorrent-gui.jar get <link> [output-dir]
 The link is a `peernexus://s/...` link, the same link behind `https://<relay>/s/...`, or a magnet link. The same link
 can be sent to the REST API: `POST /api/torrents` with `{"link": "...", "outputDir": "..."}`.
 
+Every path to the sender is tried at the same time: the addresses in the link, a session through the link's relay
+(or, when that relay is gone, the relay in the sender's record in the DHT), and a direct connection punched through both
+routers. The first that finishes its encrypted handshake carries the transfer, and a direct connection that opens later
+takes over without restarting it. The command prints `Connected to the sender via relay` (or `LAN`, `direct IPv6`,
+`direct IPv4`, `punched`) as the path changes; the peer list of the GUI and the `via` field of `GET /api/peers` show the
+same. Without a relay in the link, a sender that cannot be reached directly is reported as "Can't reach the sender"
+after about half a minute rather than waited for.
+
+#### Share a file or folder
+
+```bash
+java -jar target/jtorrent-gui.jar share <file-or-folder>
+```
+
+Prints the link to send and serves the share until you press Ctrl+C. Put the address of a relay you run (see
+[Running a relay](#running-a-relay)) under `relays` in `config.json` first, or the link only works where the other side
+can reach this computer directly. [docs/first-real-test.md](docs/first-real-test.md) walks through a first transfer
+between two networks.
+
 #### Create a torrent file
 
 ```bash
@@ -676,6 +695,8 @@ Commands:
                                    Create a torrent (--add-tracker, --comment, --piece-size,
                                    --private, -f to overwrite)
   validate-torrent <torrent>       Check a torrent file and print what it contains
+  share <file-or-folder>           Share a file or folder: prints the link to give the recipient and
+                                   keeps sharing until you press Ctrl+C
   id [--reset-identity]            Print this node's id (made on first run); --reset-identity
                                    replaces a damaged identity file with a new one
   debug announce <torrent> --tracker <uri>

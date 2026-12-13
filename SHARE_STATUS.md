@@ -23,7 +23,7 @@ Audit taken at commit `deb5b66`.
 | N9 uTP | Done | `3660702` |
 | N10 hole punching | Done (the node that wants a direct connection through the relay is wired in N12; see ⚠️) | `a1dcee1` (CI fix `2606565`) |
 | N11 NAT emulator and matrix | Partly done: emulator, punch matrix and the real-kernel nightly are in; the share-level matrix (`ShareConnectivityIntegrationTest`) moves to N12, see below | `88a8f7a` |
-| N12 connection ladder | Not started | |
+| N12 connection ladder | Done for the paths that exist (relay-carried transfer, background punch and upgrade, fallback, Noise on every discovered peer); the emulator-driven share matrix is open, see below | PENDING12 |
 | N13 doctor | Not started | |
 | N14 using it (CLI, REST, GUI) | Not started (only `ShareService` and `AppServices.shares()` exist) | |
 | N15 private shares | Not started (the link carries `k=`, nothing uses it) | |
@@ -191,7 +191,27 @@ All mutants were reverted; the tree was clean afterwards.
 - ➡️ Phase `peernexus` (relay plus real sharing and receiving nodes in the namespaces) needs `peernexus share`, which comes with N14; until then it reports that plainly, and the nightly runs `--phase nat` only. N14 switches the job to `--phase all`.
 - ➡️ moved to N12: `ShareConnectivityIntegrationTest` (share, link, byte-identical download per network pair, with the path asserted; both sides on carrier-grade NAT through the relay; the sender's network changing mid-transfer; the relay restarting; three recipients swarming). It needs the connection ladder and the relayed transfer, which are N12; writing it before would only test paths that cannot exist yet.
 
-### N12 to N18 and the installer pipeline
+### N12 The connection ladder (`share/SenderPaths`, `net/RelaySocket`, `net/RelayTransport`, `net/PathKind`; `TorrentSession`)
+
+- ✅ **Relay-carried transfer.** A relay session is a `Socket` (`RelaySocket`), so the Noise handshake, the BitTorrent wire protocol and the sender's `InboundListener` run over it unchanged. The sender's home relay accepts a `PNXXFER1` tag and serves the session like an incoming connection (`RelayTags.transfer`); the receiver dials the sender's made-up address (`fd00::` + NodeId, port 1) through a `RelayTransport`, found through `SenderLocator` (the link's relays, then the sender's DHT record).
+- ✅ **All paths at once.** `ShareReceiver.configure` gives the session the link's addresses *and* the relay address as initial peers; the first to finish the Noise handshake and unchoke carries the transfer.
+- ✅ **Upgrade.** While only the relay is up, a background thread punches (`SenderPaths.punchDirect`: a second relay session carries the coordination from N10). The punched socket is adopted by `PeerConnection.connectOver`, runs the Noise handshake (pinned to the link's NodeId), and when it carries data the relay connection is closed; what was in flight on it is asked again on the new path and the duplicate-block check keeps anything from being written twice. Retried every 30 s while only the relay is up.
+- ✅ **Fallback.** When the last connection to the sender ends, the relay is dialled again at once; the punch loop starts again from there.
+- ✅ **"via".** `PathKind` (LAN / direct IPv6 / direct IPv4 / punched / relay) per connection: `PeerConnection.pathKind()`, a `PeerPathEvent` on the event bus, the `via` field of `GET /api/peers`, the Via column of the GUI peer list (`PeerRowPresenter.via`) and `Connected to the sender via ...` lines from `get`.
+- ✅ **`get <link>`** uses the locator (link relays); `share <file-or-folder>` is new (prints the link, serves until Ctrl+C), so the first real test can be run from the command line.
+- ✅ **No relay, sender unreachable:** `Can't reach the sender at ... names no relay ...` after about 30 s (`UnreachableSenderIntegrationTest`), not a hang.
+- ✅ **Noise on every PeerNexus-to-PeerNexus transfer connection (closes the N8 open item).** Decision: a node names itself in its BEP 10 extension handshake (key `pnx`, its NodeId in hex; not sent for private torrents). A node that dialled a peer in plaintext/MSE (found by LSD, DHT, PEX or a tracker: an address carries no NodeId) and sees `pnx` closes that connection and dials again over Noise_IK bound to that NodeId; the address is remembered. A node that named itself and then does not answer Noise is dialled as before from then on (no lockout). An inbound plaintext connection is not redialled by the receiver (its owner reconnects over Noise). Link senders stay pinned to the NodeId in the link, with no fallback. Why this way: it works for every discovery source with no change to LSD, the DHT or PEX formats, and a wrong NodeId is caught by the handshake itself.
+- Tests: `ConnectionLadderIntegrationTest` (3: relay-only link transfers byte-identically over Noise with every path event `relay`; the transfer starts on the relay, the punch is released after 1 MB, the path becomes `punched`, the relay is dropped within 5 s, the output is identical and every piece completes exactly once; the direct connection is cut and the relay takes over and finishes), `UnreachableSenderIntegrationTest`, `NoiseEverywhereIntegrationTest` (4), `CliShareGetIntegrationTest` (2), `RelaySocketTest` (5), `PathKindTest` (4), `PeerRowPresenterTest` (via).
+- Mutants killed: relay never dropped after the upgrade (needed the 5 s bound: with 30 s it survived because the relay peer idled out), no background upgrade, no fallback, never reconnecting over Noise (2 tests), reconnecting an inbound peer too, shared-range edge of `PathKind`, relay not winning over punched, relay read timeout ignored. A mutant that removed an explicit Noise-fallback redial survived because the periodic rediscovery redials anyway, so that code was removed.
+- ➡️ **Open:**
+  - The emulator-driven `ShareConnectivityIntegrationTest` matrix (a share-level transfer through every NAT pair, both sides on carrier-grade NAT through the relay, relay restart mid-transfer, the sender's network changing mid-transfer, three recipients swarming) is **not done**: the sessions still dial through `java.net` sockets and the punch through `UdpPort`, so running them over `NatNetwork` needs the session's `DatagramLink`/`TcpDialer` seams threaded through `TorrentSession`. The punch itself is covered per NAT pair by `PunchMatrixTest` and the ladder by the loopback tests above.
+  - A sender that is *not* the dialling side sees a punched inbound connection as `direct`, not `punched` (it cannot tell).
+  - `get` on the command line looks for the sender's DHT record only in the application and server (the command line has no DHT node of its own yet); it uses the link's relays.
+  - Metadata-only connections (the BEP 9 fetch of a plain magnet) stay plaintext; the data connections are Noise.
+  - Privacy: a node tells every peer of a public (non-private) torrent its NodeId, so a peer can recognise the same node across swarms. The NodeId is not a secret (it is in every link the node makes).
+  - `docs/first-real-test.md` is written against what exists; the `doctor` command it mentions is N13.
+
+### N13 to N18 and the installer pipeline
 Every bullet of these items is ❌ (nothing is implemented). The bullet lists are the spec's own; Phase 2 ticks them one by one in this file.
 
 ## 5. Open items carried over

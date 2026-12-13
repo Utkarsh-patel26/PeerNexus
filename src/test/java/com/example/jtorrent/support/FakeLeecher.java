@@ -112,6 +112,18 @@ public final class FakeLeecher implements AutoCloseable {
         }
     }
 
+    /**
+     * Send an extension handshake that names a node and says where this peer listens.
+     *
+     * @param nodeIdHex the NodeId to name (64 hex digits)
+     * @param listenPort the port to say this peer listens on
+     * @throws IOException if the connection is gone
+     */
+    public void sendNamingHandshake(String nodeIdHex, int listenPort) throws IOException {
+        connection.send(com.example.jtorrent.peer.ExtendedMessage
+                .createHandshake(java.util.Map.of(), 0, listenPort, nodeIdHex).toMessage());
+    }
+
     /** Wait until the other side (or this test) has closed the connection. */
     public boolean awaitClosed(long timeout, java.util.concurrent.TimeUnit unit) throws InterruptedException {
         return closed.await(timeout, unit);

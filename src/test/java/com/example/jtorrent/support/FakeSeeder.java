@@ -139,6 +139,31 @@ public final class FakeSeeder implements AutoCloseable {
         return this;
     }
 
+    /**
+     * Behave as a PeerNexus node: name itself in the extension handshake so the client reconnects over Noise (needs
+     * {@link #noise} for the identity and {@link #withMetadata} for the extension handshake to be answered).
+     *
+     * @return this seeder
+     */
+    public FakeSeeder namingItself() {
+        this.namesItself = true;
+        return this;
+    }
+
+    private volatile boolean namesItself;
+    private volatile com.example.jtorrent.identity.NodeIdentity namedAs;
+
+    /**
+     * Name an identity in the extension handshake without being able to speak Noise (a liar, or a node that moved).
+     *
+     * @param identity the identity to name
+     * @return this seeder
+     */
+    public FakeSeeder namingItselfAs(com.example.jtorrent.identity.NodeIdentity identity) {
+        this.namedAs = identity;
+        return this;
+    }
+
     private void answerExtended(PeerConnection connection, Message message) throws Exception {
         ExtendedMessage extended = ExtendedMessage.fromMessage(message);
         synchronized (connection) {
@@ -147,8 +172,11 @@ public final class FakeSeeder implements AutoCloseable {
                 if (id > 0) {
                     clientMetadataId = id;
                 }
-                connection.send(ExtendedMessage.createHandshake(Map.of("ut_metadata", OWN_METADATA_ID), metadata.length)
-                        .toMessage());
+                com.example.jtorrent.identity.NodeIdentity naming = namedAs != null ? namedAs
+                        : namesItself ? noiseIdentity : null;
+                String named = naming != null ? java.util.HexFormat.of().formatHex(naming.nodeId()) : null;
+                connection.send(ExtendedMessage.createHandshake(Map.of("ut_metadata", OWN_METADATA_ID), metadata.length,
+                        0, named).toMessage());
             } else if (extended.getExtensionId() == OWN_METADATA_ID) {
                 MetadataMessage request = MetadataMessage.fromExtendedMessage(extended);
                 if (request.getMsgType() == MetadataMessage.REQUEST) {

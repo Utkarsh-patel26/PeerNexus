@@ -67,7 +67,8 @@ public class PeerController {
                 "uploaded", stats != null ? stats.getTotalUploaded() : 0L,
                 "isSeeder", conn.isPeerSeeder(),
                 "isChoking", conn.peerChoking(),
-                "isInterested", conn.peerInterested());
+                "isInterested", conn.peerInterested(),
+                "via", conn.pathKind().label());
     }
 
     private String parseClientName(byte[] peerId) {

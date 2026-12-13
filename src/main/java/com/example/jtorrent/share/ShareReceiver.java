@@ -32,10 +32,41 @@ public final class ShareReceiver {
    * @param link the share link
    */
   public static void configure(TorrentSession session, ShareLink link) {
+    configure(session, link, null);
+  }
+
+  /**
+   * Point a session at the sender named by a link, with the paths to reach it other than the link's addresses.
+   *
+   * @param session the session of the share
+   * @param link the share link
+   * @param paths the relay and punched paths to the sender, or null to use the link's addresses only
+   */
+  public static void configure(TorrentSession session, ShareLink link, SenderPaths paths) {
     session.setFallbackTrackersEnabled(false);
-    session.setMetadataRetries(60, 2000);
+    // with a relay the sender may still be coming online, so wait longer; without one, say so after half a minute
+    session.setMetadataRetries(paths == null ? 15 : 60, 2000);
     session.setInitialPeers(link.socketAddresses());
     session.setLinkSender(link.nodeId());
+    session.setSenderPaths(paths);
+  }
+
+  /**
+   * The relays a link names, as endpoints (a relay address that cannot be read is skipped).
+   *
+   * @param link the share link
+   * @return the endpoints, in the link's order
+   */
+  public static java.util.List<com.example.jtorrent.relay.RelayEndpoint> relaysOf(ShareLink link) {
+    java.util.List<com.example.jtorrent.relay.RelayEndpoint> relays = new java.util.ArrayList<>();
+    for (java.net.URI uri : link.relays()) {
+      try {
+        relays.add(com.example.jtorrent.relay.RelayEndpoint.parse(uri.toString()));
+      } catch (IllegalArgumentException e) {
+        // a relay this build cannot use; the others are still tried
+      }
+    }
+    return relays;
   }
 
   /**
@@ -64,7 +95,7 @@ public final class ShareReceiver {
   public String add(String linkText, Path saveDirectory, boolean chooseFiles) throws Exception {
     ShareLink link = ShareLink.parse(linkText);
     String hash = sessions.addTorrent(magnetOf(link), saveDirectory.toString(), session -> {
-      configure(session, link);
+      configure(session, link, sessions.senderPathsFor(link));
       session.holdForFileSelection(chooseFiles);
     });
     sessions.remember(hash, new com.example.jtorrent.persistence.DownloadList.Entry("link", linkText.strip(),
