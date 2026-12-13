@@ -25,7 +25,7 @@ Audit taken at commit `deb5b66`.
 | N11 NAT emulator and matrix | Partly done: emulator, punch matrix and the real-kernel nightly are in; the share-level matrix (`ShareConnectivityIntegrationTest`) moves to N12, see below | `88a8f7a` |
 | N12 connection ladder | Done for the paths that exist (relay-carried transfer, background punch and upgrade, fallback, Noise on every discovered peer); the emulator-driven share matrix is open, see below | `a238b4d` |
 | N13 reachability doctor | Done (CLI, REST, GUI menu and status bar) | `79a9004` |
-| N14 using it (CLI, REST, GUI) | Not started (only `ShareService` and `AppServices.shares()` exist) | |
+| N14 My shares | Done (REST, CLI, GUI window) | PENDING14 |
 | N15 private shares | Not started (the link carries `k=`, nothing uses it) | |
 | N16 performance | Not started (one 2 GiB hashing stress test from N2) | |
 | Installer pipeline | Not started | |
@@ -219,7 +219,15 @@ All mutants were reverted; the tree was clean afterwards.
 - Mutants killed: symmetric read as cone, one relay treated as enough, carrier-range router ignored, private router address ignored, differing router address ignored, unique-local counted as global. First run of the carrier-range mutant survived because the "differs from the relay" rule gave the same verdict; the test now checks the reason text.
 - ➡️ Open: telling cone from symmetric needs two relays (a relay with a second UDP discovery port would allow it with one); filtering (full-cone vs restricted) is not probed; the GUI panel is an alert dialog, not a docked panel; no TestFX test.
 
-### N14 to N18 and the installer pipeline
+### N14 My shares (`share/ShareService`, `ShareStore`, `ShareStats`, `ShareTerms`, `web/ShareController`, `MySharesDialog`)
+
+- ✅ Shares survive a restart (`shares.json` in the state directory; served again unless paused, expired or changed). Pause, resume, remove (the user's files are never touched), expiry at a date and after N finished recipients (a recipient counts once, however long it stays), "safe to go offline" (a connected peer holds every piece), availability (rarest piece), per-peer path (LAN / direct / punched / relay) and percent.
+- ✅ REST: `GET/POST /api/shares`, `GET/DELETE /api/shares/{hash}`, `POST .../pause`, `POST .../resume`, `PUT .../terms`; `POST` only below the folders in `sharedRoots` (paths resolved with `toRealPath`, so `..` and symbolic links cannot leave a root; empty list = off, 403). CLI `shares [--json]`. GUI: Tools > My shares.
+- Tests: `ShareStatsTest` (4), `ShareLifecycleTest` (7), `ShareEndpointTest` (6, real headless server), `SharesPresenterTest` (3).
+- Mutants killed: root check without the prefix test, expiry off by one, max copies off by one, copy detection by cardinality, restore starting paused shares, resume allowed for changed content.
+- ➡️ Open: "finished" is counted from the peer's bitfield at the 60 s check, so a recipient that finishes and leaves within a minute is missed (the limit then stops later than asked); no GUI test (JavaFX dialog has no TestFX test); the GUI cannot set limits yet (REST only); private shares are N15.
+
+### N15 to N18 and the installer pipeline
 Every bullet of these items is ❌ (nothing is implemented). The bullet lists are the spec's own; Phase 2 ticks them one by one in this file.
 
 ## 5. Open items carried over

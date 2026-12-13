@@ -347,6 +347,13 @@ curl http://localhost:8080/api/stats
 | `GET` | `/api/settings/queue` | Queue limits |
 | `PUT` | `/api/settings/queue` | Change them |
 | `POST` | `/api/blocklist` | Import a blocklist file: `{"path": "<file>"}` |
+| `GET` | `/api/shares` | Every share with status, peers, rates, availability and limits |
+| `POST` | `/api/shares` | Share a file or folder below `sharedRoots`: `{"path": "...", "expiresAt": "...", "maxCopies": 3}` |
+| `GET` | `/api/shares/{hash}` | One share |
+| `DELETE` | `/api/shares/{hash}` | Stop sharing and forget it (files stay) |
+| `POST` | `/api/shares/{hash}/pause` | Stop serving, keep the share |
+| `POST` | `/api/shares/{hash}/resume` | Serve again |
+| `PUT` | `/api/shares/{hash}/terms` | Set when it stops: `{"expiresAt": "...", "maxCopies": 3}` |
 | `GET` | `/api/network` | How this computer can be reached (NAT, addresses, relay, what to expect); kept for a minute |
 | `POST` | `/api/network/check` | Run that check again now |
 | `GET` | `/api/metrics` | Counters, gauges and histograms; Prometheus text with `Accept: text/plain` |
@@ -410,6 +417,23 @@ Prints the link to send and serves the share until you press Ctrl+C. Put the add
 [Running a relay](#running-a-relay)) under `relays` in `config.json` first, or the link only works where the other side
 can reach this computer directly. [docs/first-real-test.md](docs/first-real-test.md) walks through a first transfer
 between two networks.
+
+#### My shares
+
+```bash
+java -jar target/jtorrent-gui.jar shares
+java -jar target/jtorrent-gui.jar shares --json
+```
+
+Lists what this node shares: status (sharing, paused, expired, content changed), size, how many recipients finished,
+and any limit. Shares are kept across restarts. In the desktop application the same list is Tools > My shares, with
+pause, resume and remove, each connected recipient with how it is connected, and "safe to go offline" once a
+recipient holds a whole copy. A share can stop by itself at a date or after a number of recipients finished
+(`PUT /api/shares/{hash}/terms`). Removing a share never touches your files.
+
+Headless: `POST /api/shares` with `{"path": "..."}` shares a file or folder, but only below the folders listed under
+`sharedRoots` in `config.json` (empty means the API cannot share anything; paths are resolved first, so `..` and
+symbolic links cannot leave a root).
 
 #### Check how this computer can be reached
 
@@ -714,6 +738,7 @@ Commands:
                                    keeps sharing until you press Ctrl+C
   doctor [--json]                  Check how this computer can be reached: NAT, addresses, relay,
                                    and whether direct connections or the relay are to be expected
+  shares [--json]                  List what this node shares, with status, limits and recipients
   id [--reset-identity]            Print this node's id (made on first run); --reset-identity
                                    replaces a damaged identity file with a new one
   debug announce <torrent> --tracker <uri>

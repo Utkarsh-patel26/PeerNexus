@@ -198,6 +198,7 @@ public final class Cli {
             case "id" -> checkOptions(rest, Set.of("--config", "-c"), 0, 0, "id [--reset-identity]");
             case "share" -> checkOptions(rest, Set.of("--config", "-c"), 1, 1, "share <file-or-folder>");
             case "doctor" -> checkOptions(rest, Set.of("--config", "-c"), 0, 0, "doctor [--json]");
+            case "shares" -> checkOptions(rest, Set.of("--config", "-c"), 0, 0, "shares [--json]");
             default -> first.startsWith("-") ? checkOptions(List.of(args), GUI_VALUE_OPTIONS, 0, 0, "gui")
                     : Optional.of("Unknown command: " + first);
         };
@@ -317,6 +318,7 @@ public final class Cli {
             case "id" -> identity(invocation);
             case "share" -> share(invocation);
             case "doctor" -> doctor(invocation);
+            case "shares" -> shares(invocation);
             case "debug" -> invocation.positionals().get(0).equals("dump") ? dump(invocation) : announce(invocation);
             default -> announce(invocation);
         };
@@ -382,6 +384,37 @@ public final class Cli {
         }
         err.println("Download did not complete.");
         return 1;
+    }
+
+    /** List the shares this node has made. */
+    private int shares(Invocation invocation) throws Exception {
+        AppServices services = AppServices.open(LaunchOptions.configFile(invocation.options()),
+                invocation.options());
+        try {
+            LoggingSettings.apply(services.config());
+            com.example.jtorrent.share.ShareService shares = services.shares();
+            java.util.List<Object> all = new java.util.ArrayList<>();
+            for (com.example.jtorrent.share.Share share : shares.shares()) {
+                all.add(shares.info(share.infoHash()).toJson());
+            }
+            if (invocation.options().contains("--json")) {
+                out.println(com.example.jtorrent.util.Json.write(all));
+            } else if (all.isEmpty()) {
+                out.println("Nothing is shared. Share a file or folder with: share <file-or-folder>");
+            } else {
+                for (com.example.jtorrent.share.Share share : shares.shares()) {
+                    com.example.jtorrent.share.ShareInfo info = shares.info(share.infoHash());
+                    out.println(info.name() + "  " + info.status() + "  " + info.totalBytes() + " bytes  "
+                            + info.finishedCount() + " finished"
+                            + (info.terms().expiresAt() == null ? "" : "  until " + info.terms().expiresAt())
+                            + (info.terms().maxCopies() == 0 ? "" : "  at most " + info.terms().maxCopies() + " copies"));
+                    out.println("  " + info.path());
+                }
+            }
+            return 0;
+        } finally {
+            services.shutdown();
+        }
     }
 
     /** Check how this computer is connected and print what to expect. */
@@ -698,6 +731,7 @@ public final class Cli {
                 "                                   keeps sharing until you press Ctrl+C",
                 "  doctor [--json]                  Check how this computer can be reached: NAT, addresses, relay,",
                 "                                   and whether direct connections or the relay are to be expected",
+                "  shares [--json]                  List what this node shares, with status, limits and recipients",
                 "  id [--reset-identity]            Print this node's id (made on first run); --reset-identity",
                 "                                   replaces a damaged identity file with a new one",
                 "  debug announce <torrent> --tracker <uri>",

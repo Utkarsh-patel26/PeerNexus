@@ -57,7 +57,9 @@ class PexSessionTest {
         config.setPort(TorrentFixture.freePort());
         config.setDhtEnabled(false);
         config.setPexEnabled(pex);
-        config.setStateDirectory(Files.createDirectories(tempDir.resolve("state" + System.nanoTime())).toString());
+        // one state folder for every node: they all have the same identity, so none of them takes another for a
+        // PeerNexus node to be reconnected over Noise (which would reshuffle the connections this test counts)
+        config.setStateDirectory(Files.createDirectories(tempDir.resolve("state")).toString());
         return config;
     }
 
@@ -264,9 +266,13 @@ class PexSessionTest {
             return sessionB.getActivePeersSnapshot().stream().anyMatch(p -> p.getAddress().equals(addressC));
         });
         TorrentSession sessionA = start(a.torrentPath, configA, runnerA);
+        // B's round is fired only while A is not connected to B yet: once it is, A must not hear about C before the check
         await().atMost(Duration.ofSeconds(90)).until(() -> {
+            if (sessionA.getActivePeersSnapshot().stream().anyMatch(p -> p.getAddress().equals(addressB))) {
+                return true;
+            }
             runnerB.fire();
-            return sessionA.getActivePeersSnapshot().stream().anyMatch(p -> p.getAddress().equals(addressB));
+            return false;
         });
         assertThat(sessionA.getActivePeersSnapshot()).extracting(p -> p.getAddress())
                 .as("A knows only B so far").containsExactly(addressB);

@@ -12,6 +12,8 @@ public final class Share {
   private final long totalBytes;
   private final List<String> warnings;
   private volatile ShareStatus status;
+  private volatile ShareTerms terms = ShareTerms.NONE;
+  private final java.util.Set<String> finishedBy = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
   Share(String infoHash, Path root, Path torrentFile, long totalBytes, List<String> warnings, ShareStatus status) {
     this.infoHash = infoHash;
@@ -48,6 +50,20 @@ public final class Share {
 
   public ShareStatus status() {
     return status;
+  }
+
+  /** When the share stops by itself. */
+  public ShareTerms terms() {
+    return terms;
+  }
+
+  void terms(ShareTerms terms) {
+    this.terms = terms;
+  }
+
+  /** The peers seen holding the whole share (by address), counted once however long they stay. */
+  java.util.Set<String> finishedBy() {
+    return finishedBy;
   }
 
   void status(ShareStatus status) {

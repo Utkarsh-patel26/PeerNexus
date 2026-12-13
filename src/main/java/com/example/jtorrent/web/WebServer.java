@@ -72,6 +72,8 @@ public class WebServer {
         server.createContext("/api/metrics", new AuthenticatedHandler(this::handleRouted));
         server.createContext("/api/diagnostics", new AuthenticatedHandler(this::handleRouted));
         server.createContext("/api/blocklist", new AuthenticatedHandler(this::handleRouted));
+        server.createContext("/api/network", new AuthenticatedHandler(this::handleRouted));
+        server.createContext("/api/shares", new AuthenticatedHandler(this::handleRouted));
 
         server.start();
         statsPublisher.start();
@@ -189,8 +191,26 @@ public class WebServer {
     }
 
     private void handleRouted(HttpExchange exchange) throws IOException {
-        String response = router.route(exchange.getRequestMethod(), exchange.getRequestURI().getPath(), exchange);
+        String response;
+        try {
+            response = router.route(exchange.getRequestMethod(), exchange.getRequestURI().getPath(), exchange);
+        } catch (HttpStatusException e) {
+            sendError(exchange, e.status(), e.getMessage());
+            return;
+        } catch (com.example.jtorrent.util.JsonException e) {
+            sendError(exchange, 400, e.getMessage());
+            return;
+        }
         sendResponse(exchange, response);
+    }
+
+    private void sendError(HttpExchange exchange, int status, String message) throws IOException {
+        byte[] bytes = JsonResponse.error(message).getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", "application/json");
+        exchange.sendResponseHeaders(status, bytes.length);
+        try (OutputStream os = exchange.getResponseBody()) {
+            os.write(bytes);
+        }
     }
 
     private void handleStats(HttpExchange exchange) throws IOException {

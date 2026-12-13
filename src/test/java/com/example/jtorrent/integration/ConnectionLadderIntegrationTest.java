@@ -78,6 +78,7 @@ class ConnectionLadderIntegrationTest {
         config.setDownloadDirectory(Files.createDirectories(tempDir.resolve(name + "-dl")).toString());
         config.setPort(freePort());
         config.setDhtEnabled(false);
+        config.setLsdEnabled(false); // the paths under test must be the only ones: no peers found on this machine's LAN
         config.setSeedAfterComplete(true);
         if (withRelay) {
             config.setRelays(List.of("tcp://127.0.0.1:" + relay.tcpPort()));

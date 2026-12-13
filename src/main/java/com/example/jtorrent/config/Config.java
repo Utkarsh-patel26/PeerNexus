@@ -85,6 +85,7 @@ public class Config {
   private com.example.jtorrent.encryption.EncryptionMode encryption = com.example.jtorrent.encryption.EncryptionMode.DISABLED;
   private List<String> trackerBlacklist = new ArrayList<>();
   private List<String> relays = new ArrayList<>();
+  private List<String> sharedRoots = new ArrayList<>();
 
   // Metadata fetching settings (for magnet links)
   private int metadataConnectTimeoutMs = DEFAULT_METADATA_CONNECT_TIMEOUT_MS;
@@ -174,6 +175,7 @@ public class Config {
     config.webPort = intValue(map, "webPort", config.webPort);
     config.webSocketPort = intValue(map, "webSocketPort", config.webSocketPort);
     config.streamPort = intValue(map, "streamPort", config.streamPort);
+    config.sharedRoots = textListValue(map, "sharedRoots", config.sharedRoots);
     config.relays = textListValue(map, "relays", config.relays);
     for (int i = 0; i < config.relays.size(); i++) {
       try {
@@ -295,6 +297,7 @@ public class Config {
     map.put("webPort", webPort);
     map.put("webSocketPort", webSocketPort);
     map.put("streamPort", streamPort);
+    map.put("sharedRoots", new ArrayList<>(sharedRoots));
     map.put("relays", new ArrayList<>(relays));
     return Json.writePretty(map);
   }
@@ -740,6 +743,20 @@ public class Config {
    *
    * @return the relay addresses, in the order they were written
    */
+  public List<String> getSharedRoots() {
+    return new ArrayList<>(sharedRoots);
+  }
+
+  /**
+   * The folders the REST API may share from (headless mode). Empty means nothing may be shared through the API; the
+   * desktop application and the command line are not limited by it.
+   *
+   * @param sharedRoots absolute folder paths
+   */
+  public void setSharedRoots(List<String> sharedRoots) {
+    this.sharedRoots = new ArrayList<>(sharedRoots);
+  }
+
   public List<String> getRelays() {
     return new ArrayList<>(relays);
   }
@@ -821,6 +838,7 @@ public class Config {
     copy.webSocketPort = this.webSocketPort;
     copy.streamPort = this.streamPort;
     copy.relays = new ArrayList<>(this.relays);
+    copy.sharedRoots = new ArrayList<>(this.sharedRoots);
     copy.webPassword = this.webPassword;
     return copy;
   }
@@ -873,6 +891,7 @@ public class Config {
     this.webSocketPort = other.webSocketPort;
     this.streamPort = other.streamPort;
     this.relays = new ArrayList<>(other.relays);
+    this.sharedRoots = new ArrayList<>(other.sharedRoots);
     this.webPassword = other.webPassword;
   }
 

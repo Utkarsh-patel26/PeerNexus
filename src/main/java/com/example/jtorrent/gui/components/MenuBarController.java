@@ -57,7 +57,9 @@ public class MenuBarController {
       alert.setHeaderText("How this computer can be reached");
       alert.show();
     }));
-    toolsMenu.getItems().addAll(settings, network);
+    MenuItem myShares = new MenuItem("My shares...");
+    myShares.setOnAction(e -> new MySharesDialog(mainController.getServices()).show());
+    toolsMenu.getItems().addAll(settings, myShares, network);
 
     // Help menu
     Menu helpMenu = new Menu("Help");

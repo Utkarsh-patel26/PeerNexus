@@ -40,13 +40,29 @@ class CliDoctorIntegrationTest {
         return out.toString(StandardCharsets.UTF_8);
     }
 
+    /** The relay's UDP discovery port is its TCP port number; a number free for both may be taken in between. */
+    private static RelayServer startRelay() throws Exception {
+        for (int attempt = 0; ; attempt++) {
+            int port = TorrentFixture.freePort();
+            RelayServer relay = new RelayServer(RelayConfig.defaults().bindAddress("127.0.0.1").ports(port, port, 0)
+                    .ipRates(0, 0));
+            try {
+                relay.start();
+                return relay;
+            } catch (java.io.IOException | RuntimeException e) {
+                relay.close();
+                if (attempt >= 5) {
+                    throw e;
+                }
+            }
+        }
+    }
+
     @Test
     @SuppressWarnings("unchecked")
-    void withARelayOnLoopbackTheReportSaysNoNatAndTheRelayIsReachable() throws Exception {
-        int port = TorrentFixture.freePort();
-        try (RelayServer relay = new RelayServer(RelayConfig.defaults().bindAddress("127.0.0.1").ports(port, port, 0)
-                .ipRates(0, 0))) {
-            relay.start();
+    void withARelayOnLoopbackTheReportSaysOneRelayCannotTellTheNatAndTheRelayIsReachable() throws Exception {
+        try (RelayServer relay = startRelay()) {
+            int port = relay.tcpPort();
 
             Map<String, Object> json = (Map<String, Object>) Json.parse(run("\"tcp://127.0.0.1:" + port + "\"",
                     "--json"));

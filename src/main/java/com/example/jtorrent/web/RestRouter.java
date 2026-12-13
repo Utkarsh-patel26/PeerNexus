@@ -89,6 +89,21 @@ public class RestRouter {
         register("POST", "/api/blocklist", (ex, p) -> controller.importBlocklist(readBody(ex)));
     }
 
+    /**
+     * Add the "My shares" routes.
+     *
+     * @param controller the shares controller
+     */
+    public void setShares(ShareController controller) {
+        register("GET", "/api/shares", (ex, p) -> controller.list());
+        register("POST", "/api/shares", (ex, p) -> controller.create(readBody(ex)));
+        register("GET", "/api/shares/{hash}", (ex, p) -> controller.get(p.get("hash")));
+        register("DELETE", "/api/shares/{hash}", (ex, p) -> controller.delete(p.get("hash")));
+        register("POST", "/api/shares/{hash}/pause", (ex, p) -> controller.pause(p.get("hash")));
+        register("POST", "/api/shares/{hash}/resume", (ex, p) -> controller.resume(p.get("hash")));
+        register("PUT", "/api/shares/{hash}/terms", (ex, p) -> controller.setTerms(p.get("hash"), readBody(ex)));
+    }
+
     private record Route(Pattern pattern, List<String> names, String path,
             BiFunction<HttpExchange, Map<String, String>, String> handler) {
     }

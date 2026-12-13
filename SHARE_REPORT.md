@@ -40,6 +40,7 @@ nothing useful was written first, so the RED is an assertion and not a compile e
 | `88a8f7a` | N11 NAT emulator, punch matrix, real-NAT nightly | no stub run; proved by mutants: port filter weakened (`symmetric and port-restricted over UDP` flipped), symmetric mapped like a cone (6 pairs flipped), households mixed up, hairpin ignored, loss ignored, crossing SYNs never matched | 1884 + 31 IT, 0 failed, 0 skipped |
 | `a238b4d` | N12 connection ladder (relay-carried transfer, upgrade, fallback, via, Noise everywhere, `share`) | no stub RED: the tests were written after the code and are proved by mutants (they passed first time once the relay fixture was right): relay never dropped after the upgrade (5 s bound), no background upgrade, no fallback, never reconnecting over Noise, inbound peer reconnected too, `PathKind` range edge, relay read timeout ignored | 1895 + 41 IT, 0 failed, 0 skipped |
 | `79a9004` | N13 reachability doctor | no stub RED (tests written with the code); proved by mutants: symmetric read as cone, one relay treated as enough, carrier-range router ignored (survived until the reason text was asserted), private router address ignored, differing router address ignored, unique-local counted as global | 1913 + 43 IT, 0 failed, 0 skipped |
+| PENDING14 | N14 My shares | no stub RED (written with the code); proved by mutants: root check without prefix test, expiry off by one, max-copies off by one, copy detection by cardinality, restore starting paused shares, resume allowed for changed content | PENDINGCOUNT |
 
 ## N0a, N0b notes
 
