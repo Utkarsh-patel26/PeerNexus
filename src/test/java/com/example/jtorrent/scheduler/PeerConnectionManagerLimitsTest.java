@@ -38,6 +38,23 @@ class PeerConnectionManagerLimitsTest {
     }
 
     @Test
+    void aPeerThatScoresAboutAsWellAsANewcomerIsNotClosedToMakeRoomForIt() {
+        manager.setMaxPeersPerTorrent("a", 1);
+        InetSocketAddress address = peer(1);
+        PeerStats almostNew = mock(PeerStats.class);
+        // a hair below what an unknown peer scores: the figures drift with time and latency, and a peer that is as
+        // good as a stranger is not worth a dropped connection (ten dials at once would evict each other)
+        org.mockito.Mockito.when(almostNew.getQualityScore())
+                .thenReturn(new PeerStats("newcomer").getQualityScore() - 0.5);
+        assertThat(manager.beginConnect("a")).isTrue();
+        assertThat(manager.registerPeer(address, mock(PeerConnection.class), almostNew, "a")).isTrue();
+        manager.endConnect("a");
+
+        assertThat(manager.beginConnect("a")).as("no slot, and nobody bad enough to replace").isFalse();
+        assertThat(manager.canAcceptMorePeers("a")).isFalse();
+    }
+
+    @Test
     void thePerTorrentLimitIsConfigurableAndANewConnectionIsRefusedAtTheLimit() {
         manager.setMaxPeersPerTorrent("a", 5);
 

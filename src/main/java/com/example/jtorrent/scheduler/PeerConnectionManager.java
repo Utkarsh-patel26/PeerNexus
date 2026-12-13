@@ -399,6 +399,9 @@ public class PeerConnectionManager {
      *
      * @return true if a peer was closed
      */
+    /** How far below a stranger a peer must score to be closed for it: peers about as good as a newcomer stay. */
+    static final double EVICTION_MARGIN = 5.0;
+
     private boolean evictWorstPeerOf(String torrentId) {
         List<ManagedPeerConnection> peers = peersByTorrent.get(torrentId);
         if (peers == null) {
@@ -420,7 +423,7 @@ public class PeerConnectionManager {
             return false;
         }
         double unknownPeer = calculateCombinedScore(worst.address, new PeerStats("newcomer"), true);
-        if (worst.getCombinedScore() >= unknownPeer) {
+        if (worst.getCombinedScore() + EVICTION_MARGIN >= unknownPeer) {
             return false;
         }
         logger.info("Closing low-quality peer %s (score %.1f, an unknown peer scores %.1f) for a newcomer",
