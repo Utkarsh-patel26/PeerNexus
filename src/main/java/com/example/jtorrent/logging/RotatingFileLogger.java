@@ -27,6 +27,7 @@ public class RotatingFileLogger implements AutoCloseable {
   private BufferedWriter writer;
   private long currentSize;
   private long rotations;
+  private boolean rotationFailing;
 
   /**
    * Open a log file (appending to it if it exists).
@@ -86,17 +87,31 @@ public class RotatingFileLogger implements AutoCloseable {
     }
   }
 
+  /**
+   * Move the file aside and start a new one. Another program (an indexer, a virus scanner) may hold the file open for a
+   * moment, and on Windows it cannot be renamed then: the file is reopened as it is and the rotation is tried again with
+   * the next entry, so logging never stops.
+   */
   private void rotate() throws IOException {
     writer.close();
-    Files.deleteIfExists(backup(backupCount));
-    for (int i = backupCount - 1; i >= 1; i--) {
-      if (Files.exists(backup(i))) {
-        Files.move(backup(i), backup(i + 1), StandardCopyOption.REPLACE_EXISTING);
+    try {
+      Files.deleteIfExists(backup(backupCount));
+      for (int i = backupCount - 1; i >= 1; i--) {
+        if (Files.exists(backup(i))) {
+          Files.move(backup(i), backup(i + 1), StandardCopyOption.REPLACE_EXISTING);
+        }
       }
+      Files.move(logFile, backup(1), StandardCopyOption.REPLACE_EXISTING);
+      rotations++;
+      rotationFailing = false;
+    } catch (IOException e) {
+      if (!rotationFailing) {
+        System.err.println("Could not rotate the log file now (" + e.getMessage() + "); trying again later");
+      }
+      rotationFailing = true;
+    } finally {
+      open();
     }
-    Files.move(logFile, backup(1), StandardCopyOption.REPLACE_EXISTING);
-    rotations++;
-    open();
   }
 
   private Path backup(int index) {
