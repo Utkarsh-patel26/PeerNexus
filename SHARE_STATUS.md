@@ -20,7 +20,7 @@ Audit taken at commit `deb5b66`.
 | N6 DHT records | Done (receiving through the locator is wired in N12) | `6476b7f` |
 | N7 LSD and direct dial | Done | ca2f21f |
 | N8 Noise transport | Done (relayed connections carry it from N12; see ⚠️) | `3bc5c11` (fixes `3832a4d`) |
-| N9 uTP | Not started | |
+| N9 uTP | Done | `3660702` |
 | N10 hole punching | Not started | |
 | N11 NAT emulator and matrix | Not started | |
 | N12 connection ladder | Not started | |
@@ -154,7 +154,18 @@ All mutants were reverted; the tree was clean afterwards.
 - Found with it: `PeerConnection.send` took no lock, so a HAVE from one thread could land between the chunks the bandwidth limiter cuts a piece into (`ConcurrentSendTest`: a corrupted piece before), and the scheduler thread and a receive thread could both pick the same block (`RequestSchedulerConcurrencyTest`: block 0 asked for twice before; `PexIntegrationTest` failed on it in a full run). Messages are now sent whole under a per-connection lock, and a block is chosen and recorded in one step.
 - Found while testing: a periodic task that threw an `Error` silently cancelled every later run (`scheduleAtFixedRate`), which can stop choking rounds for good; `PeriodicRunner.system()` now logs the failure and keeps the schedule (`PeriodicRunnerTest`).
 
-### N9 to N18 and the installer pipeline
+### N9 uTP (`utp/UtpPacket`, `UtpConnection`, `UtpMultiplexer`, `UtpSocket`, `UdpPort`; `DhtNode` sharing, `PeerConnection.useTransports`, `InboundListener.serveAccepted`, config `transport`)
+- ✅ BEP 29 packets: the 20-byte header and the selective-ACK extension byte for byte as the BEP lays them out (hand-built expected bytes for every type, the extension chain, the bitmask starting at ack_nr + 2), unknown extensions skipped, malformed datagrams (version, type, truncation, bad SACK length, long extension chains) refused (`UtpPacketTest`).
+- ✅ On the DHT's UDP socket: `UdpPort` reads one socket and hands uTP datagrams (version 1, type 0..4 in the first byte) to the multiplexer and everything else (bencoded, starting with `d`) to the DHT node; a DHT ping is answered on the port that carries a uTP stream; a second DHT node on the same port opens its own socket (`UtpDhtSharedPortTest`). The manager binds the UDP port on the listen port number; the session's DHT node runs on it when `dhtPort` is the same number (both default to 6881).
+- ✅ State machine against scripted packets with a manual clock (`UtpStateMachineTest`, 15 tests): SYN / STATE answer / data on the next sequence number and the id above the SYN's; acceptor ids; in-order delivery, out-of-order held with a selective ACK, duplicates acknowledged but not delivered twice; FIN gives end of stream; close sends the queued data, then FIN, and the connection is forgotten once the FIN is acknowledged; RESET ends a connection, stray packets and unaccepted SYNs get a RESET, a reset dial is refused, an unanswered one times out after three SYN retries (1, 2, 4, 8 s); retransmission on timeout with doubling RTO and give-up after 7; RTT sample sets the RTO with a 500 ms floor; three later packets selectively acknowledged resend the missing one at once; keep-alive every 29 s; packets sized for the path (1352 payload bytes over IPv4, 1212 over IPv6); SYNs over 512 connections refused; reads honour the socket timeout; packets a selective ACK covers are not resent after a timeout.
+- ✅ LEDBAT: slow start while the delay is under target, then the 100 ms-target controller; the window grows over 20 low-delay acks and shrinks on each of 10 acks with 250 ms of queuing delay (same test class). Loss halves the window once per RTT; a timeout drops it to one packet.
+- ✅ 64 MiB over loopback arrive byte for byte (SHA-256), both directions at once, and 4 MiB over a link that drops 5 % and reorders 5 % of datagrams from a fixed seed (`UtpLoopbackTest`).
+- ✅ A stream: `UtpSocket` is a `java.net.Socket`, so `PeerConnection`, MSE, Noise and the listener run on it unchanged. A whole share received with `transport = utp`: every connection over uTP with Noise on top, file identical (`UtpDownloadIntegrationTest`).
+- ✅ `transport = auto | tcp | utp` (default auto: TCP, then uTP when TCP cannot connect; incoming uTP is accepted unless `tcp`), in `config.example.json`, the README and `ConfigSettingsTest`.
+- Mutants killed: every datagram taken for uTP (2 tests), selective ACK ignored (survived at first, killed by a new resend test), delay ignored in LEDBAT, no reordering buffer, RTO not doubled, DHT never attached to the shared port (2 tests), FIN ignored.
+- ⚠️ `auto` dials TCP first and uTP only when TCP fails to connect; nothing yet races the two or punches UDP (N10, N12). The DHT shares the port only when `dhtPort` equals the listen `port` (both 6881 by default).
+
+### N10 to N18 and the installer pipeline
 Every bullet of these items is ❌ (nothing is implemented). The bullet lists are the spec's own; Phase 2 ticks them one by one in this file.
 
 ## 5. Open items carried over
