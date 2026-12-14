@@ -73,7 +73,7 @@ public final class RecordPublisher implements AutoCloseable {
       }
     }
     lastSeq = Math.max(lastSeq, seq);
-    logger.info("Published the sender record to {} DHT nodes (sequence {})", stored, seq);
+    logger.info("Published the sender record to %s DHT nodes (sequence %s)", stored, seq);
     return stored;
   }
 

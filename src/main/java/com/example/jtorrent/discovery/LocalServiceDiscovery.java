@@ -167,7 +167,7 @@ public final class LocalServiceDiscovery implements AutoCloseable {
       try {
         transport.send(message.encode(transport.host()));
       } catch (IOException e) {
-        logger.debug("Local discovery announcement through {} failed: {}", transport.host(), e.getMessage());
+        logger.debug("Local discovery announcement through %s failed: %s", transport.host(), e.getMessage());
       }
     }
     return due.size();
@@ -182,7 +182,7 @@ public final class LocalServiceDiscovery implements AutoCloseable {
         if (closed) {
           return;
         }
-        logger.debug("Local discovery receive failed: {}", e.getMessage());
+        logger.debug("Local discovery receive failed: %s", e.getMessage());
         continue;
       }
       if (received == null) {
@@ -191,7 +191,7 @@ public final class LocalServiceDiscovery implements AutoCloseable {
       try {
         handle(received);
       } catch (RuntimeException e) {
-        logger.debug("Ignoring a local discovery datagram: {}", e.getMessage());
+        logger.debug("Ignoring a local discovery datagram: %s", e.getMessage());
       }
     }
   }

@@ -43,7 +43,7 @@ public final class NetworkWatcher implements AutoCloseable {
     try {
       return java.util.Optional.of(Set.copyOf(addresses.get()));
     } catch (RuntimeException e) {
-      logger.warn("The list of this computer's addresses could not be read: {}", e.getMessage());
+      logger.warn("The list of this computer's addresses could not be read: %s", e.getMessage());
       return java.util.Optional.empty();
     }
   }
@@ -83,7 +83,7 @@ public final class NetworkWatcher implements AutoCloseable {
         }
       }
     } catch (java.net.SocketException e) {
-      logger.warn("The network interfaces could not be listed: {}", e.getMessage());
+      logger.warn("The network interfaces could not be listed: %s", e.getMessage());
     }
     return found;
   }

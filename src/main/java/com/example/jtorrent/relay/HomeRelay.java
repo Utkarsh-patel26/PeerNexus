@@ -178,7 +178,7 @@ public final class HomeRelay implements AutoCloseable {
             connectedAt = System.currentTimeMillis();
           } catch (IOException e) {
             wait = backoff.nextDelayMillis();
-            logger.info("No relay reachable ({}); trying again in {} ms", e.getMessage(), wait);
+            logger.info("No relay reachable (%s); trying again in %s ms", e.getMessage(), wait);
           } finally {
             switching.unlock();
           }
@@ -272,7 +272,7 @@ public final class HomeRelay implements AutoCloseable {
       }
     } catch (IOException e) {
       avoid(best);
-      logger.info("A faster relay could not be joined: {}", e.getMessage());
+      logger.info("A faster relay could not be joined: %s", e.getMessage());
     }
   }
 

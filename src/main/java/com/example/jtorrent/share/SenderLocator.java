@@ -67,7 +67,7 @@ public final class SenderLocator {
     try {
       return Optional.of(SenderRecord.decode(item.get().value()));
     } catch (IllegalArgumentException e) {
-      logger.warn("A sender record in the DHT could not be read: {}", e.getMessage());
+      logger.warn("A sender record in the DHT could not be read: %s", e.getMessage());
       return Optional.empty();
     }
   }
@@ -121,7 +121,7 @@ public final class SenderLocator {
       RelaySession session = client.open(senderNodeId, tag, perRelayTimeout);
       return Optional.of(new Found(client, session, relay, fromDht));
     } catch (IOException e) {
-      logger.info("Relay {} did not connect us to the sender: {}", relay.host(), e.getMessage());
+      logger.info("Relay %s did not connect us to the sender: %s", relay.host(), e.getMessage());
       if (client != null) {
         client.close();
       }
