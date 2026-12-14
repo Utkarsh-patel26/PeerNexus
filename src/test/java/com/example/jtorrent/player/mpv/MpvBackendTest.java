@@ -45,6 +45,29 @@ class MpvBackendTest {
     }
 
     @Test
+    void aPlaybackRestartFromBeforeTheSeekDoesNotEndTheWaitForTheSeek() throws Exception {
+        backend.load("http://x/1", 0);
+        mpv.holdSeekEvent();
+        mpv.holdRestart();
+
+        CompletableFuture<Void> seeking = CompletableFuture.runAsync(() -> {
+            try {
+                backend.seekAndPlay(5_000);
+            } catch (PlayerException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        await().atMost(Duration.ofSeconds(5)).until(() -> mpv.count("seek") == 1);
+        mpv.broadcast(new java.util.LinkedHashMap<>(java.util.Map.of("event", "playback-restart")));
+
+        await().during(Duration.ofMillis(300)).atMost(Duration.ofSeconds(5)).until(() -> !seeking.isDone());
+        mpv.releaseSeekEvent();
+        mpv.releaseRestart();
+        seeking.get(10, TimeUnit.SECONDS);
+        assertThat(backend.positionMillis()).isEqualTo(5_000);
+    }
+
+    @Test
     void loadDoesNotReturnBeforeTheStateIsPausedForEveryoneWhoListens() throws Exception {
         java.util.concurrent.CountDownLatch inListener = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);

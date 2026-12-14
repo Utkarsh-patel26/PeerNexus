@@ -85,6 +85,8 @@ public final class MpvBackend implements PlayerBackend {
   private volatile CountDownLatch loaded = new CountDownLatch(0);
   private final AtomicReference<String> loadFailure = new AtomicReference<>();
   private final AtomicReference<CountDownLatch> restart = new AtomicReference<>();
+  /** Whether mpv announced the seek we wait for: a {@code playback-restart} from before it is not its end. */
+  private final java.util.concurrent.atomic.AtomicBoolean seekStarted = new java.util.concurrent.atomic.AtomicBoolean();
 
   /**
    * Connect to a running mpv.
@@ -171,9 +173,10 @@ public final class MpvBackend implements PlayerBackend {
         loaded.countDown();
         fire(new PlayerEvent.Loaded(durationMillis));
       }
+      case "seek" -> seekStarted.set(true);
       case "playback-restart" -> {
         CountDownLatch waiting = restart.get();
-        if (waiting != null) {
+        if (waiting != null && seekStarted.get()) {
           waiting.countDown();
         }
       }
@@ -430,6 +433,7 @@ public final class MpvBackend implements PlayerBackend {
 
   private void seekAndWait(long positionMillis) throws PlayerException {
     CountDownLatch done = new CountDownLatch(1);
+    seekStarted.set(false);
     restart.set(done);
     command("seek", seconds(positionMillis), "absolute+exact");
     try {
