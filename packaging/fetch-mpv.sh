@@ -29,6 +29,17 @@ case "$type" in
   zip) unzip -q -o "$archive" -d "$work/content/mpv" ;;
   *) tar -xf "$archive" -C "$work/content/mpv" ;;
 esac
-[ -e "$work/content/mpv/mpv.exe" ] || [ -e "$work/content/mpv/mpv" ] || { echo "no mpv program in the archive" >&2; exit 1; }
+if [ "$system" = macos ]; then
+  # the archive holds mpv-arm64-<version>/mpv.app: ship the bundle (its libraries are inside it)
+  app="$(find "$work/content/mpv" -maxdepth 2 -name mpv.app -type d | head -1)"
+  [ -n "$app" ] || { echo "no mpv.app in the archive" >&2; exit 1; }
+  mv "$app" "$work/content/mpv.app.tmp"
+  rm -rf "$work/content/mpv"
+  mkdir -p "$work/content/mpv"
+  mv "$work/content/mpv.app.tmp" "$work/content/mpv/mpv.app"
+  [ -x "$work/content/mpv/mpv.app/Contents/MacOS/mpv" ] || { echo "no mpv program in mpv.app" >&2; exit 1; }
+else
+  [ -e "$work/content/mpv/mpv.exe" ] || [ -e "$work/content/mpv/mpv" ] || { echo "no mpv program in the archive" >&2; exit 1; }
+fi
 cp "$here/mpv-LICENSE-NOTICE.txt" "$work/content/mpv/PEERNEXUS-MPV-NOTICE.txt"
 echo "$work/content"
