@@ -46,6 +46,7 @@ public class HeadlessServer {
         router.setObservability(new ObservabilityController(sessionManager, config,
                 com.example.jtorrent.logging.PerformanceMetrics.shared()));
         router.setManagement(new ManagementController(services));
+        router.setShares(new ShareController(services));
         AuthManager authManager = new AuthManager(config.getWebPassword());
 
         this.webServer = new WebServer(config, router, authManager, sessionManager::getAllSessions);
@@ -119,6 +120,10 @@ public class HeadlessServer {
         } catch (Exception e) {
             throw new IllegalStateException("The stream server cannot start: " + e.getMessage(), e);
         }
+    }
+
+    public AppServices getServices() {
+        return services;
     }
 
     public WebServer getWebServer() {

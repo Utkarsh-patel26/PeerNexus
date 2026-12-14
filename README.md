@@ -41,6 +41,8 @@
   - [CLI Commands](#3-cli-commands)
   - [Docker](#4-docker)
   - [Docker Compose (Staging)](#5-docker-compose-staging)
+- [Share files with anyone](#share-files-with-anyone)
+- [Running a relay](#running-a-relay)
 - [CLI Reference](#cli-reference)
 - [Configuration](#configuration)
 - [Testing](#testing)
@@ -337,6 +339,7 @@ curl http://localhost:8080/api/stats
 | `GET` | `/api/torrents/{hash}/files/{index}/stream` | A file of a torrent that is still downloading, with HTTP Range support (also `HEAD`) |
 | `POST` | `/api/torrents/{hash}/peers/ban` | Ban an address for every torrent: `{"ip": "203.0.113.9"}` |
 | `POST` | `/api/torrents/{hash}/peers/disconnect` | Drop one peer: `{"address": "203.0.113.10:6881"}` |
+| `POST` | `/api/torrents/{hash}/files/confirm` | Start a share link that is waiting for the choice of files (the files you did not choose were set to SKIP first) |
 | `PUT` | `/api/torrents/{hash}/files/{index}` | File priority: `{"priority": "SKIP|LOW|NORMAL|HIGH"}` |
 | `GET` | `/api/settings` | Every setting of the settings dialog |
 | `PUT` | `/api/settings` | Change any of them (same validation as the dialog; nothing changes unless all are valid) |
@@ -345,6 +348,15 @@ curl http://localhost:8080/api/stats
 | `GET` | `/api/settings/queue` | Queue limits |
 | `PUT` | `/api/settings/queue` | Change them |
 | `POST` | `/api/blocklist` | Import a blocklist file: `{"path": "<file>"}` |
+| `GET` | `/api/shares` | Every share with status, peers, rates, availability and limits |
+| `POST` | `/api/shares` | Share a file or folder below `sharedRoots`: `{"path": "...", "private": true, "expiresAt": "...", "maxCopies": 3}` |
+| `GET` | `/api/shares/{hash}` | One share |
+| `DELETE` | `/api/shares/{hash}` | Stop sharing and forget it (files stay) |
+| `POST` | `/api/shares/{hash}/pause` | Stop serving, keep the share |
+| `POST` | `/api/shares/{hash}/resume` | Serve again |
+| `PUT` | `/api/shares/{hash}/terms` | Set when it stops: `{"expiresAt": "...", "maxCopies": 3}` |
+| `GET` | `/api/network` | How this computer can be reached (NAT, addresses, relay, what to expect); kept for a minute |
+| `POST` | `/api/network/check` | Run that check again now |
 | `GET` | `/api/metrics` | Counters, gauges and histograms; Prometheus text with `Accept: text/plain` |
 | `GET` | `/api/diagnostics` | Text dump for bug reports (never contains the web password) |
 
@@ -378,6 +390,77 @@ java -jar target/jtorrent-gui.jar magnet \
   "magnet:?xt=urn:btih:HASH&dn=Name&tr=udp%3A%2F%2Ftracker.example.com" \
   ./downloads
 ```
+
+#### Download a share link
+
+```bash
+java -jar target/jtorrent-gui.jar get <link> [output-dir]
+```
+
+The link is a `peernexus://s/...` link, the same link behind `https://<relay>/s/...`, or a magnet link. The same link
+can be sent to the REST API: `POST /api/torrents` with `{"link": "...", "outputDir": "..."}`.
+
+Every path to the sender is tried at the same time: the addresses in the link, a session through the link's relay
+(or, when that relay is gone, the relay in the sender's record in the DHT), and a direct connection punched through both
+routers. The first that finishes its encrypted handshake carries the transfer, and a direct connection that opens later
+takes over without restarting it. The command prints `Connected to the sender via relay` (or `LAN`, `direct IPv6`,
+`direct IPv4`, `punched`) as the path changes; the peer list of the GUI and the `via` field of `GET /api/peers` show the
+same. Without a relay in the link, a sender that cannot be reached directly is reported as "Can't reach the sender"
+after about half a minute rather than waited for.
+
+#### Share a file or folder
+
+```bash
+java -jar target/jtorrent-gui.jar share <file-or-folder>
+java -jar target/jtorrent-gui.jar share --private <file-or-folder>
+```
+
+Prints the link to send and serves the share until you press Ctrl+C. Put the address of a relay you run (see
+[Running a relay](#running-a-relay)) under `relays` in `config.json` first, or the link only works where the other side
+can reach this computer directly. [docs/first-real-test.md](docs/first-real-test.md) walks through a first transfer
+between two networks.
+
+With `--private` the content is encrypted before it is shared: each file is split into 64 KiB chunks, encrypted with
+AES-256-GCM under a key derived (HKDF-SHA256) from a random 256-bit share key, and an encrypted copy is kept in the state
+directory under `private/` (it needs as much free disk space as the content; the command checks first). The key is part
+of the link (`k=`) and is written nowhere else: not to the DHT, not to a relay, tracker or log. A private share is
+announced to nobody (no DHT, no peer exchange, no local-network announcement, no tracker), so it is found only through
+the link. The receiving side decrypts when the download completes, checking every chunk: a wrong or incomplete link or
+changed data gives an error and no output. `get` writes the decrypted content to the download folder and removes the
+encrypted copy. Anyone holding the whole link can read the share, so send it the way you would send a password.
+
+#### My shares
+
+```bash
+java -jar target/jtorrent-gui.jar shares
+java -jar target/jtorrent-gui.jar shares --json
+```
+
+Lists what this node shares: status (sharing, paused, expired, content changed), size, how many recipients finished,
+and any limit. Shares are kept across restarts. In the desktop application the same list is Tools > My shares, with
+pause, resume and remove, each connected recipient with how it is connected, and "safe to go offline" once a
+recipient holds a whole copy. A share can stop by itself at a date or after a number of recipients finished
+(`PUT /api/shares/{hash}/terms`). Removing a share never touches your files.
+
+Headless: `POST /api/shares` with `{"path": "..."}` shares a file or folder, but only below the folders listed under
+`sharedRoots` in `config.json` (empty means the API cannot share anything; paths are resolved first, so `..` and
+symbolic links cannot leave a root).
+
+#### Check how this computer can be reached
+
+```bash
+java -jar target/jtorrent-gui.jar doctor
+java -jar target/jtorrent-gui.jar doctor --json
+java -jar target/jtorrent-gui.jar doctor --report peernexus-report.zip
+```
+
+Reports IPv4 and IPv6 availability, the public addresses the relay sees, the NAT type (cone or symmetric, told apart
+with two relays), whether the router opened a port (UPnP, NAT-PMP, PCP), whether a carrier-grade NAT or a second router
+is likely, the relay and how long it takes to answer, and what to expect: "Direct connections likely" or "Will use relay
+for most peers". The same report is `GET /api/network` (`POST /api/network/check` to run it again), and the Network
+item of the Tools menu, which also puts a one-line summary in the status bar. `--report <file.zip>` writes a bundle to
+attach to a bug report: the check, the version and system, the connection settings and the last 400 log lines, with
+share links, keys, passwords, the last part of IP addresses, node ids and your home folder removed.
 
 #### Create a torrent file
 
@@ -564,6 +647,179 @@ The staging compose file pre-configures:
 
 ---
 
+## Share files with anyone
+
+PeerNexus can send a file or folder to someone who has nothing installed but PeerNexus and a link. No account, no
+upload to a server: the receiver downloads straight from your computer.
+
+### How it works
+
+1. You run `peernexus share <path>` (or Tools > My shares in the desktop application). The content is hashed and a
+   link is printed: `peernexus://s/...`.
+2. You send the link any way you like (chat, e-mail). The link holds your node's identity, your addresses, the relay
+   you use, and the hash of the content.
+3. The receiver opens the link (`peernexus get <link>`, or pastes it into Open Link, or clicks it once the link handler
+   is registered, see [packaging/README.md](packaging/README.md)). Every way of reaching you is tried at the same
+   time: your addresses in the link, a session through your relay, and a direct connection punched through both
+   routers. The first one to finish its encrypted handshake carries the transfer; a direct connection that opens later
+   takes over without restarting it.
+4. Everything between the two computers is encrypted (Noise, bound to the node identity in the link), and every piece
+   is checked against the hash. A relay forwards frames it cannot read.
+
+### What the sender must do
+
+- **Keep PeerNexus running** until the receiver has all of it. The desktop application says "safe to go offline" when
+  at least one recipient holds a complete copy and others can fetch from them.
+- **Set a relay** (`"relays": [...]` in `config.json`, see [Running a relay](#running-a-relay)) unless the receiver can
+  reach you directly. Without one the link works on the same network and where your router lets connections in
+  (UPnP/NAT-PMP, IPv6, a port forward). Run `peernexus doctor` to see which case you are in before you send anything.
+- Send the **whole** link.
+
+### Public and private shares
+
+| | Public (default) | Private (`share --private`) |
+|---|---|---|
+| Content on the wire | encrypted by the connection | encrypted by the connection **and** AES-256-GCM under a key that is only in the link |
+| Found through | the link; the DHT and local network may also find the swarm by its hash | the link only; never announced to the DHT, peers, local network or a tracker |
+| Cost to the sender | none | an encrypted copy on disk (needs as much free space as the content) |
+| If the link leaks | anyone with it can download | anyone with the whole link can download and decrypt |
+| Playing a video while it downloads | yes | yes: the player asks for a range, and only the encrypted chunks that hold it are fetched, checked and decrypted |
+| A piece that goes bad on the recipient's disk | fetched again | fetched again (up to three times) when a chunk will not decrypt; if the pieces on disk are fine the sender's copy itself is damaged and the error says so |
+
+### The "via" labels
+
+While a transfer runs `get` prints, and the peer list shows, how the sender is being reached:
+
+| via | Meaning |
+|---|---|
+| LAN | the same local network |
+| direct IPv6 / direct IPv4 | a direct connection over the internet |
+| punched | a direct connection opened through both routers with the relay's help |
+| relay | everything goes through the relay: slower, limited by the relay's bandwidth settings |
+
+### Limits
+
+- A share link names one sender. If that computer is off and nobody else has the data, the link does nothing.
+- Networks that allow only web traffic (some colleges and offices) can still use a relay on port 443 (`https://`); a
+  network that blocks everything but an allow-list of sites cannot be crossed at all.
+- A relay's speed is capped by its settings (default 25 Mbit/s per node, enough for a video stream); most transfers move to a direct connection.
+- An expired or paused share (My shares) refuses new downloads; removing a share never deletes your files. In the
+  My shares window the "Stops after" box and the "Copies" number set when a share ends; they apply to new shares and,
+  with "Set limits", to the one selected.
+
+## Running a relay
+
+A relay lets two computers that cannot reach each other directly (home routers, company firewalls, mobile networks)
+exchange a share. It **stores no files and sees no file names or share hashes**: both sides connect out to it, it
+checks that each one owns the NodeId it claims (an Ed25519 signature over a challenge it issues), and then forwards
+opaque, already encrypted frames between two authenticated PeerNexus nodes. It does not forward for strangers. PeerNexus ships
+**no relay address**; you run one (a small free-tier VM is enough) or use one someone gave you, and put its address
+in `relays` in `config.json`. Without a relay, links still work on the same network and wherever the other side can
+reach you directly.
+
+### Start one
+
+```bash
+# Docker (the image's command is `peernexus`)
+docker run -d --name relay --restart unless-stopped \
+  -p 7700:7700 -p 7700:7700/udp -p 7701:7701 \
+  peernexus relay
+
+# or from the jar
+java -jar jtorrent-gui.jar relay --tcp-port 7700 --http-port 7701
+```
+
+| Port | Used for |
+|---|---|
+| 7700/tcp | nodes keep one outbound connection here |
+| 7700/udp | "which address do you see me at" (address discovery) |
+| 7701/tcp | `GET /healthz` and `GET /metrics` (Prometheus); keep this one private |
+| `--ws-port` (443) | the same service over WebSocket, for networks that only let web traffic out |
+
+Settings come from a JSON file (`--config relay.json`), then from `PEERNEXUS_RELAY_*` environment variables, then
+from the options; the last one wins. A misspelled name or an unusable value stops the relay with a message that names
+it.
+
+| Setting (file / option) | Environment variable | Default | Meaning |
+|---|---|---|---|
+| `bind` / `--bind` | `PEERNEXUS_RELAY_BIND` | `0.0.0.0` | address to listen on |
+| `tcpPort`, `udpPort`, `httpPort` | `PEERNEXUS_RELAY_TCP_PORT` ... | 7700, 7700, 7701 | ports |
+| `webSocketPort` / `--ws-port` | `PEERNEXUS_RELAY_WEB_SOCKET_PORT` | off | WebSocket port, `0` = any free port |
+| `tlsKeystore` / `--tls-keystore` | `PEERNEXUS_RELAY_TLS_KEYSTORE` | none | PKCS12 file; without it the WebSocket port speaks plain `ws://` |
+| `tlsKeystorePassword` | `PEERNEXUS_RELAY_TLS_KEYSTORE_PASSWORD` | | keep it in the environment, not in a file |
+| `trustForwardedFor` | `PEERNEXUS_RELAY_TRUST_FORWARDED_FOR` | false | believe `X-Forwarded-For` (only behind your own front-end web server) |
+| `nodeKbps`, `globalKbps` | `PEERNEXUS_RELAY_NODE_KBPS`, `..._GLOBAL_KBPS` | 25000, 100000 | bandwidth per node and in total, in kilobits per second (0 = unlimited) |
+| `sessionMb` | `PEERNEXUS_RELAY_SESSION_MB` | 4096 | most one relayed connection may carry |
+| `maxSessionsPerNode`, `maxSessionsGlobal` | `..._MAX_SESSIONS_PER_NODE`, `..._MAX_SESSIONS_GLOBAL` | 16, 2000 | open connections |
+| `idleSeconds` | `PEERNEXUS_RELAY_IDLE_SECONDS` | 120 | a silent connection is closed |
+| `registrationsPerIpPerMinute`, `connectsPerIpPerMinute` | `..._REGISTRATIONS_PER_IP_PER_MINUTE`, `..._CONNECTS_PER_IP_PER_MINUTE` | 30, 60 | per-address rate limits |
+| `queueFrames` | `PEERNEXUS_RELAY_QUEUE_FRAMES` | 64 | frames waiting for a slow node; beyond it the sender is paused |
+
+A node that asks to be connected to another one that is unknown, offline or unwilling always gets the same
+"unavailable" answer, so the relay cannot be used to find out who is online or what they share. When the relay stops
+(`docker stop`, SIGTERM) it first tells every node to reconnect to a backup relay.
+
+### A free certificate for port 443 (Let's Encrypt through Caddy)
+
+Point a DNS name at the VM, then let [Caddy](https://caddyserver.com) get and renew the certificate and pass
+WebSocket traffic to the relay's plain WebSocket port:
+
+```bash
+# the relay: plain ws:// on localhost only, behind the web server
+docker run -d --name relay --restart unless-stopped --network host \
+  -e PEERNEXUS_RELAY_WEB_SOCKET_PORT=8443 -e PEERNEXUS_RELAY_BIND=127.0.0.1 \
+  -e PEERNEXUS_RELAY_TRUST_FORWARDED_FOR=true peernexus relay
+```
+
+Then give Caddy [`deploy/relay/Caddyfile`](deploy/relay/Caddyfile) (replace the name in it with yours): it fetches and
+renews the Let's Encrypt certificate by itself and passes `/relay` to the relay on `127.0.0.1:8443`.
+
+Nodes then use `"relays": ["https://relay.example.org"]`. (Caddy replaces any `X-Forwarded-For` a
+client sends, which is why `trustForwardedFor` is safe only when nothing but Caddy can reach that port.) With the
+relay bound to `127.0.0.1` the raw TCP port is not reachable from outside; if you also want nodes to use `tcp://`, run
+a second relay process without `--bind`, or bind to the public address and let Caddy use `127.0.0.1` through a port
+mapping. To terminate TLS in the relay instead, create a PKCS12 file from the certificate and give it with
+`--tls-keystore` and `PEERNEXUS_RELAY_TLS_KEYSTORE_PASSWORD`.
+
+### One command: Docker Compose with Caddy on 443
+
+[`deploy/relay/docker-compose.yml`](deploy/relay/docker-compose.yml) runs the relay and Caddy together (Caddy gets and
+renews the certificate). On a VM with Docker:
+
+```bash
+git clone <this repository> && cd PeerNexus/deploy/relay
+sed -i 's/relay.example.org/your.dns.name/' Caddyfile.compose
+cp relay.env.example relay.env        # set the bandwidth caps you can afford
+docker compose up -d
+```
+
+Open **443/tcp**, **80/tcp** (certificate challenge), **7700/tcp** and **7700/udp** in the machine's firewall; keep 7701
+(metrics) and 8443 (the relay's WebSocket port, reachable by Caddy only) closed. Without Docker use the systemd unit
+[`peernexus-relay.service`](deploy/relay/peernexus-relay.service). Before announcing the address, go through
+[`deploy/relay/HARDENING.md`](deploy/relay/HARDENING.md).
+
+**Resources.** The relay needs little CPU and about 256-512 MB of memory for a few hundred nodes. What you pay for is
+bandwidth: every relayed byte is received and sent, so a 100 000 kbit/s total cap can use roughly 1 TB a day in each
+direction (the per-node cap of 25 000 kbit/s is about 270 GB a day for one busy node). Set `PEERNEXUS_RELAY_GLOBAL_KBPS` to what your allowance can carry.
+
+### Put your relay in the release build
+
+A build from source has no relay. A release build can carry yours so users change nothing: in the repository's
+Settings > Secrets and variables > Actions > Variables, add `PEERNEXUS_RELAYS` with a JSON list, for example
+`["https://relay.example.org", "tcp://203.0.113.9:7700"]`, then push a `v*` tag. The release workflow adds
+`{"relays": [...]}` to the jar as `release-config.json` after the tests have run. To do the same by hand:
+`jar uf target/jtorrent-gui.jar -C <folder holding release-config.json> release-config.json`.
+
+A user's own `relays` in `config.json` always replaces it.
+
+### Several relays
+
+List a few under `relays`. A node joins the quickest one that answers, checks again every ten minutes, moves when
+another is clearly faster (a gain of at least 30% and 15 ms), reconnects with a jittered, growing delay when the
+connection drops, and registers again when the network changes.
+
+---
+
 ## CLI Reference
 
 The same text is printed by `--help`:
@@ -574,12 +830,26 @@ Usage: java -jar jtorrent-gui.jar [command] [options]
 Commands:
   (none), gui                      Start the desktop application
   serve, headless                  Start the headless server (REST, WebSocket, streaming)
+  relay [options]                  Run a relay for other nodes to be reached through (see below)
   download <torrent> [output-dir]  Download a .torrent file and exit when it is complete
   magnet <uri> [output-dir]        Download from a magnet link
+  get <link> [output-dir] [--files] Download a share link (peernexus://, https:// or magnet:);
+                                   --files lists the files first and asks which to get
   create <source> <out.torrent> [announce-url]
                                    Create a torrent (--add-tracker, --comment, --piece-size,
                                    --private, -f to overwrite)
   validate-torrent <torrent>       Check a torrent file and print what it contains
+  share [--private] <file-or-folder>
+                                   Share a file or folder: prints the link to give the recipient and
+                                   keeps sharing until you press Ctrl+C; --private shares an encrypted
+                                   copy that only someone holding the whole link can read
+  doctor [--json] [--report <file.zip>]
+                                   Check how this computer can be reached: NAT, addresses, relay,
+                                   and whether direct connections or the relay are to be expected;
+                                   --report also writes a redacted bundle to attach to a bug report
+  shares [--json]                  List what this node shares, with status, limits and recipients
+  id [--reset-identity]            Print this node's id (made on first run); --reset-identity
+                                   replaces a damaged identity file with a new one
   debug announce <torrent> --tracker <uri>
                                    Send one announce to a tracker and print the answer
   debug dump [--output <dir>]      Write a diagnostic dump (system, config, log tail; no password)
@@ -593,6 +863,17 @@ Options (gui, serve, download, magnet):
   --max-download <KB/s>            Download limit, 0 = unlimited
   --stream-port <port>             Port of the media stream server
   -v, --verbose                    Debug logging
+
+Options (relay): settings come from a JSON file, then PEERNEXUS_RELAY_* variables, then these:
+  -c, --config <file>              Relay settings file (JSON)
+  --bind <address>                 Address to listen on (default 0.0.0.0)
+  --tcp-port, --udp-port, --http-port <port>
+                                   Node connections, address discovery, /healthz and /metrics
+                                   (defaults 7700, 7700, 7701)
+  --ws-port <port>                 Also serve WebSocket (443 for wss://); off by default
+  --tls-keystore <file>            PKCS12 certificate for --ws-port; password in
+                                   PEERNEXUS_RELAY_TLS_KEYSTORE_PASSWORD. Without it the port speaks
+                                   plain ws:// for a web server in front of it such as Caddy
 
 Options (serve only):
   --port <port>                    REST API port (default 8080)
@@ -632,6 +913,11 @@ cp config.example.json config.json
   // Peer discovery
   "dhtEnabled": true,
   "pexEnabled": true,
+  "lsdEnabled": true,                 // find peers on the local network (BEP 14): same-network transfers need no internet
+  "transport": "auto",                // dial peers over tcp, utp (BEP 29, on the DHT's UDP port) or auto (TCP, then uTP)
+
+  // Reaching this computer from the internet (see "Running a relay"; empty = LAN and direct connections only)
+  "relays": [],                      // e.g. ["https://relay.example.org", "tcp://203.0.113.5:7700"]
 
   // Security
   "encryption": "disabled",           // MSE message stream encryption: disabled, enabled (prefer, fall back) or forced

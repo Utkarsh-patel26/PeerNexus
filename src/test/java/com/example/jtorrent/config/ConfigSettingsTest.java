@@ -30,6 +30,8 @@ class ConfigSettingsTest {
         c.setSeedAfterComplete(false);
         c.setDhtEnabled(false);
         c.setPexEnabled(false);
+        c.setLsdEnabled(false);
+        c.setTransport("utp");
         c.setDhtPort(40001);
         c.setDhtBootstrapNodes(List.of("a.example:6881", "b.example:1234"));
         c.setLogLevel("DEBUG");
@@ -69,6 +71,8 @@ class ConfigSettingsTest {
         assertThat(c.isCloseToTray()).as("closing the window keeps the app in the tray by default").isTrue();
         assertThat(c.isSeedAfterComplete()).isTrue();
         assertThat(c.isUpnpEnabled()).isFalse();
+        assertThat(c.isLsdEnabled()).as("local network discovery is on by default").isTrue();
+        assertThat(c.getTransport()).isEqualTo("auto");
         assertThat(c.getStreamPort()).isEqualTo(8082);
         assertThat(c.getDhtBootstrapNodes()).contains("router.bittorrent.com:6881");
     }
@@ -81,6 +85,8 @@ class ConfigSettingsTest {
 
         assertThat(loaded.getConnectionTimeoutMs()).isEqualTo(2500);
         assertThat(loaded.isUpnpEnabled()).isTrue();
+        assertThat(loaded.isLsdEnabled()).isFalse();
+        assertThat(loaded.getTransport()).isEqualTo("utp");
         assertThat(loaded.isAutoStart()).isFalse();
         assertThat(loaded.isCloseToTray()).isFalse();
         assertThat(loaded.getMaxCorruptPieces()).isEqualTo(5);

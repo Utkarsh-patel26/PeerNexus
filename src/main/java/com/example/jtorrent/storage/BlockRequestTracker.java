@@ -92,6 +92,16 @@ public class BlockRequestTracker {
      * @param request the request to remove
      * @return true if removed
      */
+    /**
+     * Forget a request that was never sent (sending it failed), so the block can be asked for again.
+     *
+     * @param request the request recorded before sending
+     * @return true if it was outstanding
+     */
+    public boolean cancelRequest(BlockRequest request) {
+        return removeRequest(request);
+    }
+
     private boolean removeRequest(BlockRequest request) {
         if (outstandingRequests.remove(request)) {
             InetSocketAddress peer = request.getPeer();

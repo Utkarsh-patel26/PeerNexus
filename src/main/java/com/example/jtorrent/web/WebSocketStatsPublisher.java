@@ -127,9 +127,16 @@ public class WebSocketStatsPublisher {
 
     private void handleConnection(Socket socket) {
         try {
-            if (performHandshake(socket)) {
+            String response = handshakeResponse(socket);
+            if (response != null) {
                 WebSocketConnection conn = new WebSocketConnection(socket);
-                connections.add(conn);
+                // registered before the reply is written, both under the lock every broadcast takes: a client that
+                // has read the reply gets every later frame, and no frame can come before the reply
+                synchronized (conn.out) {
+                    connections.add(conn);
+                    conn.out.write(response.getBytes(StandardCharsets.UTF_8));
+                    conn.out.flush();
+                }
                 conn.readLoop(this::onMessage, () -> connections.remove(conn));
             }
         } catch (IOException e) {
@@ -137,25 +144,24 @@ public class WebSocketStatsPublisher {
         }
     }
 
-    private boolean performHandshake(Socket socket) throws IOException {
+    /** Read the upgrade request; returns the reply to send, or null to drop the connection. */
+    private String handshakeResponse(Socket socket) throws IOException {
         byte[] buffer = new byte[4096];
         int read = socket.getInputStream().read(buffer);
         if (read <= 0)
-            return false;
+            return null;
 
         String request = new String(buffer, 0, read, StandardCharsets.UTF_8);
         String key = extractWebSocketKey(request);
         if (key == null)
-            return false;
+            return null;
 
         String acceptKey = generateAcceptKey(key);
         String response = "HTTP/1.1 101 Switching Protocols\r\n" +
                 "Upgrade: websocket\r\n" +
                 "Connection: Upgrade\r\n" +
                 "Sec-WebSocket-Accept: " + acceptKey + "\r\n\r\n";
-
-        socket.getOutputStream().write(response.getBytes(StandardCharsets.UTF_8));
-        return true;
+        return response;
     }
 
     private String extractWebSocketKey(String request) {

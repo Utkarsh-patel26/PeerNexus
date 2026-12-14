@@ -38,6 +38,7 @@ public class JTorrentApplication extends Application {
 
   private MainWindowController mainController;
   private SystemTrayManager trayManager;
+  private com.example.jtorrent.cli.InstanceHandoff handoff;
 
   /**
    * Start the application.
@@ -90,11 +91,50 @@ public class JTorrentApplication extends Application {
 
       primaryStage.show();
       startTray(primaryStage);
+      listenForLinks(primaryStage);
+      registerLinkScheme();
     } catch (Exception e) {
       e.printStackTrace();
       // Avoid forcing a non-zero process exit for recoverable UI errors.
       // Let JavaFX tear down normally.
       javafx.application.Platform.exit();
+    }
+  }
+
+  /** Windows: make peernexus:// links open this installation (this user only), each start so a move is repaired. */
+  private void registerLinkScheme() {
+    Thread.ofVirtual().name("register-link-scheme").start(() -> {
+      try {
+        com.example.jtorrent.platform.UriSchemeRegistrar.registerThisInstallation();
+      } catch (java.io.IOException e) {
+        // links can still be pasted into the window; the installer's own registration may have worked
+      }
+    });
+  }
+
+  /** Take the links that later starts of the program (a clicked peernexus:// link) hand over. */
+  private void listenForLinks(Stage stage) {
+    AppServices services = mainController.getServices();
+    java.util.function.Consumer<String> open = link -> javafx.application.Platform.runLater(() -> {
+      stage.show();
+      stage.setIconified(false);
+      stage.toFront();
+      mainController.getDownloadManager().addDownload(link, services.config().getDownloadDirectory());
+    });
+    try {
+      handoff = com.example.jtorrent.cli.InstanceHandoff.listen(
+          java.nio.file.Path.of(services.config().getStateDirectory()), open::accept);
+    } catch (java.io.IOException e) {
+      // links clicked while this window is open then start a command-line download instead
+    }
+    // macOS delivers a clicked peernexus:// link to the running application as an event, not as an argument
+    try {
+      if (java.awt.Desktop.isDesktopSupported()
+          && java.awt.Desktop.getDesktop().isSupported(java.awt.Desktop.Action.APP_OPEN_URI)) {
+        java.awt.Desktop.getDesktop().setOpenURIHandler(event -> open.accept(event.getURI().toString()));
+      }
+    } catch (UnsupportedOperationException | SecurityException e) {
+      // no such event on this system
     }
   }
 
@@ -155,7 +195,8 @@ public class JTorrentApplication extends Application {
 
         if (db.hasString()) {
           String text = db.getString();
-          if (text != null && text.toLowerCase().startsWith("magnet:")) {
+          if (text != null && (text.toLowerCase().startsWith("magnet:")
+              || com.example.jtorrent.share.ShareLink.isShareLink(text))) {
             accept = true;
           }
         }
@@ -199,7 +240,8 @@ public class JTorrentApplication extends Application {
 
       if (db.hasString()) {
         String text = db.getString();
-        if (text != null && text.toLowerCase().startsWith("magnet:")) {
+        if (text != null && (text.toLowerCase().startsWith("magnet:")
+            || com.example.jtorrent.share.ShareLink.isShareLink(text))) {
           mainController.addMagnetLink(text);
           success = true;
         }
@@ -218,6 +260,9 @@ public class JTorrentApplication extends Application {
    */
   @Override
   public void stop() {
+    if (handoff != null) {
+      handoff.close();
+    }
     if (mainController != null) {
       mainController.shutdown();
     }

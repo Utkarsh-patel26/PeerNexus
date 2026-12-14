@@ -18,9 +18,17 @@ class ReadmeIdentityTest {
 
     @Test
     void theClientIdAndVersionInTheReadmeAreTheOnesTheBuildProduces() throws Exception {
-        String prefix = FormatUtils.peerIdPrefix(BuildInfo.version());
-
-        assertThat(readme()).contains("`" + prefix + "`").contains("`" + BuildInfo.version() + "`");
+        // the README names the version of the source tree; a release build carries the tag's version instead (the
+        // installer workflows set it before they build), so only a build of the tree itself must equal the README
+        java.util.regex.Matcher stated = java.util.regex.Pattern.compile("\\(version `([^`]+)`").matcher(readme());
+        assertThat(stated.find()).as("the README says which version it describes").isTrue();
+        String prefix = FormatUtils.peerIdPrefix(stated.group(1));
+        assertThat(readme()).as("the README's peer id prefix follows its version").contains("`" + prefix + "`");
+        if (BuildInfo.version().endsWith("-SNAPSHOT")) {
+            assertThat(BuildInfo.version()).isEqualTo(stated.group(1));
+        } else {
+            assertThat(FormatUtils.peerIdPrefix(BuildInfo.version())).startsWith("-PN");
+        }
     }
 
     @Test

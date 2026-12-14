@@ -219,3 +219,34 @@ jobs:
           name: nightly-owasp-report
           path: target/dependency-check/
           retention-days: 30
+
+  # ---------------------------------------------------------------------------
+  # Real NAT: the kernel's own NAT in network namespaces (see scripts/netns-nat-test.sh)
+  # ---------------------------------------------------------------------------
+  real-nat:
+    name: Real NAT (network namespaces)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK ${{ env.JAVA_VERSION }}
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+
+      - name: Install the tools the script needs
+        run: sudo apt-get update && sudo apt-get install -y iptables conntrack iproute2 python3
+
+      - name: Build the jar
+        run: mvn clean package -B
+
+      - name: Fail on skipped tests or empty test runs
+        run: bash .github/scripts/check-test-reports.sh
+
+      - name: Run the NAT cases
+        run: |
+          echo "## Real NAT results" >> "$GITHUB_STEP_SUMMARY"
+          sudo -E env "PATH=$PATH" bash scripts/netns-nat-test.sh --phase nat --jar target/jtorrent-gui.jar

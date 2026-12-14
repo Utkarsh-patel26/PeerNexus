@@ -48,6 +48,7 @@ public final class FakeSeeder implements AutoCloseable {
     private volatile boolean duplicateBlocks;
     private volatile boolean corrupt;
     private volatile int piecesOffered = Integer.MAX_VALUE;
+    private volatile boolean offline;
     private final java.util.concurrent.atomic.AtomicInteger keepAlives = new java.util.concurrent.atomic.AtomicInteger();
     private volatile byte[] metadata;
     private volatile int clientMetadataId = 1;
@@ -57,6 +58,9 @@ public final class FakeSeeder implements AutoCloseable {
     private final List<Runnable> pendingReplies = new java.util.ArrayList<>();
     private volatile com.example.jtorrent.encryption.EncryptionMode encryption =
             com.example.jtorrent.encryption.EncryptionMode.DISABLED;
+    private volatile com.example.jtorrent.identity.NodeIdentity noiseIdentity;
+    private final java.util.concurrent.atomic.AtomicInteger noiseConnections =
+            new java.util.concurrent.atomic.AtomicInteger();
     private final java.util.concurrent.atomic.AtomicInteger encryptedConnections =
             new java.util.concurrent.atomic.AtomicInteger();
     private final java.util.concurrent.atomic.AtomicInteger plaintextConnections =
@@ -99,6 +103,19 @@ public final class FakeSeeder implements AutoCloseable {
         return this;
     }
 
+    /**
+     * Answer PeerNexus nodes over the Noise channel as this node (a link's sender): a connection that opens with the
+     * Noise magic gets a Noise handshake, anything else is treated as before.
+     */
+    public FakeSeeder noise(com.example.jtorrent.identity.NodeIdentity identity) {
+        this.noiseIdentity = identity;
+        return this;
+    }
+
+    public int noiseConnections() {
+        return noiseConnections.get();
+    }
+
     public int encryptedConnections() {
         return encryptedConnections.get();
     }
@@ -122,6 +139,31 @@ public final class FakeSeeder implements AutoCloseable {
         return this;
     }
 
+    /**
+     * Behave as a PeerNexus node: name itself in the extension handshake so the client reconnects over Noise (needs
+     * {@link #noise} for the identity and {@link #withMetadata} for the extension handshake to be answered).
+     *
+     * @return this seeder
+     */
+    public FakeSeeder namingItself() {
+        this.namesItself = true;
+        return this;
+    }
+
+    private volatile boolean namesItself;
+    private volatile com.example.jtorrent.identity.NodeIdentity namedAs;
+
+    /**
+     * Name an identity in the extension handshake without being able to speak Noise (a liar, or a node that moved).
+     *
+     * @param identity the identity to name
+     * @return this seeder
+     */
+    public FakeSeeder namingItselfAs(com.example.jtorrent.identity.NodeIdentity identity) {
+        this.namedAs = identity;
+        return this;
+    }
+
     private void answerExtended(PeerConnection connection, Message message) throws Exception {
         ExtendedMessage extended = ExtendedMessage.fromMessage(message);
         synchronized (connection) {
@@ -130,8 +172,11 @@ public final class FakeSeeder implements AutoCloseable {
                 if (id > 0) {
                     clientMetadataId = id;
                 }
-                connection.send(ExtendedMessage.createHandshake(Map.of("ut_metadata", OWN_METADATA_ID), metadata.length)
-                        .toMessage());
+                com.example.jtorrent.identity.NodeIdentity naming = namedAs != null ? namedAs
+                        : namesItself ? noiseIdentity : null;
+                String named = naming != null ? java.util.HexFormat.of().formatHex(naming.nodeId()) : null;
+                connection.send(ExtendedMessage.createHandshake(Map.of("ut_metadata", OWN_METADATA_ID), metadata.length,
+                        0, named).toMessage());
             } else if (extended.getExtensionId() == OWN_METADATA_ID) {
                 MetadataMessage request = MetadataMessage.fromExtendedMessage(extended);
                 if (request.getMsgType() == MetadataMessage.REQUEST) {
@@ -169,6 +214,31 @@ public final class FakeSeeder implements AutoCloseable {
     /** Have only the first {@code count} pieces: the bitfield says so and nothing else is served. */
     public FakeSeeder servingOnlyFirst(int count) {
         piecesOffered = count;
+        return this;
+    }
+
+    /** Drop every connection and refuse new ones, like a sender whose machine has been switched off. */
+    public FakeSeeder goOffline() {
+        offline = true;
+        for (Socket socket : sockets) {
+            try {
+                socket.close();
+            } catch (IOException ignored) {
+                // dropping
+            }
+        }
+        return this;
+    }
+
+    /**
+     * Accept connections again, offering only the first {@code count} pieces from now on.
+     *
+     * @param count pieces offered to connections made from now on
+     * @return this
+     */
+    public FakeSeeder comeBack(int count) {
+        piecesOffered = count;
+        offline = false;
         return this;
     }
 
@@ -221,6 +291,10 @@ public final class FakeSeeder implements AutoCloseable {
         while (!server.isClosed()) {
             try {
                 Socket socket = server.accept();
+                if (offline) {
+                    socket.close();
+                    continue;
+                }
                 sockets.add(socket);
                 pool.submit(() -> serve(socket));
             } catch (IOException e) {
@@ -234,7 +308,28 @@ public final class FakeSeeder implements AutoCloseable {
             java.io.InputStream in = socket.getInputStream();
             java.io.OutputStream out = socket.getOutputStream();
             boolean encrypted = false;
-            if (encryption != com.example.jtorrent.encryption.EncryptionMode.DISABLED) {
+            boolean noise = false;
+            if (noiseIdentity != null) {
+                byte[] magic = in.readNBytes(4);
+                if (com.example.jtorrent.noise.NoiseChannel.startsLikeNoise(magic)) {
+                    try {
+                        var channel = com.example.jtorrent.noise.NoiseChannel.respond(in, out, magic, noiseIdentity,
+                                com.example.jtorrent.noise.NoiseChannel.Options.defaults());
+                        in = channel.in();
+                        out = channel.out();
+                        noise = true;
+                        encrypted = true;
+                    } catch (IOException e) {
+                        refusedConnections.incrementAndGet();
+                        return;
+                    }
+                } else {
+                    in = new java.io.SequenceInputStream(new java.io.ByteArrayInputStream(magic), in);
+                }
+            }
+            if (noise) {
+                noiseConnections.incrementAndGet();
+            } else if (encryption != com.example.jtorrent.encryption.EncryptionMode.DISABLED) {
                 byte[] first = in.readNBytes(20);
                 boolean plain = first.length == 20 && first[0] == 19 && new String(first, 1, 19,
                         java.nio.charset.StandardCharsets.US_ASCII).equals("BitTorrent protocol");

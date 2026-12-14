@@ -40,6 +40,26 @@ public final class FakeLeecher implements AutoCloseable {
         reader.start();
     }
 
+    /** Connect as a PeerNexus node over the Noise channel, expecting the listener to be the given node (or any). */
+    public FakeLeecher(byte[] infoHash, int port, com.example.jtorrent.identity.NodeIdentity me, byte[] expectedNodeId)
+            throws IOException {
+        connection = new PeerConnection(infoHash, LEECHER_PEER_ID);
+        connection.useNoise(me, expectedNodeId);
+        connection.connect(new InetSocketAddress("127.0.0.1", port), 5_000);
+        connection.handshake();
+        reader = new Thread(this::readLoop, "fake-leecher");
+        reader.setDaemon(true);
+        reader.start();
+    }
+
+    public boolean isNoise() {
+        return connection.isNoise();
+    }
+
+    public byte[] remoteNodeId() {
+        return connection.remoteNodeId();
+    }
+
     /** Connect to any address, for example the IPv6 loopback {@code ::1}. */
     public FakeLeecher(byte[] infoHash, InetSocketAddress target) throws IOException {
         connection = new PeerConnection(infoHash, LEECHER_PEER_ID);
@@ -90,6 +110,18 @@ public final class FakeLeecher implements AutoCloseable {
         } finally {
             closed.countDown();
         }
+    }
+
+    /**
+     * Send an extension handshake that names a node and says where this peer listens.
+     *
+     * @param nodeIdHex the NodeId to name (64 hex digits)
+     * @param listenPort the port to say this peer listens on
+     * @throws IOException if the connection is gone
+     */
+    public void sendNamingHandshake(String nodeIdHex, int listenPort) throws IOException {
+        connection.send(com.example.jtorrent.peer.ExtendedMessage
+                .createHandshake(java.util.Map.of(), 0, listenPort, nodeIdHex).toMessage());
     }
 
     /** Wait until the other side (or this test) has closed the connection. */

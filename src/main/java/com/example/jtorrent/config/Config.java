@@ -26,6 +26,7 @@ public class Config {
   private static final String DEFAULT_STATE_DIR = "./state";
   private static final boolean DEFAULT_DHT_ENABLED = true;
   private static final boolean DEFAULT_PEX_ENABLED = true;
+  private static final boolean DEFAULT_LSD_ENABLED = true;
   private static final int DEFAULT_DHT_PORT = 6881;
   /** How long a requested block may stay unanswered before it is asked for again. */
   public static final int DEFAULT_PIECE_TIMEOUT_MS = 15000;
@@ -58,6 +59,8 @@ public class Config {
   private boolean dhtEnabled = DEFAULT_DHT_ENABLED;
   private boolean seedAfterComplete = true;
   private boolean pexEnabled = DEFAULT_PEX_ENABLED;
+  private boolean lsdEnabled = DEFAULT_LSD_ENABLED;
+  private String transport = "auto";
   private int dhtPort = DEFAULT_DHT_PORT;
   private List<String> dhtBootstrapNodes = getDefaultBootstrapNodes();
 
@@ -81,6 +84,8 @@ public class Config {
   private boolean closeToTray = true;
   private com.example.jtorrent.encryption.EncryptionMode encryption = com.example.jtorrent.encryption.EncryptionMode.DISABLED;
   private List<String> trackerBlacklist = new ArrayList<>();
+  private List<String> relays = new ArrayList<>(ReleaseConfig.relays());
+  private List<String> sharedRoots = new ArrayList<>();
 
   // Metadata fetching settings (for magnet links)
   private int metadataConnectTimeoutMs = DEFAULT_METADATA_CONNECT_TIMEOUT_MS;
@@ -126,6 +131,15 @@ public class Config {
     config.seedAfterComplete = booleanValue(map, "seedAfterComplete", config.seedAfterComplete);
     config.dhtEnabled = booleanValue(map, "dhtEnabled", config.dhtEnabled);
     config.pexEnabled = booleanValue(map, "pexEnabled", config.pexEnabled);
+    config.lsdEnabled = booleanValue(map, "lsdEnabled", config.lsdEnabled);
+    if (map.containsKey("transport")) {
+      String transport = textValue(map, "transport", config.transport);
+      if (!TRANSPORTS.contains(transport)) {
+        throw new IllegalArgumentException("Invalid configuration: \"transport\" must be auto, tcp or utp but is \""
+            + transport + "\"");
+      }
+      config.transport = transport;
+    }
     config.logLevel = textValue(map, "logLevel", config.logLevel);
     config.blocklistPath = textValue(map, "blocklistPath", config.blocklistPath);
     config.logFile = textValue(map, "logFile", config.logFile);
@@ -161,6 +175,15 @@ public class Config {
     config.webPort = intValue(map, "webPort", config.webPort);
     config.webSocketPort = intValue(map, "webSocketPort", config.webSocketPort);
     config.streamPort = intValue(map, "streamPort", config.streamPort);
+    config.sharedRoots = textListValue(map, "sharedRoots", config.sharedRoots);
+    config.relays = textListValue(map, "relays", config.relays);
+    for (int i = 0; i < config.relays.size(); i++) {
+      try {
+        com.example.jtorrent.relay.RelayEndpoint.parse(config.relays.get(i));
+      } catch (IllegalArgumentException e) {
+        throw new IllegalArgumentException("Invalid configuration: \"relays\"[" + i + "] - " + e.getMessage(), e);
+      }
+    }
     return config;
   }
 
@@ -243,6 +266,8 @@ public class Config {
     map.put("seedAfterComplete", seedAfterComplete);
     map.put("dhtEnabled", dhtEnabled);
     map.put("pexEnabled", pexEnabled);
+    map.put("lsdEnabled", lsdEnabled);
+    map.put("transport", transport);
     map.put("logLevel", logLevel);
     if (logFile != null) {
       map.put("logFile", logFile);
@@ -272,6 +297,8 @@ public class Config {
     map.put("webPort", webPort);
     map.put("webSocketPort", webSocketPort);
     map.put("streamPort", streamPort);
+    map.put("sharedRoots", new ArrayList<>(sharedRoots));
+    map.put("relays", new ArrayList<>(relays));
     return Json.writePretty(map);
   }
 
@@ -413,6 +440,44 @@ public class Config {
 
   public void setPexEnabled(boolean pexEnabled) {
     this.pexEnabled = pexEnabled;
+  }
+
+  /**
+   * Whether torrents are announced to, and peers found on, the local network (BEP 14 Local Service Discovery).
+   *
+   * @return true by default
+   */
+  public boolean isLsdEnabled() {
+    return lsdEnabled;
+  }
+
+  public void setLsdEnabled(boolean lsdEnabled) {
+    this.lsdEnabled = lsdEnabled;
+  }
+
+  /** The values {@link #getTransport} may have. */
+  public static final java.util.List<String> TRANSPORTS = java.util.List.of("auto", "tcp", "utp");
+
+  /**
+   * How peers are dialled: {@code tcp}, {@code utp} (BEP 29, on the UDP port shared with the DHT), or {@code auto}
+   * (TCP, then uTP when TCP cannot connect). Incoming uTP is accepted unless this is {@code tcp}.
+   *
+   * @return auto, tcp or utp
+   */
+  public String getTransport() {
+    return transport;
+  }
+
+  /**
+   * Choose how peers are dialled.
+   *
+   * @param transport auto, tcp or utp
+   */
+  public void setTransport(String transport) {
+    if (!TRANSPORTS.contains(transport)) {
+      throw new IllegalArgumentException("transport must be auto, tcp or utp");
+    }
+    this.transport = transport;
   }
 
   public int getDhtPort() {
@@ -672,6 +737,39 @@ public class Config {
    *
    * @return port
    */
+  /**
+   * The folders the REST API may share from (headless mode), as absolute paths.
+   *
+   * @return the folders; empty means nothing may be shared through the API
+   */
+  public List<String> getSharedRoots() {
+    return new ArrayList<>(sharedRoots);
+  }
+
+  /**
+   * The folders the REST API may share from (headless mode). Empty means nothing may be shared through the API; the
+   * desktop application and the command line are not limited by it.
+   *
+   * @param sharedRoots absolute folder paths
+   */
+  public void setSharedRoots(List<String> sharedRoots) {
+    this.sharedRoots = new ArrayList<>(sharedRoots);
+  }
+
+  /**
+   * The relays this node may use to be reached from the internet: tcp://, ws://, wss:// or https:// addresses. Nothing
+   * is built in; the list comes from this file or from the release configuration.
+   *
+   * @return the relay addresses, in the order they were written
+   */
+  public List<String> getRelays() {
+    return new ArrayList<>(relays);
+  }
+
+  public void setRelays(List<String> relays) {
+    this.relays = new ArrayList<>(relays);
+  }
+
   public int getStreamPort() {
     return streamPort;
   }
@@ -716,6 +814,8 @@ public class Config {
     copy.dhtEnabled = this.dhtEnabled;
     copy.seedAfterComplete = this.seedAfterComplete;
     copy.pexEnabled = this.pexEnabled;
+    copy.lsdEnabled = this.lsdEnabled;
+    copy.transport = this.transport;
     copy.dhtPort = this.dhtPort;
     copy.dhtBootstrapNodes = new ArrayList<>(this.dhtBootstrapNodes);
     copy.logLevel = this.logLevel;
@@ -742,6 +842,8 @@ public class Config {
     copy.webPort = this.webPort;
     copy.webSocketPort = this.webSocketPort;
     copy.streamPort = this.streamPort;
+    copy.relays = new ArrayList<>(this.relays);
+    copy.sharedRoots = new ArrayList<>(this.sharedRoots);
     copy.webPassword = this.webPassword;
     return copy;
   }
@@ -765,6 +867,8 @@ public class Config {
     this.dhtEnabled = other.dhtEnabled;
     this.seedAfterComplete = other.seedAfterComplete;
     this.pexEnabled = other.pexEnabled;
+    this.lsdEnabled = other.lsdEnabled;
+    this.transport = other.transport;
     this.dhtPort = other.dhtPort;
     this.dhtBootstrapNodes = new ArrayList<>(other.dhtBootstrapNodes);
     this.logLevel = other.logLevel;
@@ -791,6 +895,8 @@ public class Config {
     this.webPort = other.webPort;
     this.webSocketPort = other.webSocketPort;
     this.streamPort = other.streamPort;
+    this.relays = new ArrayList<>(other.relays);
+    this.sharedRoots = new ArrayList<>(other.sharedRoots);
     this.webPassword = other.webPassword;
   }
 

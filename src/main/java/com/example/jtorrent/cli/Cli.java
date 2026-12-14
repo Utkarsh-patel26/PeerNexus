@@ -1,10 +1,15 @@
 package com.example.jtorrent.cli;
 
 import com.example.jtorrent.config.Config;
+import com.example.jtorrent.core.AppServices;
 import com.example.jtorrent.config.ConfigStore;
 import com.example.jtorrent.core.DiagnosticReport;
+import com.example.jtorrent.identity.IdentityCorruptedException;
+import com.example.jtorrent.identity.IdentityStore;
+import com.example.jtorrent.identity.NodeIdentity;
 import com.example.jtorrent.logging.PerformanceMetrics;
 import com.example.jtorrent.core.TorrentSession;
+import com.example.jtorrent.share.FileChoice;
 import com.example.jtorrent.logging.Logger;
 import com.example.jtorrent.logging.LoggingSettings;
 import com.example.jtorrent.metadata.TorrentCreator;
@@ -23,6 +28,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.net.URI;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -42,19 +48,29 @@ public final class Cli {
 
     private static final Set<String> SERVE_VALUE_OPTIONS = Set.of("--config", "-c", "--port", "--ws-port",
             "--stream-port", "--password", "--download-dir", "-o", "--output", "--max-upload", "--max-download");
+    private static final Set<String> RELAY_VALUE_OPTIONS = Set.of("--config", "-c", "--bind", "--tcp-port",
+            "--udp-port", "--http-port", "--ws-port", "--tls-keystore");
     private static final Set<String> GUI_VALUE_OPTIONS = Set.of("--config", "-c", "-o", "--output", "--max-upload",
             "--max-download", "--stream-port");
     private static final Set<String> TRANSFER_VALUE_OPTIONS = Set.of("--config", "-c", "-o", "--output",
             "--max-upload", "--max-download", "--stream-port");
+    /** Same options as a transfer, kept as its own set so that --files is allowed for get only. */
+    private static final Set<String> GET_VALUE_OPTIONS = new java.util.HashSet<>(TRANSFER_VALUE_OPTIONS);
+    /** The options of share: its own instance, so that --private can be allowed for it alone. */
+    private static final Set<String> SHARE_VALUE_OPTIONS = new java.util.HashSet<>(Set.of("--config", "-c"));
+    private static final Set<String> DOCTOR_VALUE_OPTIONS = Set.of("--config", "-c", "--report");
     private static final Set<String> CREATE_VALUE_OPTIONS = Set.of("--add-tracker", "--comment", "--piece-size");
-    private static final Set<String> FLAGS = Set.of("--verbose", "-v", "--private", "-f", "--force");
+    private static final Set<String> FLAGS = Set.of("--verbose", "-v", "--private", "-f", "--force",
+            "--reset-identity", "--files", "--json");
     private static final Set<String> NUMERIC = Set.of("--max-upload", "--max-download", "--stream-port", "--port",
-            "--ws-port", "--piece-size");
+            "--ws-port", "--piece-size", "--tcp-port", "--udp-port", "--http-port");
 
+    private final java.io.InputStream in;
     private final PrintStream out;
     private final PrintStream err;
     private final Launcher gui;
     private final Launcher headless;
+    private Launcher relay;
 
     /**
      * Create the command line.
@@ -65,10 +81,36 @@ public final class Cli {
      * @param headless starts the headless server
      */
     public Cli(PrintStream out, PrintStream err, Launcher gui, Launcher headless) {
+        this(out, err, gui, headless, System.in);
+    }
+
+    /**
+     * Create the command line with its own standard input (for the commands that ask a question).
+     *
+     * @param out standard output
+     * @param err standard error
+     * @param gui starts the desktop application
+     * @param headless starts the headless server
+     * @param in standard input
+     */
+    public Cli(PrintStream out, PrintStream err, Launcher gui, Launcher headless, java.io.InputStream in) {
+        this.in = in;
         this.out = out;
         this.err = err;
         this.gui = gui;
         this.headless = headless;
+        this.relay = args -> com.example.jtorrent.relay.RelayMain.run(args, System.getenv(), out, err);
+    }
+
+    /**
+     * Replace what the relay command starts (the tests use this).
+     *
+     * @param launcher starts the relay with the arguments after the command word
+     * @return this
+     */
+    public Cli withRelay(Launcher launcher) {
+        this.relay = launcher;
+        return this;
     }
 
     /** What a command line asks for, after checking. */
@@ -120,6 +162,7 @@ public final class Cli {
         switch (first) {
             case "--gui", "gui" -> gui.launch(rest);
             case "serve", "headless" -> headless.launch(rest);
+            case "relay" -> relay.launch(rest);
             default -> {
                 if (first.startsWith("-")) {
                     gui.launch(List.of(args));
@@ -147,12 +190,18 @@ public final class Cli {
             case "--help", "-h", "help", "--version", "version" -> Optional.empty();
             case "--gui", "gui" -> checkOptions(rest, GUI_VALUE_OPTIONS, 0, 0, "gui");
             case "serve", "headless" -> checkOptions(rest, SERVE_VALUE_OPTIONS, 0, 0, first);
+            case "relay" -> checkOptions(rest, RELAY_VALUE_OPTIONS, 0, 0, "relay");
             case "download" -> checkOptions(rest, TRANSFER_VALUE_OPTIONS, 1, 2, "download <torrent-file> [output-dir]");
             case "magnet" -> checkOptions(rest, TRANSFER_VALUE_OPTIONS, 1, 2, "magnet <magnet-uri> [output-dir]");
+            case "get" -> checkOptions(rest, GET_VALUE_OPTIONS, 1, 2, "get <link> [output-dir] [--files]");
             case "create" -> checkOptions(rest, CREATE_VALUE_OPTIONS, 2, 3,
                     "create <source> <output.torrent> [announce-url]");
             case "validate-torrent", "validate" -> checkOptions(rest, Set.of(), 1, 1, "validate-torrent <torrent-file>");
             case "debug" -> checkDebug(rest);
+            case "id" -> checkOptions(rest, Set.of("--config", "-c"), 0, 0, "id [--reset-identity]");
+            case "share" -> checkOptions(rest, SHARE_VALUE_OPTIONS, 1, 1, "share [--private] <file-or-folder>");
+            case "doctor" -> checkOptions(rest, DOCTOR_VALUE_OPTIONS, 0, 0, "doctor [--json] [--report <file.zip>]");
+            case "shares" -> checkOptions(rest, Set.of("--config", "-c"), 0, 0, "shares [--json]");
             default -> first.startsWith("-") ? checkOptions(List.of(args), GUI_VALUE_OPTIONS, 0, 0, "gui")
                     : Optional.of("Unknown command: " + first);
         };
@@ -204,7 +253,10 @@ public final class Cli {
     private static boolean flagAllowed(String flag, Set<String> valueOptions) {
         boolean creating = valueOptions.equals(CREATE_VALUE_OPTIONS);
         return switch (flag) {
-            case "--private", "-f", "--force" -> creating;
+            case "--private" -> creating || valueOptions == SHARE_VALUE_OPTIONS;
+            case "-f", "--force" -> creating;
+            case "--reset-identity" -> valueOptions.equals(Set.of("--config", "-c"));
+            case "--files" -> valueOptions == GET_VALUE_OPTIONS;
             default -> true;
         };
     }
@@ -213,7 +265,7 @@ public final class Cli {
         try {
             long number = Long.parseLong(value);
             long max = switch (option) {
-                case "--stream-port", "--port", "--ws-port" -> 65535;
+                case "--stream-port", "--port", "--ws-port", "--tcp-port", "--udp-port", "--http-port" -> 65535;
                 case "--piece-size" -> 16_777_216;
                 default -> Long.MAX_VALUE / 1024;
             };
@@ -264,9 +316,13 @@ public final class Cli {
 
     private int execute(Invocation invocation) throws Exception {
         return switch (invocation.command()) {
-            case "download", "magnet" -> download(invocation);
+            case "download", "magnet", "get" -> download(invocation);
             case "create" -> create(invocation);
             case "validate-torrent", "validate" -> validate(invocation.positionals().get(0));
+            case "id" -> identity(invocation);
+            case "share" -> share(invocation);
+            case "doctor" -> doctor(invocation);
+            case "shares" -> shares(invocation);
             case "debug" -> invocation.positionals().get(0).equals("dump") ? dump(invocation) : announce(invocation);
             default -> announce(invocation);
         };
@@ -274,7 +330,17 @@ public final class Cli {
 
     private int download(Invocation invocation) throws Exception {
         String input = invocation.positionals().get(0);
-        boolean magnet = invocation.command().equals("magnet");
+        boolean get = invocation.command().equals("get");
+        com.example.jtorrent.share.ShareLink link = null;
+        if (get) {
+            try {
+                link = com.example.jtorrent.share.ShareLink.parse(input);
+            } catch (com.example.jtorrent.share.ShareLinkException e) {
+                err.println("Error: " + e.getMessage());
+                return 1;
+            }
+        }
+        boolean magnet = invocation.command().equals("magnet") || get;
         if (!magnet && !new File(input).isFile()) {
             err.println("Error: Torrent file not found: " + input);
             return 1;
@@ -288,18 +354,75 @@ public final class Cli {
         config.setSeedAfterComplete(false); // the command ends when the download does
         LoggingSettings.apply(config);
         Logger logger = Logger.getLogger("download");
-        URI uri = magnet ? URI.create(input) : new File(input).toURI();
+        URI uri = get ? URI.create(com.example.jtorrent.share.ShareReceiver.magnetOf(link))
+                : magnet ? URI.create(input) : new File(input).toURI();
         TorrentSession session = new TorrentSession(uri, Path.of(config.getDownloadDirectory()), config, logger);
+        com.example.jtorrent.dht.DhtNode recordDht = get ? com.example.jtorrent.share.RecordLookup.open(config) : null;
+        if (get) {
+            com.example.jtorrent.share.ShareReceiver.configure(session, link,
+                    pathsTo(link, config, session, recordDht));
+            com.example.jtorrent.events.EventBus.getInstance().subscribe(
+                    com.example.jtorrent.events.PeerPathEvent.class,
+                    event -> err.println("Connected to the sender via " + event.getPath().label()));
+        }
         Thread hook = new Thread(session::stop, "Shutdown-Hook");
         Runtime.getRuntime().addShutdownHook(hook);
+        boolean chooseFiles = get && invocation.options().contains("--files");
+        if (chooseFiles) {
+            session.holdForFileSelection(true);
+        }
         try {
-            session.start();
+            if (chooseFiles) {
+                startAfterChoosingFiles(session);
+            } else {
+                session.start();
+            }
         } finally {
             try {
                 Runtime.getRuntime().removeShutdownHook(hook);
             } catch (IllegalStateException e) {
                 // the JVM is already shutting down
             }
+            if (recordDht != null) {
+                recordDht.close();
+            }
+        }
+        if (session.isComplete() && link != null && link.contentKey() != null) {
+            Path downloaded = Path.of(config.getDownloadDirectory()).resolve(session.getName());
+            com.example.jtorrent.share.ShareReceiver.Outcome outcome = null;
+            for (int repairs = 0; outcome == null; repairs++) {
+                try {
+                    outcome = new com.example.jtorrent.share.ShareReceiver.Outcome(
+                            com.example.jtorrent.share.PrivateShareFiles.decrypt(downloaded, link.contentKey(),
+                                    Path.of(config.getDownloadDirectory())), null);
+                } catch (com.example.jtorrent.share.PrivateCipher.AuthenticationException e) {
+                    Path stateFile = Path.of(config.getStateDirectory(),
+                            session.getTorrentFile().infoHashHex() + ".state");
+                    if (repairs < com.example.jtorrent.share.ShareReceiver.MAX_REPAIRS
+                            && com.example.jtorrent.share.ShareReceiver.scheduleRepair(session.getTorrentFile(),
+                                    downloaded, e, stateFile, () -> { })) {
+                        err.println("A piece of the download went bad on this computer; fetching it again...");
+                        session.start(); // starts from the pieces that are still good
+                        if (!session.isComplete()) {
+                            err.println("Download did not complete.");
+                            return 1;
+                        }
+                        continue;
+                    }
+                    outcome = new com.example.jtorrent.share.ShareReceiver.Outcome(null, e.getMessage());
+                } catch (java.io.IOException | RuntimeException e) {
+                    outcome = new com.example.jtorrent.share.ShareReceiver.Outcome(null, e.getMessage());
+                }
+            }
+            if (outcome.error() != null) {
+                err.println("Error: the download finished but could not be decrypted: " + outcome.error()
+                        + ". Check that the whole link was copied.");
+                return 1;
+            }
+            com.example.jtorrent.share.ShareReceiver.discard(Path.of(config.getDownloadDirectory())
+                    .resolve(session.getName()));
+            out.println("Download complete: " + outcome.path());
+            return 0;
         }
         if (session.isComplete()) {
             out.println("Download complete: " + session.getName() + " -> " + config.getDownloadDirectory());
@@ -307,6 +430,199 @@ public final class Cli {
         }
         err.println("Download did not complete.");
         return 1;
+    }
+
+    /** List the shares this node has made. */
+    private int shares(Invocation invocation) throws Exception {
+        AppServices services = AppServices.open(LaunchOptions.configFile(invocation.options()),
+                invocation.options());
+        try {
+            LoggingSettings.apply(services.config());
+            com.example.jtorrent.share.ShareService shares = services.shares();
+            java.util.List<Object> all = new java.util.ArrayList<>();
+            for (com.example.jtorrent.share.Share share : shares.shares()) {
+                all.add(shares.info(share.infoHash()).toJson());
+            }
+            if (invocation.options().contains("--json")) {
+                out.println(com.example.jtorrent.util.Json.write(all));
+            } else if (all.isEmpty()) {
+                out.println("Nothing is shared. Share a file or folder with: share <file-or-folder>");
+            } else {
+                for (com.example.jtorrent.share.Share share : shares.shares()) {
+                    com.example.jtorrent.share.ShareInfo info = shares.info(share.infoHash());
+                    out.println(info.name() + "  " + info.status() + "  " + info.totalBytes() + " bytes  "
+                            + info.finishedCount() + " finished"
+                            + (info.terms().expiresAt() == null ? "" : "  until " + info.terms().expiresAt())
+                            + (info.terms().maxCopies() == 0 ? "" : "  at most " + info.terms().maxCopies() + " copies"));
+                    out.println("  " + info.path());
+                }
+            }
+            return 0;
+        } finally {
+            services.shutdown();
+        }
+    }
+
+    /** Check how this computer is connected and print what to expect. */
+    private int doctor(Invocation invocation) throws Exception {
+        AppServices services = AppServices.open(LaunchOptions.configFile(invocation.options()),
+                invocation.options());
+        try {
+            LoggingSettings.apply(services.config());
+            com.example.jtorrent.net.NetworkReport report = services.networkReport(true);
+            if (invocation.options().contains("--json")) {
+                out.println(com.example.jtorrent.util.Json.write(report.toJson()));
+            } else {
+                out.print(report.toText());
+            }
+            String target = option(invocation, "--report");
+            if (target != null) {
+                Path file = Path.of(target);
+                com.example.jtorrent.net.DoctorBundle.write(file, report, services.config(),
+                        services.config().getLogFile() == null || services.config().getLogFile().isBlank() ? null
+                                : Path.of(services.config().getLogFile()), System.getProperty("user.home"));
+                err.println("Report written to " + file.toAbsolutePath()
+                        + " (links, keys, passwords, address ends, node ids and your home folder are removed)");
+            }
+            return 0;
+        } finally {
+            services.shutdown();
+        }
+    }
+
+    /** Share a file or folder and serve it until interrupted. */
+    private int share(Invocation invocation) throws Exception {
+        Path path = Path.of(invocation.positionals().get(0));
+        if (!Files.exists(path)) {
+            err.println("Error: Nothing to share at " + path);
+            return 1;
+        }
+        AppServices services = AppServices.open(LaunchOptions.configFile(invocation.options()),
+                invocation.options());
+        try {
+            LoggingSettings.apply(services.config());
+            com.example.jtorrent.share.ShareService shares = services.shares();
+            com.example.jtorrent.share.ShareJob job = shares.createShare(path,
+                    invocation.options().contains("--private") ? com.example.jtorrent.share.ShareOptions.encrypted()
+                            : com.example.jtorrent.share.ShareOptions.defaults(), null);
+            com.example.jtorrent.share.Share share;
+            try {
+                share = job.result().get();
+            } catch (java.util.concurrent.ExecutionException e) {
+                err.println("Error: " + (e.getCause() == null ? e.getMessage() : e.getCause().getMessage()));
+                return 1;
+            }
+            com.example.jtorrent.identity.NodeIdentity me = new com.example.jtorrent.identity.IdentityStore(
+                    Path.of(services.config().getStateDirectory())).loadOrCreate();
+            com.example.jtorrent.share.ShareService.Links links = shares.linksFor(share, me, services.linkRelays(),
+                    services.linkAddresses());
+            out.println("Sharing " + path.getFileName() + " (" + share.totalBytes() + " bytes)");
+            out.println("Link: " + links.peerNexus());
+            if (links.https() != null) {
+                out.println("Web link: " + links.https());
+            }
+            services.relayAdvice().ifPresent(out::println);
+            out.println("Keep this running while the other side downloads. Press Ctrl+C to stop.");
+            out.flush();
+            java.util.concurrent.CountDownLatch stop = new java.util.concurrent.CountDownLatch(1);
+            Thread hook = new Thread(stop::countDown, "share-stop");
+            Runtime.getRuntime().addShutdownHook(hook);
+            try {
+                stop.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } finally {
+                try {
+                    Runtime.getRuntime().removeShutdownHook(hook);
+                } catch (IllegalStateException e) {
+                    // the JVM is already shutting down
+                }
+            }
+            return 0;
+        } finally {
+            services.shutdown();
+        }
+    }
+
+    /**
+     * The relay and punched paths to a link's sender. The link's relays are tried first and, when they are gone, the
+     * sender's record in the DHT names the relays it is at now. None when the link names no relay and there is no DHT
+     * to ask (the link's addresses are tried).
+     */
+    static com.example.jtorrent.share.SenderPaths pathsTo(com.example.jtorrent.share.ShareLink link,
+            Config config, TorrentSession session, com.example.jtorrent.dht.DhtNode recordDht)
+            throws java.io.IOException {
+        java.util.List<com.example.jtorrent.relay.RelayEndpoint> relays =
+                com.example.jtorrent.share.ShareReceiver.relaysOf(link);
+        if (relays.isEmpty() && recordDht == null) {
+            return null;
+        }
+        com.example.jtorrent.identity.NodeIdentity me = new com.example.jtorrent.identity.IdentityStore(
+                Path.of(config.getStateDirectory())).loadOrCreate();
+        com.example.jtorrent.share.SenderLocator locator = new com.example.jtorrent.share.SenderLocator(recordDht, me,
+                java.time.Duration.ofSeconds(15));
+        java.util.concurrent.atomic.AtomicReference<com.example.jtorrent.holepunch.PunchService> punch =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        return com.example.jtorrent.share.SenderPaths.through(link.nodeId(), relays, locator, () -> punch.updateAndGet(
+                current -> current != null ? current : com.example.jtorrent.holepunch.PunchServices.create(
+                        config.getTransport(), session::sharedUdpPort,
+                        () -> config.getPort() > 0 ? config.getPort() : 6881, relays,
+                        com.example.jtorrent.holepunch.CandidateGatherer::interfaceAddresses)));
+    }
+
+    /** Run the session, show the file list once it is known, read the choice and let the download go on. */
+    private void startAfterChoosingFiles(TorrentSession session) throws Exception {
+        java.util.concurrent.atomic.AtomicReference<Exception> failure = new java.util.concurrent.atomic.AtomicReference<>();
+        Thread worker = new Thread(() -> {
+            try {
+                session.start();
+            } catch (Exception e) {
+                failure.set(e);
+            }
+        }, "get-session");
+        worker.start();
+        while (worker.isAlive() && !session.isAwaitingFileSelection()) {
+            Thread.sleep(50);
+        }
+        if (session.isAwaitingFileSelection()) {
+            List<String> paths = new java.util.ArrayList<>();
+            List<Long> sizes = new java.util.ArrayList<>();
+            for (com.example.jtorrent.parser.FileEntry file : session.getTorrentFile().files()) {
+                paths.add(file.path());
+                sizes.add(file.length());
+            }
+            out.println(session.getTorrentFile().name() + ":");
+            FileChoice.describe(paths, sizes).forEach(out::println);
+            java.io.BufferedReader reader = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(in, java.nio.charset.StandardCharsets.UTF_8));
+            while (true) {
+                out.print("Files to download (for example 1,3-4; Enter for all): ");
+                out.flush();
+                String line = reader.readLine();
+                if (line == null) {
+                    session.stop();
+                    worker.join();
+                    throw new IllegalStateException(
+                            "No choice was given on standard input; run without --files to get every file");
+                }
+                try {
+                    java.util.BitSet chosen = FileChoice.parse(line, paths.size());
+                    for (int i = 0; i < paths.size(); i++) {
+                        if (!chosen.get(i)) {
+                            session.setFilePriority(i, com.example.jtorrent.storage.FilePriority.SKIP);
+                        }
+                    }
+                    session.confirmFileSelection();
+                    break;
+                } catch (IllegalArgumentException e) {
+                    out.println(e.getMessage());
+                }
+            }
+        }
+        worker.join();
+        if (failure.get() != null) {
+            throw failure.get();
+        }
     }
 
     private int create(Invocation invocation) {
@@ -350,6 +666,20 @@ public final class Cli {
             return 0;
         } catch (IOException e) {
             err.println("Failed to create torrent: " + e.getMessage());
+            return 1;
+        }
+    }
+
+    private int identity(Invocation invocation) throws Exception {
+        Config config = new ConfigStore(LaunchOptions.configFile(invocation.options())).load();
+        IdentityStore store = new IdentityStore(Path.of(config.getStateDirectory()));
+        try {
+            NodeIdentity identity = invocation.options().contains("--reset-identity") ? store.reset()
+                    : store.loadOrCreate();
+            out.println(identity.nodeIdText());
+            return 0;
+        } catch (IdentityCorruptedException e) {
+            err.println("Error: " + e.getMessage());
             return 1;
         }
     }
@@ -449,12 +779,26 @@ public final class Cli {
                 "Commands:",
                 "  (none), gui                      Start the desktop application",
                 "  serve, headless                  Start the headless server (REST, WebSocket, streaming)",
+                "  relay [options]                  Run a relay for other nodes to be reached through (see below)",
                 "  download <torrent> [output-dir]  Download a .torrent file and exit when it is complete",
                 "  magnet <uri> [output-dir]        Download from a magnet link",
+                "  get <link> [output-dir] [--files] Download a share link (peernexus://, https:// or magnet:);",
+                "                                   --files lists the files first and asks which to get",
                 "  create <source> <out.torrent> [announce-url]",
                 "                                   Create a torrent (--add-tracker, --comment, --piece-size,",
                 "                                   --private, -f to overwrite)",
                 "  validate-torrent <torrent>       Check a torrent file and print what it contains",
+                "  share [--private] <file-or-folder>",
+                "                                   Share a file or folder: prints the link to give the recipient and",
+                "                                   keeps sharing until you press Ctrl+C; --private shares an encrypted",
+                "                                   copy that only someone holding the whole link can read",
+                "  doctor [--json] [--report <file.zip>]",
+                "                                   Check how this computer can be reached: NAT, addresses, relay,",
+                "                                   and whether direct connections or the relay are to be expected;",
+                "                                   --report also writes a redacted bundle to attach to a bug report",
+                "  shares [--json]                  List what this node shares, with status, limits and recipients",
+                "  id [--reset-identity]            Print this node's id (made on first run); --reset-identity",
+                "                                   replaces a damaged identity file with a new one",
                 "  debug announce <torrent> --tracker <uri>",
                 "                                   Send one announce to a tracker and print the answer",
                 "  debug dump [--output <dir>]      Write a diagnostic dump (system, config, log tail; no password)",
@@ -468,6 +812,17 @@ public final class Cli {
                 "  --max-download <KB/s>            Download limit, 0 = unlimited",
                 "  --stream-port <port>             Port of the media stream server",
                 "  -v, --verbose                    Debug logging",
+                "",
+                "Options (relay): settings come from a JSON file, then PEERNEXUS_RELAY_* variables, then these:",
+                "  -c, --config <file>              Relay settings file (JSON)",
+                "  --bind <address>                 Address to listen on (default 0.0.0.0)",
+                "  --tcp-port, --udp-port, --http-port <port>",
+                "                                   Node connections, address discovery, /healthz and /metrics",
+                "                                   (defaults 7700, 7700, 7701)",
+                "  --ws-port <port>                 Also serve WebSocket (443 for wss://); off by default",
+                "  --tls-keystore <file>            PKCS12 certificate for --ws-port; password in",
+                "                                   PEERNEXUS_RELAY_TLS_KEYSTORE_PASSWORD. Without it the port speaks",
+                "                                   plain ws:// for a web server in front of it such as Caddy",
                 "",
                 "Options (serve only):",
                 "  --port <port>                    REST API port (default 8080)",

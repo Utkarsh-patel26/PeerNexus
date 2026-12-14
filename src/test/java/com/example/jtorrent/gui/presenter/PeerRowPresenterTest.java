@@ -85,4 +85,15 @@ class PeerRowPresenterTest {
         assertThat(PeerRowPresenter.formatRate(1_536)).isEqualTo("1.5 KB/s");
         assertThat(PeerRowPresenter.formatRate(3L * 1024 * 1024)).isEqualTo("3.00 MB/s");
     }
+
+    @Test
+    void theRowSaysHowThePeerIsReached() {
+        when(connection.pathKind()).thenReturn(com.example.jtorrent.net.PathKind.RELAY);
+        com.example.jtorrent.core.ActivePeer peer = new com.example.jtorrent.core.ActivePeer(new InetSocketAddress("127.0.0.1", 7001), connection, statsFor(7001));
+
+        assertThat(PeerRowPresenter.row(peer).via()).isEqualTo("relay");
+
+        when(connection.pathKind()).thenReturn(com.example.jtorrent.net.PathKind.PUNCHED);
+        assertThat(PeerRowPresenter.row(peer).via()).isEqualTo("punched");
+    }
 }

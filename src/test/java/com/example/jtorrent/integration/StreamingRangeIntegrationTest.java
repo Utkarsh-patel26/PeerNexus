@@ -45,7 +45,7 @@ class StreamingRangeIntegrationTest {
                 config.setWebPassword("secret");
                 config.setPort(TorrentFixture.freePort());
                 config.setDhtEnabled(false);
-                config.setSeedAfterComplete(false);
+                config.setSeedAfterComplete(true); // a finished session that ends would answer 409, and this tiny download finishes at once
                 config.setStateDirectory(tempDir.resolve("state").toString());
                 config.setDownloadDirectory(tempDir.resolve("downloads").toString());
                 HeadlessServer server = new HeadlessServer(config, new ConfigStore(tempDir.resolve("config.json")));
@@ -64,6 +64,11 @@ class StreamingRangeIntegrationTest {
                     String hash = server.getSessionManager().addTorrent(fixture.torrentPath.toString(),
                             tempDir.resolve("out").toString());
                     server.getSessionManager().startTorrent(hash);
+                    // The endpoint answers 409 until the session is running with its metadata: wait for that, not for time
+                    await().atMost(Duration.ofSeconds(30)).until(() -> {
+                        var session = server.getSessionManager().getSession(hash);
+                        return session != null && session.isRunning() && session.getTorrentFile() != null;
+                    });
 
                     int from = PIECE + 100;
                     int to = 3 * PIECE + 4999;

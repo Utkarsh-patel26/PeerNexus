@@ -1,0 +1,17 @@
+# Try the relay on this computer, with a certificate from Caddy's own authority instead of Let's Encrypt:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
+#   docker compose -f docker-compose.yml -f docker-compose.local.yml cp caddy:/data/caddy/pki/authorities/local/root.crt ./caddy-root.crt
+#
+# Then point PeerNexus at https://localhost:8443 and let Java trust that authority:
+#   keytool -importcert -noprompt -alias caddy-local -file caddy-root.crt -keystore caddy-trust.p12 -storetype PKCS12 -storepass changeit
+#   java -Djavax.net.ssl.trustStore=caddy-trust.p12 -Djavax.net.ssl.trustStorePassword=changeit -jar jtorrent-gui.jar ...
+services:
+  caddy:
+    ports: !override
+      - "8080:80"
+      - "8443:443"
+    volumes: !override
+      - ./Caddyfile.local:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config

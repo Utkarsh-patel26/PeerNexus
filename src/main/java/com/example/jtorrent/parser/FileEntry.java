@@ -12,6 +12,7 @@ public class FileEntry {
   private final List<String> pathComponents;
   private final List<byte[]> pathComponentsRaw;
   private final long length;
+  private final List<String> originalComponents;
 
   /**
    * Create a new file entry.
@@ -21,9 +22,23 @@ public class FileEntry {
    * @param length            the file length in bytes
    */
   public FileEntry(List<String> pathComponents, List<byte[]> pathComponentsRaw, long length) {
+    this(pathComponents, pathComponentsRaw, length, pathComponents);
+  }
+
+  /**
+   * Create a file entry whose path was changed to suit the system it is written on.
+   *
+   * @param pathComponents the safe path components
+   * @param pathComponentsRaw the original path components as raw bytes
+   * @param length the file length in bytes
+   * @param originalComponents the path components as the torrent names them
+   */
+  public FileEntry(List<String> pathComponents, List<byte[]> pathComponentsRaw, long length,
+      List<String> originalComponents) {
     this.pathComponents = pathComponents;
     this.pathComponentsRaw = pathComponentsRaw;
     this.length = length;
+    this.originalComponents = originalComponents;
   }
 
   /**
@@ -41,6 +56,7 @@ public class FileEntry {
       this.pathComponentsRaw.add(part.getBytes(StandardCharsets.UTF_8));
     }
     this.length = length;
+    this.originalComponents = this.pathComponents;
   }
 
   /**
@@ -68,6 +84,15 @@ public class FileEntry {
    */
   public String path() {
     return String.join("/", pathComponents);
+  }
+
+  /**
+   * The path as the torrent names it, before it was made safe for this system.
+   *
+   * @return the original path
+   */
+  public String originalPath() {
+    return String.join("/", originalComponents);
   }
 
   /**

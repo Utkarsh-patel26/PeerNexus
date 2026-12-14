@@ -22,6 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
 /** The request queue size and the piece (request) timeout of the settings dialog are what the scheduler uses. */
+@org.junit.jupiter.api.Timeout(value = 90, threadMode = org.junit.jupiter.api.Timeout.ThreadMode.SEPARATE_THREAD)
 class RequestSchedulerSettingsTest {
 
     private static final int PIECES = 60;

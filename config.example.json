@@ -10,6 +10,8 @@
   "stateDirectory": "./state",
   "seedAfterComplete": true,
   "dhtEnabled": true,
+  "lsdEnabled": true,
+  "transport": "auto",
   "pexEnabled": true,
   "logLevel": "INFO",
   "logFile": "./logs/jtorrent.log",
@@ -40,5 +42,7 @@
   "requestQueueSize": 15,
   "webPort": 8080,
   "webSocketPort": 8081,
-  "streamPort": 8082
+  "streamPort": 8082,
+  "relays": [],
+  "sharedRoots": []
 }

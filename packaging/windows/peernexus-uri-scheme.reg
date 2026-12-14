@@ -1,0 +1,15 @@
+Windows Registry Editor Version 5.00
+
+; Makes peernexus:// links open PeerNexus for the current user (no administrator rights needed).
+; Edit the path in the last line to where PeerNexus is installed, then run:  reg import peernexus-uri-scheme.reg
+
+[HKEY_CURRENT_USER\Software\Classes\peernexus]
+@="URL:PeerNexus share link"
+"URL Protocol"=""
+
+[HKEY_CURRENT_USER\Software\Classes\peernexus\shell]
+
+[HKEY_CURRENT_USER\Software\Classes\peernexus\shell\open]
+
+[HKEY_CURRENT_USER\Software\Classes\peernexus\shell\open\command]
+@="\"C:\\Program Files\\PeerNexus\\PeerNexus.exe\" get \"%1\""

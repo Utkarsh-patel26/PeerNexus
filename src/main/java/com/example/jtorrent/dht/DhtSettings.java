@@ -33,6 +33,7 @@ public final class DhtSettings {
     private long[] bootstrapBackoffMillis = DEFAULT_BOOTSTRAP_BACKOFF_MILLIS.clone();
     private PeriodicRunner timer = PeriodicRunner.system();
     private java.nio.file.Path stateFile;
+    private com.example.jtorrent.utp.UdpPort sharedPort;
 
     private DhtSettings(SocketOpener socketOpener) {
         this.socketOpener = socketOpener;
@@ -124,6 +125,21 @@ public final class DhtSettings {
 
     SocketOpener socketOpener() {
         return socketOpener;
+    }
+
+    /**
+     * Run on this UDP port, shared with uTP, instead of opening a socket (if no other node already runs on it).
+     *
+     * @param port the shared port
+     * @return these settings
+     */
+    public DhtSettings sharing(com.example.jtorrent.utp.UdpPort port) {
+        this.sharedPort = port;
+        return this;
+    }
+
+    com.example.jtorrent.utp.UdpPort sharedPort() {
+        return sharedPort;
     }
 
     long requestTimeoutMillis() {

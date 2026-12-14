@@ -44,6 +44,8 @@ WORKDIR /app
 
 # Copy only the fat JAR from the build stage
 COPY --from=builder /build/app.jar app.jar
+COPY docker/peernexus /usr/local/bin/peernexus
+RUN chmod 0755 /usr/local/bin/peernexus
 
 # Create directories the application expects
 RUN mkdir -p downloads state logs \
@@ -55,18 +57,15 @@ USER appuser
 #   6881  — BitTorrent protocol (TCP + UDP)
 #   8080  — REST API
 #   8081  — WebSocket stats
-EXPOSE 6881 6881/udp 8080 8081
+EXPOSE 6881 6881/udp 8080 8081 7700 7700/udp 7701
 
 # Health check against the REST API
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
     CMD curl -sf http://localhost:8080/health || exit 1
 
-# Launch HeadlessServer directly — avoids Application.launch() and JavaFX Glass init.
-ENTRYPOINT ["java", \
-    "-XX:+UseG1GC", \
-    "-XX:MaxRAMPercentage=75.0", \
-    "-Djava.awt.headless=true", \
-    "-cp", "app.jar", \
-    "com.example.jtorrent.web.HeadlessServer"]
+# The image's command is `peernexus`: `peernexus relay` runs a relay, `peernexus serve` the headless server (the
+# default, as before). The wrapper starts the headless server without Application.launch() so JavaFX is never loaded.
+#   Relay ports: 7700 (TCP and UDP), 7701 (/healthz and /metrics); with --ws-port also that port.
+ENTRYPOINT ["peernexus"]
 
-CMD ["--port", "8080", "--ws-port", "8081"]
+CMD ["serve", "--port", "8080", "--ws-port", "8081"]

@@ -150,6 +150,11 @@ public class PeerListPanel extends BorderPane {
         clientCol.setCellValueFactory(new PropertyValueFactory<>("client"));
         clientCol.setPrefWidth(120);
 
+        // How the peer is reached: LAN, direct IPv6, direct IPv4, punched or relay
+        TableColumn<PeerInfo, String> viaCol = new TableColumn<>("Via");
+        viaCol.setCellValueFactory(new PropertyValueFactory<>("via"));
+        viaCol.setPrefWidth(90);
+
         // Flags column
         TableColumn<PeerInfo, String> flagsCol = new TableColumn<>("Flags");
         flagsCol.setCellValueFactory(new PropertyValueFactory<>("flags"));
@@ -171,7 +176,7 @@ public class PeerListPanel extends BorderPane {
         progressCol.setCellFactory(tc -> new ProgressBarTableCell());
         progressCol.setPrefWidth(150);
 
-        table.getColumns().addAll(List.of(addressCol, clientCol, flagsCol, downloadCol, uploadCol, progressCol));
+        table.getColumns().addAll(List.of(addressCol, clientCol, viaCol, flagsCol, downloadCol, uploadCol, progressCol));
         @SuppressWarnings("deprecation")
         var policy = TableView.CONSTRAINED_RESIZE_POLICY;
         table.setColumnResizePolicy(policy);
@@ -362,6 +367,7 @@ public class PeerListPanel extends BorderPane {
         private final SimpleStringProperty address;
         private final SimpleStringProperty client;
         private final SimpleStringProperty flags;
+        private final SimpleStringProperty via;
         private final SimpleStringProperty downloadRate;
         private final SimpleStringProperty uploadRate;
         private final SimpleDoubleProperty progress;
@@ -374,6 +380,7 @@ public class PeerListPanel extends BorderPane {
             this.address = new SimpleStringProperty(row.address());
             this.client = new SimpleStringProperty(row.client());
             this.flags = new SimpleStringProperty(row.flags());
+            this.via = new SimpleStringProperty(row.via());
             this.downloadRate = new SimpleStringProperty(row.downloadRate());
             this.uploadRate = new SimpleStringProperty(row.uploadRate());
             this.progress = new SimpleDoubleProperty(row.progress());
@@ -392,6 +399,10 @@ public class PeerListPanel extends BorderPane {
 
         public String getFlags() {
             return flags.get();
+        }
+
+        public String getVia() {
+            return via.get();
         }
 
         public String getDownloadRate() {

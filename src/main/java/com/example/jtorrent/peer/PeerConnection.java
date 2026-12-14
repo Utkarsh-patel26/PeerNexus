@@ -26,6 +26,13 @@ public class PeerConnection implements AutoCloseable {
   private final byte[] infoHash;
   private final byte[] localPeerId;
   private Socket socket;
+  private java.util.List<java.util.function.Supplier<Socket>> transports = java.util.List.of(Socket::new);
+  private final Object sendLock = new Object();
+  private com.example.jtorrent.identity.NodeIdentity noiseIdentity;
+  private byte[] noiseExpected;
+  private volatile boolean punched;
+  private final byte[] receiveHeader = new byte[4];
+  private volatile byte[] remoteNodeId;
   private volatile boolean encrypted;
   private EncryptionMode encryptionMode = EncryptionMode.DISABLED;
   private InputStream in;
@@ -144,7 +151,9 @@ public class PeerConnection implements AutoCloseable {
     while (attempts < maxAttempts) {
       try {
         openSocket(address, timeout);
-        if (encryptionMode != EncryptionMode.DISABLED) {
+        if (noiseIdentity != null) {
+          startNoise();
+        } else if (encryptionMode != EncryptionMode.DISABLED) {
           negotiateEncryption(address, timeout);
         }
         return; // Success!
@@ -180,13 +189,128 @@ public class PeerConnection implements AutoCloseable {
     throw new IOException("Failed to connect after " + attempts + " attempts", lastException);
   }
 
+  /**
+   * Dial over these transports, in order, until one connects (set before {@link #connect}); TCP by default.
+   *
+   * @param factories each makes an unconnected socket: a TCP {@link Socket} or a uTP one
+   */
+  public void useTransports(java.util.List<java.util.function.Supplier<Socket>> factories) {
+    this.transports = java.util.List.copyOf(factories);
+  }
+
+  /**
+   * Whether the connection runs over uTP.
+   *
+   * @return true for uTP, false for TCP
+   */
+  public boolean isUtp() {
+    return socket instanceof com.example.jtorrent.utp.UtpSocket;
+  }
+
   private void openSocket(InetSocketAddress address, int timeout) throws IOException {
-    socket = new Socket();
-    socket.connect(address, timeout);
+    if (transports.isEmpty()) {
+      throw new IOException("No transport to reach " + address + " with");
+    }
+    // a relayed peer's made-up address is reached through a relay only; every other address through TCP and uTP only
+    boolean relayed = com.example.jtorrent.net.RelaySocket.isRelayAddress(address);
+    java.util.List<java.util.function.Supplier<Socket>> usable = transports.stream()
+        .filter(t -> (t instanceof com.example.jtorrent.net.RelayTransport) == relayed).toList();
+    if (usable.isEmpty()) {
+      throw new IOException("No transport to reach " + address + " with");
+    }
+    adopt(usable.size() == 1 ? dial(usable.get(0), address, timeout) : race(usable, address, timeout), timeout);
+  }
+
+  private void adopt(Socket opened, int timeout) throws IOException {
+    socket = opened;
     socket.setSoTimeout(timeout);
     in = socket.getInputStream();
     out = socket.getOutputStream();
     connected.set(true);
+  }
+
+  /**
+   * Use a connection that was made some other way (a hole punch) instead of dialling; the Noise handshake runs on it as
+   * on any outgoing connection.
+   *
+   * @param opened the connected socket
+   * @param timeout the socket timeout in milliseconds
+   * @param punched whether it came from a hole punch
+   * @throws IOException if the handshake fails
+   */
+  public void connectOver(Socket opened, int timeout, boolean punched) throws IOException {
+    this.punched = punched;
+    adopt(opened, timeout);
+    if (noiseIdentity != null) {
+      startNoise();
+    }
+  }
+
+  /**
+   * How this connection reaches the peer.
+   *
+   * @return the kind of path; direct IPv4 before a connection is open
+   */
+  public com.example.jtorrent.net.PathKind pathKind() {
+    Socket current = socket;
+    return current == null ? com.example.jtorrent.net.PathKind.DIRECT_IPV4
+        : com.example.jtorrent.net.PathKind.of(current, punched);
+  }
+
+  private static Socket dial(java.util.function.Supplier<Socket> transport, InetSocketAddress address, int timeout)
+      throws IOException {
+    Socket candidate = transport.get();
+    try {
+      candidate.connect(address, timeout);
+      return candidate;
+    } catch (IOException | RuntimeException e) {
+      closeQuietly(candidate);
+      throw e;
+    }
+  }
+
+  /**
+   * Try every transport at once (TCP and uTP: a path a NAT or firewall blocks can hang for the whole timeout) and keep
+   * the first that connects; a path that connects later is closed.
+   */
+  private Socket race(java.util.List<java.util.function.Supplier<Socket>> transports, InetSocketAddress address,
+      int timeout) throws IOException {
+    java.util.concurrent.CompletableFuture<Socket> first = new java.util.concurrent.CompletableFuture<>();
+    java.util.concurrent.atomic.AtomicInteger failures = new java.util.concurrent.atomic.AtomicInteger();
+    java.util.concurrent.atomic.AtomicReference<IOException> last = new java.util.concurrent.atomic.AtomicReference<>();
+    for (java.util.function.Supplier<Socket> transport : transports) {
+      Thread.ofVirtual().name("dial-" + address).start(() -> {
+        try {
+          Socket connected = dial(transport, address, timeout);
+          if (!first.complete(connected)) {
+            closeQuietly(connected);
+          }
+        } catch (IOException | RuntimeException e) {
+          last.set(e instanceof IOException io ? io : new IOException(e.getMessage(), e));
+          if (failures.incrementAndGet() == transports.size()) {
+            first.completeExceptionally(last.get());
+          }
+        }
+      });
+    }
+    try {
+      return first.get(2L * timeout + 5_000, java.util.concurrent.TimeUnit.MILLISECONDS);
+    } catch (java.util.concurrent.ExecutionException e) {
+      throw last.get() != null ? last.get() : new IOException("Could not connect to " + address, e.getCause());
+    } catch (java.util.concurrent.TimeoutException e) {
+      throw new java.net.SocketTimeoutException("No transport connected to " + address);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IOException("Interrupted while connecting to " + address, e);
+    }
+  }
+
+  private static void closeQuietly(Socket socket) {
+    try {
+      socket.close();
+    } catch (IOException ignored) {
+      // it never opened
+    }
   }
 
   /**
@@ -211,6 +335,55 @@ public class PeerConnection implements AutoCloseable {
       }
       openSocket(address, timeout);
     }
+  }
+
+  /**
+   * Connect to a PeerNexus node over the Noise channel instead of plaintext or MSE (set before {@link #connect}): the
+   * handshake proves the other side is the given node, and there is no fallback.
+   *
+   * @param me this node
+   * @param expectedNodeId the node the other side must be (from the link), or null to learn who it is
+   */
+  public void useNoise(com.example.jtorrent.identity.NodeIdentity me, byte[] expectedNodeId) {
+    this.noiseIdentity = me;
+    this.noiseExpected = expectedNodeId == null ? null : expectedNodeId.clone();
+  }
+
+  private void startNoise() throws IOException {
+    try {
+      com.example.jtorrent.noise.NoiseChannel.Channel channel = com.example.jtorrent.noise.NoiseChannel.initiate(in,
+          out, noiseIdentity, noiseExpected, com.example.jtorrent.noise.NoiseChannel.Options.defaults());
+      in = channel.in();
+      out = channel.out();
+      encrypted = true;
+      remoteNodeId = channel.remoteNodeId();
+    } catch (IOException e) {
+      connected.set(false);
+      try {
+        socket.close();
+      } catch (IOException ignored) {
+        // already closed
+      }
+      throw e;
+    }
+  }
+
+  /**
+   * The other side's NodeId when the connection runs over the Noise channel.
+   *
+   * @return the NodeId, or null for a plaintext or MSE connection
+   */
+  public byte[] remoteNodeId() {
+    return remoteNodeId == null ? null : remoteNodeId.clone();
+  }
+
+  /**
+   * Whether the connection runs over the Noise channel.
+   *
+   * @return true after a Noise handshake
+   */
+  public boolean isNoise() {
+    return remoteNodeId != null;
   }
 
   /**
@@ -267,6 +440,7 @@ public class PeerConnection implements AutoCloseable {
   public void accept(Socket acceptedSocket, InputStream input, OutputStream output, boolean isEncrypted,
       int timeout) throws IOException {
     this.socket = acceptedSocket;
+    this.punched = com.example.jtorrent.net.PunchedSockets.isMarked(acceptedSocket);
     socket.setSoTimeout(timeout);
     in = input;
     out = output;
@@ -379,6 +553,10 @@ public class PeerConnection implements AutoCloseable {
     // Get remote peer ID
     remotePeerId = new byte[20];
     buf.get(remotePeerId);
+    if (Arrays.equals(remotePeerId, localPeerId)) {
+      // our own address came back from the DHT or a tracker: this "peer" is us
+      throw new IOException("Connected to ourselves");
+    }
   }
 
   /**
@@ -395,29 +573,33 @@ public class PeerConnection implements AutoCloseable {
       throw new IOException("Handshake not complete");
     }
 
-    byte[] data = message.serialize();
+    // one message at a time: the upload thread writes a piece in the chunks the limiter allows while other threads
+    // send HAVEs and keep-alives, and their bytes must never land in the middle of it
+    synchronized (sendLock) {
+      byte[] data = message.serialize();
 
-    // Apply the upload cap: write in the chunks the limiter allows, waiting for tokens between them
-    if (bandwidthLimiter != null && socketId != null) {
-      int offset = 0;
-      while (offset < data.length) {
-        long allowed;
-        try {
-          allowed = bandwidthLimiter.acquireUpload(socketId, data.length - offset);
-        } catch (InterruptedException e) {
-          Thread.currentThread().interrupt();
-          throw new IOException("Interrupted while waiting for bandwidth", e);
+      // Apply the upload cap: write in the chunks the limiter allows, waiting for tokens between them
+      if (bandwidthLimiter != null && socketId != null) {
+        int offset = 0;
+        while (offset < data.length) {
+          long allowed;
+          try {
+            allowed = bandwidthLimiter.acquireUpload(socketId, data.length - offset);
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Interrupted while waiting for bandwidth", e);
+          }
+          int chunkSize = (int) Math.min(allowed, data.length - offset);
+          out.write(data, offset, chunkSize);
+          offset += chunkSize;
         }
-        int chunkSize = (int) Math.min(allowed, data.length - offset);
-        out.write(data, offset, chunkSize);
-        offset += chunkSize;
+      } else {
+        // No bandwidth limiting - send directly
+        out.write(data);
       }
-    } else {
-      // No bandwidth limiting - send directly
-      out.write(data);
-    }
 
-    out.flush();
+      out.flush();
+    }
     lastSentAt = clock.getAsLong();
 
     // Update state based on message type
@@ -455,8 +637,8 @@ public class PeerConnection implements AutoCloseable {
     }
 
     try {
-      // Read length prefix (4 bytes)
-      byte[] lengthBytes = new byte[4];
+      // Read length prefix (4 bytes) into a buffer that lives as long as the connection (one thread receives)
+      byte[] lengthBytes = receiveHeader;
       readFullyWithBandwidth(lengthBytes, 0, 4);
 
       int length = ByteBuffer.wrap(lengthBytes).getInt();
@@ -472,11 +654,12 @@ public class PeerConnection implements AutoCloseable {
         throw new IOException("Invalid message length: " + length + " (stream out of sync)");
       }
 
-      // Read message data
-      byte[] messageData = new byte[length];
-      readFullyWithBandwidth(messageData, 0, length);
+      // Read the type and the payload in one call (a relayed stream is slow per call) into the array the message will
+      // sit in: the block is not copied again
+      byte[] frame = new byte[length];
+      readFullyWithBandwidth(frame, 0, length);
 
-      Message message = Message.deserialize(messageData);
+      Message message = Message.ofFrame(frame);
 
       // Update state based on message type
       switch (message.type()) {

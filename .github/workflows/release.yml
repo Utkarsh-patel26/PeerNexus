@@ -54,6 +54,20 @@ jobs:
       - name: Fail on skipped tests or empty test runs
         run: bash .github/scripts/check-test-reports.sh
 
+      - name: Put the release relays into the jar
+        # PEERNEXUS_RELAYS (a repository variable) is a JSON list, e.g. ["https://relay.example.org"]. It is added after
+        # the tests, which run against a build without any relay.
+        env:
+          PEERNEXUS_RELAYS: ${{ vars.PEERNEXUS_RELAYS }}
+        run: |
+          if [ -n "$PEERNEXUS_RELAYS" ]; then
+            mkdir -p "$RUNNER_TEMP/rc"
+            printf '{"relays": %s}\n' "$PEERNEXUS_RELAYS" > "$RUNNER_TEMP/rc/release-config.json"
+            jar uf target/jtorrent-gui.jar -C "$RUNNER_TEMP/rc" release-config.json
+          else
+            echo "PEERNEXUS_RELAYS is not set: this release has no built-in relay"
+          fi
+
       - name: Generate SBOM
         run: mvn cyclonedx:makeAggregateBom -B -q
 
@@ -77,7 +91,7 @@ jobs:
   github-release:
     name: Publish GitHub Release
     runs-on: ubuntu-latest
-    needs: build
+    needs: [build, installers]
     steps:
       - name: Download JAR
         uses: actions/download-artifact@v4
@@ -88,6 +102,13 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: release-sbom
+
+      - name: Download the installers
+        uses: actions/download-artifact@v4
+        with:
+          pattern: installer-*
+          path: installers
+          merge-multiple: true
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
@@ -101,6 +122,17 @@ jobs:
             jtorrent-gui.jar
             bom.xml
             bom.json
+            installers/*
+
+  # ---------------------------------------------------------------------------
+  # 2b. Installers (and the check that the .deb installs): shared with the dry run, see installers.yml
+  # ---------------------------------------------------------------------------
+  installers:
+    name: Installers
+    needs: build
+    uses: ./.github/workflows/installers.yml
+    with:
+      version: ${{ needs.build.outputs.version }}
 
   # ---------------------------------------------------------------------------
   # 3. Docker Release Image
@@ -110,6 +142,9 @@ jobs:
     runs-on: ubuntu-latest
     needs: build
     steps:
+      - name: Use a lower-case image name
+        run: echo "IMAGE_NAME=${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+
       - name: Checkout
         uses: actions/checkout@v4
 

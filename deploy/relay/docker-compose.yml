@@ -1,0 +1,72 @@
+# A PeerNexus relay with automatic HTTPS on port 443 (Caddy gets and renews the Let's Encrypt certificate).
+#
+#   1. Point a DNS name (A and, if the machine has one, AAAA record) at this machine.
+#   2. Put that name in Caddyfile instead of relay.example.org.
+#   3. docker compose up -d
+#
+# Open these ports in the machine's firewall / cloud security group:
+#   443/tcp   HTTPS + WebSocket (nodes behind firewalls connect here)
+#   80/tcp    only for the certificate challenge
+#   7700/tcp  nodes keep a plain TCP connection here (optional)
+#   7700/udp  "which address do you see me at" (needed for hole punching)
+# Do NOT open 7701 (metrics) to the internet.
+#
+# The image is built from this repository (docker/Dockerfile): nothing is pulled from anyone else's registry but the
+# base images (eclipse-temurin, caddy).
+services:
+  relay:
+    build:
+      context: ../..
+      dockerfile: docker/Dockerfile
+    image: peernexus:relay
+    command: ["relay"]
+    restart: unless-stopped
+    env_file:
+      - path: relay.env
+        required: false
+    environment:
+      # Caddy is the only thing that can reach the WebSocket port, so it may say who the client is
+      PEERNEXUS_RELAY_BIND: 0.0.0.0
+      PEERNEXUS_RELAY_WEB_SOCKET_PORT: "8443"
+      PEERNEXUS_RELAY_TRUST_FORWARDED_FOR: "true"
+    ports:
+      - "7700:7700/tcp"
+      - "7700:7700/udp"
+      - "127.0.0.1:7701:7701/tcp"   # metrics and health: this machine only
+    expose:
+      - "8443"                       # the WebSocket port, reachable by Caddy on the compose network only
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:7701/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [relay]
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile.compose:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  caddy-data:
+  caddy-config:

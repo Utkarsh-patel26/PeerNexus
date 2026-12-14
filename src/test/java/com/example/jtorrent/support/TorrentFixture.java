@@ -4,7 +4,6 @@ import com.example.jtorrent.metadata.TorrentCreator;
 import com.example.jtorrent.parser.BencodeException;
 import com.example.jtorrent.parser.TorrentFile;
 import java.io.IOException;
-import java.net.ServerSocket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Random;
@@ -78,7 +77,13 @@ public final class TorrentFixture {
      */
     public static TorrentFixture createMultiFile(Path dir, long[] fileLengths, int pieceLength, String trackerUrl)
             throws IOException, BencodeException {
-        Path root = Files.createDirectories(dir.resolve("album"));
+        return createMultiFile(dir, fileLengths, pieceLength, trackerUrl, "album");
+    }
+
+    /** A folder torrent whose root folder has the given name. */
+    public static TorrentFixture createMultiFile(Path dir, long[] fileLengths, int pieceLength, String trackerUrl,
+            String rootName) throws IOException, BencodeException {
+        Path root = Files.createDirectories(dir.resolve(rootName));
         Random random = new Random(7);
         java.io.ByteArrayOutputStream all = new java.io.ByteArrayOutputStream();
         for (int i = 0; i < fileLengths.length; i++) {
@@ -97,10 +102,37 @@ public final class TorrentFixture {
                 pieceLength);
     }
 
-    /** A TCP port that is free right now. */
-    public static int freePort() throws IOException {
-        try (ServerSocket probe = new ServerSocket(0)) {
-            return probe.getLocalPort();
+    /**
+     * A torrent made from a folder that already exists; {@link #content} is the folder's files in torrent order.
+     *
+     * @param dir         where the .torrent goes
+     * @param folder      the folder to share
+     * @param pieceLength piece size in bytes
+     * @param trackerUrl  announce URL placed in the torrent
+     * @return the fixture
+     */
+    public static TorrentFixture fromFolder(Path dir, Path folder, int pieceLength, String trackerUrl)
+            throws IOException, BencodeException {
+        Path torrentPath = dir.resolve("folder.torrent");
+        new TorrentCreator.Builder()
+                .addTracker(trackerUrl)
+                .setPieceSize(pieceLength)
+                .build()
+                .createTorrent(folder, torrentPath, null);
+        TorrentFile torrent = TorrentFile.parse(torrentPath.toFile());
+        java.io.ByteArrayOutputStream all = new java.io.ByteArrayOutputStream();
+        for (com.example.jtorrent.parser.FileEntry entry : torrent.files()) {
+            Path file = folder;
+            for (String part : entry.pathComponents()) {
+                file = file.resolve(part);
+            }
+            all.write(Files.readAllBytes(file));
         }
+        return new TorrentFixture(all.toByteArray(), torrentPath, torrent, pieceLength);
+    }
+
+    /** A port that is free for TCP and UDP right now and was not handed out before in this run. */
+    public static int freePort() throws IOException {
+        return FreePorts.next();
     }
 }

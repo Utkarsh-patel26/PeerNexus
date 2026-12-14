@@ -3,6 +3,9 @@ package com.example.jtorrent.streaming;
 import com.example.jtorrent.core.TorrentSession;
 import com.example.jtorrent.logging.Logger;
 import com.example.jtorrent.parser.TorrentFile;
+import com.example.jtorrent.share.PrivateCipher;
+import com.example.jtorrent.share.PrivateRangeReader;
+import com.example.jtorrent.share.PrivateShareFiles;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.BitSet;
@@ -80,6 +83,12 @@ public class StreamingManager {
         if (torrentFile == null) {
             throw new IllegalStateException("Torrent metadata not loaded yet");
         }
+        byte[] shareKey = torrentSession.shareKey();
+        if (shareKey != null) {
+            // a private share: the torrent holds only encrypted files, and the caller means the files inside
+            return startPrivateStreaming(torrentFile.infoHashHex(), torrentSession.asStreamSource(), shareKey,
+                    fileIndex);
+        }
         return startStreaming(torrentFile.infoHashHex(), torrentSession.asStreamSource(), fileIndex);
     }
 
@@ -97,6 +106,21 @@ public class StreamingManager {
             logger.info("Started streaming session: %s file %d", hash, fileIndex);
             return session;
         });
+    }
+
+    /**
+     * Start (or reuse) streaming of one file of a private share, from its encrypted form.
+     *
+     * @param hash info hash (hex) used to look the stream up
+     * @param source the download of the encrypted share
+     * @param shareKey the key from the link
+     * @param fileNumber the file's place in the torrent (and number in the share): 1 is the first file, the manifest
+     *     before it (0) cannot be streamed
+     * @return the streaming session
+     */
+    public StreamingSession startPrivateStreaming(String hash, StreamSource source, byte[] shareKey, int fileNumber) {
+        return sessions.computeIfAbsent(key(hash, fileNumber),
+                k -> new PrivateStreamingSession(source, fileNumber, this, shareKey));
     }
 
     public void stopStreaming(String hash, int fileIndex) {
@@ -133,6 +157,106 @@ public class StreamingManager {
     public long getFileSize(String hash, int fileIndex) {
         StreamingSession session = getSession(hash, fileIndex);
         return session != null ? session.getFileSize() : -1;
+    }
+
+    /**
+     * Reads one file of a private share while it downloads: the plaintext of file {@code plainIndex} of the manifest,
+     * read from its encrypted form chunk by chunk, so a video can play before the download is complete.
+     */
+    static final class PrivateStreamingSession extends StreamingSession {
+        private final StreamSource source;
+        private final StreamingManager owner;
+        private final int plainIndex;
+        private final int fileNumber;
+        private final byte[] shareKey;
+        private StreamingSession manifestStream;
+        private StreamingSession fileStream;
+        private PrivateShareFiles.Entry entry;
+        private PrivateRangeReader reader;
+
+        PrivateStreamingSession(StreamSource source, int fileNumber, StreamingManager owner, byte[] shareKey) {
+            super(source, fileNumber, owner);
+            this.source = source;
+            this.owner = owner;
+            this.fileNumber = fileNumber;
+            this.plainIndex = fileNumber - 1;
+            this.shareKey = shareKey;
+        }
+
+        private int storedIndex(int number) {
+            String wanted = PrivateShareFiles.storedName(number);
+            List<com.example.jtorrent.parser.FileEntry> files = source.torrentFile().files();
+            for (int i = 0; i < files.size(); i++) {
+                List<String> parts = files.get(i).pathComponents();
+                if (!parts.isEmpty() && parts.get(parts.size() - 1).equals(wanted)) {
+                    return i;
+                }
+            }
+            return -1;
+        }
+
+        private synchronized PrivateRangeReader reader() throws Exception {
+            if (reader != null) {
+                return reader;
+            }
+            int manifestIndex = storedIndex(0);
+            if (manifestIndex < 0) {
+                throw new IOException("This is not a private share: its manifest is missing");
+            }
+            manifestStream = new StreamingSession(source, manifestIndex, owner);
+            long manifestSize = manifestStream.getFileSize();
+            java.io.ByteArrayOutputStream plain = new java.io.ByteArrayOutputStream();
+            PrivateCipher.decrypt(shareKey, 0, new java.io.ByteArrayInputStream(
+                    manifestStream.readData(0, (int) Math.min(manifestSize, 16L * 1024 * 1024))), plain);
+            List<PrivateShareFiles.Entry> entries = PrivateShareFiles.entriesOf(plain.toByteArray());
+            if (plainIndex < 0 || plainIndex >= entries.size()) {
+                throw new IndexOutOfBoundsException("No such file in the share");
+            }
+            entry = entries.get(plainIndex);
+            int storedIndex = storedIndex(fileNumber);
+            if (storedIndex < 0) {
+                throw new IOException("A file of the share is missing");
+            }
+            fileStream = new StreamingSession(source, storedIndex, owner);
+            reader = new PrivateRangeReader(shareKey, fileNumber, entry.size(), fileStream::readData);
+            return reader;
+        }
+
+        @Override
+        public byte[] readData(long offset, int length) throws Exception {
+            return reader().read(offset, length);
+        }
+
+        @Override
+        public long getFileSize() {
+            try {
+                return reader().plainLength();
+            } catch (Exception e) {
+                return -1;
+            }
+        }
+
+        @Override
+        public String getFileName() {
+            try {
+                reader();
+            } catch (Exception e) {
+                return null;
+            }
+            String path = entry.path().replace('\\', '/');
+            return path.substring(path.lastIndexOf('/') + 1);
+        }
+
+        @Override
+        void stop() {
+            if (manifestStream != null) {
+                manifestStream.stop();
+            }
+            if (fileStream != null) {
+                fileStream.stop();
+            }
+            super.stop();
+        }
     }
 
     /** Reads one file of a torrent while it downloads. */

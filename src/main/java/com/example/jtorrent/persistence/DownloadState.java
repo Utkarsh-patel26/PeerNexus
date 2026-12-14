@@ -28,6 +28,7 @@ public class DownloadState {
 
   // Fast resume additional fields
   private String savePath;
+  private String layout; // "rooted" or "legacy"; null in states written before the root folder existed
   private Map<Integer, BitSet> partialBlocks; // pieceIndex -> received blocks
   private int[] filePriorities; // Per-file priority (0=skip, 1=low, 2=normal, 3=high)
   private long lastActiveTime;
@@ -168,6 +169,9 @@ public class DownloadState {
     if (savePath != null) {
       state.put("savePath", savePath);
     }
+    if (layout != null) {
+      state.put("layout", layout);
+    }
     state.put("lastActiveTime", lastActiveTime);
     state.put("seedingTime", seedingTime);
 
@@ -230,6 +234,11 @@ public class DownloadState {
       Object savePathObj = state.get("savePath");
       if (savePathObj instanceof byte[]) {
         downloadState.savePath = new String((byte[]) savePathObj);
+      }
+
+      Object layoutObj = state.get("layout");
+      if (layoutObj instanceof byte[]) {
+        downloadState.layout = new String((byte[]) layoutObj);
       }
 
       Object lastActiveObj = state.get("lastActiveTime");
@@ -353,6 +362,15 @@ public class DownloadState {
 
   public void setSavePath(String savePath) {
     this.savePath = savePath;
+  }
+
+  /** The on-disk layout recorded for this torrent, or null when a state written by an older version has none. */
+  public String getLayout() {
+    return layout;
+  }
+
+  public void setLayout(String layout) {
+    this.layout = layout;
   }
 
   public long getLastActiveTime() {

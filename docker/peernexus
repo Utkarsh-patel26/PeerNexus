@@ -1,0 +1,24 @@
+#!/bin/sh
+# peernexus: the command of the PeerNexus image.
+#   docker run ... peernexus relay [options]   run a relay
+#   docker run ... peernexus serve [options]   run the headless server (the default)
+#   docker run ... peernexus <anything else>   any command of the command line (get, id, create, ...)
+# JAVA_OPTS can add JVM options.
+set -e
+JAVA="java -XX:+UseG1GC -XX:MaxRAMPercentage=75.0 -Djava.awt.headless=true ${JAVA_OPTS:-}"
+case "$1" in
+  relay)
+    shift
+    exec $JAVA -cp /app/app.jar com.example.jtorrent.relay.RelayMain "$@"
+    ;;
+  serve|headless)
+    shift
+    exec $JAVA -cp /app/app.jar com.example.jtorrent.web.HeadlessServer "$@"
+    ;;
+  --*)
+    exec $JAVA -cp /app/app.jar com.example.jtorrent.web.HeadlessServer "$@"
+    ;;
+  *)
+    exec $JAVA -cp /app/app.jar com.example.jtorrent.Main "$@"
+    ;;
+esac

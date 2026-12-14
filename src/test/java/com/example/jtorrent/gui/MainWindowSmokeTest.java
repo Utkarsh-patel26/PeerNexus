@@ -78,11 +78,14 @@ class MainWindowSmokeTest {
         java.util.concurrent.atomic.AtomicReference<com.example.jtorrent.gui.components.AboutDialog> about =
                 new java.util.concurrent.atomic.AtomicReference<>();
         FxToolkit.setupFixture(() -> {
-            about.set(new com.example.jtorrent.gui.components.AboutDialog((Stage) layout.getScene().getWindow()));
+            about.set(new com.example.jtorrent.gui.components.AboutDialog((Stage) layout.getScene().getWindow(),
+                    new com.example.jtorrent.gui.presenter.IdentityPresenter(
+                            new com.example.jtorrent.identity.IdentityStore(dir.resolve("about-state")))));
             about.get().show();
         });
         assertThat(BuildInfo.version()).isNotBlank().doesNotContain("${");
         assertThat(robot.lookup("Version " + BuildInfo.version()).queryAs(Label.class)).isNotNull();
+        assertThat(robot.lookup("#node-id").queryAs(Label.class).getText()).matches("Node ID: [a-z2-7]{52}");
         FxToolkit.setupFixture(() -> about.get().close());
 
         FxToolkit.setupFixture(controller::shutdown);

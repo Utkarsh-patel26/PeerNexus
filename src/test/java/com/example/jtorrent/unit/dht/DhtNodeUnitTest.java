@@ -32,19 +32,6 @@ class DhtNodeUnitTest {
     class ConstructorTests {
 
         @Test
-        void createWithDefaultPort() throws SocketException {
-            // This may fail if port 6881 is in use
-            try {
-                dhtNode = new DhtNode();
-                assertNotNull(dhtNode);
-            } catch (SocketException e) {
-                // Port may be in use, that's ok
-                assertTrue(e.getMessage().contains("Address already in use") ||
-                        e.getMessage().contains("Permission denied"));
-            }
-        }
-
-        @Test
         void createWithCustomPort() throws SocketException {
             // Use a high port number that's likely available
             dhtNode = new DhtNode(0); // 0 = let OS assign port

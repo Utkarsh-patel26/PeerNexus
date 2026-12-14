@@ -6,7 +6,6 @@ import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.locks.ReadWriteLock;
@@ -25,6 +24,7 @@ public class DiskManager implements AutoCloseable {
   private final Map<String, RandomAccessFile> openFiles;
   private final ReadWriteLock lock = new ReentrantReadWriteLock();
   private final DiskCache cache;
+  private volatile boolean closed;
 
   public DiskManager(
       Path baseDir, List<FileEntry> files, int pieceLength, int pieceCount, long totalLength)
@@ -41,7 +41,7 @@ public class DiskManager implements AutoCloseable {
     this.pieceLength = pieceLength;
     this.pieceCount = pieceCount;
     this.totalLength = totalLength;
-    this.openFiles = new HashMap<>();
+    this.openFiles = new java.util.concurrent.ConcurrentHashMap<>();
     this.cache = cache;
 
     // Create base directory
@@ -51,14 +51,68 @@ public class DiskManager implements AutoCloseable {
     for (FileEntry file : files) {
       Path filePath = baseDir.resolve(file.path());
       Files.createDirectories(filePath.getParent());
+      if (file.length() == 0 && !Files.exists(filePath)) {
+        // no piece ever covers an empty file, so nothing else would create it
+        Files.createFile(filePath);
+      }
+    }
+  }
+
+  /**
+   * Give the wanted files their full length before anything is written (a sparse file where the file system supports
+   * holes), so a disk that is too small is found at the start and not half way. Bytes already there are kept and a
+   * longer file is never cut.
+   *
+   * @param wanted which files to make
+   * @throws IOException if a file cannot be extended
+   */
+  public void preallocate(java.util.function.Predicate<FileEntry> wanted) throws IOException {
+    lock.writeLock().lock();
+    try {
+      for (FileEntry file : files) {
+        if (file.length() == 0 || !wanted.test(file)) {
+          continue;
+        }
+        Path target = locate(file);
+        Files.createDirectories(target.getParent());
+        // SPARSE: on NTFS a plain setLength makes the first write near the end zero-fill everything before it,
+        // which stalls a download whose pieces arrive in random order
+        try (java.nio.channels.SeekableByteChannel channel = Files.newByteChannel(target,
+            java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.WRITE,
+            java.nio.file.StandardOpenOption.SPARSE)) {
+          if (channel.size() < file.length()) {
+            channel.position(file.length() - 1);
+            channel.write(java.nio.ByteBuffer.wrap(new byte[1]));
+          }
+        } catch (IOException e) {
+          throw new IOException("Could not reserve " + file.length() + " bytes for " + file.path() + ": "
+              + e.getMessage(), e);
+        }
+      }
+    } finally {
+      lock.writeLock().unlock();
     }
   }
 
   public void writeBlock(int pieceIndex, int offset, byte[] data) throws IOException {
+    writeBlock(pieceIndex, offset, data, 0, data.length);
+  }
+
+  /**
+   * Write part of an array to a block, without copying it first.
+   *
+   * @param pieceIndex the piece index
+   * @param offset the offset within the piece
+   * @param data the array that holds the block
+   * @param dataOffset where the block starts in the array
+   * @param length how many bytes the block has
+   * @throws IOException if the write fails
+   */
+  public void writeBlock(int pieceIndex, int offset, byte[] data, int dataOffset, int length) throws IOException {
     lock.writeLock().lock();
     try {
       long globalOffset = (long) pieceIndex * pieceLength + offset;
-      writeAtGlobalOffset(globalOffset, data);
+      writeAtGlobalOffset(globalOffset, data, dataOffset, length);
       PerformanceMetrics.shared().incrementCounter(PerformanceMetrics.DISK_WRITES);
 
       // Invalidate cache for this piece since it's being modified
@@ -164,9 +218,9 @@ public class DiskManager implements AutoCloseable {
    * @param data         the data to write
    * @throws IOException if write fails
    */
-  private void writeAtGlobalOffset(long globalOffset, byte[] data) throws IOException {
-    int dataOffset = 0;
-    int remaining = data.length;
+  private void writeAtGlobalOffset(long globalOffset, byte[] data, int start, int length) throws IOException {
+    int dataOffset = start;
+    int remaining = length;
     long currentGlobalOffset = globalOffset;
 
     long fileStartOffset = 0;
@@ -223,12 +277,18 @@ public class DiskManager implements AutoCloseable {
         int bytesToRead = (int) Math.min(remaining, fileEndOffset - currentGlobalOffset);
 
         RandomAccessFile raf = getOrOpenFile(file);
-        raf.seek(offsetInFile);
-        int bytesRead = raf.read(result, resultOffset, bytesToRead);
-
-        if (bytesRead < 0) {
-          // File is empty or position beyond EOF, fill with zeros
-          bytesRead = 0;
+        // readers share the file under the read lock: the seek and the read must not be split by another upload
+        // thread's seek (a positional channel read would do, but an interrupted reader closes a channel for all)
+        int bytesRead = 0;
+        synchronized (raf) {
+          raf.seek(offsetInFile);
+          while (bytesRead < bytesToRead) {
+            int n = raf.read(result, resultOffset + bytesRead, bytesToRead - bytesRead);
+            if (n < 0) {
+              break; // past the end of what is written so far
+            }
+            bytesRead += n;
+          }
         }
 
         if (bytesRead < bytesToRead) {
@@ -260,15 +320,38 @@ public class DiskManager implements AutoCloseable {
    * @return the RandomAccessFile
    * @throws IOException if open fails
    */
-  private RandomAccessFile getOrOpenFile(FileEntry file) throws IOException {
+  private synchronized RandomAccessFile getOrOpenFile(FileEntry file) throws IOException {
+    if (closed) {
+      throw new IOException("The disk manager is closed: " + file.path());
+    }
     String pathKey = file.path();
     RandomAccessFile raf = openFiles.get(pathKey);
     if (raf == null) {
-      Path filePath = baseDir.resolve(file.path());
+      Path filePath = locate(file);
       raf = new RandomAccessFile(filePath.toFile(), "rw");
       openFiles.put(pathKey, raf);
     }
     return raf;
+  }
+
+  /**
+   * Where a file is: under the name made safe for this system, or, if only a file with the name the torrent gives
+   * exists (content that was shared as it is), under that name. Never outside the base directory.
+   */
+  private Path locate(FileEntry file) {
+    Path safe = baseDir.resolve(file.path());
+    if (Files.exists(safe) || file.originalPath().equals(file.path())) {
+      return safe;
+    }
+    try {
+      Path original = baseDir.resolve(file.originalPath()).normalize();
+      if (original.startsWith(baseDir.normalize()) && Files.exists(original)) {
+        return original;
+      }
+    } catch (java.nio.file.InvalidPathException e) {
+      // a name this system cannot even express: only the safe name can be it
+    }
+    return safe;
   }
 
   /**
@@ -318,5 +401,26 @@ public class DiskManager implements AutoCloseable {
     } finally {
       lock.writeLock().unlock();
     }
+  }
+
+  /**
+   * Close every file and refuse all further access. A session that stopped uses this, so a worker that is still
+   * finishing a block cannot quietly reopen a file and keep it locked.
+   *
+   * @throws IOException never in practice; kept for symmetry with {@link #close()}
+   */
+  public void closeForGood() throws IOException {
+    lock.writeLock().lock();
+    try {
+      closed = true;
+      close();
+    } finally {
+      lock.writeLock().unlock();
+    }
+  }
+
+  /** Allow access again after {@link #closeForGood()}, for a check the user asked for on a stopped session. */
+  public void reopen() {
+    closed = false;
   }
 }

@@ -21,6 +21,8 @@ public class TorrentFile {
   private final Map<String, Object> rootDict;
   private final Map<String, Object> infoDict;
   private final byte[] infoHash;
+  private byte[] infoBytes;
+  private java.util.Map<String, String> pathMapping = java.util.Map.of();
   private final String name;
   private final byte[] nameRaw;
   private final long totalLength;
@@ -77,6 +79,19 @@ public class TorrentFile {
    */
   @SuppressWarnings("unchecked")
   public static TorrentFile parse(byte[] data) throws BencodeException {
+    return parse(data, PathSanitizer.TargetOs.current());
+  }
+
+  /**
+   * Parse .torrent data for a target system.
+   *
+   * @param data the bencode data
+   * @param os the system the files will be written on
+   * @return parsed TorrentFile object
+   * @throws BencodeException if parsing fails or a file path is unsafe
+   */
+  @SuppressWarnings("unchecked")
+  public static TorrentFile parse(byte[] data, PathSanitizer.TargetOs os) throws BencodeException {
     BencodeParser parser = new BencodeParser(data);
     Object parsed = parser.parse();
 
@@ -162,6 +177,9 @@ public class TorrentFile {
       files.add(new FileEntry(pathComponents, pathComponentsRaw, totalLength));
     }
 
+    PathSanitizer.Result safePaths = sanitize(files, os);
+    files = withSafePaths(files, safePaths);
+
     // Extract announce
     URI primaryAnnounce = null;
     if (rootDict.containsKey("announce")) {
@@ -195,7 +213,7 @@ public class TorrentFile {
       announceList.add(primaryAnnounce);
     }
 
-    return new TorrentFile(
+    TorrentFile result = new TorrentFile(
         rootDict,
         infoDict,
         infoHash,
@@ -207,6 +225,9 @@ public class TorrentFile {
         files,
         primaryAnnounce,
         announceList);
+    result.infoBytes = infoBytesOf(data);
+    result.pathMapping = safePaths.changed();
+    return result;
   }
 
   /**
@@ -220,7 +241,21 @@ public class TorrentFile {
    * @throws BencodeException if parsing fails
    */
   @SuppressWarnings("unchecked")
-  public static TorrentFile parseInfoDict(byte[] infoDictBytes, List<URI> trackers)
+  public static TorrentFile parseInfoDict(byte[] infoDictBytes, List<URI> trackers) throws BencodeException {
+    return parseInfoDict(infoDictBytes, trackers, PathSanitizer.TargetOs.current());
+  }
+
+  /**
+   * Parse raw info dictionary bytes for a target system.
+   *
+   * @param infoDictBytes the raw info dictionary bytes
+   * @param trackers tracker URIs
+   * @param os the system the files will be written on
+   * @return parsed TorrentFile
+   * @throws BencodeException if parsing fails or a file path is unsafe
+   */
+  @SuppressWarnings("unchecked")
+  public static TorrentFile parseInfoDict(byte[] infoDictBytes, List<URI> trackers, PathSanitizer.TargetOs os)
       throws BencodeException {
     // Parse the info dictionary
     BencodeParser infoParser = new BencodeParser(infoDictBytes);
@@ -303,6 +338,9 @@ public class TorrentFile {
       files.add(new FileEntry(pathComponents, pathComponentsRaw, totalLength));
     }
 
+    PathSanitizer.Result safePaths = sanitize(files, os);
+    files = withSafePaths(files, safePaths);
+
     // Create a minimal root dictionary with info and trackers
     Map<String, Object> rootDict = new java.util.LinkedHashMap<>();
     rootDict.put("info", infoDict);
@@ -315,7 +353,7 @@ public class TorrentFile {
       rootDict.put("announce", primaryAnnounce.toString().getBytes(StandardCharsets.UTF_8));
     }
 
-    return new TorrentFile(
+    TorrentFile result = new TorrentFile(
         rootDict,
         infoDict,
         infoHash,
@@ -327,6 +365,58 @@ public class TorrentFile {
         files,
         primaryAnnounce,
         announceList);
+    result.infoBytes = infoDictBytes.clone();
+    result.pathMapping = safePaths.changed();
+    return result;
+  }
+
+  private static PathSanitizer.Result sanitize(List<FileEntry> files, PathSanitizer.TargetOs os)
+      throws BencodeException {
+    List<List<String>> paths = new ArrayList<>();
+    for (FileEntry file : files) {
+      paths.add(file.pathComponents());
+    }
+    try {
+      return PathSanitizer.all(paths, os);
+    } catch (UnsafePathException e) {
+      throw new BencodeException("The torrent has an unsafe file path: " + e.getMessage());
+    }
+  }
+
+  private static List<FileEntry> withSafePaths(List<FileEntry> files, PathSanitizer.Result safe) {
+    List<FileEntry> out = new ArrayList<>();
+    for (int i = 0; i < files.size(); i++) {
+      FileEntry file = files.get(i);
+      out.add(new FileEntry(safe.paths().get(i), file.pathComponentsRaw(), file.length(), file.pathComponents()));
+    }
+    return out;
+  }
+
+  private static byte[] infoBytesOf(byte[] data) throws BencodeException {
+    int[] range = new BencodeParser(data).findDictionaryValueRange("info");
+    if (range == null) {
+      throw new BencodeException("Could not find 'info' dictionary");
+    }
+    return java.util.Arrays.copyOfRange(data, range[0], range[1]);
+  }
+
+  /**
+   * The files whose names had to change for this system: the name in the torrent and the name on disk.
+   *
+   * @return original path to stored path, empty if nothing changed
+   */
+  public java.util.Map<String, String> pathMapping() {
+    return pathMapping;
+  }
+
+  /**
+   * The exact bytes of the info dictionary (what the info hash is the SHA-1 of); peers that ask for the metadata (BEP 9)
+   * get these.
+   *
+   * @return a copy of the bytes
+   */
+  public byte[] infoBytes() {
+    return infoBytes.clone();
   }
 
   private static byte[] computeInfoHash(byte[] data) throws BencodeException {
@@ -387,6 +477,15 @@ public class TorrentFile {
    */
   public String name() {
     return name;
+  }
+
+  /**
+   * Whether the torrent describes a folder of files (as opposed to one file).
+   *
+   * @return true for a multi-file torrent
+   */
+  public boolean isMultiFile() {
+    return infoDict.containsKey("files");
   }
 
   /**

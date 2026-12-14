@@ -42,7 +42,7 @@ class FormatUtilsTest {
 
         // Check prefix
         String prefix = new String(peerId, 0, 8, StandardCharsets.US_ASCII);
-        assertEquals("-PN1000-", prefix);
+        assertEquals(FormatUtils.peerIdPrefix(com.example.jtorrent.util.BuildInfo.version()), prefix); // the build's version, a release has its own
 
         // Check remaining bytes are digits
         for (int i = 8; i < 20; i++) {

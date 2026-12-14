@@ -28,6 +28,7 @@ dependency-reduced-pom.xml
 
 # Docker meta (avoid recursive context)
 docker/
+!docker/peernexus
 .dockerignore
 Dockerfile
 

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=PeerNexus
+Comment=Share files with a link
+Exec=/opt/peernexus/bin/peernexus get %u
+Terminal=false
+Categories=Network;FileTransfer;P2P;
+MimeType=x-scheme-handler/peernexus;

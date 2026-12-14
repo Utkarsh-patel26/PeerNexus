@@ -24,6 +24,7 @@ public class Message {
 
   private final int type;
   private final byte[] payload;
+  private final int offset; // the payload is payload[offset..]: a message can sit in the frame it was read into
 
   /**
    * Create a message with no payload (CHOKE, UNCHOKE, INTERESTED, NOT_INTERESTED).
@@ -33,6 +34,7 @@ public class Message {
   public Message(int type) {
     this.type = type;
     this.payload = new byte[0];
+    this.offset = 0;
   }
 
   /**
@@ -44,6 +46,60 @@ public class Message {
   public Message(int type, byte[] payload) {
     this.type = type;
     this.payload = payload != null ? payload.clone() : new byte[0];
+    this.offset = 0;
+  }
+
+  private Message(int type, byte[] payload, int offset, boolean owned) {
+    this.type = type;
+    this.payload = payload;
+    this.offset = offset;
+  }
+
+  /**
+   * Create a message that takes over the payload array without copying it (the caller must not change it afterwards).
+   * Used for messages read off the network, where the array was allocated for this message alone.
+   *
+   * @param type message type
+   * @param payload message payload, owned by the message from now on
+   * @return the message
+   */
+  public static Message adopting(int type, byte[] payload) {
+    return new Message(type, payload, 0, true);
+  }
+
+  /**
+   * Create a message from a frame read off the network (the type byte, then the payload) without copying: the payload is
+   * the frame from its second byte on.
+   *
+   * @param frame the type byte followed by the payload, owned by the message from now on
+   * @return the message
+   */
+  public static Message ofFrame(byte[] frame) {
+    return new Message(frame[0] & 0xFF, frame, 1, true);
+  }
+
+  /** The number of payload bytes. */
+  private int size() {
+    return payload.length - offset;
+  }
+
+  /**
+   * The array that holds the payload, for a reader that wants the bytes without a copy: the payload starts at
+   * {@link #payloadOffset()}. The array must not be changed.
+   *
+   * @return the backing array
+   */
+  public byte[] payloadArray() {
+    return payload;
+  }
+
+  /**
+   * Where the payload starts in {@link #payloadArray()}.
+   *
+   * @return the offset
+   */
+  public int payloadOffset() {
+    return offset;
   }
 
   /**
@@ -61,7 +117,7 @@ public class Message {
    * @return payload bytes
    */
   public byte[] payload() {
-    return payload.clone();
+    return Arrays.copyOfRange(payload, offset, payload.length);
   }
 
   /**
@@ -188,10 +244,10 @@ public class Message {
    * @return piece index
    */
   public int havePieceIndex() {
-    if (type != HAVE || payload.length < 4) {
+    if (type != HAVE || size() < 4) {
       throw new IllegalStateException("Not a HAVE message");
     }
-    return ByteBuffer.wrap(payload).getInt();
+    return ByteBuffer.wrap(payload, offset, size()).getInt();
   }
 
   /**
@@ -200,10 +256,10 @@ public class Message {
    * @return int array [index, begin, length]
    */
   public int[] requestParams() {
-    if (type != REQUEST || payload.length < 12) {
+    if (type != REQUEST || size() < 12) {
       throw new IllegalStateException("Not a REQUEST message");
     }
-    ByteBuffer buf = ByteBuffer.wrap(payload);
+    ByteBuffer buf = ByteBuffer.wrap(payload, offset, size());
     return new int[] {buf.getInt(), buf.getInt(), buf.getInt()};
   }
 
@@ -213,10 +269,10 @@ public class Message {
    * @return int array [index, begin]
    */
   public int[] pieceParams() {
-    if (type != PIECE || payload.length < 8) {
+    if (type != PIECE || size() < 8) {
       throw new IllegalStateException("Not a PIECE message");
     }
-    ByteBuffer buf = ByteBuffer.wrap(payload);
+    ByteBuffer buf = ByteBuffer.wrap(payload, offset, size());
     return new int[] {buf.getInt(), buf.getInt()};
   }
 
@@ -226,11 +282,11 @@ public class Message {
    * @return block data
    */
   public byte[] pieceBlock() {
-    if (type != PIECE || payload.length < 8) {
+    if (type != PIECE || size() < 8) {
       throw new IllegalStateException("Not a PIECE message");
     }
-    byte[] block = new byte[payload.length - 8];
-    System.arraycopy(payload, 8, block, 0, block.length);
+    byte[] block = new byte[size() - 8];
+    System.arraycopy(payload, offset + 8, block, 0, block.length);
     return block;
   }
 
@@ -240,10 +296,10 @@ public class Message {
    * @return int array [index, begin, length]
    */
   public int[] cancelParams() {
-    if (type != CANCEL || payload.length < 12) {
+    if (type != CANCEL || size() < 12) {
       throw new IllegalStateException("Not a CANCEL message");
     }
-    ByteBuffer buf = ByteBuffer.wrap(payload);
+    ByteBuffer buf = ByteBuffer.wrap(payload, offset, size());
     return new int[] {buf.getInt(), buf.getInt(), buf.getInt()};
   }
 
@@ -253,10 +309,10 @@ public class Message {
    * @return port number
    */
   public int portNumber() {
-    if (type != PORT || payload.length < 2) {
+    if (type != PORT || size() < 2) {
       throw new IllegalStateException("Not a PORT message");
     }
-    return ByteBuffer.wrap(payload).getShort() & 0xFFFF;
+    return ByteBuffer.wrap(payload, offset, size()).getShort() & 0xFFFF;
   }
 
   /**
@@ -269,11 +325,11 @@ public class Message {
       return new byte[] {0, 0, 0, 0};
     }
 
-    int length = 1 + payload.length;
+    int length = 1 + size();
     ByteBuffer buf = ByteBuffer.allocate(4 + length);
     buf.putInt(length);
     buf.put((byte) type);
-    buf.put(payload);
+    buf.put(payload, offset, size());
     return buf.array();
   }
 
@@ -302,13 +358,13 @@ public class Message {
 
     switch (type) {
       case HAVE:
-        if (payload.length >= 4) {
+        if (size() >= 4) {
           sb.append("(piece=").append(havePieceIndex()).append(")");
         }
         break;
       case REQUEST:
       case CANCEL:
-        if (payload.length >= 12) {
+        if (size() >= 12) {
           int[] params = type == REQUEST ? requestParams() : cancelParams();
           sb.append("(index=").append(params[0]);
           sb.append(", begin=").append(params[1]);
@@ -316,18 +372,18 @@ public class Message {
         }
         break;
       case PIECE:
-        if (payload.length >= 8) {
+        if (size() >= 8) {
           int[] params = pieceParams();
           sb.append("(index=").append(params[0]);
           sb.append(", begin=").append(params[1]);
-          sb.append(", length=").append(payload.length - 8).append(")");
+          sb.append(", length=").append(size() - 8).append(")");
         }
         break;
       case BITFIELD:
-        sb.append("(").append(payload.length).append(" bytes)");
+        sb.append("(").append(size()).append(" bytes)");
         break;
       case PORT:
-        if (payload.length >= 2) {
+        if (size() >= 2) {
           sb.append("(").append(portNumber()).append(")");
         }
         break;
@@ -346,13 +402,13 @@ public class Message {
       return false;
     }
     Message other = (Message) obj;
-    return type == other.type && Arrays.equals(payload, other.payload);
+    return type == other.type && Arrays.equals(payload, offset, payload.length, other.payload, other.offset, other.payload.length);
   }
 
   @Override
   public int hashCode() {
     int result = type;
-    result = 31 * result + Arrays.hashCode(payload);
+    result = 31 * result + Arrays.hashCode(Arrays.copyOfRange(payload, offset, payload.length));
     return result;
   }
 }

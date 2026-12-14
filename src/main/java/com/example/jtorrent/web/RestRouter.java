@@ -73,17 +73,35 @@ public class RestRouter {
      */
     public void setManagement(ManagementController controller) {
         register("GET", "/api/torrents/{hash}", (ex, p) -> controller.details(p.get("hash")));
+        register("POST", "/api/torrents/{hash}/files/confirm", (ex, p) -> controller.confirmFiles(p.get("hash")));
         register("PUT", "/api/torrents/{hash}/files/{index}",
                 (ex, p) -> controller.setFilePriority(p.get("hash"), p.get("index"), readBody(ex)));
         register("POST", "/api/torrents/{hash}/peers/ban", (ex, p) -> controller.banPeer(p.get("hash"), readBody(ex)));
         register("POST", "/api/torrents/{hash}/peers/disconnect",
                 (ex, p) -> controller.disconnectPeer(p.get("hash"), readBody(ex)));
         register("POST", "/api/torrents/create", (ex, p) -> controller.createTorrent(readBody(ex)));
+        register("GET", "/api/network", (ex, p) -> controller.network(false));
+        register("POST", "/api/network/check", (ex, p) -> controller.network(true));
         register("POST", "/api/torrents/pause-all", (ex, p) -> controller.pauseAll());
         register("POST", "/api/torrents/resume-all", (ex, p) -> controller.resumeAll());
         register("GET", "/api/settings", (ex, p) -> controller.getSettings());
         register("PUT", "/api/settings", (ex, p) -> controller.putSettings(readBody(ex)));
         register("POST", "/api/blocklist", (ex, p) -> controller.importBlocklist(readBody(ex)));
+    }
+
+    /**
+     * Add the "My shares" routes.
+     *
+     * @param controller the shares controller
+     */
+    public void setShares(ShareController controller) {
+        register("GET", "/api/shares", (ex, p) -> controller.list());
+        register("POST", "/api/shares", (ex, p) -> controller.create(readBody(ex)));
+        register("GET", "/api/shares/{hash}", (ex, p) -> controller.get(p.get("hash")));
+        register("DELETE", "/api/shares/{hash}", (ex, p) -> controller.delete(p.get("hash")));
+        register("POST", "/api/shares/{hash}/pause", (ex, p) -> controller.pause(p.get("hash")));
+        register("POST", "/api/shares/{hash}/resume", (ex, p) -> controller.resume(p.get("hash")));
+        register("PUT", "/api/shares/{hash}/terms", (ex, p) -> controller.setTerms(p.get("hash"), readBody(ex)));
     }
 
     private record Route(Pattern pattern, List<String> names, String path,

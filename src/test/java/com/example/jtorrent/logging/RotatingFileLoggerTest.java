@@ -48,6 +48,31 @@ class RotatingFileLoggerTest {
     }
 
     @Test
+    void aFileThatAnotherProgramHoldsOpenDuringRotationDoesNotStopTheLogging() throws Exception {
+        Path log = tempDir.resolve("held.log");
+        LoggingSettings.apply(config(log, 1, 2));
+        Logger logger = Logger.getLogger("Held");
+        String filler = "y".repeat(200);
+        logger.info("first %s", filler);
+
+        // an indexer or virus scanner opening the file: on Windows it cannot be renamed while open
+        try (var holder = new java.io.FileInputStream(log.toFile())) {
+            for (int i = 0; i < 10; i++) {
+                logger.info("while-held-%02d %s", i, filler);
+            }
+        }
+        for (int i = 0; i < 10; i++) {
+            logger.info("after-%02d %s", i, filler);
+        }
+
+        String everything = Files.readString(log) + (Files.exists(log.resolveSibling("held.log.1"))
+                ? Files.readString(log.resolveSibling("held.log.1")) : "");
+        assertThat(everything).as("logging went on after the file was released").contains("after-09");
+        assertThat(log.resolveSibling("held.log.1")).as("the rotation happened once it could").exists();
+        assertThat(Files.size(log)).as("the live file is back near the limit").isLessThan(1024 + 400);
+    }
+
+    @Test
     void theLoggerRotatesTheFileAtTheConfiguredSizeAndKeepsOnlyTheConfiguredNumberOfFiles() throws Exception {
         Path log = tempDir.resolve("app.log");
         LoggingSettings.apply(config(log, 1, 2));

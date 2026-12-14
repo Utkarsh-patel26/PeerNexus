@@ -36,6 +36,51 @@ public class MetadataFetcher {
   private static final int UT_METADATA_LOCAL_ID = 1; // Our local ID for ut_metadata
 
   private final byte[] infoHash;
+  private com.example.jtorrent.identity.NodeIdentity noiseIdentity;
+  private byte[] noiseNodeId;
+  private java.util.Set<InetSocketAddress> noisePeers = java.util.Set.of();
+  private final java.util.concurrent.atomic.AtomicInteger noiseFetches = new java.util.concurrent.atomic.AtomicInteger();
+
+  /** The peer named its NodeId on a plain connection: the metadata is fetched again, over Noise. */
+  private static final class RedialOverNoise extends IOException {
+    private static final long serialVersionUID = 1L;
+    private final transient byte[] nodeId;
+
+    RedialOverNoise(byte[] nodeId) {
+      super("peer is a PeerNexus node");
+      this.nodeId = nodeId;
+    }
+  }
+
+  /**
+   * Let a peer that turns out to be a PeerNexus node (it says so in its extended handshake) be asked for the metadata
+   * over Noise, as the sender of a link is. The first, plain connection carries nothing but the handshakes.
+   *
+   * @param me this node
+   */
+  public void useIdentity(com.example.jtorrent.identity.NodeIdentity me) {
+    this.noiseIdentity = me;
+  }
+
+  /**
+   * How many times the metadata came over a Noise connection.
+   *
+   * @return the count
+   */
+  public int noiseFetches() {
+    return noiseFetches.get();
+  }
+  private java.util.List<java.util.function.Supplier<java.net.Socket>> transports =
+      java.util.List.of(java.net.Socket::new);
+
+  /**
+   * Dial peers over these transports, in order (TCP by default).
+   *
+   * @param transports each makes an unconnected socket
+   */
+  public void useTransports(java.util.List<java.util.function.Supplier<java.net.Socket>> transports) {
+    this.transports = java.util.List.copyOf(transports);
+  }
   private final byte[] peerId;
   private final Config config;
   private final Logger logger;
@@ -48,6 +93,20 @@ public class MetadataFetcher {
    * @param config configuration settings
    * @param logger logger instance
    */
+  /**
+   * Reach these addresses (the sender named in a link) over the Noise channel, checking they are that node.
+   *
+   * @param me this node
+   * @param nodeId the sender's NodeId
+   * @param peers the sender's addresses
+   */
+  public void useNoise(com.example.jtorrent.identity.NodeIdentity me, byte[] nodeId,
+      java.util.Collection<InetSocketAddress> peers) {
+    this.noiseIdentity = me;
+    this.noiseNodeId = nodeId.clone();
+    this.noisePeers = java.util.Set.copyOf(peers);
+  }
+
   public MetadataFetcher(byte[] infoHash, byte[] peerId, Config config, Logger logger) {
     this.infoHash = infoHash.clone();
     this.peerId = peerId.clone();
@@ -183,6 +242,24 @@ public class MetadataFetcher {
    * @throws IOException if connection or protocol error occurs
    */
   private byte[] fetchFromPeer(InetSocketAddress peer) throws IOException {
+    try {
+      return fetchFromPeer(peer, null);
+    } catch (RedialOverNoise redial) {
+      logger.info("%s is a PeerNexus node; fetching the metadata over Noise", peer);
+      try {
+        return fetchFromPeer(peer, redial.nodeId);
+      } catch (IOException e) {
+        logger.info("%s did not answer over Noise (%s); asking it in the clear", peer, e.getMessage());
+        return fetchFromPeer(peer, null, false);
+      }
+    }
+  }
+
+  private byte[] fetchFromPeer(InetSocketAddress peer, byte[] learnedNodeId) throws IOException {
+    return fetchFromPeer(peer, learnedNodeId, true);
+  }
+
+  private byte[] fetchFromPeer(InetSocketAddress peer, byte[] learnedNodeId, boolean mayRedial) throws IOException {
     try (PeerConnection conn = new PeerConnection(infoHash, peerId)) {
       // Connect to peer with retry logic
       int timeout = config.getMetadataConnectTimeoutMs();
@@ -190,6 +267,12 @@ public class MetadataFetcher {
       logger.info("Connecting to peer %s for metadata exchange (timeout=%dms, retries=%d)...",
           peer, timeout, retries);
       conn.setEncryptionMode(config.getEncryption());
+      conn.useTransports(transports);
+      if (noiseIdentity != null && learnedNodeId != null) {
+        conn.useNoise(noiseIdentity, learnedNodeId);
+      } else if (noiseIdentity != null && noiseNodeId != null && noisePeers.contains(peer)) {
+        conn.useNoise(noiseIdentity, noiseNodeId);
+      }
       conn.connect(peer, timeout, retries);
       logger.info("Connected successfully to %s", peer);
 
@@ -242,6 +325,13 @@ public class MetadataFetcher {
         return null;
       }
 
+      if (mayRedial && !conn.isNoise() && noiseIdentity != null) {
+        byte[] named = nodeIdOf(handshakeData.get(ExtendedMessage.NODE_ID_KEY));
+        if (named != null && !java.util.Arrays.equals(named, noiseIdentity.nodeId())) {
+          throw new RedialOverNoise(named);
+        }
+      }
+
       // Check if peer supports ut_metadata
       int peerUtMetadataId = ExtendedMessage.getUtMetadataId(handshakeData);
       if (peerUtMetadataId < 0) {
@@ -267,12 +357,28 @@ public class MetadataFetcher {
       }
 
       logger.info("METADATA FETCH SUCCESS from %s (size = %d bytes)", peer, metadata.length);
+      if (conn.isNoise()) {
+        noiseFetches.incrementAndGet();
+      }
       return metadata;
 
     } catch (TimeoutException e) {
       throw new IOException("Timeout fetching metadata from " + peer, e);
     } catch (BencodeException e) {
       throw new IOException("Bencode error fetching metadata from " + peer, e);
+    }
+  }
+
+  private static byte[] nodeIdOf(Object value) {
+    String text = value instanceof byte[] bytes ? new String(bytes, java.nio.charset.StandardCharsets.US_ASCII)
+        : value instanceof String string ? string : null;
+    if (text == null || text.length() != 64) {
+      return null;
+    }
+    try {
+      return java.util.HexFormat.of().parseHex(text);
+    } catch (IllegalArgumentException e) {
+      return null;
     }
   }
 
