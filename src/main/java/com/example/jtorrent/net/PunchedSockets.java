@@ -28,6 +28,16 @@ public final class PunchedSockets {
   }
 
   /**
+   * Serve a connection that a hole punch opened: it is marked first, so the connection shows as punched.
+   *
+   * @param punched the connection the punch opened
+   * @param serve what serves an incoming connection
+   */
+  public static void handOver(Socket punched, java.util.function.Consumer<Socket> serve) {
+    serve.accept(mark(punched));
+  }
+
+  /**
    * Whether a connection came from a hole punch.
    *
    * @param socket the connection

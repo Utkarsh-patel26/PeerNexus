@@ -357,7 +357,7 @@ public final class Cli {
         URI uri = get ? URI.create(com.example.jtorrent.share.ShareReceiver.magnetOf(link))
                 : magnet ? URI.create(input) : new File(input).toURI();
         TorrentSession session = new TorrentSession(uri, Path.of(config.getDownloadDirectory()), config, logger);
-        com.example.jtorrent.dht.DhtNode recordDht = get ? com.example.jtorrent.share.RecordLookup.open(config) : null;
+        com.example.jtorrent.dht.DhtNode recordDht = recordDhtFor(get, config);
         if (get) {
             com.example.jtorrent.share.ShareReceiver.configure(session, link,
                     pathsTo(link, config, session, recordDht));
@@ -549,6 +549,11 @@ public final class Cli {
      * sender's record in the DHT names the relays it is at now. None when the link names no relay and there is no DHT
      * to ask (the link's addresses are tried).
      */
+    /** The DHT node that looks up a sender's record: only {@code get} needs one, and only when the DHT is on. */
+    static com.example.jtorrent.dht.DhtNode recordDhtFor(boolean get, Config config) {
+        return get ? com.example.jtorrent.share.RecordLookup.open(config) : null;
+    }
+
     static com.example.jtorrent.share.SenderPaths pathsTo(com.example.jtorrent.share.ShareLink link,
             Config config, TorrentSession session, com.example.jtorrent.dht.DhtNode recordDht)
             throws java.io.IOException {

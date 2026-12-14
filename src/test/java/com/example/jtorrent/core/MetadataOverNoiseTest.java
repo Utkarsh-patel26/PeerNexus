@@ -82,6 +82,38 @@ class MetadataOverNoiseTest {
         }
     }
 
+    private int plaintextConnectionsWhenTheSeederNames(NodeIdentity named, NodeIdentity me) throws Exception {
+        try (FakeHttpTracker tracker = new FakeHttpTracker().withInterval(1800)) {
+            TorrentFixture fixture = TorrentFixture.create(Files.createDirectories(tempDir.resolve("src")), 3, PIECE,
+                    tracker.announceUrl());
+            try (FakeSeeder seeder = new FakeSeeder(fixture.torrent.infoHash(), fixture.content, PIECE)
+                    .withMetadata(fixture.torrent.infoBytes()).namingItselfAs(named)) {
+                fetch(fixture, seeder.address().getPort(), me);
+                return seeder.plaintextConnections();
+            }
+        }
+    }
+
+    @Test
+    void aPeerThatNamesANodeButCannotSpeakNoiseIsAskedAgainInTheClear() throws Exception {
+        NodeIdentity me = new IdentityStore(tempDir.resolve("me")).loadOrCreate();
+        NodeIdentity other = new IdentityStore(tempDir.resolve("other")).loadOrCreate();
+
+        int plaintext = plaintextConnectionsWhenTheSeederNames(other, me);
+
+        assertThat(lastNoise).as("nothing came over Noise").isZero();
+        assertThat(plaintext).as("the first try that named it, then the answer in the clear").isEqualTo(2);
+    }
+
+    @Test
+    void aPeerThatNamesOurOwnNodeIsNotDialledOverNoise() throws Exception {
+        NodeIdentity me = new IdentityStore(tempDir.resolve("me")).loadOrCreate();
+
+        int plaintext = plaintextConnectionsWhenTheSeederNames(me, me);
+
+        assertThat(plaintext).as("one connection: no redial to ourselves").isEqualTo(1);
+    }
+
     @Test
     void withoutAnIdentityTheMetadataStillComesButInTheClear() throws Exception {
         try (FakeHttpTracker tracker = new FakeHttpTracker().withInterval(1800)) {
