@@ -84,7 +84,7 @@ public class Config {
   private boolean closeToTray = true;
   private com.example.jtorrent.encryption.EncryptionMode encryption = com.example.jtorrent.encryption.EncryptionMode.DISABLED;
   private List<String> trackerBlacklist = new ArrayList<>();
-  private List<String> relays = new ArrayList<>();
+  private List<String> relays = new ArrayList<>(ReleaseConfig.relays());
   private List<String> sharedRoots = new ArrayList<>();
 
   // Metadata fetching settings (for magnet links)
@@ -738,10 +738,9 @@ public class Config {
    * @return port
    */
   /**
-   * The relays this node may use to be reached from the internet: tcp://, ws://, wss:// or https:// addresses. Nothing
-   * is built in; the list comes from this file or from the release configuration.
+   * The folders the REST API may share from (headless mode), as absolute paths.
    *
-   * @return the relay addresses, in the order they were written
+   * @return the folders; empty means nothing may be shared through the API
    */
   public List<String> getSharedRoots() {
     return new ArrayList<>(sharedRoots);
@@ -757,6 +756,12 @@ public class Config {
     this.sharedRoots = new ArrayList<>(sharedRoots);
   }
 
+  /**
+   * The relays this node may use to be reached from the internet: tcp://, ws://, wss:// or https:// addresses. Nothing
+   * is built in; the list comes from this file or from the release configuration.
+   *
+   * @return the relay addresses, in the order they were written
+   */
   public List<String> getRelays() {
     return new ArrayList<>(relays);
   }

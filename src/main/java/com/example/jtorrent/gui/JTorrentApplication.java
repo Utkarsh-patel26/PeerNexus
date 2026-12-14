@@ -38,6 +38,7 @@ public class JTorrentApplication extends Application {
 
   private MainWindowController mainController;
   private SystemTrayManager trayManager;
+  private com.example.jtorrent.cli.InstanceHandoff handoff;
 
   /**
    * Start the application.
@@ -90,11 +91,29 @@ public class JTorrentApplication extends Application {
 
       primaryStage.show();
       startTray(primaryStage);
+      listenForLinks(primaryStage);
     } catch (Exception e) {
       e.printStackTrace();
       // Avoid forcing a non-zero process exit for recoverable UI errors.
       // Let JavaFX tear down normally.
       javafx.application.Platform.exit();
+    }
+  }
+
+  /** Take the links that later starts of the program (a clicked peernexus:// link) hand over. */
+  private void listenForLinks(Stage stage) {
+    try {
+      AppServices services = mainController.getServices();
+      handoff = com.example.jtorrent.cli.InstanceHandoff.listen(
+          java.nio.file.Path.of(services.config().getStateDirectory()),
+          link -> javafx.application.Platform.runLater(() -> {
+            stage.show();
+            stage.setIconified(false);
+            stage.toFront();
+            mainController.getDownloadManager().addDownload(link, services.config().getDownloadDirectory());
+          }));
+    } catch (java.io.IOException e) {
+      // links clicked while this window is open then start a command-line download instead
     }
   }
 
@@ -220,6 +239,9 @@ public class JTorrentApplication extends Application {
    */
   @Override
   public void stop() {
+    if (handoff != null) {
+      handoff.close();
+    }
     if (mainController != null) {
       mainController.shutdown();
     }

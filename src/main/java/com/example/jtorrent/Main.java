@@ -21,6 +21,20 @@ public final class Main {
    * @param args command-line arguments
    */
   public static void main(String[] args) {
+    String link = com.example.jtorrent.cli.InstanceHandoff.linkOf(java.util.List.of(args));
+    if (link != null) {
+      // started by the operating system to open a link: give it to the running application when there is one
+      try {
+        com.example.jtorrent.config.Config config = new com.example.jtorrent.config.ConfigStore(
+            com.example.jtorrent.cli.LaunchOptions.configFile(java.util.List.of(args))).load();
+        if (com.example.jtorrent.cli.InstanceHandoff.forward(java.nio.file.Path.of(config.getStateDirectory()), link)) {
+          return;
+        }
+      } catch (java.io.IOException | RuntimeException e) {
+        // no readable settings: fall through and open it in this process
+      }
+      args = new String[] {"get", link};
+    }
     Cli cli = new Cli(System.out, System.err,
         launchArgs -> {
           com.example.jtorrent.logging.DiagnosticDump.installCrashHandler(java.nio.file.Path.of("diagnostics"));
