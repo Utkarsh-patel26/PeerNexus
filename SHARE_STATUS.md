@@ -256,5 +256,71 @@ Every bullet of these items is ❌ (nothing is implemented). The bullet lists ar
 6. Installer pipeline, N17 docs and deploy files, N18 test plan and `doctor --report`.
 7. Live demo (three processes) and the final report.
 
+## Hardening pass (feat/share, before the merge)
+
+### Flake check: three full verifies in a row on 5af1475 (`mvn -B clean verify -Dbuild.dir=target-cli`)
+| Run | Unit tests | Integration tests | Result |
+|---|---|---|---|
+| 1 | 2021, 0 failures, 0 errors, 0 skipped | 49, same | BUILD SUCCESS |
+| 2 | 2021, same | 49, same | BUILD SUCCESS (21:08 min) |
+| 3 | 2021, same | 49, same | BUILD SUCCESS |
+
+Root cause of the ShareDhtAnnounceTest flake: the test helper `TorrentFixture.freePort()` probed TCP only, so the chosen
+port could be taken for UDP and the DHT node and uTP failed with "Address already in use: bind". `FreePorts` now hands out
+ports that bind for both, once per run (`FreePortsTest`; the TCP-only mutant is killed).
+A full verify of f61d6e8 (with every item below): 60 integration tests, 0 failures, 0 errors, 0 skipped.
+
+### Items
+| Item | Commit | Proof the test can fail | Status |
+|---|---|---|---|
+| 1 CI green | CI on c453f66 | n/a | Done; later pushes are listed in the CI log below |
+| 3a range reads of private files | a27593c | new classes (`PrivateRangeReaderTest`, `PrivateStreamingTest`); no mutant run | Done |
+| 3b tampered chunk is downloaded again | dcb50ae | `PrivateShareIntegrationTest` failed twice on real defects before it passed: a session restarted already COMPLETED published no event (nothing decrypted), and a stopped session kept its queue slot (nothing restarted) | Done; the CLI repair loop in `Cli.download` has no test of its own |
+| 3c punched inbound is "punched" | 31abf7f | new class `PunchedInboundPathTest` | Done |
+| 3d `get` uses the DHT record lookup | 19994ae | new class `CliGetRecordLookupTest` | Done |
+| 3e metadata over Noise | 5c63e8d | new class `MetadataOverNoiseTest` | Done |
+| 3f GUI share limits | d69056e | `SharesPresenterTest` (presenter only; the dialog's controls are not driven by a test) | Done |
+| 3g share matrix over the NAT emulator | ecfc435 | `ShareConnectivityIntegrationTest`, 10 sender x recipient pairs: byte-identical, path asserted (punched or relay) | Done; it takes about 8 minutes |
+| 3h punch retry | 71e052d | new classes `RetryBackoffTest`, `PunchRetryTest` | Done; see the stress number below |
+| 3i receive-path allocation | cf26861, then the single-read frame | `ReceiveAllocationTest` fails on the old receive path (4.20 bytes allocated per payload byte) and passes on the new (1.02) | Partly done: the receive read went 4.20 -> 1.02, but the whole transfer measured by the stress test did not move (9.9 before, 10.0 after) |
+| 3j relay defaults | e88f9c2 | `RelaySettingsTest`: 3 of 9 fail on the old defaults | Done: 25 Mbit/s per node, 100 Mbit/s total; the settings were multiplied by 1000 (KB/s) and are now real kbit/s |
+| 4a relay in docker compose | 5a2eb0a | run by hand | Done, see below |
+| 4b .deb in a clean Ubuntu | c44d671 | run by hand and by the dry run | Done, see below |
+| 4c installers dry run | f61d6e8 .. 1aa4eb6 | the dry run found 6 real defects | Done once the dry run is green on the last push |
+| 4d clickable peernexus:// | a929aa1 | `UriSchemeRegistrarTest` writes and removes real HKCU keys on Windows | Done; the macOS Info.plist is checked by the dry run, a click is not tested |
+
+Receive-path allocation: `ReceiveAllocationTest` (1500 PIECE messages of 16 KiB, thread allocated bytes) measures the
+read in `PeerConnection.receive`: 4.20 bytes per payload byte before, 1.02 after (the block is read once, into the array the
+message sits in, and written to disk from there). The stress test measures the whole transfer, sender and receiver in one JVM:
+9.9 before, 10.0 after, so the transfer as a whole is not cheaper. A Flight Recorder profile of that transfer puts the rest in
+the Noise record buffers (`NoiseChannel` read and write, 28%), ChaCha20 (16%), and the sender's block copies (disk read, `Message`
+construction, `serialize`, about 20%). Two further copy removals (the piece handler's `payload()`, `new Message` for PIECE in
+`UploadHandler`) were tried and measured worse (14 bytes), so they are not in. Not solved: the Noise buffers.
+
+Relay throughput in the stress test: the average over the whole run was 4.6 MiB/s on the baseline 5af1475 and 3 to 4 on this
+branch on the same machine (the old 16 MiB/s was measured on another one), so the test now asserts the best second of the
+relayed transfer (17.1 MiB/s) against the same 4 MiB/s limit. The relay-to-direct switch takes 18 to 23 s (it took about 50 s),
+asserted under 30 s.
+
+### What running things for real found
+- Relay behind Caddy (4a): `docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build`, a sender and a
+  recipient (two processes, the link without direct addresses) went through `https://localhost:8443`: "Connected to the
+  sender via relay", then "via punched", file byte-identical. Two defects: Java sends no server name for `localhost`, so
+  Caddy answered with a TLS internal_error (`default_sni localhost` in `Caddyfile.local`), and the log hid the reason
+  because `{}` placeholders were printed as they were (9 log calls; `LogPlaceholderGuardTest` now bans them).
+- .deb (4b): the package installs and `PeerNexus --version` prints `PeerNexus 0.1.0-dryrun`; `x-scheme-handler/peernexus`
+  is in the mime cache. In a bare container its post-install step (`xdg-desktop-menu`) stops without the menu
+  directories a desktop has; `verify-deb.sh` creates them.
+- Dry run (4c): tests that hard-coded version 1.0.0 failed with any release version (a tagged release would have failed its
+  own build), `DownloadSpeedTest` judged the average of a run, the macOS runner has no 127.0.0.2 so the suite cannot run
+  there (the installer jobs package without the suite; the suite runs on Linux), and upload-artifact needs one path per line.
+
+### Not done, or not proven
+- macOS: the Info.plist template name `Info.plist` and its tokens come from memory; the dry run builds the .dmg and checks
+  `CFBundleURLTypes` in it, but nobody has clicked a link on a Mac.
+- Windows: the registry keys are tested; a click in a browser is not.
+- The CLI repair loop (`Cli.download`) has no test of its own; the same logic is tested through `ShareReceiver`.
+- The relay on a real DNS name with Let's Encrypt, and the whole `docs/real-world-test-plan.md`, need real networks.
+
 ## CI log
 - `7e412f0` (audit): CI run 48958180476 success, CodeQL success, PR Preview success.

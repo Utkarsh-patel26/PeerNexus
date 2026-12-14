@@ -654,15 +654,12 @@ public class PeerConnection implements AutoCloseable {
         throw new IOException("Invalid message length: " + length + " (stream out of sync)");
       }
 
-      // Read the type, then the payload straight into the array the message will own (no copy of the block)
-      readFullyWithBandwidth(lengthBytes, 0, 1);
-      int type = lengthBytes[0] & 0xFF;
-      byte[] payload = new byte[length - 1];
-      if (payload.length > 0) {
-        readFullyWithBandwidth(payload, 0, payload.length);
-      }
+      // Read the type and the payload in one call (a relayed stream is slow per call) into the array the message will
+      // sit in: the block is not copied again
+      byte[] frame = new byte[length];
+      readFullyWithBandwidth(frame, 0, length);
 
-      Message message = Message.adopting(type, payload);
+      Message message = Message.ofFrame(frame);
 
       // Update state based on message type
       switch (message.type()) {

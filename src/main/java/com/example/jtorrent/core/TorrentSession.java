@@ -3677,11 +3677,13 @@ public class TorrentSession implements PeerControl, TransferView {
   }
 
   private void handlePieceDataLocked(Message msg, int pieceIndex, InetSocketAddress from) throws Exception {
-    byte[] payload = msg.payload();
-    if (payload.length < 8)
+    byte[] payload = msg.payloadArray(); // the bytes as they were read: the block is not copied
+    int start = msg.payloadOffset();
+    int size = payload.length - start;
+    if (size < 8)
       return;
 
-    java.nio.ByteBuffer buf = java.nio.ByteBuffer.wrap(payload);
+    java.nio.ByteBuffer buf = java.nio.ByteBuffer.wrap(payload, start, size);
     int index = buf.getInt();
     int begin = buf.getInt();
 
@@ -3698,7 +3700,7 @@ public class TorrentSession implements PeerControl, TransferView {
 
     // Write to disk
     if (diskManager != null) {
-      diskManager.writeBlock(pieceIndex, begin, payload, 8, payload.length - 8); // the block, straight from the message
+      diskManager.writeBlock(pieceIndex, begin, payload, start + 8, size - 8); // the block, straight from the message
     }
 
     // Mark block as received and check if piece is complete

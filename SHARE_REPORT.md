@@ -220,3 +220,13 @@ Two real findings, both fixed:
 2. **One connection could not carry more than about 3 MiB/s whatever the link.** The download loop slept 5 ms after every received message, 200 blocks a second of 16 KiB. The sleep now happens only when nothing arrived. Direct throughput on loopback went from 2.4 MiB/s to the 16 MiB/s cap (the cap was the limit, so the true ceiling is higher: the 4 GiB run shows 20 to 26 MiB/s with everything on one JVM).
 
 Not fixed, recorded: a relay running with its default per-node cap (2000 kbit/s) carries 1.7 MiB/s, which is the cap and not a defect; the upgrade from the relay to a direct connection took about 50 s in the first run (the first punch attempt fails on the loopback emulation and the next is tried 30 s later: `SenderPaths.through` uses a flat 30 s retry); the two JVMs of the editor on the test machine add noise, so the numbers are indicative, not a benchmark.
+
+## Hardening pass
+
+What was run for real, and what it found (details and the item table are in SHARE_STATUS.md):
+
+- Three full verifies of 5af1475 in a row: 2021 unit and 49 integration tests each, 0 failures, 0 errors, 0 skipped.
+- A real relay behind Caddy with its own CA, two PeerNexus processes: via relay, then via punched, byte-identical.
+- The installers dry run on GitHub (.deb, .rpm, .msi, .dmg) found the version-bound tests, the macOS loopback gap, the
+  upload pattern and the .deb post-install step in a bare container.
+- Receive read: 4.20 bytes allocated per payload byte before, 1.02 after; the whole transfer (stress) stays at 10, see SHARE_STATUS.md.

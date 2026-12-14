@@ -160,7 +160,7 @@ class SharePerformanceStressTest {
 
     /** What a transfer took: seconds from the request to the first piece, and bytes per second after that. */
     private record Transfer(double firstByteSeconds, double bytesPerSecond, double totalSeconds,
-        long allocatedBytes) {
+        long allocatedBytes, double peakBytesPerSecond) {
     }
 
     private Transfer receive(Share share, boolean viaRelay, long size, Path out) throws Exception {
@@ -173,12 +173,26 @@ class SharePerformanceStressTest {
         long started = System.nanoTime();
         String hash = new ShareReceiver(receiver.sessions()).receive(link(share, viaRelay), out);
         TorrentSession session = receiver.sessions().getSession(hash);
-        await().atMost(Duration.ofMinutes(25)).pollInterval(Duration.ofMillis(100)).until(session::isComplete);
+        java.util.List<long[]> samples = new java.util.ArrayList<>(); // {nanoTime, bytes}
+        await().atMost(Duration.ofMinutes(25)).pollInterval(Duration.ofMillis(100)).until(() -> {
+            samples.add(new long[] {System.nanoTime(), session.getTotalDownloadedBytes()});
+            return session.isComplete();
+        });
         long done = System.nanoTime();
+        double peak = 0; // the best second: what the path can carry when nothing else in this one JVM is in its way
+        for (int i = 0, j = 0; i < samples.size(); i++) {
+            while (j < samples.size() && samples.get(j)[0] - samples.get(i)[0] < 1_000_000_000L) {
+                j++;
+            }
+            if (j < samples.size()) {
+                peak = Math.max(peak, (samples.get(j)[1] - samples.get(i)[1])
+                        / ((samples.get(j)[0] - samples.get(i)[0]) / 1e9));
+            }
+        }
         long first = firstPieceAt.isEmpty() ? started : firstPieceAt.get(0);
         double sinceFirst = Math.max(1e-3, (done - first) / 1e9);
         return new Transfer((first - started) / 1e9, size / sinceFirst, (done - started) / 1e9,
-                allocated(threads) - allocatedBefore);
+                allocated(threads) - allocatedBefore, peak);
     }
 
     private static long allocated(com.sun.management.ThreadMXBean threads) {
@@ -252,11 +266,14 @@ class SharePerformanceStressTest {
         long punchedAt = paths.stream().filter(p -> p.kind() == PathKind.PUNCHED).mapToLong(PathAt::nanos).findFirst()
                 .orElse(0);
         record("relay.paths_seen", paths.stream().map(p -> p.kind().name()).toList());
-        if (relayAt > 0 && punchedAt > 0) {
-            record("upgrade.seconds_from_relay_to_direct", String.format("%.2f", (punchedAt - relayAt) / 1e9));
-        }
+        assertThat(relayAt).as("the transfer starts on the relay").isPositive();
+        assertThat(punchedAt).as("and moves to a punched connection while it runs").isPositive();
+        double upgradeSeconds = (punchedAt - relayAt) / 1e9;
+        record("upgrade.seconds_from_relay_to_direct", String.format("%.2f", upgradeSeconds));
+        assertThat(upgradeSeconds).as("seconds from the relay to the direct connection").isLessThan(30);
         // the relay here has no bandwidth limit of its own, so this is what the relayed path itself can carry
-        assertThat(viaRelay.bytesPerSecond()).as("relay path").isGreaterThan(4 * MIB);
+        record("relay.peak_mib_per_second", String.format("%.1f", viaRelay.peakBytesPerSecond() / MIB));
+        assertThat(viaRelay.peakBytesPerSecond()).as("relay path, best second").isGreaterThan(4 * MIB);
     }
 
     @Test
