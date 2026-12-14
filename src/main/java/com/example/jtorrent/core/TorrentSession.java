@@ -1509,14 +1509,13 @@ public class TorrentSession implements PeerControl, TransferView {
     }
     Thread.ofVirtual().name("sender-upgrade").start(() -> {
       try {
-        while (running.get() && pieceManager != null && !pieceManager.isComplete() && !senderIsDirect()) {
-          java.util.Optional<InetSocketAddress> direct = paths.punchDirect();
-          if (direct.isPresent()) {
-            downloadFromPeer(direct.get());
-            continue;
-          }
-          Thread.sleep(paths.retryMillis());
-        }
+        com.example.jtorrent.share.PunchRetry.run(
+            () -> running.get() && pieceManager != null && !pieceManager.isComplete() && !senderIsDirect(),
+            () -> {
+              java.util.Optional<InetSocketAddress> direct = paths.punchDirect();
+              direct.ifPresent(this::downloadFromPeer);
+              return direct.isPresent();
+            }, paths.backoff(), Thread::sleep);
       } catch (InterruptedException e) {
         Thread.currentThread().interrupt();
       } finally {

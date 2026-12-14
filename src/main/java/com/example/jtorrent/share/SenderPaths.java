@@ -39,7 +39,7 @@ public final class SenderPaths {
   private final Dialer dialer;
   private final Supplier<PunchService> punch;
   private final Duration punchTime;
-  private final long retryMillis;
+  private final RetryBackoff backoff;
   private final SecureRandom random = new SecureRandom();
   private final Map<InetSocketAddress, Socket> punched = new ConcurrentHashMap<>();
   private final java.util.Set<InetSocketAddress> senderAddresses = ConcurrentHashMap.newKeySet();
@@ -51,15 +51,15 @@ public final class SenderPaths {
    * @param dialer opens relay sessions to it
    * @param punch the service that opens direct connections, or null when none can be opened from here
    * @param punchTime how long one punch may take
-   * @param retryMillis how long to wait before punching again after a failure
+   * @param backoff how long to wait before punching again after a failure
    */
   public SenderPaths(byte[] senderNodeId, Dialer dialer, Supplier<PunchService> punch, Duration punchTime,
-      long retryMillis) {
+      RetryBackoff backoff) {
     this.senderNodeId = senderNodeId.clone();
     this.dialer = dialer;
     this.punch = punch;
     this.punchTime = punchTime;
-    this.retryMillis = retryMillis;
+    this.backoff = backoff;
   }
 
   /**
@@ -74,7 +74,7 @@ public final class SenderPaths {
   public static SenderPaths through(byte[] senderNodeId, List<RelayEndpoint> relays, SenderLocator locator,
       Supplier<PunchService> punch) {
     return new SenderPaths(senderNodeId, tag -> locator.open(senderNodeId, relays, tag), punch,
-        PunchService.PUNCH_TIME, 30_000);
+        PunchService.PUNCH_TIME, RetryBackoff.forPunching());
   }
 
   /**
@@ -110,10 +110,10 @@ public final class SenderPaths {
   /**
    * How long to wait before punching again after a failure.
    *
-   * @return milliseconds
+   * @return the schedule of waits
    */
-  public long retryMillis() {
-    return retryMillis;
+  public RetryBackoff backoff() {
+    return backoff;
   }
 
   /**

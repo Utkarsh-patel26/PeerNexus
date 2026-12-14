@@ -155,7 +155,7 @@ class ConnectionLadderIntegrationTest {
             receiver.sessions().startListening();
             return PunchServices.create("auto", receiver.sessions()::udpPort, receiverConfig::getPort, relays,
                     () -> List.of(InetAddress.getLoopbackAddress()));
-        }, Duration.ofSeconds(10), 500));
+        }, Duration.ofSeconds(10), com.example.jtorrent.share.RetryBackoff.fixed(500)));
         return gate;
     }
 
