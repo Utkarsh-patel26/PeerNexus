@@ -28,9 +28,9 @@ Audit taken at commit `deb5b66`.
 | N14 My shares | Done (REST, CLI, GUI window) | `034d3f9` |
 | N15 Private shares | Done (sender, receiver, CLI, REST, GUI); Range reads of private files not done | 1124ee3 |
 | N16 performance | Done: numbers in SHARE_REPORT.md; two bottlenecks found and fixed (10 s unchoke wait, 5 ms pause per block). Open: flat 30 s retry of a failed punch | dc143e0 |
-| Installer pipeline | Not started | |
-| N17 docs and relay deploy files | Not started (only `packaging/README.md`) | |
-| N18 real-world plan, `doctor --report` | Not started | |
+| Installer pipeline | Written, NOT run: release workflow builds .deb/.rpm (Linux), .msi (Windows), .dmg (macOS) with a bundled runtime, each system building its own jar; a job installs the .deb in an Ubuntu container and checks `--version` and the desktop-database mapping of `peernexus://`; single-instance hand-off (`InstanceHandoff`, tested). The workflow and `build-installer.sh` could only be exercised for `jpackage --type app-image` here (no Docker, no WiX, no Linux or macOS); Windows and macOS installers do not register the `peernexus://` scheme (documented in `packaging/README.md`); installers are unsigned | 616388d |
+| N17 docs and relay deploy files | Done: README "Share files with anyone" and relay sections, `deploy/relay/` compose, systemd unit, env example, hardening checklist; release-build relays (`ReleaseConfig`, `PEERNEXUS_RELAYS`). The compose file, unit and Caddyfile.compose were not run (no Docker or systemd here) | 515c25f |
+| N18 real-world plan, `doctor --report` | Done: `docs/real-world-test-plan.md` (8 scenarios, columns left empty for results); `doctor --report <zip>` with redaction (links, keys, passwords, address ends, node ids, home folder) | c9cfc6a |
 
 ## 1. CI on PR #3
 

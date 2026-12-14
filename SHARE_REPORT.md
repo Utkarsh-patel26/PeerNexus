@@ -44,6 +44,9 @@ nothing useful was written first, so the RED is an assertion and not a compile e
 | 1124ee3 | N15 private shares | no stub RED (written with the code); proved by mutants: last-chunk flag dropped, nonce not per chunk, one key for every file, `..` allowed in a name, size check removed, DHT lookup before metadata, key left out of the link, receiver not private before metadata | unit 1958 + 49 integration; the one failure, ConnectionLadder "drops" (a piece announced twice, an end-game race), is fixed in 2606ba4 |
 
 | dc143e0 | N16 performance: the first byte of a share waited up to 10 s for the unchoke round; one connection was capped at about 3 MiB/s by a 5 ms pause after every received block | `DownloadSpeedTest` (new): `[MiB/s over one loopback connection] Expecting actual: 2.4 to be greater than: 6.0` with the pause restored as a mutant; `TorrentSessionSeedingTest` (new test): `ConditionTimeout` with the immediate unchoke removed as a mutant. No stub RED for the stress test (it measures) | unit 1999 + 49 integration; stress 6 of 6 |
+| 616388d | Installer pipeline, single running instance, release relays | no stub RED (written with the code); `InstanceHandoffTest` and `ReleaseConfigTest` written with it. The workflow and scripts were not run end to end (see SHARE_STATUS.md) | unit 2019 + 49 integration (whole tree, verify43) |
+| 515c25f | N17 README sections and `deploy/relay/` files | docs; `ReadmeScopeTest`, `ReadmeCliExamplesTest`, `ReadmeEndpointsTest` guard the README | same run |
+| c9cfc6a | N18 test plan and `doctor --report` | no stub RED; `ReportRedactorTest` (6) and `DoctorBundleTest` (3) written with the code | same run |
 ## N0a, N0b notes
 
 - **N0a.** A multi-file torrent is saved in `<output>/<torrent name>/`. The name is made a safe folder name (no
