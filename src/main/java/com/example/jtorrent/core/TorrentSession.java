@@ -661,6 +661,7 @@ public class TorrentSession implements PeerControl, TransferView {
     logger.info("Starting metadata exchange via BEP-9 (ut_metadata)...");
     MetadataFetcher fetcher = new MetadataFetcher(magnet.getInfoHash(), getPeerId(), config, logger);
     fetcher.useTransports(transports());
+    fetcher.useIdentity(identity());
     if (linkSender != null) {
       com.example.jtorrent.identity.NodeIdentity me = identity();
       if (me == null) {
