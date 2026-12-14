@@ -172,6 +172,7 @@ public class StreamingManager {
         private StreamingSession manifestStream;
         private StreamingSession fileStream;
         private PrivateShareFiles.Entry entry;
+        private List<PrivateShareFiles.Entry> allEntries = List.of();
         private PrivateRangeReader reader;
 
         PrivateStreamingSession(StreamSource source, int fileNumber, StreamingManager owner, byte[] shareKey) {
@@ -213,6 +214,7 @@ public class StreamingManager {
                 throw new IndexOutOfBoundsException("No such file in the share");
             }
             entry = entries.get(plainIndex);
+            allEntries = entries;
             int storedIndex = storedIndex(fileNumber);
             if (storedIndex < 0) {
                 throw new IOException("A file of the share is missing");
@@ -225,6 +227,41 @@ public class StreamingManager {
         @Override
         public byte[] readData(long offset, int length) throws Exception {
             return reader().read(offset, length);
+        }
+
+        @Override
+        public List<String> siblingPaths() {
+            try {
+                reader();
+            } catch (Exception e) {
+                return List.of();
+            }
+            List<String> paths = new ArrayList<>();
+            for (PrivateShareFiles.Entry sibling : allEntries) {
+                paths.add(sibling.path().replace('\\', '/'));
+            }
+            return paths;
+        }
+
+        @Override
+        public int siblingStreamIndex(int siblingIndex) {
+            return siblingIndex + 1; // the files of a share are numbered from 1; 0 is the manifest
+        }
+
+        @Override
+        public void prioritize(long offset, int length) {
+            StreamingSession stored = fileStream; // null until the first read has opened the manifest
+            if (stored != null) {
+                // the stored file is the encrypted one: each chunk of the plaintext carries its tag
+                long chunk = PrivateCipher.CHUNK;
+                stored.prioritize(offset / chunk * (chunk + PrivateCipher.TAG) + offset % chunk, length);
+            }
+        }
+
+        @Override
+        public StreamProgress progress() {
+            StreamingSession stored = fileStream;
+            return stored != null ? stored.progress() : null; // not known until the manifest has been read
         }
 
         @Override
@@ -277,6 +314,54 @@ public class StreamingManager {
             if (running.getAndSet(false)) {
                 source.prioritize(new BitSet());
             }
+        }
+
+        /**
+         * Ask the downloader for the pieces at a position first, without waiting for them: a player that is about to
+         * seek calls this so that the pieces are on their way before it asks for the bytes.
+         *
+         * @param offset position in the file
+         * @param length how many bytes will be read from there
+         */
+        public void prioritize(long offset, int length) {
+            long fileSize = getFileSize();
+            if (!running.get() || fileSize <= 0 || offset < 0 || offset >= fileSize || length <= 0) {
+                return;
+            }
+            source.prioritize(selector().priorityFor(offset, Math.min(length, fileSize - offset)));
+        }
+
+        /**
+         * The paths of all the files that belong to the same download, in order: the files of the torrent, or the
+         * files inside a private share.
+         *
+         * @return the paths with {@code /} as separator
+         */
+        public List<String> siblingPaths() {
+            List<String> paths = new ArrayList<>();
+            for (com.example.jtorrent.parser.FileEntry sibling : source.torrentFile().files()) {
+                paths.add(String.join("/", sibling.pathComponents()));
+            }
+            return paths;
+        }
+
+        /**
+         * The number a file out of {@link #siblingPaths()} has in a stream URL.
+         *
+         * @param siblingIndex the position in {@link #siblingPaths()}
+         * @return the number for {@code /stream/{hash}/{number}}
+         */
+        public int siblingStreamIndex(int siblingIndex) {
+            return siblingIndex;
+        }
+
+        /**
+         * How much of the file is on disk.
+         *
+         * @return the view; null for a private share's file until its manifest has been read
+         */
+        public StreamProgress progress() {
+            return new StreamProgress(source, fileIndex);
         }
 
         /**

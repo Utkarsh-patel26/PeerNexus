@@ -35,6 +35,16 @@ public interface StreamSource {
   byte[] readBlock(int pieceIndex, int offset, int length) throws IOException;
 
   /**
+   * Whether a piece is downloaded and verified.
+   *
+   * @param pieceIndex piece
+   * @return true when it is on disk
+   */
+  default boolean hasPiece(int pieceIndex) {
+    return whenPieceComplete(pieceIndex).isDone();
+  }
+
+  /**
    * Ask the downloader to fetch these pieces before any others (lowest index first); empty clears the request.
    *
    * @param pieces pieces needed now
