@@ -1,0 +1,409 @@
+package com.example.jtorrent.room;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
+
+import com.example.jtorrent.room.RoomHarness.Events;
+import com.example.jtorrent.room.RoomHarness.Node;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
+
+/** Rooms of three to five nodes that reach each other through a relay on the loopback address. */
+@Timeout(value = 90, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+class RoomTest {
+
+    @TempDir
+    Path tempDir;
+
+    private RoomHarness harness;
+
+    @BeforeEach
+    void start() throws Exception {
+        harness = new RoomHarness(tempDir);
+    }
+
+    @AfterEach
+    void stop() {
+        harness.close();
+    }
+
+    private static List<String> names(Room room) {
+        return room.members().stream().map(RoomMember::name).toList();
+    }
+
+    private static List<String> presentNames(Room room) {
+        return room.members().stream().filter(RoomMember::present).map(RoomMember::name).toList();
+    }
+
+    /** A host and the given members, joined in that order by the link of the host. */
+    private List<Room> room(String... joiners) throws Exception {
+        Node hostNode = harness.node("Host");
+        Room host = hostNode.create();
+        List<Room> rooms = new ArrayList<>(List.of(host));
+        for (String name : joiners) {
+            Room joined = harness.node(name).join(RoomLink.parse(host.link().peerNexus()));
+            rooms.add(joined);
+            await().atMost(RoomHarness.WAIT).until(() -> host.members().size() == rooms.size());
+        }
+        for (Room room : rooms) {
+            await().atMost(RoomHarness.WAIT).until(() -> room.members().size() == rooms.size());
+        }
+        return rooms;
+    }
+
+    @Test
+    void threeMembersSeeEachOtherAndChatAndReactToOneAnother() throws Exception {
+        Node hostNode = harness.node("Host");
+        Room host = hostNode.create();
+        Events hostEvents = new Events();
+        host.addListener(hostEvents);
+        Room alice = harness.node("Alice").join(RoomLink.parse(host.link().peerNexus()));
+        Events aliceEvents = new Events();
+        alice.addListener(aliceEvents);
+        Room bob = harness.node("Bob").join(RoomLink.parse(host.link().https()));
+        Events bobEvents = new Events();
+        bob.addListener(bobEvents);
+        for (Room room : List.of(host, alice, bob)) {
+            await().atMost(RoomHarness.WAIT).until(() -> presentNames(room).size() == 3);
+            assertThat(names(room)).as("longest-present first").containsExactly("Host", "Alice", "Bob");
+        }
+        assertThat(host.members().get(0).host()).isTrue();
+        assertThat(bob.members().get(0).host()).as("bob knows who the host is").isTrue();
+
+        alice.say("hello everyone");
+        bob.react("🎉");
+        host.say("welcome");
+
+        hostEvents.await(RoomEvent.Chat.class, chat -> chat.text().equals("hello everyone")
+                && chat.from().name().equals("Alice"));
+        bobEvents.await(RoomEvent.Chat.class, chat -> chat.text().equals("hello everyone")
+                && chat.from().name().equals("Alice"));
+        aliceEvents.await(RoomEvent.Reaction.class, reaction -> reaction.emoji().equals("🎉")
+                && reaction.from().name().equals("Bob"));
+        hostEvents.await(RoomEvent.Reaction.class, reaction -> reaction.emoji().equals("🎉"));
+        aliceEvents.await(RoomEvent.Chat.class, chat -> chat.text().equals("welcome")
+                && chat.from().name().equals("Host"));
+        bobEvents.await(RoomEvent.Chat.class, chat -> chat.text().equals("welcome"));
+        assertThat(aliceEvents.of(RoomEvent.Chat.class).stream().filter(c -> c.text().equals("hello everyone")))
+                .as("a member also sees what it said itself, once").hasSize(1);
+    }
+
+    @Test
+    void anInvitationWithTheWrongKeyIsRefused() throws Exception {
+        Room host = harness.node("Host").create();
+        RoomLink real = host.link();
+        byte[] wrong = real.key();
+        wrong[0] ^= 1;
+        RoomLink forged = RoomLink.of(real.roomId(), real.hostNodeId(), real.relays(), wrong, "x");
+
+        assertThatThrownBy(() -> harness.node("Mallory").join(forged)).isInstanceOf(RoomException.class);
+
+        assertThat(host.members()).as("nobody was let in").hasSize(1);
+    }
+
+    @Test
+    void aFullRoomRefusesAnotherMember() throws Exception {
+        Room host = harness.node("Host").create();
+        RoomLink link = host.link();
+        List<Room> joined = new ArrayList<>();
+        for (int i = 1; i < 8; i++) {
+            joined.add(harness.node("M" + i).join(link));
+        }
+        await().atMost(RoomHarness.WAIT).until(() -> host.members().size() == 8);
+
+        assertThatThrownBy(() -> harness.node("Late").join(link)).isInstanceOf(RoomException.class)
+                .hasMessageContaining("full");
+    }
+
+    @Test
+    void messagesAreBoundedInSizeAndInContent() throws Exception {
+        List<Room> rooms = room("Alice");
+        Room alice = rooms.get(1);
+
+        assertThatThrownBy(() -> alice.say("")).isInstanceOf(RoomException.class);
+        assertThatThrownBy(() -> alice.say("   ")).isInstanceOf(RoomException.class);
+        assertThatThrownBy(() -> alice.say("x".repeat(Room.MAX_CHAT_BYTES + 1))).isInstanceOf(RoomException.class)
+                .hasMessageContaining("too long");
+        assertThatThrownBy(() -> alice.say("bell\u0007")).isInstanceOf(RoomException.class);
+        assertThatThrownBy(() -> alice.react("x".repeat(Room.MAX_REACTION_BYTES + 1))).isInstanceOf(RoomException.class);
+        assertThatThrownBy(() -> alice.react("")).isInstanceOf(RoomException.class);
+        assertThatThrownBy(() -> alice.sendToAll(10, new byte[0])).isInstanceOf(RoomException.class);
+        assertThatThrownBy(() -> alice.sendToAll(100, new byte[Room.MAX_BODY_BYTES + 1]))
+                .isInstanceOf(RoomException.class);
+        alice.say("x".repeat(Room.MAX_CHAT_BYTES));
+        alice.say("line one\nline two");
+    }
+
+    @Test
+    void aMemberThatSendsTooFastIsHeldBackAtTheSenderAndByTheHost() throws Exception {
+        Node hostNode = harness.node("Host");
+        Room host = hostNode.create();
+        Events hostEvents = new Events();
+        host.addListener(hostEvents);
+        // the member's own limit is high, so only the host's limit can stop it
+        Node aliceNode = harness.node("Alice");
+        Room alice = Room.join(RoomLink.parse(host.link().peerNexus()), aliceNode.identity, "Alice",
+                aliceNode.transport, RoomHarness.options().rate(1000, 1000));
+        Node bobNode = harness.node("Bob");
+        Room bob = bobNode.join(RoomLink.parse(host.link().peerNexus()));
+        Events bobEvents = new Events();
+        bob.addListener(bobEvents);
+        Events aliceEvents = new Events();
+        alice.addListener(aliceEvents);
+        await().atMost(RoomHarness.WAIT).until(() -> bob.members().size() == 3);
+
+        for (int i = 0; i < 60; i++) {
+            alice.say("spam " + i);
+        }
+
+        aliceEvents.await(RoomEvent.Notice.class, notice -> notice.text().contains("too fast"));
+        await().atMost(RoomHarness.WAIT).until(() -> hostEvents.of(RoomEvent.Chat.class).size() >= 5);
+        assertThat(hostEvents.of(RoomEvent.Chat.class).size()).as("the host let a burst through, not 60")
+                .isLessThan(30);
+        assertThatThrownBy(() -> {
+            for (int i = 0; i < 100; i++) {
+                bob.say("fast " + i);
+            }
+        }).isInstanceOf(RoomException.class).hasMessageContaining("too fast");
+    }
+
+    @Test
+    void aMemberWhoLeavesIsGoneForEveryone() throws Exception {
+        List<Room> rooms = room("Alice", "Bob");
+        Room host = rooms.get(0);
+        Room alice = rooms.get(1);
+        Room bob = rooms.get(2);
+        Events hostEvents = new Events();
+        host.addListener(hostEvents);
+        Events bobEvents = new Events();
+        bob.addListener(bobEvents);
+
+        alice.leave();
+
+        hostEvents.await(RoomEvent.MemberLeft.class, left -> left.member().name().equals("Alice"));
+        bobEvents.await(RoomEvent.MemberLeft.class, left -> left.member().name().equals("Alice"));
+        assertThat(names(host)).containsExactly("Host", "Bob");
+        assertThat(names(bob)).containsExactly("Host", "Bob");
+        assertThat(alice.isClosed()).isTrue();
+        assertThatThrownBy(() -> alice.say("still here?")).isInstanceOf(RoomException.class);
+    }
+
+    @Test
+    void aMemberWhoseConnectionDropsIsAwayAndThenBackInTheSamePlace() throws Exception {
+        Node hostNode = harness.node("Host");
+        Room host = hostNode.create();
+        Events hostEvents = new Events();
+        host.addListener(hostEvents);
+        Node aliceNode = harness.node("Alice");
+        Room alice = aliceNode.join(RoomLink.parse(host.link().peerNexus()));
+        Room bob = harness.node("Bob").join(RoomLink.parse(host.link().peerNexus()));
+        Events bobEvents = new Events();
+        bob.addListener(bobEvents);
+        await().atMost(RoomHarness.WAIT).until(() -> presentNames(bob).size() == 3);
+
+        aliceNode.transport.dropLinks();
+
+        bobEvents.await(RoomEvent.PresenceChanged.class, change -> change.member().name().equals("Alice")
+                && !change.member().present());
+        bobEvents.await(RoomEvent.PresenceChanged.class, change -> change.member().name().equals("Alice")
+                && change.member().present());
+        await().atMost(RoomHarness.WAIT).until(() -> presentNames(host).size() == 3);
+        assertThat(names(host)).as("alice kept her place").containsExactly("Host", "Alice", "Bob");
+        alice.say("I am back");
+        bobEvents.await(RoomEvent.Chat.class, chat -> chat.text().equals("I am back"));
+        assertThat(hostEvents.of(RoomEvent.MemberLeft.class)).isEmpty();
+    }
+
+    @Test
+    void aJoinMessageThatIsRecordedAndSentAgainIsNotAnswered() throws Exception {
+        Node hostNode = harness.node("Host");
+        Room host = hostNode.create();
+        Node eve = harness.node("Eve");
+        RoomLink link = host.link();
+        RoomCodec codec = new RoomCodec(link.roomId(), link.key());
+        byte[] name = "Eve".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] body = new byte[1 + name.length];
+        body[0] = 1;
+        System.arraycopy(name, 0, body, 1, name.length);
+        byte[] hello = codec.seal(eve.identity, 5_000_000_000_000L, Room.T_HELLO, body);
+
+        int[] answers = new int[2];
+        for (int attempt = 0; attempt < 2; attempt++) {
+            RoomTransport.Link wire = eve.transport.dial(link.hostNodeId(), RoomTransport.tagFor(link.roomId()),
+                    java.time.Duration.ofSeconds(5));
+            java.io.DataOutputStream out = new java.io.DataOutputStream(wire.out());
+            out.writeInt(1 + hello.length);
+            out.writeByte(1);
+            out.write(hello);
+            out.flush();
+            java.io.DataInputStream in = new java.io.DataInputStream(wire.in());
+            try {
+                answers[attempt] = in.readInt();
+            } catch (java.io.IOException closed) {
+                answers[attempt] = -1;
+            }
+        }
+
+        assertThat(answers[0]).as("the first join is answered with the member list").isPositive();
+        assertThat(answers[1]).as("the same bytes sent again are not answered").isEqualTo(-1);
+    }
+
+    @Test
+    void aMemberWhoStaysAwayTooLongIsForgotten() throws Exception {
+        Node hostNode = harness.node("Host");
+        Room host = hostNode.create();
+        Events hostEvents = new Events();
+        host.addListener(hostEvents);
+        Node aliceNode = harness.node("Alice");
+        aliceNode.join(RoomLink.parse(host.link().peerNexus()));
+        await().atMost(RoomHarness.WAIT).until(() -> presentNames(host).size() == 2);
+
+        aliceNode.crash();
+
+        hostEvents.await(RoomEvent.MemberLeft.class, left -> left.member().name().equals("Alice")
+                && left.reason().contains("away"));
+        assertThat(names(host)).containsExactly("Host");
+    }
+
+    @Test
+    void theHostLeavingHandsTheRoomToTheLongestPresentMember() throws Exception {
+        List<Room> rooms = room("Alice", "Bob", "Carol");
+        Room host = rooms.get(0);
+        Room alice = rooms.get(1);
+        Room bob = rooms.get(2);
+        Room carol = rooms.get(3);
+        Events bobEvents = new Events();
+        bob.addListener(bobEvents);
+        Events carolEvents = new Events();
+        carol.addListener(carolEvents);
+
+        host.leave();
+
+        await().atMost(RoomHarness.WAIT).until(alice::isHost);
+        bobEvents.await(RoomEvent.HostChanged.class, change -> change.host().name().equals("Alice"));
+        carolEvents.await(RoomEvent.HostChanged.class, change -> change.host().name().equals("Alice"));
+        for (Room room : List.of(alice, bob, carol)) {
+            await().atMost(RoomHarness.WAIT).until(() -> presentNames(room).equals(List.of("Alice", "Bob", "Carol")));
+            assertThat(room.epoch()).isEqualTo(2);
+        }
+        assertThat(bob.isHost()).isFalse();
+        carol.say("still talking");
+        bobEvents.await(RoomEvent.Chat.class, chat -> chat.text().equals("still talking"));
+        assertThat(alice.link().hostNodeId()).as("the new invitation names the new host").isEqualTo(alice.myNodeId());
+    }
+
+    @Test
+    void aHostThatVanishesIsReplacedByTheLongestPresentMemberAndNobodyIsLost() throws Exception {
+        Node hostNode = harness.node("Host");
+        Room host = hostNode.create();
+        Room alice = harness.node("Alice").join(RoomLink.parse(host.link().peerNexus()));
+        Room bob = harness.node("Bob").join(RoomLink.parse(host.link().peerNexus()));
+        Room carol = harness.node("Carol").join(RoomLink.parse(host.link().peerNexus()));
+        await().atMost(RoomHarness.WAIT).until(() -> presentNames(carol).size() == 4);
+        Events bobEvents = new Events();
+        bob.addListener(bobEvents);
+
+        hostNode.crash();
+
+        await().atMost(RoomHarness.WAIT).until(alice::isHost);
+        for (Room room : List.of(alice, bob, carol)) {
+            await().atMost(RoomHarness.WAIT).until(() -> presentNames(room).equals(List.of("Alice", "Bob", "Carol")));
+            assertThat(room.epoch()).isEqualTo(2);
+        }
+        bobEvents.await(RoomEvent.HostChanged.class, change -> change.host().name().equals("Alice"));
+        carol.say("we are still here");
+        bobEvents.await(RoomEvent.Chat.class, chat -> chat.text().equals("we are still here"));
+        assertThat(bob.isHost()).isFalse();
+        assertThat(carol.isHost()).isFalse();
+    }
+
+    @Test
+    void whenTheNextInLineIsGoneTooTheOneAfterThatTakesOver() throws Exception {
+        Node hostNode = harness.node("Host");
+        Room host = hostNode.create();
+        Node aliceNode = harness.node("Alice");
+        aliceNode.join(RoomLink.parse(host.link().peerNexus()));
+        Room bob = harness.node("Bob").join(RoomLink.parse(host.link().peerNexus()));
+        Room carol = harness.node("Carol").join(RoomLink.parse(host.link().peerNexus()));
+        Room dave = harness.node("Dave").join(RoomLink.parse(host.link().peerNexus()));
+        await().atMost(RoomHarness.WAIT).until(() -> presentNames(dave).size() == 5);
+
+        hostNode.crash();
+        aliceNode.crash();
+
+        await().atMost(RoomHarness.WAIT).until(bob::isHost);
+        for (Room room : List.of(bob, carol, dave)) {
+            await().atMost(RoomHarness.WAIT).until(() -> presentNames(room).equals(List.of("Bob", "Carol", "Dave")));
+        }
+        dave.say("bob has the room");
+        Events carolEvents = new Events();
+        carol.addListener(carolEvents);
+        dave.say("and again");
+        carolEvents.await(RoomEvent.Chat.class, chat -> chat.text().equals("and again"));
+        assertThat(carol.isHost()).isFalse();
+        assertThat(dave.isHost()).isFalse();
+    }
+
+    @Test
+    void featuresCanSendTheirOwnMessagesToEveryoneToTheHostAndToOneMember() throws Exception {
+        List<Room> rooms = room("Alice", "Bob");
+        Room host = rooms.get(0);
+        Room alice = rooms.get(1);
+        Room bob = rooms.get(2);
+        Events hostEvents = new Events();
+        host.addListener(hostEvents);
+        Events bobEvents = new Events();
+        bob.addListener(bobEvents);
+        Events aliceEvents = new Events();
+        alice.addListener(aliceEvents);
+
+        alice.sendToAll(100, "to all".getBytes(StandardCharsets.UTF_8));
+        alice.sendToHost(101, "to host".getBytes(StandardCharsets.UTF_8));
+        host.sendTo(bob.myNodeId(), 102, "to bob".getBytes(StandardCharsets.UTF_8));
+
+        bobEvents.await(RoomEvent.Message.class, m -> m.type() == 100 && !m.direct()
+                && new String(m.body(), StandardCharsets.UTF_8).equals("to all") && m.from().name().equals("Alice"));
+        hostEvents.await(RoomEvent.Message.class, m -> m.type() == 100 && !m.direct());
+        hostEvents.await(RoomEvent.Message.class, m -> m.type() == 101 && m.direct()
+                && new String(m.body(), StandardCharsets.UTF_8).equals("to host"));
+        bobEvents.await(RoomEvent.Message.class, m -> m.type() == 102 && m.direct()
+                && m.from().name().equals("Host"));
+        assertThat(aliceEvents.of(RoomEvent.Message.class).stream().filter(m -> m.type() == 101 || m.type() == 102))
+                .as("a message to the host or to bob does not reach alice").isEmpty();
+        assertThatThrownBy(() -> alice.sendTo(bob.myNodeId(), 103, new byte[0])).isInstanceOf(RoomException.class)
+                .hasMessageContaining("host");
+    }
+
+    @Test
+    void fiveMembersAllHearEveryMessageOnceAndInTheOrderTheyWereSent() throws Exception {
+        List<Room> rooms = room("Alice", "Bob", "Carol", "Dave");
+        List<Events> events = new ArrayList<>();
+        for (Room room : rooms) {
+            Events collected = new Events();
+            room.addListener(collected);
+            events.add(collected);
+        }
+
+        for (int i = 0; i < 5; i++) {
+            rooms.get(1 + i % 4).say("message " + i);
+            int expected = i + 1;
+            for (int member = 0; member < rooms.size(); member++) {
+                int self = member;
+                await().atMost(RoomHarness.WAIT).until(() -> events.get(self).of(RoomEvent.Chat.class).size() == expected);
+            }
+        }
+
+        for (Events collected : events) {
+            assertThat(collected.of(RoomEvent.Chat.class).stream().map(RoomEvent.Chat::text))
+                    .containsExactly("message 0", "message 1", "message 2", "message 3", "message 4");
+        }
+    }
+}
