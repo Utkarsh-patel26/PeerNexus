@@ -51,7 +51,9 @@ case "$(uname -s)" in
     done
     ;;
   Darwin)
-    jpackage "${common[@]}" --type dmg --mac-package-identifier org.peernexus.app
+    # jpackage's own Info.plist with CFBundleURLTypes added, so that peernexus:// links open PeerNexus
+    cp "$here/macos/Info.plist" "$stage/resources/Info.plist"
+    jpackage "${common[@]}" --type dmg --mac-package-identifier org.peernexus.app --resource-dir "$stage/resources"
     ;;
   MINGW*|MSYS*|CYGWIN*)
     jpackage "${common[@]}" --type msi --win-menu --win-shortcut --win-per-user-install \
