@@ -324,3 +324,5 @@ asserted under 30 s.
 
 ## CI log
 - `7e412f0` (audit): CI run 48958180476 success, CodeQL success, PR Preview success.
+- `c44d671`: CI success, Installers dry run success (.deb, .rpm, .msi, .dmg built; .deb installed in a clean Ubuntu), CodeQL and PR Preview success.
+- `cf7f875`: CI, Installers dry run, CodeQL and PR Preview all success. Local `mvn -B clean verify -Dbuild.dir=target-cli`: 2061 unit and 60 integration tests, 0 failures, 0 errors, 0 skipped. `-Pstress`: 10 tests, 0 failures (run on the tree one commit earlier, the stress code is unchanged since).
