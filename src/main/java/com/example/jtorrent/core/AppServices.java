@@ -452,26 +452,7 @@ public final class AppServices {
       return recordDhtSource.get();
     }
     if (ownedRecordDht == null) {
-      try {
-        ownedRecordDht = new com.example.jtorrent.dht.DhtNode(com.example.jtorrent.dht.DhtSettings.onPort(0));
-      } catch (java.net.SocketException e) {
-        throw new java.io.UncheckedIOException("The DHT node for sender records could not open its socket", e);
-      }
-      java.util.List<java.net.InetSocketAddress> bootstrap = new java.util.ArrayList<>();
-      for (String entry : config.getDhtBootstrapNodes()) {
-        int colon = entry.lastIndexOf(':');
-        if (colon > 0) {
-          try {
-            bootstrap.add(new java.net.InetSocketAddress(entry.substring(0, colon),
-                Integer.parseInt(entry.substring(colon + 1).trim())));
-          } catch (NumberFormatException e) {
-            // an entry that is not host:port was already reported when the configuration was read
-            continue;
-          }
-        }
-      }
-      com.example.jtorrent.dht.DhtNode created = ownedRecordDht;
-      Thread.ofVirtual().name("record-dht-bootstrap").start(() -> created.bootstrap(bootstrap));
+      ownedRecordDht = com.example.jtorrent.share.RecordLookup.open(config);
     }
     return ownedRecordDht;
   }

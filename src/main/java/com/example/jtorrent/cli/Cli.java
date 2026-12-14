@@ -357,8 +357,10 @@ public final class Cli {
         URI uri = get ? URI.create(com.example.jtorrent.share.ShareReceiver.magnetOf(link))
                 : magnet ? URI.create(input) : new File(input).toURI();
         TorrentSession session = new TorrentSession(uri, Path.of(config.getDownloadDirectory()), config, logger);
+        com.example.jtorrent.dht.DhtNode recordDht = get ? com.example.jtorrent.share.RecordLookup.open(config) : null;
         if (get) {
-            com.example.jtorrent.share.ShareReceiver.configure(session, link, pathsTo(link, config, session));
+            com.example.jtorrent.share.ShareReceiver.configure(session, link,
+                    pathsTo(link, config, session, recordDht));
             com.example.jtorrent.events.EventBus.getInstance().subscribe(
                     com.example.jtorrent.events.PeerPathEvent.class,
                     event -> err.println("Connected to the sender via " + event.getPath().label()));
@@ -380,6 +382,9 @@ public final class Cli {
                 Runtime.getRuntime().removeShutdownHook(hook);
             } catch (IllegalStateException e) {
                 // the JVM is already shutting down
+            }
+            if (recordDht != null) {
+                recordDht.close();
             }
         }
         if (session.isComplete() && link != null && link.contentKey() != null) {
@@ -516,17 +521,22 @@ public final class Cli {
         }
     }
 
-    /** The relay and punched paths to a link's sender: none when the link names no relay (its addresses are tried). */
-    private static com.example.jtorrent.share.SenderPaths pathsTo(com.example.jtorrent.share.ShareLink link,
-            Config config, TorrentSession session) throws java.io.IOException {
+    /**
+     * The relay and punched paths to a link's sender. The link's relays are tried first and, when they are gone, the
+     * sender's record in the DHT names the relays it is at now. None when the link names no relay and there is no DHT
+     * to ask (the link's addresses are tried).
+     */
+    static com.example.jtorrent.share.SenderPaths pathsTo(com.example.jtorrent.share.ShareLink link,
+            Config config, TorrentSession session, com.example.jtorrent.dht.DhtNode recordDht)
+            throws java.io.IOException {
         java.util.List<com.example.jtorrent.relay.RelayEndpoint> relays =
                 com.example.jtorrent.share.ShareReceiver.relaysOf(link);
-        if (relays.isEmpty()) {
+        if (relays.isEmpty() && recordDht == null) {
             return null;
         }
         com.example.jtorrent.identity.NodeIdentity me = new com.example.jtorrent.identity.IdentityStore(
                 Path.of(config.getStateDirectory())).loadOrCreate();
-        com.example.jtorrent.share.SenderLocator locator = new com.example.jtorrent.share.SenderLocator(null, me,
+        com.example.jtorrent.share.SenderLocator locator = new com.example.jtorrent.share.SenderLocator(recordDht, me,
                 java.time.Duration.ofSeconds(15));
         java.util.concurrent.atomic.AtomicReference<com.example.jtorrent.holepunch.PunchService> punch =
                 new java.util.concurrent.atomic.AtomicReference<>();
