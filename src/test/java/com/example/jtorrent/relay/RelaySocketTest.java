@@ -62,6 +62,31 @@ class RelaySocketTest {
     }
 
     @Test
+    void closingASocketEndsTheReadThatWaitsInItAtOnce() throws Exception {
+        try (RelaySocket dialled = dialB()) {
+            dialled.connect(RelaySocket.addressOf(b.nodeId()), 10_000);
+            try (RelaySocket accepted = acceptedAtB()) {
+                dialled.setSoTimeout(0); // no timeout: only the close can end the wait
+                java.util.concurrent.CompletableFuture<Integer> read = java.util.concurrent.CompletableFuture
+                        .supplyAsync(() -> {
+                            try {
+                                return dialled.getInputStream().read();
+                            } catch (IOException e) {
+                                return -2;
+                            }
+                        });
+                org.awaitility.Awaitility.await().pollDelay(Duration.ofMillis(300)).atMost(Duration.ofSeconds(5))
+                        .until(() -> !read.isDone());
+
+                dialled.close();
+
+                assertThat(read.get(10, TimeUnit.SECONDS)).as("the read ended, with end of stream or an error")
+                        .isLessThan(0);
+            }
+        }
+    }
+
+    @Test
     void bytesGoBothWaysAndEachSideSeesTheMadeUpAddressOfTheOther() throws Exception {
         try (RelaySocket dialled = dialB()) {
             dialled.connect(RelaySocket.addressOf(b.nodeId()), 10_000);

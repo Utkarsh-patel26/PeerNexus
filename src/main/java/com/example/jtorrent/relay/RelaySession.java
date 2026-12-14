@@ -176,11 +176,12 @@ public final class RelaySession {
     };
   }
 
-  /** End the session; the other node is told. */
+  /** End the session; the other node is told, and a read that waits here ends at once. */
   public void close() {
     if (!closed) {
       closed = true;
       client.closeSession(id);
+      inbound.offer(END);
     }
   }
 
