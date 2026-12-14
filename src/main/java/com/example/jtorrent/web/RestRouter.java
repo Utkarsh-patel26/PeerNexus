@@ -122,6 +122,29 @@ public class RestRouter {
         register("PUT", "/api/shares/{hash}/terms", (ex, p) -> controller.setTerms(p.get("hash"), readBody(ex)));
     }
 
+    /**
+     * Add the watch-party room routes.
+     *
+     * @param controller the room controller
+     */
+    public void setRooms(RoomController controller) {
+        register("GET", "/api/rooms", (ex, p) -> controller.list());
+        register("POST", "/api/rooms", (ex, p) -> controller.create(readBody(ex)));
+        register("POST", "/api/rooms/join", (ex, p) -> controller.join(readBody(ex)));
+        register("GET", "/api/rooms/{id}", (ex, p) -> controller.get(p.get("id")));
+        register("DELETE", "/api/rooms/{id}", (ex, p) -> controller.leave(p.get("id")));
+        register("POST", "/api/rooms/{id}/say", (ex, p) -> controller.say(p.get("id"), readBody(ex)));
+        register("POST", "/api/rooms/{id}/react", (ex, p) -> controller.react(p.get("id"), readBody(ex)));
+        register("GET", "/api/rooms/{id}/watch", (ex, p) -> controller.watch(p.get("id")));
+        register("POST", "/api/rooms/{id}/watch", (ex, p) -> controller.attach(p.get("id"), readBody(ex)));
+        register("POST", "/api/rooms/{id}/watch/play", (ex, p) -> controller.command(p.get("id"), "play", null));
+        register("POST", "/api/rooms/{id}/watch/pause", (ex, p) -> controller.command(p.get("id"), "pause", null));
+        register("POST", "/api/rooms/{id}/watch/seek", (ex, p) -> controller.command(p.get("id"), "seek", readBody(ex)));
+        register("POST", "/api/rooms/{id}/watch/speed", (ex, p) -> controller.command(p.get("id"), "speed", readBody(ex)));
+        register("POST", "/api/rooms/{id}/watch/policy",
+                (ex, p) -> controller.command(p.get("id"), "policy", readBody(ex)));
+    }
+
     private record Route(Pattern pattern, List<String> names, String path,
             BiFunction<HttpExchange, Map<String, String>, String> handler) {
     }

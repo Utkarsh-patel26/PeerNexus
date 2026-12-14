@@ -1,0 +1,233 @@
+package com.example.jtorrent.web;
+
+import com.example.jtorrent.core.AppServices;
+import com.example.jtorrent.room.Room;
+import com.example.jtorrent.room.RoomException;
+import com.example.jtorrent.room.RoomService;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+/** Watch-party rooms over REST: make one, join one by its link, chat, react and leave. What happens comes over the WebSocket. */
+public class RoomController {
+
+  private final AppServices services;
+
+  /**
+   * Create the controller.
+   *
+   * @param services the shared services
+   */
+  public RoomController(AppServices services) {
+    this.services = services;
+  }
+
+  /**
+   * The rooms this node is in.
+   *
+   * @return JSON envelope with a list of rooms
+   */
+  public String list() {
+    RoomService rooms = services.rooms();
+    List<Object> all = new ArrayList<>();
+    for (Room room : rooms.rooms()) {
+      all.add(rooms.snapshot(room));
+    }
+    return JsonResponse.success(all);
+  }
+
+  /**
+   * One room with its members and its last messages.
+   *
+   * @param id the room's id
+   * @return JSON envelope
+   */
+  public String get(String id) {
+    RoomService rooms = services.rooms();
+    return JsonResponse.success(rooms.snapshot(find(rooms, id)));
+  }
+
+  /**
+   * Make a room.
+   *
+   * @param body {@code {"name": "Friday night", "displayName": "Ada"}}, both optional
+   * @return JSON envelope with the room and its invitation links
+   */
+  public String create(String body) {
+    Map<String, Object> request = body == null || body.isBlank() ? Map.of() : JsonResponse.parse(body);
+    RoomService rooms = services.rooms();
+    return guarded(() -> JsonResponse.success(rooms.snapshot(rooms.create(text(request, "name"),
+        text(request, "displayName")))));
+  }
+
+  /**
+   * Join a room.
+   *
+   * @param body {@code {"link": "peernexus://room/...", "displayName": "Ada"}}
+   * @return JSON envelope with the room
+   */
+  public String join(String body) {
+    Map<String, Object> request = JsonResponse.parse(body);
+    String link = text(request, "link");
+    if (link == null) {
+      throw new HttpStatusException(400, "\"link\" is required");
+    }
+    RoomService rooms = services.rooms();
+    return guarded(() -> JsonResponse.success(rooms.snapshot(rooms.join(link, text(request, "displayName")))));
+  }
+
+  /**
+   * Say something in a room.
+   *
+   * @param id the room's id
+   * @param body {@code {"text": "hello"}}
+   * @return JSON envelope
+   */
+  public String say(String id, String body) {
+    String text = text(JsonResponse.parse(body), "text");
+    if (text == null) {
+      throw new HttpStatusException(400, "\"text\" is required");
+    }
+    RoomService rooms = services.rooms();
+    return guarded(() -> {
+      find(rooms, id).say(text);
+      return JsonResponse.success(Map.of("sent", true));
+    });
+  }
+
+  /**
+   * React in a room.
+   *
+   * @param id the room's id
+   * @param body {@code {"emoji": "🎉"}}
+   * @return JSON envelope
+   */
+  public String react(String id, String body) {
+    String emoji = text(JsonResponse.parse(body), "emoji");
+    if (emoji == null) {
+      throw new HttpStatusException(400, "\"emoji\" is required");
+    }
+    RoomService rooms = services.rooms();
+    return guarded(() -> {
+      find(rooms, id).react(emoji);
+      return JsonResponse.success(Map.of("sent", true));
+    });
+  }
+
+  /**
+   * Leave a room.
+   *
+   * @param id the room's id
+   * @return JSON envelope
+   */
+  public String leave(String id) {
+    if (!services.rooms().leave(id)) {
+      throw new HttpStatusException(404, "You are not in that room");
+    }
+    return JsonResponse.success(Map.of("left", true));
+  }
+
+  /**
+   * What the room watches together and where it is.
+   *
+   * @param id the room's id
+   * @return JSON envelope: whether it plays, the position, the speed, whether the clock is in step and the policy
+   */
+  public String watch(String id) {
+    return guarded(() -> JsonResponse.success(services.watchParties().snapshot(id)));
+  }
+
+  /**
+   * Attach what the room watches (the host only): a link, magnet or hash that every member then streams.
+   *
+   * @param id the room's id
+   * @param body {@code {"locator": "peernexus://...", "file": 0, "title": "Movie"}}
+   * @return JSON envelope
+   */
+  public String attach(String id, String body) {
+    Map<String, Object> request = JsonResponse.parse(body);
+    String locator = text(request, "locator");
+    if (locator == null) {
+      throw new HttpStatusException(400, "\"locator\" is required");
+    }
+    int file = 0;
+    if (request.get("file") != null) {
+      if (!(request.get("file") instanceof Number number) || number.intValue() < 0) {
+        throw new HttpStatusException(400, "\"file\" must be the number of a file");
+      }
+      file = number.intValue();
+    }
+    int index = file;
+    String title = text(request, "title");
+    return guarded(() -> {
+      services.watchParties().party(id).attach(locator, index, title);
+      return JsonResponse.success(Map.of("attached", true));
+    });
+  }
+
+  /**
+   * Give a command to the room's playback (the host only).
+   *
+   * @param id the room's id
+   * @param command play, pause, seek, speed or policy
+   * @param body {@code {"positionMs": 83456}}, {@code {"speed": 1.5}} or {@code {"policy": "PAUSE_ROOM"}}; empty for
+   *     play and pause
+   * @return JSON envelope
+   */
+  public String command(String id, String command, String body) {
+    Map<String, Object> request = body == null || body.isBlank() ? Map.of() : JsonResponse.parse(body);
+    return guarded(() -> {
+      com.example.jtorrent.watchparty.WatchParty party = services.watchParties().party(id);
+      switch (command) {
+        case "play" -> party.play();
+        case "pause" -> party.pause();
+        case "seek" -> {
+          if (!(request.get("positionMs") instanceof Number position) || position.longValue() < 0) {
+            throw new HttpStatusException(400, "\"positionMs\" must be a position in milliseconds");
+          }
+          party.seek(position.longValue());
+        }
+        case "speed" -> {
+          if (!(request.get("speed") instanceof Number speed)) {
+            throw new HttpStatusException(400, "\"speed\" must be a number from 0.25 to 4");
+          }
+          party.speed(speed.doubleValue());
+        }
+        case "policy" -> {
+          try {
+            party.policy(com.example.jtorrent.watchparty.BufferingPolicy.valueOf(
+                String.valueOf(request.get("policy")).toUpperCase(java.util.Locale.ROOT)));
+          } catch (IllegalArgumentException e) {
+            throw new HttpStatusException(400, "\"policy\" must be PAUSE_ROOM or LAGGARD_CATCHES_UP");
+          }
+        }
+        default -> throw new HttpStatusException(404, "No such command");
+      }
+      return JsonResponse.success(Map.of("sent", true));
+    });
+  }
+
+  private static Room find(RoomService rooms, String id) {
+    return rooms.room(id).orElseThrow(() -> new HttpStatusException(404, "You are not in that room"));
+  }
+
+  private static String text(Map<String, Object> request, String key) {
+    Object value = request.get(key);
+    if (value == null) {
+      return null;
+    }
+    if (!(value instanceof String text)) {
+      throw new HttpStatusException(400, "\"" + key + "\" must be text");
+    }
+    return text.isBlank() ? null : text;
+  }
+
+  /** A room that cannot do what was asked is a conflict with the room's state, not a server fault. */
+  private static String guarded(java.util.function.Supplier<String> action) {
+    try {
+      return action.get();
+    } catch (RoomException e) {
+      throw new HttpStatusException(409, e.getMessage());
+    }
+  }
+}

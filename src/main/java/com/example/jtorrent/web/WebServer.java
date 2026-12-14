@@ -75,6 +75,7 @@ public class WebServer {
         server.createContext("/api/network", new AuthenticatedHandler(this::handleRouted));
         server.createContext("/api/shares", new AuthenticatedHandler(this::handleRouted));
         server.createContext("/api/player", new AuthenticatedHandler(this::handleRouted));
+        server.createContext("/api/rooms", new AuthenticatedHandler(this::handleRouted));
 
         server.start();
         statsPublisher.start();
