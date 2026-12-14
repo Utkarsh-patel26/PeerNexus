@@ -28,7 +28,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, label: linux, pattern: "installers/*.deb installers/*.rpm" }
+          - { os: ubuntu-latest, label: linux, pattern: "installers/*.deb\ninstallers/*.rpm" }
           - { os: windows-latest, label: windows, pattern: "installers/*.msi" }
           - { os: macos-latest, label: macos, pattern: "installers/*.dmg" }
     steps:
