@@ -32,6 +32,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -54,6 +55,8 @@ public final class Cli {
             "--max-download", "--stream-port");
     private static final Set<String> TRANSFER_VALUE_OPTIONS = Set.of("--config", "-c", "-o", "--output",
             "--max-upload", "--max-download", "--stream-port");
+    private static final Set<String> PLAY_VALUE_OPTIONS = Set.of("--config", "-c", "-o", "--output", "--max-upload",
+            "--max-download", "--stream-port", "--file");
     /** Same options as a transfer, kept as its own set so that --files is allowed for get only. */
     private static final Set<String> GET_VALUE_OPTIONS = new java.util.HashSet<>(TRANSFER_VALUE_OPTIONS);
     /** The options of share: its own instance, so that --private can be allowed for it alone. */
@@ -63,7 +66,7 @@ public final class Cli {
     private static final Set<String> FLAGS = Set.of("--verbose", "-v", "--private", "-f", "--force",
             "--reset-identity", "--files", "--json");
     private static final Set<String> NUMERIC = Set.of("--max-upload", "--max-download", "--stream-port", "--port",
-            "--ws-port", "--piece-size", "--tcp-port", "--udp-port", "--http-port");
+            "--ws-port", "--piece-size", "--tcp-port", "--udp-port", "--http-port", "--file");
 
     private final java.io.InputStream in;
     private final PrintStream out;
@@ -194,6 +197,7 @@ public final class Cli {
             case "download" -> checkOptions(rest, TRANSFER_VALUE_OPTIONS, 1, 2, "download <torrent-file> [output-dir]");
             case "magnet" -> checkOptions(rest, TRANSFER_VALUE_OPTIONS, 1, 2, "magnet <magnet-uri> [output-dir]");
             case "get" -> checkOptions(rest, GET_VALUE_OPTIONS, 1, 2, "get <link> [output-dir] [--files]");
+            case "play" -> checkOptions(rest, PLAY_VALUE_OPTIONS, 1, 1, "play <link|hash|file> [--file N]");
             case "create" -> checkOptions(rest, CREATE_VALUE_OPTIONS, 2, 3,
                     "create <source> <output.torrent> [announce-url]");
             case "validate-torrent", "validate" -> checkOptions(rest, Set.of(), 1, 1, "validate-torrent <torrent-file>");
@@ -286,6 +290,7 @@ public final class Cli {
         valued.addAll(TRANSFER_VALUE_OPTIONS);
         valued.addAll(CREATE_VALUE_OPTIONS);
         valued.add("--tracker");
+        valued.addAll(PLAY_VALUE_OPTIONS);
         List<String> rest = List.of(args).subList(1, args.length);
         for (int i = 0; i < rest.size(); i++) {
             String arg = rest.get(i);
@@ -317,6 +322,7 @@ public final class Cli {
     private int execute(Invocation invocation) throws Exception {
         return switch (invocation.command()) {
             case "download", "magnet", "get" -> download(invocation);
+            case "play" -> play(invocation);
             case "create" -> create(invocation);
             case "validate-torrent", "validate" -> validate(invocation.positionals().get(0));
             case "id" -> identity(invocation);
@@ -465,6 +471,170 @@ public final class Cli {
             } catch (java.io.IOException | RuntimeException e) {
                 return new Decrypted(new com.example.jtorrent.share.ShareReceiver.Outcome(null, e.getMessage()), false);
             }
+        }
+    }
+
+    private static final java.util.regex.Pattern HASH = java.util.regex.Pattern.compile("(?i)[0-9a-f]{40}");
+
+    /** Play a file: of a link, of a download this node has, or on this computer. */
+    private int play(Invocation invocation) throws Exception {
+        String input = invocation.positionals().get(0);
+        String fileOption = option(invocation, "--file");
+        int chosen = fileOption == null ? 0 : Integer.parseInt(fileOption);
+        if (fileOption != null && chosen < 1) {
+            err.println("Error: --file counts from 1");
+            return 2;
+        }
+        AppServices services = AppServices.open(LaunchOptions.configFile(invocation.options()), invocation.options());
+        com.example.jtorrent.player.PlayerService player = services.player();
+        try {
+            LoggingSettings.apply(services.config());
+            Path local = Path.of(input);
+            if (Files.isRegularFile(local) && !input.toLowerCase(java.util.Locale.ROOT).endsWith(".torrent")) {
+                player.playFile(local, 0);
+            } else {
+                String hash = playableHash(services, input);
+                if (hash == null) {
+                    return 1;
+                }
+                TorrentSession session = waitForMetadata(services, hash);
+                if (session == null) {
+                    return 1;
+                }
+                int index = playIndex(session, chosen);
+                if (index < 0) {
+                    return 1;
+                }
+                out.println("The download " + hash + " goes on while it plays; play it again later with: play " + hash);
+                player.play(hash, index, 0);
+            }
+            Map<String, Object> first = player.snapshot();
+            out.println("Playing " + first.get("file") + " with " + first.get("backend"));
+            if (!java.util.Objects.toString(first.get("note"), "").isEmpty()) {
+                err.println(first.get("note"));
+            }
+            return watchPlayback(player);
+        } catch (com.example.jtorrent.player.PlayerException e) {
+            err.println("Error: " + e.getMessage());
+            return 1;
+        } finally {
+            player.stop();
+            services.shutdown();
+        }
+    }
+
+    /** Add what the user named (a link, a magnet, a torrent file) or find the download with that hash. */
+    private String playableHash(AppServices services, String input) throws Exception {
+        com.example.jtorrent.core.TorrentSessionManager sessions = services.sessions();
+        String hash;
+        if (HASH.matcher(input).matches()) {
+            hash = input.toLowerCase(java.util.Locale.ROOT);
+            if (sessions.getSession(hash) == null) {
+                err.println("Error: this node has no download " + hash + " (in " + services.config().getStateDirectory()
+                        + "). Give a link or a .torrent file to play it.");
+                return null;
+            }
+        } else if (input.toLowerCase(java.util.Locale.ROOT).endsWith(".torrent")) {
+            if (!Files.isRegularFile(Path.of(input))) {
+                err.println("Error: Torrent file not found: " + input);
+                return null;
+            }
+            hash = sessions.addTorrent(input, services.config().getDownloadDirectory());
+        } else {
+            try {
+                hash = new com.example.jtorrent.share.ShareReceiver(sessions).add(input,
+                        Path.of(services.config().getDownloadDirectory()), false);
+            } catch (com.example.jtorrent.share.ShareLinkException e) {
+                err.println("Error: " + e.getMessage() + ". Give a peernexus:// link, a magnet link, a download's hash, "
+                        + "a .torrent file or a file on this computer.");
+                return null;
+            }
+        }
+        if (!sessions.getSession(hash).isRunning()) {
+            sessions.startTorrent(hash);
+        }
+        return hash;
+    }
+
+    private TorrentSession waitForMetadata(AppServices services, String hash) throws InterruptedException {
+        TorrentSession session = services.sessions().getSession(hash);
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(180);
+        boolean told = false;
+        while (session.getTorrentFile() == null) {
+            if (System.nanoTime() > deadline) {
+                err.println("Error: the file list did not arrive in 3 minutes: no one is sharing this, or no one can be reached");
+                return null;
+            }
+            if (!told) {
+                out.println("Fetching the file list...");
+                told = true;
+            }
+            Thread.sleep(250);
+        }
+        return session;
+    }
+
+    /** The file to play: the one asked for, or the biggest video or audio file (the first file of a private share). */
+    int playIndex(TorrentSession session, int chosen) {
+        List<com.example.jtorrent.parser.FileEntry> files = session.getTorrentFile().files();
+        if (session.shareKey() != null) {
+            return chosen == 0 ? 1 : chosen; // a private share's files are numbered from 1
+        }
+        int count = Math.max(1, files.size());
+        if (chosen > 0) {
+            if (chosen > count) {
+                err.println("Error: this download has " + count + " files");
+                return -1;
+            }
+            return chosen - 1;
+        }
+        int best = -1;
+        for (int i = 0; i < files.size(); i++) {
+            String path = String.join("/", files.get(i).pathComponents());
+            if (com.example.jtorrent.player.PlayableFiles.isPlayable(path)
+                    && (best < 0 || files.get(i).length() > files.get(best).length())) {
+                best = i;
+            }
+        }
+        if (files.isEmpty()) {
+            return 0;
+        }
+        if (best < 0) {
+            err.println("Error: there is no video or audio file in this download. Its files:");
+            for (int i = 0; i < files.size(); i++) {
+                err.println("  " + (i + 1) + "  " + String.join("/", files.get(i).pathComponents()));
+            }
+            return -1;
+        }
+        return best;
+    }
+
+    /** Print what the player does until the file ends, the player is closed or the person presses Ctrl+C. */
+    int watchPlayback(com.example.jtorrent.player.PlayerService player) throws InterruptedException {
+        boolean wasBuffering = false;
+        while (true) {
+            Map<String, Object> snapshot = player.snapshot();
+            String state = String.valueOf(snapshot.get("state"));
+            boolean buffering = Boolean.TRUE.equals(snapshot.get("buffering"));
+            if (buffering && !wasBuffering) {
+                out.println("Buffering " + snapshot.get("bufferPercent") + "%");
+            } else if (!buffering && wasBuffering) {
+                out.println("Playing again");
+            }
+            wasBuffering = buffering;
+            if (state.equals("ended")) {
+                out.println("The end of the file.");
+                return 0;
+            }
+            if (state.equals("failed") || state.equals("idle")) {
+                String error = java.util.Objects.toString(snapshot.get("error"), "");
+                if (error.isBlank() || error.startsWith("mpv stopped") || error.startsWith("mpv closed")) {
+                    return 0; // the person closed the player
+                }
+                err.println("Error: " + error);
+                return 1;
+            }
+            Thread.sleep(500);
         }
     }
 
@@ -825,6 +995,9 @@ public final class Cli {
                 "  magnet <uri> [output-dir]        Download from a magnet link",
                 "  get <link> [output-dir] [--files] Download a share link (peernexus://, https:// or magnet:);",
                 "                                   --files lists the files first and asks which to get",
+                "  play <link|hash|file> [--file N] Play a video or audio file while it downloads (a link, the hash of a",
+                "                                   download this node has, a .torrent file, or a file on this computer);",
+                "                                   needs mpv for most formats; --file N picks the Nth file (1 is the first)",
                 "  create <source> <out.torrent> [announce-url]",
                 "                                   Create a torrent (--add-tracker, --comment, --piece-size,",
                 "                                   --private, -f to overwrite)",
