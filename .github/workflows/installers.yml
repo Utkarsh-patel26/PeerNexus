@@ -50,12 +50,12 @@ jobs:
         shell: bash
         run: mvn versions:set -DnewVersion=${{ inputs.version }} -B -q
 
-      - name: Build and test on this system
-        run: mvn clean verify -B
-
-      - name: Fail on skipped tests or empty test runs
+      # The tests run once, on Linux (CI, and the release's build job). The jar is built again here because it holds
+      # JavaFX for the system it is built on; these steps only compile and package it. (Some tests need loopback
+      # addresses such as 127.0.0.2 that macOS does not have, so the suite is not run on every system.)
+      - name: Build the jar for this system
         shell: bash
-        run: bash .github/scripts/check-test-reports.sh
+        run: mvn -B clean compile jar:jar shade:shade
 
       - name: Put the release relays into the jar
         shell: bash

@@ -54,18 +54,38 @@ class DownloadSpeedTest {
                 double mibPerSecond;
                 try {
                     await().atMost(Duration.ofSeconds(30)).until(() -> session.getTotalDownloadedBytes() > 0);
-                    long started = System.nanoTime();
-                    long startBytes = session.getTotalDownloadedBytes();
-                    await().atMost(Duration.ofSeconds(90)).until(session::isComplete);
-                    double seconds = (System.nanoTime() - started) / 1e9;
-                    mibPerSecond = (session.getTotalDownloadedBytes() - startBytes) / 1048576.0 / seconds;
+                    // the rate of the best second, not the average of the run: a pause after every block caps every
+                    // second of the run at its ceiling, while a runner that is busy with something else only drags
+                    // some seconds down
+                    java.util.List<long[]> samples = new java.util.ArrayList<>(); // {nanoTime, bytes}
+                    samples.add(new long[] {System.nanoTime(), session.getTotalDownloadedBytes()});
+                    await().pollInterval(Duration.ofMillis(250)).atMost(Duration.ofSeconds(90)).until(() -> {
+                        samples.add(new long[] {System.nanoTime(), session.getTotalDownloadedBytes()});
+                        return session.isComplete();
+                    });
+                    double best = 0;
+                    for (int i = 0; i < samples.size(); i++) {
+                        for (int j = i + 1; j < samples.size(); j++) {
+                            double seconds = (samples.get(j)[0] - samples.get(i)[0]) / 1e9;
+                            if (seconds >= 1.0) {
+                                best = Math.max(best, (samples.get(j)[1] - samples.get(i)[1]) / 1048576.0 / seconds);
+                                break;
+                            }
+                        }
+                    }
+                    if (best == 0 && samples.size() >= 2) { // all done within one second: the whole run is the window
+                        long[] first = samples.get(0);
+                        long[] last = samples.get(samples.size() - 1);
+                        best = (last[1] - first[1]) / 1048576.0 / Math.max(1e-3, (last[0] - first[0]) / 1e9);
+                    }
+                    mibPerSecond = best;
                 } finally {
                     session.stop();
                     runner.join(15_000);
                 }
 
-                // a pause of 5 ms after every 16 KiB block allows at most 3.1 MiB/s (a slow shared CI runner measured 4.1 without it)
-                assertThat(mibPerSecond).as("MiB/s over one loopback connection").isGreaterThan(3.5);
+                // a pause of 5 ms after every 16 KiB block allows at most 3.1 MiB/s in any second
+                assertThat(mibPerSecond).as("MiB/s in the best second of one loopback connection").isGreaterThan(3.5);
             }
         }
     }
