@@ -82,5 +82,5 @@ Send the bundles with the table; nothing in them identifies the sender, the rece
 | `Can't reach the sender` after about 30 s, no relay in the link | the link has no relay and no direct path exists | put a relay in the sender's `config.json` and share again |
 | `doctor`: relay not reachable | a firewall blocks the relay's port, or the name does not resolve | use `https://` on 443; check the relay machine's firewall |
 | the path stays `relay` although both are cone NATs | one router changes the source port per destination (the doctor may say "symmetric") or the punch window was missed | run `doctor` on both; try again; note it |
-| speed far below the relay's cap | the relay's per-node limit (`PEERNEXUS_RELAY_NODE_KBPS`, default 2000 kbps) | raise it on the relay |
+| speed far below the relay's cap | the relay's per-node limit (`PEERNEXUS_RELAY_NODE_KBPS`, default 25000 kbps) | raise it on the relay |
 | the transfer stops when the sender's network changes and does not come back | a re-dial to the relay failed | check `doctor` on the sender after the change; send the log |

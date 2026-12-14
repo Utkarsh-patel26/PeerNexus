@@ -37,12 +37,28 @@ class RelaySettingsTest {
                 + "\"idleSeconds\": 30}"), Map.of(), Map.of());
 
         assertThat(config.tcpPort).isEqualTo(9000);
-        assertThat(config.nodeBytesPerSecond).isEqualTo(500 * 1000L);
+        assertThat(config.nodeBytesPerSecond).isEqualTo(500 * 125L); // kilobits per second: 62 500 bytes
         assertThat(config.sessionByteCap).isEqualTo(100L * 1024 * 1024);
         assertThat(config.maxSessionsPerNode).isEqualTo(3);
         assertThat(config.webSocketPort).isEqualTo(8443);
         assertThat(config.trustForwardedFor).isTrue();
         assertThat(config.idleTimeoutMillis).isEqualTo(30_000);
+    }
+
+    @Test
+    void theDefaultsSuitAPersonalRelayThatStreamsVideo() throws Exception {
+        RelayConfig config = RelaySettings.build(null, Map.of(), Map.of());
+
+        assertThat(config.nodeBytesPerSecond).as("25 Mbit/s per node").isEqualTo(25_000 * 125L);
+        assertThat(config.globalBytesPerSecond).as("100 Mbit/s in total").isEqualTo(100_000 * 125L);
+    }
+
+    @Test
+    void theTotalStaysConfigurableAndZeroMeansUnlimited() throws Exception {
+        RelayConfig config = RelaySettings.build(file("{\"globalKbps\": 8000, \"nodeKbps\": 0}"), Map.of(), Map.of());
+
+        assertThat(config.globalBytesPerSecond).isEqualTo(8_000 * 125L);
+        assertThat(config.nodeBytesPerSecond).isZero();
     }
 
     @Test

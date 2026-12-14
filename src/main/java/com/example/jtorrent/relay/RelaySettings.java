@@ -100,8 +100,8 @@ public final class RelaySettings {
         case "tlsKeystore" -> keystore = Path.of(text);
         case "tlsKeystorePassword" -> keystorePassword = text;
         case "trustForwardedFor" -> trustForwarded = bool(name, text, where);
-        case "nodeKbps" -> config.nodeBytesPerSecond = number(name, text, where, 0, 10_000_000) * 1000L;
-        case "globalKbps" -> config.globalBytesPerSecond = number(name, text, where, 0, 100_000_000) * 1000L;
+        case "nodeKbps" -> config.nodeBytesPerSecond = number(name, text, where, 0, 10_000_000) * 125L;
+        case "globalKbps" -> config.globalBytesPerSecond = number(name, text, where, 0, 100_000_000) * 125L;
         case "sessionMb" -> config.sessionByteCap = number(name, text, where, 0, 100_000_000) * 1024L * 1024L;
         case "maxSessionsPerNode" -> config.maxSessionsPerNode = number(name, text, where, 0, 1_000_000);
         case "maxSessionsGlobal" -> config.maxSessionsGlobal = number(name, text, where, 0, 10_000_000);

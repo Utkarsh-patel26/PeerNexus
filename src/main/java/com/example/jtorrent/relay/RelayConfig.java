@@ -7,8 +7,8 @@ public final class RelayConfig {
   int tcpPort = 7700;
   int udpPort = 7700;
   int httpPort = 7701;
-  long nodeBytesPerSecond = 2_000_000;
-  long globalBytesPerSecond = 50_000_000;
+  long nodeBytesPerSecond = 25_000 * 125L; // 25 Mbit/s: enough for a video stream for a small private group
+  long globalBytesPerSecond = 100_000 * 125L; // 100 Mbit/s in total
   long sessionByteCap = 4L * 1024 * 1024 * 1024;
   int maxSessionsPerNode = 16;
   int maxSessionsGlobal = 2000;

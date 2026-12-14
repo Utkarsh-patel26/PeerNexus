@@ -14,8 +14,8 @@ address.
 
 ## The relay
 - [ ] `PEERNEXUS_RELAY_NODE_KBPS` and `PEERNEXUS_RELAY_GLOBAL_KBPS` set to what your provider's bandwidth allowance can
-      carry: **every relayed byte counts twice (in and out) against it.** Example: 50000 kbps flat out is about
-      540 GB a day. Set the total to what you can pay for.
+      carry: **every relayed byte counts twice (in and out) against it.** Example: 100000 kbps flat out is about
+      1 TB a day, 25000 kbps (the default per node) about 270 GB. Set the total to what you can pay for.
 - [ ] `PEERNEXUS_RELAY_SESSION_MB` set (the default 4096 cuts one relayed connection after 4 GiB), and the session
       limits left at their defaults or lower.
 - [ ] `PEERNEXUS_RELAY_TRUST_FORWARDED_FOR=true` **only** when nothing but your Caddy can reach the WebSocket port

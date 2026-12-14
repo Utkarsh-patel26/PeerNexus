@@ -700,8 +700,10 @@ While a transfer runs `get` prints, and the peer list shows, how the sender is b
 - A share link names one sender. If that computer is off and nobody else has the data, the link does nothing.
 - Networks that allow only web traffic (some colleges and offices) can still use a relay on port 443 (`https://`); a
   network that blocks everything but an allow-list of sites cannot be crossed at all.
-- A relay's speed is capped by its settings (default 2 Mbit/s per node); most transfers move to a direct connection.
-- An expired or paused share (My shares) refuses new downloads; removing a share never deletes your files.
+- A relay's speed is capped by its settings (default 25 Mbit/s per node, enough for a video stream); most transfers move to a direct connection.
+- An expired or paused share (My shares) refuses new downloads; removing a share never deletes your files. In the
+  My shares window the "Stops after" box and the "Copies" number set when a share ends; they apply to new shares and,
+  with "Set limits", to the one selected.
 
 ## Running a relay
 
@@ -744,7 +746,7 @@ it.
 | `tlsKeystore` / `--tls-keystore` | `PEERNEXUS_RELAY_TLS_KEYSTORE` | none | PKCS12 file; without it the WebSocket port speaks plain `ws://` |
 | `tlsKeystorePassword` | `PEERNEXUS_RELAY_TLS_KEYSTORE_PASSWORD` | | keep it in the environment, not in a file |
 | `trustForwardedFor` | `PEERNEXUS_RELAY_TRUST_FORWARDED_FOR` | false | believe `X-Forwarded-For` (only behind your own front-end web server) |
-| `nodeKbps`, `globalKbps` | `PEERNEXUS_RELAY_NODE_KBPS`, `..._GLOBAL_KBPS` | 2000, 50000 | bandwidth per node and in total (0 = unlimited) |
+| `nodeKbps`, `globalKbps` | `PEERNEXUS_RELAY_NODE_KBPS`, `..._GLOBAL_KBPS` | 25000, 100000 | bandwidth per node and in total, in kilobits per second (0 = unlimited) |
 | `sessionMb` | `PEERNEXUS_RELAY_SESSION_MB` | 4096 | most one relayed connection may carry |
 | `maxSessionsPerNode`, `maxSessionsGlobal` | `..._MAX_SESSIONS_PER_NODE`, `..._MAX_SESSIONS_GLOBAL` | 16, 2000 | open connections |
 | `idleSeconds` | `PEERNEXUS_RELAY_IDLE_SECONDS` | 120 | a silent connection is closed |
@@ -795,8 +797,8 @@ Open **443/tcp**, **80/tcp** (certificate challenge), **7700/tcp** and **7700/ud
 [`deploy/relay/HARDENING.md`](deploy/relay/HARDENING.md).
 
 **Resources.** The relay needs little CPU and about 256-512 MB of memory for a few hundred nodes. What you pay for is
-bandwidth: every relayed byte is received and sent, so a 50 000 kbit/s total cap can use roughly 540 GB a day in each
-direction. Set `PEERNEXUS_RELAY_GLOBAL_KBPS` to what your allowance can carry.
+bandwidth: every relayed byte is received and sent, so a 100 000 kbit/s total cap can use roughly 1 TB a day in each
+direction (the per-node cap of 25 000 kbit/s is about 270 GB a day for one busy node). Set `PEERNEXUS_RELAY_GLOBAL_KBPS` to what your allowance can carry.
 
 ### Put your relay in the release build
 
