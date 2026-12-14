@@ -1,0 +1,11 @@
+# For trying the relay on this computer (docker-compose.local.yml): Caddy makes its own certificate authority and
+# serves https://localhost:8443. Not for a real deployment: use Caddyfile.compose with your DNS name.
+{
+    # Java sends no server name when it connects to "localhost", so Caddy needs to know which certificate to use
+    default_sni localhost
+}
+
+localhost {
+    tls internal
+    reverse_proxy /relay relay:8443
+}
