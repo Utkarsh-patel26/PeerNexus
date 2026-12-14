@@ -15,7 +15,9 @@ docker run --rm -v "$deb:/tmp/peernexus.deb:ro" "$image" bash -euxo pipefail -c 
   apt-get update -qq
   apt-get install -y -qq --no-install-recommends xdg-utils desktop-file-utils shared-mime-info >/dev/null
   command -v java && { echo "a Java is installed here: the test would prove nothing"; exit 1; } || true
-  apt-get install -y -qq /tmp/peernexus.deb >/dev/null
+  # a desktop has these directories; the package post-install step (xdg-desktop-menu) stops without them
+  mkdir -p /usr/share/applications /usr/share/desktop-directories /etc/xdg/menus/applications-merged
+  apt-get install -y -qq /tmp/peernexus.deb
 
   launcher=$(dpkg -L peernexus | grep "/bin/PeerNexus$" | head -1)
   test -x "$launcher"
