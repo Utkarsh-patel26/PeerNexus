@@ -52,6 +52,25 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build PR preview image
+        id: build
+        continue-on-error: true
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: docker/Dockerfile
+          push: true
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:pr-${{ github.event.pull_request.number }}
+          labels: |
+            org.opencontainers.image.source=${{ github.event.repository.html_url }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            com.peernexus.preview=true
+            com.peernexus.pr=${{ github.event.pull_request.number }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # the registry sometimes answers "error writing layer blob: not_found"; one more try, with the layers it has
+      - name: Build PR preview image (second try)
+        if: steps.build.outcome == 'failure'
         uses: docker/build-push-action@v5
         with:
           context: .
