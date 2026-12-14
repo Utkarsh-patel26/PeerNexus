@@ -451,13 +451,16 @@ symbolic links cannot leave a root).
 ```bash
 java -jar target/jtorrent-gui.jar doctor
 java -jar target/jtorrent-gui.jar doctor --json
+java -jar target/jtorrent-gui.jar doctor --report peernexus-report.zip
 ```
 
 Reports IPv4 and IPv6 availability, the public addresses the relay sees, the NAT type (cone or symmetric, told apart
 with two relays), whether the router opened a port (UPnP, NAT-PMP, PCP), whether a carrier-grade NAT or a second router
 is likely, the relay and how long it takes to answer, and what to expect: "Direct connections likely" or "Will use relay
 for most peers". The same report is `GET /api/network` (`POST /api/network/check` to run it again), and the Network
-item of the Tools menu, which also puts a one-line summary in the status bar.
+item of the Tools menu, which also puts a one-line summary in the status bar. `--report <file.zip>` writes a bundle to
+attach to a bug report: the check, the version and system, the connection settings and the last 400 log lines, with
+share links, keys, passwords, the last part of IP addresses, node ids and your home folder removed.
 
 #### Create a torrent file
 
@@ -836,8 +839,10 @@ Commands:
                                    Share a file or folder: prints the link to give the recipient and
                                    keeps sharing until you press Ctrl+C; --private shares an encrypted
                                    copy that only someone holding the whole link can read
-  doctor [--json]                  Check how this computer can be reached: NAT, addresses, relay,
-                                   and whether direct connections or the relay are to be expected
+  doctor [--json] [--report <file.zip>]
+                                   Check how this computer can be reached: NAT, addresses, relay,
+                                   and whether direct connections or the relay are to be expected;
+                                   --report also writes a redacted bundle to attach to a bug report
   shares [--json]                  List what this node shares, with status, limits and recipients
   id [--reset-identity]            Print this node's id (made on first run); --reset-identity
                                    replaces a damaged identity file with a new one

@@ -58,6 +58,7 @@ public final class Cli {
     private static final Set<String> GET_VALUE_OPTIONS = new java.util.HashSet<>(TRANSFER_VALUE_OPTIONS);
     /** The options of share: its own instance, so that --private can be allowed for it alone. */
     private static final Set<String> SHARE_VALUE_OPTIONS = new java.util.HashSet<>(Set.of("--config", "-c"));
+    private static final Set<String> DOCTOR_VALUE_OPTIONS = Set.of("--config", "-c", "--report");
     private static final Set<String> CREATE_VALUE_OPTIONS = Set.of("--add-tracker", "--comment", "--piece-size");
     private static final Set<String> FLAGS = Set.of("--verbose", "-v", "--private", "-f", "--force",
             "--reset-identity", "--files", "--json");
@@ -199,7 +200,7 @@ public final class Cli {
             case "debug" -> checkDebug(rest);
             case "id" -> checkOptions(rest, Set.of("--config", "-c"), 0, 0, "id [--reset-identity]");
             case "share" -> checkOptions(rest, SHARE_VALUE_OPTIONS, 1, 1, "share [--private] <file-or-folder>");
-            case "doctor" -> checkOptions(rest, Set.of("--config", "-c"), 0, 0, "doctor [--json]");
+            case "doctor" -> checkOptions(rest, DOCTOR_VALUE_OPTIONS, 0, 0, "doctor [--json] [--report <file.zip>]");
             case "shares" -> checkOptions(rest, Set.of("--config", "-c"), 0, 0, "shares [--json]");
             default -> first.startsWith("-") ? checkOptions(List.of(args), GUI_VALUE_OPTIONS, 0, 0, "gui")
                     : Optional.of("Unknown command: " + first);
@@ -445,6 +446,15 @@ public final class Cli {
                 out.println(com.example.jtorrent.util.Json.write(report.toJson()));
             } else {
                 out.print(report.toText());
+            }
+            String target = option(invocation, "--report");
+            if (target != null) {
+                Path file = Path.of(target);
+                com.example.jtorrent.net.DoctorBundle.write(file, report, services.config(),
+                        services.config().getLogFile() == null || services.config().getLogFile().isBlank() ? null
+                                : Path.of(services.config().getLogFile()), System.getProperty("user.home"));
+                err.println("Report written to " + file.toAbsolutePath()
+                        + " (links, keys, passwords, address ends, node ids and your home folder are removed)");
             }
             return 0;
         } finally {
@@ -749,8 +759,10 @@ public final class Cli {
                 "                                   Share a file or folder: prints the link to give the recipient and",
                 "                                   keeps sharing until you press Ctrl+C; --private shares an encrypted",
                 "                                   copy that only someone holding the whole link can read",
-                "  doctor [--json]                  Check how this computer can be reached: NAT, addresses, relay,",
-                "                                   and whether direct connections or the relay are to be expected",
+                "  doctor [--json] [--report <file.zip>]",
+                "                                   Check how this computer can be reached: NAT, addresses, relay,",
+                "                                   and whether direct connections or the relay are to be expected;",
+                "                                   --report also writes a redacted bundle to attach to a bug report",
                 "  shares [--json]                  List what this node shares, with status, limits and recipients",
                 "  id [--reset-identity]            Print this node's id (made on first run); --reset-identity",
                 "                                   replaces a damaged identity file with a new one",
