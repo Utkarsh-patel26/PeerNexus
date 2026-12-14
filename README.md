@@ -41,6 +41,7 @@
   - [CLI Commands](#3-cli-commands)
   - [Docker](#4-docker)
   - [Docker Compose (Staging)](#5-docker-compose-staging)
+- [Watch while downloading](#watch-while-downloading)
 - [Share files with anyone](#share-files-with-anyone)
 - [Running a relay](#running-a-relay)
 - [CLI Reference](#cli-reference)
@@ -89,6 +90,7 @@ Under the hood, PeerNexus implements eight BitTorrent Enhancement Proposals (BEP
 - **JavaFX GUI** — live speed graph, piece map, peer list, file browser, log viewer, system tray
 - **REST API** (port 8080) — programmatic control over downloads
 - **WebSocket stream** (port 8081) — one JSON frame per event: `{"type":"stats",...}` per running torrent every second, `{"type":"state","hash","oldStatus","newStatus"}` when a torrent starts, completes, seeds or pauses, `{"type":"dht","nodes","queriesPerSecond","peers"}` while a DHT node runs, and `{"type":"torrent","event","hash"}` when a torrent is added or removed
+- **Built-in player** — plays a video or audio file while it downloads (mpv, with a JavaFX fallback); see [Watch while downloading](#watch-while-downloading)
 - **Terminal UI** — lightweight TUI for headless environments
 - **CLI** — scriptable command-line tools for automation
 
@@ -355,6 +357,16 @@ curl http://localhost:8080/api/stats
 | `POST` | `/api/shares/{hash}/pause` | Stop serving, keep the share |
 | `POST` | `/api/shares/{hash}/resume` | Serve again |
 | `PUT` | `/api/shares/{hash}/terms` | Set when it stops: `{"expiresAt": "...", "maxCopies": 3}` |
+| `GET` | `/api/player` | What the player is doing: state, position, duration, buffering with its percentage, the downloaded ranges and the audio and subtitle tracks |
+| `POST` | `/api/player/play` | Play a file of a download: `{"hash": "...", "file": 0}`; the answer is at once, the state says when it plays or why it could not |
+| `POST` | `/api/player/pause` | Pause |
+| `POST` | `/api/player/resume` | Go on playing |
+| `POST` | `/api/player/stop` | Stop and close the player |
+| `POST` | `/api/player/seek` | Go to a time: `{"positionMs": 83456, "play": true}`; with `play` it starts from there once that position's data is in |
+| `POST` | `/api/player/speed` | `{"speed": 1.5}` (0.25 to 4) |
+| `POST` | `/api/player/volume` | `{"percent": 80}` (0 to 130) |
+| `POST` | `/api/player/audio` | Use an audio track: `{"id": 2}` |
+| `POST` | `/api/player/subtitle` | Use a subtitle track: `{"id": 1}`, or `{"id": -1}` for none |
 | `GET` | `/api/network` | How this computer can be reached (NAT, addresses, relay, what to expect); kept for a minute |
 | `POST` | `/api/network/check` | Run that check again now |
 | `GET` | `/api/metrics` | Counters, gauges and histograms; Prometheus text with `Accept: text/plain` |
@@ -647,6 +659,39 @@ The staging compose file pre-configures:
 
 ---
 
+## Watch while downloading
+
+Play a video or audio file while it is still downloading. Playback starts as soon as the first pieces are in; a seek
+moves the download to the new position at once; and an MP4 whose index (`moov`) is at the end of the file gets its last
+pieces first, so it can start at all.
+
+```bash
+java -jar target/jtorrent-gui.jar play <link>
+java -jar target/jtorrent-gui.jar play <link> --file 2
+```
+
+Instead of a link you can give the hash of a download this node already has, a `.torrent` file, or a file on this
+computer. `--file N` plays the Nth file (1 is the first); without it the biggest video or audio file is played. While it
+plays, the command prints
+"Buffering N%" (the share of the pieces needed next that have arrived) when it has to wait for data.
+
+**Which player.** PeerNexus drives [mpv](https://mpv.io) as a separate program over its JSON IPC (a named pipe on
+Windows, a Unix socket elsewhere), so it plays MKV, MP4, WebM, AVI, HEVC, AV1 and audio files with their embedded
+subtitle and audio tracks. mpv is found in this order: the `PEERNEXUS_MPV` environment variable, an `mpv` folder next to
+the application (where the installers put it), then the PATH (on macOS also Homebrew). mpv is a separate program that is
+never linked into PeerNexus, so its GPL does not reach this code. If mpv is not found, PeerNexus falls back to the
+JavaFX media player, which plays MP4 (H.264/AAC), M4V and the audio formats MP3, WAV, AAC, M4A and AIFF; for anything else it
+says so and how to install mpv (`apt install mpv`, `brew install mpv`, or `winget install mpv`).
+
+**Subtitles and audio.** Embedded tracks are listed and selectable. A `.srt`, `.ass`, `.ssa`, `.vtt` or `.sub` file in
+the same torrent (next to the video or in a `Subs` folder) is offered automatically, and a subtitle file from your
+computer can be added.
+
+**Where the picture appears.** mpv opens its own window, with its own on-screen controls. Embedding the picture in the
+PeerNexus window (`--wid`) is not done by default: it cannot be checked without a screen.
+
+**From a program.** The REST API starts playback and reads its state; see `/api/player` in the endpoint list above.
+
 ## Share files with anyone
 
 PeerNexus can send a file or folder to someone who has nothing installed but PeerNexus and a link. No account, no
@@ -835,6 +880,9 @@ Commands:
   magnet <uri> [output-dir]        Download from a magnet link
   get <link> [output-dir] [--files] Download a share link (peernexus://, https:// or magnet:);
                                    --files lists the files first and asks which to get
+  play <link|hash|file> [--file N] Play a video or audio file while it downloads (a link, the hash of a
+                                   download this node has, a .torrent file, or a file on this computer);
+                                   needs mpv for most formats; --file N picks the Nth file (1 is the first)
   create <source> <out.torrent> [announce-url]
                                    Create a torrent (--add-tracker, --comment, --piece-size,
                                    --private, -f to overwrite)
