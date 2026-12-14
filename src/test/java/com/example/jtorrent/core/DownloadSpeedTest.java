@@ -64,8 +64,8 @@ class DownloadSpeedTest {
                     runner.join(15_000);
                 }
 
-                // a pause of 5 ms after every 16 KiB block allows at most 3.1 MiB/s
-                assertThat(mibPerSecond).as("MiB/s over one loopback connection").isGreaterThan(6.0);
+                // a pause of 5 ms after every 16 KiB block allows at most 3.1 MiB/s (a slow shared CI runner measured 4.1 without it)
+                assertThat(mibPerSecond).as("MiB/s over one loopback connection").isGreaterThan(3.5);
             }
         }
     }
