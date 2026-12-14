@@ -239,6 +239,16 @@ public final class AppServices {
   }
 
   /**
+   * Use this service to open direct connections instead of the one made from the settings (tests run it over an
+   * emulated network). Call before sharing starts.
+   *
+   * @param service the service
+   */
+  public synchronized void usePunchService(com.example.jtorrent.holepunch.PunchService service) {
+    this.punchService = service;
+  }
+
+  /**
    * Use another list of this computer's addresses as the ones a direct connection can reach it at (tests pass the
    * loopback address). Call before sharing starts.
    *

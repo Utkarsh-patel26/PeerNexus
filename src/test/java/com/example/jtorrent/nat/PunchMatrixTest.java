@@ -9,6 +9,11 @@ import com.example.jtorrent.holepunch.PunchService;
 import com.example.jtorrent.holepunch.Reflexive;
 import com.example.jtorrent.net.TcpDialer;
 import com.example.jtorrent.support.nat.NatBox;
+import com.example.jtorrent.support.nat.NetworkPositions.Position;
+import static com.example.jtorrent.support.nat.NetworkPositions.carrierGrade;
+import static com.example.jtorrent.support.nat.NetworkPositions.firewalled;
+import static com.example.jtorrent.support.nat.NetworkPositions.home;
+import static com.example.jtorrent.support.nat.NetworkPositions.openHost;
 import com.example.jtorrent.support.nat.NatNetwork;
 import com.example.jtorrent.support.nat.RelayUdpEmulation;
 import com.example.jtorrent.utp.UdpPort;
@@ -44,38 +49,8 @@ class PunchMatrixTest {
     private static final Duration PUNCH_TIME = Duration.ofSeconds(4);
     private static final int PORT = 6881;
 
-    /** How to build a node's network position. */
-    private record Position(String label, Function<NatNetwork, NatNetwork.Node> build) {
-        @Override
-        public String toString() {
-            return label;
-        }
-    }
-
     private static NatBox.Type[] cones() {
         return new NatBox.Type[] {NatBox.Type.FULL_CONE, NatBox.Type.ADDRESS_RESTRICTED, NatBox.Type.PORT_RESTRICTED};
-    }
-
-    private static Position home(String label, NatBox.Type type, String externalIp, String hostIp) {
-        return new Position(label, network -> network.node(label, hostIp,
-                network.nat(type, externalIp).allocation(type == NatBox.Type.SYMMETRIC ? NatBox.Allocation.SEQUENTIAL
-                        : NatBox.Allocation.PRESERVING)));
-    }
-
-    private static Position carrierGrade(String label, NatBox.Type carrier, String carrierIp, String homeIp,
-            String hostIp) {
-        return new Position(label, network -> network.node(label, hostIp,
-                network.nat(NatBox.Type.PORT_RESTRICTED, homeIp).allocation(NatBox.Allocation.PRESERVING),
-                network.nat(carrier, carrierIp).allocation(carrier == NatBox.Type.SYMMETRIC
-                        ? NatBox.Allocation.SEQUENTIAL : NatBox.Allocation.PRESERVING)));
-    }
-
-    private static Position openHost(String label, String ip) {
-        return new Position(label, network -> network.node(label, ip));
-    }
-
-    private static Position firewalled(String label, String ip) {
-        return new Position(label, network -> network.node(label, ip, network.nat(NatBox.Type.IPV6_FIREWALL, ip)));
     }
 
     private static Arguments pair(Position a, Position b, boolean udp, boolean tcp) {
