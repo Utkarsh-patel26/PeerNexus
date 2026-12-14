@@ -440,6 +440,7 @@ public class PeerConnection implements AutoCloseable {
   public void accept(Socket acceptedSocket, InputStream input, OutputStream output, boolean isEncrypted,
       int timeout) throws IOException {
     this.socket = acceptedSocket;
+    this.punched = com.example.jtorrent.net.PunchedSockets.isMarked(acceptedSocket);
     socket.setSoTimeout(timeout);
     in = input;
     out = output;
