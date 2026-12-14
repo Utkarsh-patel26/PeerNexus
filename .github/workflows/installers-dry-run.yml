@@ -1,0 +1,29 @@
+# =============================================================================
+# Dry run of the installers: builds the .deb, .rpm, .msi and .dmg exactly as a release does, installs the .deb in a
+# clean Ubuntu, and publishes nothing (no GitHub release, no Docker image). It runs by hand ("Run workflow") and
+# whenever a change touches the packaging or the installer workflow.
+# =============================================================================
+
+name: Installers dry run
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "packaging/**"
+      - ".github/workflows/installers.yml"
+      - ".github/workflows/installers-dry-run.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installers-dry-run-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  installers:
+    name: Dry run
+    uses: ./.github/workflows/installers.yml
+    with:
+      version: 0.1.0-dryrun

@@ -91,7 +91,7 @@ jobs:
   github-release:
     name: Publish GitHub Release
     runs-on: ubuntu-latest
-    needs: [build, installers, verify-deb]
+    needs: [build, installers]
     steps:
       - name: Download JAR
         uses: actions/download-artifact@v4
@@ -125,87 +125,14 @@ jobs:
             installers/*
 
   # ---------------------------------------------------------------------------
-  # 2b. Installers: the jar holds JavaFX for the system it is built on, so each system builds its own, runs the full
-  #     test suite there, and packages a runtime with it (no Java needed on the user's computer).
+  # 2b. Installers (and the check that the .deb installs): shared with the dry run, see installers.yml
   # ---------------------------------------------------------------------------
   installers:
-    name: Installer (${{ matrix.label }})
-    runs-on: ${{ matrix.os }}
+    name: Installers
     needs: build
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: ubuntu-latest, label: linux, pattern: "installers/*.deb installers/*.rpm" }
-          - { os: windows-latest, label: windows, pattern: "installers/*.msi" }
-          - { os: macos-latest, label: macos, pattern: "installers/*.dmg" }
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up JDK ${{ env.JAVA_VERSION }}
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: ${{ env.JAVA_VERSION }}
-          cache: maven
-
-      - name: Install rpm tools
-        if: matrix.label == 'linux'
-        run: sudo apt-get update && sudo apt-get install -y rpm fakeroot
-
-      - name: Set Maven version
-        shell: bash
-        run: mvn versions:set -DnewVersion=${{ needs.build.outputs.version }} -B -q
-
-      - name: Build and test on this system
-        run: mvn clean verify -B
-
-      - name: Fail on skipped tests or empty test runs
-        shell: bash
-        run: bash .github/scripts/check-test-reports.sh
-
-      - name: Put the release relays into the jar
-        shell: bash
-        env:
-          PEERNEXUS_RELAYS: ${{ vars.PEERNEXUS_RELAYS }}
-        run: |
-          if [ -n "$PEERNEXUS_RELAYS" ]; then
-            mkdir -p "$RUNNER_TEMP/rc"
-            printf '{"relays": %s}\n' "$PEERNEXUS_RELAYS" > "$RUNNER_TEMP/rc/release-config.json"
-            jar uf target/jtorrent-gui.jar -C "$RUNNER_TEMP/rc" release-config.json
-          fi
-
-      - name: Build the installer
-        shell: bash
-        run: bash packaging/build-installer.sh "${{ needs.build.outputs.version }}" installers
-
-      - name: Upload the installer
-        uses: actions/upload-artifact@v4
-        with:
-          name: installer-${{ matrix.label }}
-          path: ${{ matrix.pattern }}
-          if-no-files-found: error
-
-  # ---------------------------------------------------------------------------
-  # 2c. Install the .deb into a clean container and check that it starts and that the link handler is registered
-  # ---------------------------------------------------------------------------
-  verify-deb:
-    name: Install the .deb in a container
-    runs-on: ubuntu-latest
-    needs: [build, installers]
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Download the installer
-        uses: actions/download-artifact@v4
-        with:
-          name: installer-linux
-          path: installers
-
-      - name: Install it in a clean Ubuntu and check it
-        run: bash packaging/verify-deb.sh installers/*.deb ubuntu:24.04
+    uses: ./.github/workflows/installers.yml
+    with:
+      version: ${{ needs.build.outputs.version }}
 
   # ---------------------------------------------------------------------------
   # 3. Docker Release Image

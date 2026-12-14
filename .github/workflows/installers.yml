@@ -1,0 +1,125 @@
+# =============================================================================
+# Installers for every system, plus the check that the .deb installs in a clean Ubuntu. Called by the release
+# (release.yml, on a version tag) and by the dry run (installers-dry-run.yml), so that the same jobs are tried on every
+# change to the packaging before a release depends on them.
+# =============================================================================
+
+name: Installers
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: The version the installers carry (1.2.3, or 1.2.3-rc1)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  JAVA_VERSION: "21"
+
+jobs:
+  installers:
+    name: Installer (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, label: linux, pattern: "installers/*.deb installers/*.rpm" }
+          - { os: windows-latest, label: windows, pattern: "installers/*.msi" }
+          - { os: macos-latest, label: macos, pattern: "installers/*.dmg" }
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK ${{ env.JAVA_VERSION }}
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+
+      - name: Install rpm tools
+        if: matrix.label == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y rpm fakeroot
+
+      - name: Set Maven version
+        shell: bash
+        run: mvn versions:set -DnewVersion=${{ inputs.version }} -B -q
+
+      - name: Build and test on this system
+        run: mvn clean verify -B
+
+      - name: Fail on skipped tests or empty test runs
+        shell: bash
+        run: bash .github/scripts/check-test-reports.sh
+
+      - name: Put the release relays into the jar
+        shell: bash
+        env:
+          PEERNEXUS_RELAYS: ${{ vars.PEERNEXUS_RELAYS }}
+        run: |
+          if [ -n "$PEERNEXUS_RELAYS" ]; then
+            mkdir -p "$RUNNER_TEMP/rc"
+            printf '{"relays": %s}\n' "$PEERNEXUS_RELAYS" > "$RUNNER_TEMP/rc/release-config.json"
+            jar uf target/jtorrent-gui.jar -C "$RUNNER_TEMP/rc" release-config.json
+          fi
+
+      - name: Build the installer
+        shell: bash
+        run: bash packaging/build-installer.sh "${{ inputs.version }}" installers
+
+      - name: Check that the macOS app names peernexus:// in its Info.plist
+        if: matrix.label == 'macos'
+        shell: bash
+        run: |
+          dmg="$(ls installers/*.dmg | head -1)"
+          mount_point="$(mktemp -d)"
+          hdiutil attach "$dmg" -mountpoint "$mount_point" -nobrowse -quiet
+          plist="$mount_point/PeerNexus.app/Contents/Info.plist"
+          plutil -lint "$plist"
+          plutil -p "$plist" | tee "$RUNNER_TEMP/plist.txt"
+          grep -q 'CFBundleURLTypes' "$RUNNER_TEMP/plist.txt"
+          grep -q 'peernexus' "$RUNNER_TEMP/plist.txt"
+          if grep -q 'DEPLOY_' "$RUNNER_TEMP/plist.txt"; then echo "jpackage left a DEPLOY_ word in the plist" >&2; exit 1; fi
+          hdiutil detach "$mount_point" -quiet
+
+      - name: Install the .msi and run the program
+        if: matrix.label == 'windows'
+        shell: pwsh
+        run: |
+          $msi = Get-ChildItem installers/*.msi | Select-Object -First 1
+          $install = Start-Process msiexec.exe -ArgumentList "/i `"$($msi.FullName)`" /qn /norestart" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "msiexec exited with $($install.ExitCode)" }
+          $exe = Get-ChildItem "$env:LOCALAPPDATA\PeerNexus", "$env:ProgramFiles\PeerNexus" -Filter PeerNexus.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $exe) { throw "PeerNexus.exe was not installed" }
+          Start-Process $exe.FullName -ArgumentList "--version" -Wait -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP\version.txt"
+          Get-Content "$env:RUNNER_TEMP\version.txt"
+          if (-not (Select-String -Path "$env:RUNNER_TEMP\version.txt" -Pattern "PeerNexus|jtorrent|[0-9]+\.[0-9]+")) { throw "no version printed" }
+
+      - name: Upload the installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ matrix.label }}
+          path: ${{ matrix.pattern }}
+          if-no-files-found: error
+
+  verify-deb:
+    name: Install the .deb in a container
+    runs-on: ubuntu-latest
+    needs: installers
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download the installer
+        uses: actions/download-artifact@v4
+        with:
+          name: installer-linux
+          path: installers
+
+      - name: Install it in a clean Ubuntu and check it
+        run: bash packaging/verify-deb.sh installers/*.deb ubuntu:24.04
