@@ -49,6 +49,7 @@ The ranges are from two runs of the loopback test. The 0 ms values after a pause
 ## Bugs the tests found
 
 - `RelaySession.close()` did not end a read waiting in the same session, so a node that closed its own link never noticed (a dropped member never reconnected). Found by `RoomTest.aMemberWhoseConnectionDrops…` (red), pinned by `RelaySocketTest.closingASocketEndsTheReadThatWaitsInItAtOnce` (red before the fix), fixed in `RelaySession`.
+- `RoomService.create` failed with "not connected to its relay yet" when it ran in the first moments after the node started, because the home relay connects in the background. The first full verify hit it once in `CliRoomIntegrationTest` (it passed alone and in a subset of the integration tests, so the cause is inferred from the code, not reproduced). `RoomServiceTest` is red without the wait and green with it (create and join wait up to 20 s for the relay).
 - Room threads were virtual threads blocking in `synchronized` code, which pins carrier threads on Java 21 and starved the relay's own threads after a few tests. They are platform daemon threads now.
 
 ## Open items and limits

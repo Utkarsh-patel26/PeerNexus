@@ -41,6 +41,8 @@ public final class RoomService implements AutoCloseable {
     void connect(List<URI> relays) throws java.io.IOException;
   }
 
+  private volatile long relayWaitMillis = 20_000;
+
   private static final class Tracked {
     final Room room;
     final Deque<Map<String, Object>> history = new ArrayDeque<>();
@@ -69,6 +71,33 @@ public final class RoomService implements AutoCloseable {
   }
 
   /**
+   * How long {@link #create} waits for this node's relay to connect: a node that has only just started is not connected
+   * for a moment.
+   *
+   * @param millis the longest wait; 0 does not wait
+   */
+  public void waitForRelay(long millis) {
+    this.relayWaitMillis = millis;
+  }
+
+  /** Whether the relay is connected, waiting up to the configured time for it. */
+  private boolean awaitRelay() {
+    long deadline = System.nanoTime() + relayWaitMillis * 1_000_000L;
+    while (!transport.isReady()) {
+      if (System.nanoTime() >= deadline) {
+        return false;
+      }
+      try {
+        Thread.sleep(25);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
    * The name used when none is given: not the name of the person using the computer, which nobody agreed to share.
    *
    * @return for example {@code Guest-4KQF}
@@ -90,7 +119,7 @@ public final class RoomService implements AutoCloseable {
     if (uris.isEmpty()) {
       throw new RoomException("A room needs a relay to be reached through: add one under relays in the settings");
     }
-    if (!transport.isReady()) {
+    if (!awaitRelay()) {
       throw new RoomException("This node is not connected to its relay yet; try again in a moment");
     }
     Room room = Room.create(identity, displayName == null ? defaultName() : displayName, roomName,
@@ -124,7 +153,7 @@ public final class RoomService implements AutoCloseable {
         throw new RoomException("The relay in the invitation could not be reached: " + e.getMessage(), e);
       }
     }
-    if (!transport.isReady()) {
+    if (!awaitRelay()) {
       throw new RoomException("This node is not connected to a relay yet; try again in a moment");
     }
     Room room = Room.join(parsed, identity, displayName == null ? defaultName() : displayName, transport, options);

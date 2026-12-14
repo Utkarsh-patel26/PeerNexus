@@ -58,7 +58,10 @@ class CliRoomIntegrationTest {
                 "Movie night", "--as", "Ada", "--config", hostConfig.toString()}), "cli-room-host");
             hostThread.start();
             try {
-                await().atMost(Duration.ofSeconds(60)).until(() -> text(hostOut).contains("Type a message"));
+                await().atMost(Duration.ofSeconds(60))
+                        .alias("the host prints its prompt")
+                        .until(() -> text(hostOut).contains("Type a message") || text(hostErr).contains("Error"));
+                assertThat(text(hostErr)).as("what the host printed to stderr").isEmpty();
                 String link = text(hostOut).lines().map(String::strip).filter(l -> l.startsWith("peernexus://room/"))
                         .findFirst().orElseThrow();
                 assertThat(text(hostOut)).contains("Room \"Movie night\" is open").contains("https://");
