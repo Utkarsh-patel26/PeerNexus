@@ -3666,15 +3666,11 @@ public class TorrentSession implements PeerControl, TransferView {
       return;
     }
 
-    // Extract block data
-    byte[] blockData = new byte[payload.length - 8];
-    System.arraycopy(payload, 8, blockData, 0, blockData.length);
-
     pieceContributors.computeIfAbsent(pieceIndex, k -> ConcurrentHashMap.newKeySet()).add(from);
 
     // Write to disk
     if (diskManager != null) {
-      diskManager.writeBlock(pieceIndex, begin, blockData);
+      diskManager.writeBlock(pieceIndex, begin, payload, 8, payload.length - 8); // the block, straight from the message
     }
 
     // Mark block as received and check if piece is complete

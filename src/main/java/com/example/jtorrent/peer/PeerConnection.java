@@ -31,6 +31,7 @@ public class PeerConnection implements AutoCloseable {
   private com.example.jtorrent.identity.NodeIdentity noiseIdentity;
   private byte[] noiseExpected;
   private volatile boolean punched;
+  private final byte[] receiveHeader = new byte[4];
   private volatile byte[] remoteNodeId;
   private volatile boolean encrypted;
   private EncryptionMode encryptionMode = EncryptionMode.DISABLED;
@@ -635,8 +636,8 @@ public class PeerConnection implements AutoCloseable {
     }
 
     try {
-      // Read length prefix (4 bytes)
-      byte[] lengthBytes = new byte[4];
+      // Read length prefix (4 bytes) into a buffer that lives as long as the connection (one thread receives)
+      byte[] lengthBytes = receiveHeader;
       readFullyWithBandwidth(lengthBytes, 0, 4);
 
       int length = ByteBuffer.wrap(lengthBytes).getInt();
@@ -652,11 +653,15 @@ public class PeerConnection implements AutoCloseable {
         throw new IOException("Invalid message length: " + length + " (stream out of sync)");
       }
 
-      // Read message data
-      byte[] messageData = new byte[length];
-      readFullyWithBandwidth(messageData, 0, length);
+      // Read the type, then the payload straight into the array the message will own (no copy of the block)
+      readFullyWithBandwidth(lengthBytes, 0, 1);
+      int type = lengthBytes[0] & 0xFF;
+      byte[] payload = new byte[length - 1];
+      if (payload.length > 0) {
+        readFullyWithBandwidth(payload, 0, payload.length);
+      }
 
-      Message message = Message.deserialize(messageData);
+      Message message = Message.adopting(type, payload);
 
       // Update state based on message type
       switch (message.type()) {

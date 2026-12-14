@@ -95,10 +95,24 @@ public class DiskManager implements AutoCloseable {
   }
 
   public void writeBlock(int pieceIndex, int offset, byte[] data) throws IOException {
+    writeBlock(pieceIndex, offset, data, 0, data.length);
+  }
+
+  /**
+   * Write part of an array to a block, without copying it first.
+   *
+   * @param pieceIndex the piece index
+   * @param offset the offset within the piece
+   * @param data the array that holds the block
+   * @param dataOffset where the block starts in the array
+   * @param length how many bytes the block has
+   * @throws IOException if the write fails
+   */
+  public void writeBlock(int pieceIndex, int offset, byte[] data, int dataOffset, int length) throws IOException {
     lock.writeLock().lock();
     try {
       long globalOffset = (long) pieceIndex * pieceLength + offset;
-      writeAtGlobalOffset(globalOffset, data);
+      writeAtGlobalOffset(globalOffset, data, dataOffset, length);
       PerformanceMetrics.shared().incrementCounter(PerformanceMetrics.DISK_WRITES);
 
       // Invalidate cache for this piece since it's being modified
@@ -204,9 +218,9 @@ public class DiskManager implements AutoCloseable {
    * @param data         the data to write
    * @throws IOException if write fails
    */
-  private void writeAtGlobalOffset(long globalOffset, byte[] data) throws IOException {
-    int dataOffset = 0;
-    int remaining = data.length;
+  private void writeAtGlobalOffset(long globalOffset, byte[] data, int start, int length) throws IOException {
+    int dataOffset = start;
+    int remaining = length;
     long currentGlobalOffset = globalOffset;
 
     long fileStartOffset = 0;

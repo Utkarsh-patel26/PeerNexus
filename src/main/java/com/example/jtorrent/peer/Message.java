@@ -46,6 +46,23 @@ public class Message {
     this.payload = payload != null ? payload.clone() : new byte[0];
   }
 
+  private Message(int type, byte[] payload, boolean owned) {
+    this.type = type;
+    this.payload = payload;
+  }
+
+  /**
+   * Create a message that takes over the payload array without copying it (the caller must not change it afterwards).
+   * Used for messages read off the network, where the array was allocated for this message alone.
+   *
+   * @param type message type
+   * @param payload message payload, owned by the message from now on
+   * @return the message
+   */
+  public static Message adopting(int type, byte[] payload) {
+    return new Message(type, payload, true);
+  }
+
   /**
    * Get the message type.
    *
