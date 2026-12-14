@@ -113,7 +113,8 @@ public final class ShareReceiver {
     });
     sessions.remember(hash, new com.example.jtorrent.persistence.DownloadList.Entry("link", linkText.strip(),
         saveDirectory.toAbsolutePath().toString()));
-    watchCompletion(hash, link.contentKey(), saveDirectory);
+    OUTCOMES.remove(hash); // what became of an earlier receive of this share no longer counts
+    watchCompletion(hash, link, saveDirectory);
     return hash;
   }
 
@@ -145,6 +146,39 @@ public final class ShareReceiver {
     }
   }
 
+  /** How many times a share whose data went bad on disk is downloaded again before the person is told. */
+  public static final int MAX_REPAIRS = 3;
+
+  /**
+   * After a chunk would not decrypt: find out whether pieces on this computer's disk went bad, and if so make the
+   * download fetch them again (the saved state is forgotten, so the next start checks every piece against the torrent's
+   * hashes and downloads the ones that do not match).
+   *
+   * @param torrent the share's torrent
+   * @param folder the folder the share was saved in
+   * @param failure what the decryption reported
+   * @param stateFile the download's saved state
+   * @param stopSession stops the download, so that it does not write its state again; run only when pieces are bad
+   * @return true when bad pieces were found and the state was reset; false when the pieces on disk are fine, which
+   *     means the data was bad when the sender made it and downloading again cannot help
+   * @throws java.io.IOException if the files cannot be read
+   */
+  public static boolean scheduleRepair(com.example.jtorrent.parser.TorrentFile torrent, Path folder,
+      PrivateCipher.AuthenticationException failure, Path stateFile, Runnable stopSession)
+      throws java.io.IOException {
+    if (failure.chunk() < 0 || failure.file() < 0) {
+      return false;
+    }
+    java.util.List<Integer> pieces = ShareRepair.piecesOfChunk(torrent, PrivateShareFiles.storedName(failure.file()),
+        failure.file(), failure.chunk());
+    if (ShareRepair.damagedPieces(torrent, folder, pieces).isEmpty()) {
+      return false;
+    }
+    stopSession.run();
+    java.nio.file.Files.deleteIfExists(stateFile);
+    return true;
+  }
+
   /**
    * Remove the encrypted copy of a private share once it has been decrypted.
    *
@@ -154,8 +188,10 @@ public final class ShareReceiver {
     PrivateShareFiles.delete(downloaded);
   }
 
-  private void watchCompletion(String hash, byte[] key, Path saveDirectory) {
+  private void watchCompletion(String hash, ShareLink link, Path saveDirectory) {
+    byte[] key = link.contentKey();
     java.util.concurrent.atomic.AtomicBoolean once = new java.util.concurrent.atomic.AtomicBoolean();
+    java.util.concurrent.atomic.AtomicInteger repairs = new java.util.concurrent.atomic.AtomicInteger();
     com.example.jtorrent.events.EventBus.getInstance().subscribe(
         com.example.jtorrent.events.TorrentStateChangedEvent.class, event -> {
           if (!hash.equals(java.util.HexFormat.of().formatHex(event.getInfoHash()))
@@ -174,7 +210,20 @@ public final class ShareReceiver {
               return;
             }
             Path downloaded = saveDirectory.resolve(name);
-            Outcome outcome = decrypt(downloaded, key, saveDirectory);
+            Outcome outcome;
+            try {
+              outcome = new Outcome(PrivateShareFiles.decrypt(downloaded, key, saveDirectory), null);
+            } catch (PrivateCipher.AuthenticationException e) {
+              if (session != null && session.getTorrentFile() != null && repairs.get() < MAX_REPAIRS
+                  && repair(hash, link, session, downloaded, e)) {
+                repairs.incrementAndGet();
+                once.set(false); // the next time the download completes, decrypt again
+                return;
+              }
+              outcome = new Outcome(null, e.getMessage());
+            } catch (java.io.IOException | RuntimeException e) {
+              outcome = new Outcome(null, e.getMessage());
+            }
             if (outcome.error() == null) {
               try {
                 sessions.removeTorrent(hash); // closes the files, so the encrypted copy can go
@@ -186,6 +235,30 @@ public final class ShareReceiver {
             OUTCOMES.put(hash, outcome);
           });
         });
+  }
+
+  private boolean repair(String hash, ShareLink link, TorrentSession session, Path downloaded,
+      PrivateCipher.AuthenticationException failure) {
+    try {
+      Path stateFile = Path.of(sessions.getConfig().getStateDirectory(), hash + ".state");
+      if (!scheduleRepair(session.getTorrentFile(), downloaded, failure, stateFile, () -> {
+        try {
+          sessions.stopTorrent(hash); // frees its place in the queue too, so that starting it again does something
+        } catch (Exception e) {
+          session.stop();
+        }
+      })) {
+        return false;
+      }
+      TorrentSession again = sessions.getSession(hash);
+      if (again != null) {
+        configure(again, link, sessions.senderPathsFor(link)); // the sender is dialled the way it was the first time
+      }
+      sessions.startTorrent(hash);
+      return true;
+    } catch (Exception e) {
+      return false;
+    }
   }
 
   /**

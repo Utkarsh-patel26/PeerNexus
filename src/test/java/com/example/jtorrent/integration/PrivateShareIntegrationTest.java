@@ -184,6 +184,42 @@ class PrivateShareIntegrationTest {
     }
 
     @Test
+    void aPieceThatWentBadOnTheRecipientsDiskAfterItWasCheckedIsDownloadedAgainAndTheShareStillOpens()
+            throws Exception {
+        Share share = sharePrivately();
+        ShareLink real = ShareLink.parse(linkTo(share));
+        String keyless = ShareLink.of(real.infoHash(), real.nodeId(), real.relays(), real.addresses(), real.name(),
+                real.size(), null).toPeerNexusUri();
+        Path out = Files.createDirectories(tempDir.resolve("downloads"));
+        String hash = new ShareReceiver(receiverSessions).receive(keyless, out);
+        await().atMost(Duration.ofSeconds(240)).until(() -> ShareReceiver.outcome(hash).isPresent());
+        Config receiverConfig = receiverSessions.getConfig();
+        receiverSessions.shutdown(); // every piece is recorded as complete; the encrypted files stay
+        Path biggest;
+        try (Stream<Path> walk = Files.walk(out)) {
+            biggest = walk.filter(Files::isRegularFile).max(java.util.Comparator.comparingLong(p -> p.toFile().length()))
+                    .orElseThrow();
+        }
+        try (java.io.RandomAccessFile file = new java.io.RandomAccessFile(biggest.toFile(), "rw")) {
+            file.seek(700_000);
+            int b = file.read();
+            file.seek(700_000);
+            file.write(b ^ 0xff); // a bad sector, a bit flip: the state file still says the piece is fine
+        }
+        receiverSessions = new TorrentSessionManager(receiverConfig);
+
+        String again = new ShareReceiver(receiverSessions).receive(linkTo(share), out);
+
+        await().atMost(Duration.ofSeconds(240)).until(() -> ShareReceiver.outcome(again).isPresent());
+        ShareReceiver.Outcome outcome = ShareReceiver.outcome(again).get();
+        assertThat(outcome.error()).as("the bad piece was fetched again").isNull();
+        for (Path source : files(folder)) {
+            Path copy = outcome.path().resolve(folder.relativize(source));
+            assertThat(Files.mismatch(source, copy)).as(folder.relativize(source).toString()).isEqualTo(-1L);
+        }
+    }
+
+    @Test
     void theKeyIsInNoLogLineAndNothingIsToldToTheDhtOrToTrackers() throws Exception {
         senderConfig.setPexEnabled(true);
         Config receiverConfig = config("receiver2", "127.0.0.4");

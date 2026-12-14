@@ -388,9 +388,32 @@ public final class Cli {
             }
         }
         if (session.isComplete() && link != null && link.contentKey() != null) {
-            com.example.jtorrent.share.ShareReceiver.Outcome outcome = com.example.jtorrent.share.ShareReceiver.decrypt(
-                    Path.of(config.getDownloadDirectory()).resolve(session.getName()), link.contentKey(),
-                    Path.of(config.getDownloadDirectory()));
+            Path downloaded = Path.of(config.getDownloadDirectory()).resolve(session.getName());
+            com.example.jtorrent.share.ShareReceiver.Outcome outcome = null;
+            for (int repairs = 0; outcome == null; repairs++) {
+                try {
+                    outcome = new com.example.jtorrent.share.ShareReceiver.Outcome(
+                            com.example.jtorrent.share.PrivateShareFiles.decrypt(downloaded, link.contentKey(),
+                                    Path.of(config.getDownloadDirectory())), null);
+                } catch (com.example.jtorrent.share.PrivateCipher.AuthenticationException e) {
+                    Path stateFile = Path.of(config.getStateDirectory(),
+                            session.getTorrentFile().infoHashHex() + ".state");
+                    if (repairs < com.example.jtorrent.share.ShareReceiver.MAX_REPAIRS
+                            && com.example.jtorrent.share.ShareReceiver.scheduleRepair(session.getTorrentFile(),
+                                    downloaded, e, stateFile, () -> { })) {
+                        err.println("A piece of the download went bad on this computer; fetching it again...");
+                        session.start(); // starts from the pieces that are still good
+                        if (!session.isComplete()) {
+                            err.println("Download did not complete.");
+                            return 1;
+                        }
+                        continue;
+                    }
+                    outcome = new com.example.jtorrent.share.ShareReceiver.Outcome(null, e.getMessage());
+                } catch (java.io.IOException | RuntimeException e) {
+                    outcome = new com.example.jtorrent.share.ShareReceiver.Outcome(null, e.getMessage());
+                }
+            }
             if (outcome.error() != null) {
                 err.println("Error: the download finished but could not be decrypted: " + outcome.error()
                         + ". Check that the whole link was copied.");

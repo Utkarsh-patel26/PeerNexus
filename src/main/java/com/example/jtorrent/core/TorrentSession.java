@@ -2319,8 +2319,8 @@ public class TorrentSession implements PeerControl, TransferView {
     }
 
     Set<InetSocketAddress> allowed = withoutBanned(dialOrder(initialPeers, localPeers, peers));
-    logger.info("Peer discovery complete: found %d total peer(s), %d after removing banned addresses",
-        peers.size(), allowed.size());
+    logger.info("Peer discovery complete: found %d total peer(s), %d after removing banned addresses (%d from the link)",
+        peers.size(), allowed.size(), initialPeers.size());
     return allowed;
   }
 
@@ -3025,7 +3025,15 @@ public class TorrentSession implements PeerControl, TransferView {
         announceCompletedOnce();
       }
       if (downloadState != null) {
+        boolean wasCompleted = downloadState.getStatus() == DownloadState.DownloadStatus.COMPLETED;
         changeStatus(DownloadState.DownloadStatus.COMPLETED);
+        if (wasCompleted && completeAtStart && torrentFile != null) {
+          // a restart that finds everything on disk: whoever waits for the data (a private share to decrypt) still
+          // has to hear that it is there, as the first completion may have been cut off before it could act
+          com.example.jtorrent.events.EventBus.getInstance().publish(
+              new com.example.jtorrent.events.TorrentStateChangedEvent(torrentFile.infoHash(),
+                  DownloadState.DownloadStatus.COMPLETED, DownloadState.DownloadStatus.COMPLETED));
+        }
       }
     }
 

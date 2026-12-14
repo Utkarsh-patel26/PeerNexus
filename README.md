@@ -683,6 +683,8 @@ upload to a server: the receiver downloads straight from your computer.
 | Found through | the link; the DHT and local network may also find the swarm by its hash | the link only; never announced to the DHT, peers, local network or a tracker |
 | Cost to the sender | none | an encrypted copy on disk (needs as much free space as the content) |
 | If the link leaks | anyone with it can download | anyone with the whole link can download and decrypt |
+| Playing a video while it downloads | yes | yes: the player asks for a range, and only the encrypted chunks that hold it are fetched, checked and decrypted |
+| A piece that goes bad on the recipient's disk | fetched again | fetched again (up to three times) when a chunk will not decrypt; if the pieces on disk are fine the sender's copy itself is damaged and the error says so |
 
 ### The "via" labels
 
