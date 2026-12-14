@@ -193,13 +193,14 @@ public final class MpvBackend implements PlayerBackend {
       Object detail = message.get("file_error");
       String text = "mpv could not play this file" + (detail == null ? "" : ": " + detail);
       loadFailure.set(text);
+      // announce first: the load that is waiting returns the moment a latch opens, and its caller then looks at the state
+      fire(new PlayerEvent.Failed(text));
+      setState(PlayerState.IDLE); // this file failed; the player can open another
       loaded.countDown();
       CountDownLatch waiting = restart.get();
       if (waiting != null) {
         waiting.countDown();
       }
-      fire(new PlayerEvent.Failed(text));
-      setState(PlayerState.IDLE); // this file failed; the player can open another
     }
   }
 

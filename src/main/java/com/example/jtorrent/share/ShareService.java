@@ -405,6 +405,7 @@ public final class ShareService {
    */
   public void unshare(String infoHash) throws IOException {
     Watched entry = find(infoHash);
+    com.example.jtorrent.core.TorrentSession running = sessions.getSession(infoHash);
     try {
       sessions.removeTorrent(infoHash);
     } catch (IllegalArgumentException e) {
@@ -414,11 +415,27 @@ public final class ShareService {
     }
     watched.remove(entry);
     persist();
+    awaitStopped(running);
     Files.deleteIfExists(entry.share().torrentFile());
     Files.deleteIfExists(Path.of(config.getStateDirectory()).resolve(infoHash + ".state"));
     if (entry.share().cache() != null && !PrivateShareFiles.delete(entry.share().cache())) {
       throw new IOException("The share was removed but its encrypted copy could not be deleted: "
           + entry.share().cache());
+    }
+  }
+
+  /** A session stopped during its start still creates files until it notices: wait for it before deleting any. */
+  private static void awaitStopped(com.example.jtorrent.core.TorrentSession session) throws IOException {
+    if (session == null) {
+      return;
+    }
+    try {
+      if (!session.awaitStartFinished(30, java.util.concurrent.TimeUnit.SECONDS)) {
+        throw new IOException("The share's session did not stop in time");
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IOException("Interrupted while the share stopped", e);
     }
   }
 

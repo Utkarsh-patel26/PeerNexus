@@ -215,6 +215,22 @@ public class TorrentSession implements PeerControl, TransferView {
   private static final long CHOKE_ROUND_MILLIS = 10_000;
   private final java.util.concurrent.CountDownLatch stopSignal = new java.util.concurrent.CountDownLatch(1);
 
+  private volatile boolean startEntered;
+  private final java.util.concurrent.CountDownLatch startReturned = new java.util.concurrent.CountDownLatch(1);
+
+  /**
+   * Wait for {@link #start()} to have returned. A session that is stopped in the middle of its start goes on until it
+   * notices, and may still create files; whoever deletes the session's files waits for this first.
+   *
+   * @param timeout how long to wait at most
+   * @param unit the unit of the timeout
+   * @return true if the start has returned or never began, false if it is still running
+   * @throws InterruptedException if the waiting thread is interrupted
+   */
+  public boolean awaitStartFinished(long timeout, java.util.concurrent.TimeUnit unit) throws InterruptedException {
+    return !startEntered || startReturned.await(timeout, unit);
+  }
+
   /**
    * Start the download session (blocking until complete or interrupted).
    *
@@ -224,6 +240,7 @@ public class TorrentSession implements PeerControl, TransferView {
     if (!running.compareAndSet(false, true)) {
       throw new IllegalStateException("Session already running");
     }
+    startEntered = true;
 
     try {
       logger.info("Starting torrent session");
@@ -272,6 +289,9 @@ public class TorrentSession implements PeerControl, TransferView {
             torrentFile.pieces().size());
       }
 
+      if (!running.get()) {
+        return; // stopped while the state was loading: no files are made for a session that is gone
+      }
       contentDir = chooseContentDir();
       boolean payloadToAdopt = !hadState && payloadOnDisk(contentDir);
       checkDiskSpace(contentDir);
@@ -318,6 +338,7 @@ public class TorrentSession implements PeerControl, TransferView {
 
     } finally {
       stop();
+      startReturned.countDown();
     }
   }
 

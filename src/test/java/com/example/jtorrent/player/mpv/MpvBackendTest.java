@@ -243,6 +243,37 @@ class MpvBackendTest {
     }
 
     @Test
+    void aFailedLoadDoesNotReturnBeforeTheFailureIsAnnouncedAndTheStateIsIdle() throws Exception {
+        mpv.failLoadsOf("broken", "unrecognized file format");
+        java.util.concurrent.CountDownLatch inListener = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        backend.subscribe(event -> {
+            if (event instanceof PlayerEvent.Failed) {
+                inListener.countDown();
+                try {
+                    release.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        });
+
+        CompletableFuture<Void> loading = CompletableFuture.runAsync(() -> {
+            try {
+                backend.load("http://x/broken.mkv", 0);
+            } catch (PlayerException expected) {
+                // the failure is what is asserted below
+            }
+        });
+        assertThat(inListener.await(10, TimeUnit.SECONDS)).isTrue();
+
+        await().during(Duration.ofMillis(300)).atMost(Duration.ofSeconds(5)).until(() -> !loading.isDone());
+        release.countDown();
+        loading.get(10, TimeUnit.SECONDS);
+        assertThat(backend.state()).isEqualTo(PlayerState.IDLE);
+    }
+
+    @Test
     void anErrorAnswerFromMpvBecomesAPlayerException() throws Exception {
         backend.load("http://x/1", 0);
         mpv.failCommand("set_property", "property unavailable");
