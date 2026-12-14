@@ -61,6 +61,7 @@ public final class ShareReceiver {
     session.setLinkSender(link.nodeId());
     session.setSenderPaths(paths);
     session.setPrivateShare(link.contentKey() != null);
+    session.setShareKey(link.contentKey());
   }
 
   /**

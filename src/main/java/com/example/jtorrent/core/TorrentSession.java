@@ -1872,6 +1872,26 @@ public class TorrentSession implements PeerControl, TransferView {
   }
 
   private volatile boolean privateShare;
+  private volatile byte[] shareKey;
+
+  /**
+   * The key of a private share being received, so its files can be read (streamed) before the download ends.
+   *
+   * @param key the 32-byte key from the link, or null
+   */
+  public void setShareKey(byte[] key) {
+    this.shareKey = key == null ? null : key.clone();
+  }
+
+  /**
+   * The key of a private share being received.
+   *
+   * @return a copy of the key, or null when this is not a private share that was received
+   */
+  public byte[] shareKey() {
+    byte[] key = shareKey;
+    return key == null ? null : key.clone();
+  }
 
   /**
    * Mark this session as one end of a private share: its info hash is kept out of the DHT, peer exchange, local

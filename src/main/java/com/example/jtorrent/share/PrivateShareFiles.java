@@ -138,6 +138,47 @@ public final class PrivateShareFiles {
     return bytes;
   }
 
+  /**
+   * The file of a share that is stored under this number.
+   *
+   * @param number 0 is the manifest, 1 the first file
+   * @return the name of the stored file
+   */
+  public static String storedName(int number) {
+    return fileName(number);
+  }
+
+  /** A file of the share as the manifest lists it. */
+  public record Entry(String path, long size) {
+  }
+
+  /**
+   * The files a decrypted manifest lists, in order (the first is file number 1).
+   *
+   * @param manifestJson the decrypted manifest
+   * @return the entries
+   * @throws IOException if the manifest cannot be read or lists something that is not acceptable
+   */
+  public static List<Entry> entriesOf(byte[] manifestJson) throws IOException {
+    Object parsed;
+    try {
+      parsed = Json.parse(new String(manifestJson, StandardCharsets.UTF_8));
+    } catch (RuntimeException e) {
+      throw new PrivateCipher.AuthenticationException("The share's manifest is not readable");
+    }
+    if (!(parsed instanceof Map<?, ?> map) || !(map.get("files") instanceof List<?> files) || files.size() > MAX_FILES) {
+      throw new IOException("The share's file list is not acceptable");
+    }
+    List<Entry> entries = new ArrayList<>();
+    for (Object item : files) {
+      if (!(item instanceof Map<?, ?> entry) || !(entry.get("size") instanceof Number size) || size.longValue() < 0) {
+        throw new IOException("The share's file list is not acceptable");
+      }
+      entries.add(new Entry(String.valueOf(entry.get("path")), size.longValue()));
+    }
+    return entries;
+  }
+
   private static String fileName(int number) {
     return String.format("%08d.pnx", number);
   }
@@ -212,6 +253,8 @@ public final class PrivateShareFiles {
         try (InputStream in = Files.newInputStream(encrypted);
             OutputStream sink = Files.newOutputStream(out)) {
           PrivateCipher.decrypt(key, i + 1, in, sink);
+        } catch (PrivateCipher.AuthenticationException e) {
+          throw new PrivateCipher.AuthenticationException(e.getMessage(), e.chunk(), i + 1);
         }
       }
       Files.move(single ? madeRoot.resolve(name) : madeRoot, target, StandardCopyOption.ATOMIC_MOVE);
@@ -237,6 +280,8 @@ public final class PrivateShareFiles {
     ByteArrayOutputStream plain = new ByteArrayOutputStream();
     try (InputStream in = Files.newInputStream(file)) {
       PrivateCipher.decrypt(key, 0, in, plain);
+    } catch (PrivateCipher.AuthenticationException e) {
+      throw new PrivateCipher.AuthenticationException(e.getMessage(), e.chunk(), 0);
     }
     Object parsed;
     try {

@@ -34,6 +34,8 @@ public final class PrivateCipher {
   /** A wrong key, or data that was changed after it was encrypted. */
   public static final class AuthenticationException extends IOException {
     private static final long serialVersionUID = 1L;
+    private final long chunk;
+    private final int file;
 
     /**
      * Create the exception.
@@ -41,7 +43,82 @@ public final class PrivateCipher {
      * @param message what to tell the person
      */
     public AuthenticationException(String message) {
+      this(message, -1);
+    }
+
+    /**
+     * Create the exception for a chunk that did not check out.
+     *
+     * @param message what to tell the person
+     * @param chunk the number of the chunk (0 is the first) that failed
+     */
+    public AuthenticationException(String message, long chunk) {
+      this(message, chunk, -1);
+    }
+
+    /**
+     * Create the exception for a chunk of a known file.
+     *
+     * @param message what to tell the person
+     * @param chunk the number of the chunk (0 is the first) that failed
+     * @param file the number of the file in the share (0 is the manifest), or -1 when not known
+     */
+    public AuthenticationException(String message, long chunk, int file) {
       super(message);
+      this.chunk = chunk;
+      this.file = file;
+    }
+
+    /**
+     * Which file of the share the failed chunk belongs to.
+     *
+     * @return the file number (0 is the manifest), or -1 when not known
+     */
+    public int file() {
+      return file;
+    }
+
+    /**
+     * Which chunk failed.
+     *
+     * @return the chunk number, or -1 when the data is cut off or the failure is not tied to a chunk
+     */
+    public long chunk() {
+      return chunk;
+    }
+  }
+
+  /**
+   * How many chunks a file of this size is stored in.
+   *
+   * @param plainLength the size of the file
+   * @return the number of chunks (an empty file has one)
+   */
+  public static long chunkCount(long plainLength) {
+    return Math.max(1, (plainLength + CHUNK - 1) / CHUNK);
+  }
+
+  /**
+   * Decrypt one chunk of a file, whichever chunk it is.
+   *
+   * @param shareKey the share key
+   * @param fileNumber the file's number
+   * @param chunk the chunk's number (0 is the first)
+   * @param last whether it is the file's last chunk
+   * @param ciphertext the chunk as stored (at most {@code CHUNK + TAG} bytes)
+   * @return the plaintext of the chunk
+   * @throws AuthenticationException if the key is wrong or the chunk was changed
+   */
+  public static byte[] decryptChunk(byte[] shareKey, int fileNumber, long chunk, boolean last, byte[] ciphertext)
+      throws AuthenticationException {
+    requireKey(shareKey);
+    if (ciphertext.length < TAG || ciphertext.length > CHUNK + TAG) {
+      throw new AuthenticationException("A chunk has the wrong size", chunk);
+    }
+    try {
+      return cipher(Cipher.DECRYPT_MODE, fileKey(shareKey, fileNumber), chunk, last).doFinal(ciphertext);
+    } catch (GeneralSecurityException e) {
+      throw new AuthenticationException("The key is wrong or the data was changed (chunk " + chunk + ")", chunk);
     }
   }
 
@@ -147,7 +224,7 @@ public final class PrivateCipher {
       try {
         out.write(cipher(Cipher.DECRYPT_MODE, key, index, last).doFinal(current, 0, currentLength));
       } catch (GeneralSecurityException e) {
-        throw new AuthenticationException("The key is wrong or the data was changed (chunk " + index + ")");
+        throw new AuthenticationException("The key is wrong or the data was changed (chunk " + index + ")", index);
       }
       if (last) {
         return;
