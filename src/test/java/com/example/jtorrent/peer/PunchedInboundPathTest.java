@@ -32,6 +32,19 @@ class PunchedInboundPathTest {
     }
 
     @Test
+    void aConnectionHandedOverFromAPunchIsMarkedBeforeItIsServed() throws Exception {
+        try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
+                Socket client = new Socket(InetAddress.getLoopbackAddress(), server.getLocalPort());
+                Socket accepted = server.accept()) {
+            boolean[] markedWhenServed = {false};
+
+            PunchedSockets.handOver(accepted, socket -> markedWhenServed[0] = PunchedSockets.isMarked(socket));
+
+            assertThat(markedWhenServed[0]).isTrue();
+        }
+    }
+
+    @Test
     void anOrdinaryIncomingConnectionIsNotShownAsPunched() throws Exception {
         assertThat(kindOfAccepted(false)).isEqualTo(PathKind.LAN);
     }

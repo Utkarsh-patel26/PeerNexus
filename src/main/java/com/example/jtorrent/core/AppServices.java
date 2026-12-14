@@ -197,7 +197,7 @@ public final class AppServices {
           Thread.ofVirtual().name("punch-respond").start(() -> {
             try {
               punch.respond(com.example.jtorrent.holepunch.PunchService.channel(session), java.time.Duration.ofSeconds(10))
-                  .ifPresent(punched -> sessions.serveInbound(com.example.jtorrent.net.PunchedSockets.mark(punched)));
+                  .ifPresent(punched -> com.example.jtorrent.net.PunchedSockets.handOver(punched, sessions::serveInbound));
             } catch (IOException | InterruptedException e) {
               if (e instanceof InterruptedException) {
                 Thread.currentThread().interrupt();

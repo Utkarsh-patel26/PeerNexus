@@ -30,6 +30,19 @@ class PunchRetryTest {
     }
 
     @Test
+    void aTryThatSucceedsStartsTheWaitsOverWhenTheLinkIsLostAgain() throws Exception {
+        List<Long> waits = new ArrayList<>();
+        boolean[] results = {false, false, true, false, false};
+        int[] next = {0};
+
+        PunchRetry.run(() -> next[0] < results.length, () -> results[next[0]++],
+            new RetryBackoff(2_000, 60_000, 0, new Random(1)), waits::add);
+
+        assertThat(waits).as("4 s was the next wait before the success; after it the wait is the first one again")
+            .containsExactly(2_000L, 4_000L, 2_000L, 4_000L);
+    }
+
+    @Test
     void theFirstRetryComesWellBeforeThirtySeconds() throws Exception {
         List<Long> waits = new ArrayList<>();
         int[] left = {2};

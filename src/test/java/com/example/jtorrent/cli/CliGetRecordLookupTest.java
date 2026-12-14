@@ -100,6 +100,32 @@ class CliGetRecordLookupTest {
     }
 
     @Test
+    void aLinkWithoutAnyRelayStillGetsPathsWhenADhtCanBeAsked() throws Exception {
+        DhtNode node = new DhtNode(DhtSettings.loopback().random(new Random(9_800)).requestTimeoutMillis(500));
+        nodes.add(node);
+        ShareLink link = ShareLink.of(new byte[20], new byte[32], List.of(), List.of(), "a.bin", 10L, null);
+        Config config = new Config();
+        config.setStateDirectory(tempDir.resolve("state3").toString());
+
+        assertThat(Cli.pathsTo(link, config, null, node)).isNotNull();
+    }
+
+    @Test
+    void onlyGetOpensADhtNodeAndOnlyWhenTheDhtIsOn() throws Exception {
+        Config on = new Config();
+        on.setDhtEnabled(true);
+        on.setDhtBootstrapNodes(List.of());
+        Config off = new Config();
+        off.setDhtEnabled(false);
+
+        assertThat(Cli.recordDhtFor(false, on)).as("a plain download asks no DHT for a record").isNull();
+        assertThat(Cli.recordDhtFor(true, off)).isNull();
+        DhtNode node = Cli.recordDhtFor(true, on);
+        assertThat(node).isNotNull();
+        node.close();
+    }
+
+    @Test
     void withoutADhtAndWithoutARelayInTheLinkThereAreNoPaths() throws Exception {
         ShareLink link = ShareLink.of(new byte[20], new byte[32], List.of(), List.of("203.0.113.5:6881"), "a.bin", 10L,
                 null);

@@ -61,6 +61,18 @@ class PrivateRangeReaderTest {
     }
 
     @Test
+    void severalSmallReadsInsideOneChunkFetchThatChunkOnce() throws Exception {
+        byte[] plain = plain(PrivateCipher.CHUNK * 2);
+        PrivateRangeReader reader = reader(encrypt(plain), plain.length);
+
+        reader.read(0, 100);
+        reader.read(5_000, 100);
+        reader.read(40_000, 100);
+
+        assertThat(reads).as("a player reads small ranges one after the other").hasSize(1);
+    }
+
+    @Test
     void aFileThatEndsExactlyOnAChunkBoundaryAndAnEmptyFileAreRead() throws Exception {
         byte[] exact = plain(PrivateCipher.CHUNK * 2);
         assertThat(reader(encrypt(exact), exact.length).read(0, exact.length)).isEqualTo(exact);
