@@ -389,31 +389,22 @@ public final class Cli {
         }
         if (session.isComplete() && link != null && link.contentKey() != null) {
             Path downloaded = Path.of(config.getDownloadDirectory()).resolve(session.getName());
-            com.example.jtorrent.share.ShareReceiver.Outcome outcome = null;
-            for (int repairs = 0; outcome == null; repairs++) {
-                try {
-                    outcome = new com.example.jtorrent.share.ShareReceiver.Outcome(
-                            com.example.jtorrent.share.PrivateShareFiles.decrypt(downloaded, link.contentKey(),
-                                    Path.of(config.getDownloadDirectory())), null);
-                } catch (com.example.jtorrent.share.PrivateCipher.AuthenticationException e) {
-                    Path stateFile = Path.of(config.getStateDirectory(),
-                            session.getTorrentFile().infoHashHex() + ".state");
-                    if (repairs < com.example.jtorrent.share.ShareReceiver.MAX_REPAIRS
-                            && com.example.jtorrent.share.ShareReceiver.scheduleRepair(session.getTorrentFile(),
-                                    downloaded, e, stateFile, () -> { })) {
-                        err.println("A piece of the download went bad on this computer; fetching it again...");
+            Path stateFile = Path.of(config.getStateDirectory(), session.getTorrentFile().infoHashHex() + ".state");
+            byte[] contentKey = link.contentKey();
+            Decrypted result = decryptWithRepair(
+                    () -> com.example.jtorrent.share.PrivateShareFiles.decrypt(downloaded, contentKey,
+                            Path.of(config.getDownloadDirectory())),
+                    failure -> com.example.jtorrent.share.ShareReceiver.scheduleRepair(session.getTorrentFile(),
+                            downloaded, failure, stateFile, () -> { }),
+                    () -> {
                         session.start(); // starts from the pieces that are still good
-                        if (!session.isComplete()) {
-                            err.println("Download did not complete.");
-                            return 1;
-                        }
-                        continue;
-                    }
-                    outcome = new com.example.jtorrent.share.ShareReceiver.Outcome(null, e.getMessage());
-                } catch (java.io.IOException | RuntimeException e) {
-                    outcome = new com.example.jtorrent.share.ShareReceiver.Outcome(null, e.getMessage());
-                }
+                        return session.isComplete();
+                    }, err);
+            if (result.downloadIncomplete()) {
+                err.println("Download did not complete.");
+                return 1;
             }
+            com.example.jtorrent.share.ShareReceiver.Outcome outcome = result.outcome();
             if (outcome.error() != null) {
                 err.println("Error: the download finished but could not be decrypted: " + outcome.error()
                         + ". Check that the whole link was copied.");
@@ -430,6 +421,51 @@ public final class Cli {
         }
         err.println("Download did not complete.");
         return 1;
+    }
+
+    /** What decrypting a received private share, and fetching a bad piece again, came to. */
+    record Decrypted(com.example.jtorrent.share.ShareReceiver.Outcome outcome, boolean downloadIncomplete) {
+    }
+
+    /** Decrypts the downloaded share. */
+    interface Decryptor {
+        Path decrypt() throws java.io.IOException;
+    }
+
+    /** Finds out whether a piece on this computer went bad and, if so, makes the session fetch it again. */
+    interface Repairer {
+        boolean schedule(com.example.jtorrent.share.PrivateCipher.AuthenticationException failure)
+                throws java.io.IOException;
+    }
+
+    /** Runs the session again; true when the download is complete afterwards. */
+    interface Refetch {
+        boolean completes() throws Exception;
+    }
+
+    /**
+     * Decrypt a downloaded private share. A chunk that will not decrypt may come from a piece that went bad on this
+     * computer: it is fetched again and the decryption tried once more, at most MAX_REPAIRS times.
+     */
+    static Decrypted decryptWithRepair(Decryptor decryptor, Repairer repairer, Refetch refetch,
+            java.io.PrintStream err) throws Exception {
+        for (int repairs = 0;; repairs++) {
+            try {
+                return new Decrypted(new com.example.jtorrent.share.ShareReceiver.Outcome(decryptor.decrypt(), null),
+                        false);
+            } catch (com.example.jtorrent.share.PrivateCipher.AuthenticationException e) {
+                if (repairs < com.example.jtorrent.share.ShareReceiver.MAX_REPAIRS && repairer.schedule(e)) {
+                    err.println("A piece of the download went bad on this computer; fetching it again...");
+                    if (!refetch.completes()) {
+                        return new Decrypted(null, true);
+                    }
+                    continue;
+                }
+                return new Decrypted(new com.example.jtorrent.share.ShareReceiver.Outcome(null, e.getMessage()), false);
+            } catch (java.io.IOException | RuntimeException e) {
+                return new Decrypted(new com.example.jtorrent.share.ShareReceiver.Outcome(null, e.getMessage()), false);
+            }
+        }
     }
 
     /** List the shares this node has made. */
