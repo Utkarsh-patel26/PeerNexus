@@ -49,4 +49,29 @@ class SharesPresenterTest {
         assertThat(SharesPresenter.details(info(ShareStatus.CONTENT_CHANGED, List.of(), false, ShareTerms.NONE)))
                 .anyMatch(line -> line.contains("Share it again"));
     }
+
+    @Test
+    void theLimitsChosenInTheWindowBecomeTheShareTerms() {
+        java.time.Clock clock = java.time.Clock.fixed(java.time.Instant.parse("2031-01-01T00:00:00Z"),
+                java.time.ZoneOffset.UTC);
+
+        assertThat(SharesPresenter.terms("No expiry", 0, clock)).isEqualTo(ShareTerms.NONE);
+        assertThat(SharesPresenter.terms("1 hour", 0, clock).expiresAt()).isEqualTo(java.time.Instant.parse("2031-01-01T01:00:00Z"));
+        assertThat(SharesPresenter.terms("1 day", 3, clock)).isEqualTo(
+                new ShareTerms(java.time.Instant.parse("2031-01-02T00:00:00Z"), 3));
+        assertThat(SharesPresenter.terms("7 days", 0, clock).expiresAt()).isEqualTo(java.time.Instant.parse("2031-01-08T00:00:00Z"));
+        assertThat(SharesPresenter.terms("30 days", 1, clock).expiresAt()).isEqualTo(java.time.Instant.parse("2031-01-31T00:00:00Z"));
+        assertThat(SharesPresenter.terms("No expiry", 5, clock)).isEqualTo(new ShareTerms(null, 5));
+        assertThat(SharesPresenter.EXPIRY_CHOICES).containsExactly("No expiry", "1 hour", "1 day", "7 days", "30 days");
+    }
+
+    @Test
+    void nonsenseLimitsAreRefusedWithAMessage() {
+        java.time.Clock clock = java.time.Clock.systemUTC();
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> SharesPresenter.terms("next year", 0, clock))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("next year");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> SharesPresenter.terms("1 day", -1, clock))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
 }

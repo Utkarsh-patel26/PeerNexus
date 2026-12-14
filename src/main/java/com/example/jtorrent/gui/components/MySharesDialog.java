@@ -29,6 +29,20 @@ public final class MySharesDialog {
   private final Button pause = new Button("Pause");
   private final Button resume = new Button("Resume");
   private final Button remove = new Button("Remove");
+  private final javafx.scene.control.ChoiceBox<String> expiry = new javafx.scene.control.ChoiceBox<>();
+  private final javafx.scene.control.Spinner<Integer> copies = new javafx.scene.control.Spinner<>(0, 100_000, 0);
+  private final Button setLimits = new Button("Set limits");
+
+  /** The limits chosen in the window; the new shares get them too. */
+  private com.example.jtorrent.share.ShareTerms chosenTerms() {
+    int count;
+    try {
+      count = Integer.parseInt(copies.getEditor().getText().trim()); // what was typed, even before Enter
+    } catch (NumberFormatException e) {
+      throw new IllegalArgumentException("Copies must be a whole number (0 for no limit)");
+    }
+    return SharesPresenter.terms(expiry.getValue(), count, java.time.Clock.systemUTC());
+  }
 
   /**
    * Create the dialog.
@@ -71,8 +85,24 @@ public final class MySharesDialog {
         create(chosen.toPath(), encrypted.isSelected());
       }
     });
+    expiry.getItems().setAll(SharesPresenter.EXPIRY_CHOICES);
+    expiry.getSelectionModel().selectFirst();
+    copies.setPrefWidth(90);
+    copies.setEditable(true);
+    setLimits.setOnAction(e -> {
+      com.example.jtorrent.share.ShareTerms terms;
+      try {
+        terms = chosenTerms(); // read on this thread: the controls belong to it
+      } catch (IllegalArgumentException ex) {
+        new Alert(Alert.AlertType.WARNING, ex.getMessage()).show();
+        return;
+      }
+      act(info -> services.shares().setTerms(info.infoHash(), terms));
+    });
     HBox buttons = new HBox(8, shareFile, shareFolder, encrypted, pause, resume, remove);
-    VBox root = new VBox(8, list, buttons, details);
+    HBox limits = new HBox(8, new javafx.scene.control.Label("Stops after:"), expiry,
+        new javafx.scene.control.Label("Copies (0 = no limit):"), copies, setLimits);
+    VBox root = new VBox(8, list, buttons, limits, details);
     root.setPadding(new Insets(12));
     VBox.setVgrow(list, javafx.scene.layout.Priority.ALWAYS);
     stage.setScene(new Scene(root, 640, 460));
@@ -102,17 +132,28 @@ public final class MySharesDialog {
     pause.setDisable(info == null || !SharesPresenter.canPause(info));
     resume.setDisable(info == null || !SharesPresenter.canResume(info));
     remove.setDisable(info == null);
+    setLimits.setDisable(info == null);
     details.setText(info == null ? "" : String.join("\n", SharesPresenter.details(info)));
   }
 
   /** Share a file or folder on a background thread and show the link to send when it is ready. */
   private void create(java.nio.file.Path path, boolean encrypted) {
+    com.example.jtorrent.share.ShareTerms terms;
+    try {
+      terms = chosenTerms();
+    } catch (IllegalArgumentException e) {
+      new Alert(Alert.AlertType.WARNING, e.getMessage()).show();
+      return;
+    }
     Thread.ofVirtual().name("share-create").start(() -> {
       try {
         ShareService shares = services.shares();
         com.example.jtorrent.share.Share share = shares.createShare(path,
             encrypted ? com.example.jtorrent.share.ShareOptions.encrypted()
                 : com.example.jtorrent.share.ShareOptions.defaults(), null).result().get();
+        if (terms != com.example.jtorrent.share.ShareTerms.NONE) {
+          shares.setTerms(share.infoHash(), terms);
+        }
         com.example.jtorrent.identity.NodeIdentity me = new com.example.jtorrent.identity.IdentityStore(
             java.nio.file.Path.of(services.config().getStateDirectory())).loadOrCreate();
         String link = shares.linksFor(share, me, services.linkRelays(), services.linkAddresses()).peerNexus();
