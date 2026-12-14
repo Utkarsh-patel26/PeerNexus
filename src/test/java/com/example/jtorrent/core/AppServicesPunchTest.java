@@ -17,7 +17,6 @@ import com.example.jtorrent.relay.RelaySession;
 import com.example.jtorrent.utp.UdpPort;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -50,9 +49,7 @@ class AppServicesPunchTest {
     }
 
     private static int freePort() throws Exception {
-        try (ServerSocket s = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
-            return s.getLocalPort();
-        }
+        return com.example.jtorrent.support.FreePorts.next();
     }
 
     @Test

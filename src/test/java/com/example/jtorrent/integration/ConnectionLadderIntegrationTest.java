@@ -26,7 +26,6 @@ import com.example.jtorrent.share.ShareReceiver;
 import com.example.jtorrent.share.SenderLocator;
 import com.example.jtorrent.share.SenderPaths;
 import java.net.InetAddress;
-import java.net.ServerSocket;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -67,9 +66,7 @@ class ConnectionLadderIntegrationTest {
     private java.util.function.Consumer<PieceCompletedEvent> pieceListener;
 
     private static int freePort() throws Exception {
-        try (ServerSocket s = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
-            return s.getLocalPort();
-        }
+        return com.example.jtorrent.support.FreePorts.next();
     }
 
     private Config config(String name, boolean withRelay) throws Exception {

@@ -4,7 +4,6 @@ import com.example.jtorrent.metadata.TorrentCreator;
 import com.example.jtorrent.parser.BencodeException;
 import com.example.jtorrent.parser.TorrentFile;
 import java.io.IOException;
-import java.net.ServerSocket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Random;
@@ -103,10 +102,8 @@ public final class TorrentFixture {
                 pieceLength);
     }
 
-    /** A TCP port that is free right now. */
+    /** A port that is free for TCP and UDP right now and was not handed out before in this run. */
     public static int freePort() throws IOException {
-        try (ServerSocket probe = new ServerSocket(0)) {
-            return probe.getLocalPort();
-        }
+        return FreePorts.next();
     }
 }
