@@ -1,0 +1,55 @@
+# systemd unit for a PeerNexus relay run from the jar (no Docker).
+#
+#   sudo install -d /opt/peernexus && sudo cp jtorrent-gui.jar /opt/peernexus/
+#   sudo cp peernexus-relay.service /etc/systemd/system/
+#   sudo cp relay.env.example /etc/peernexus-relay.env      # then edit it
+#   sudo systemctl daemon-reload && sudo systemctl enable --now peernexus-relay
+#
+# Put Caddy (see Caddyfile) in front for HTTPS on 443. The relay's WebSocket port (8443) listens on the same address as
+# its TCP port, so keep 8443 CLOSED in the firewall: only Caddy, on this machine, may reach it.
+[Unit]
+Description=PeerNexus relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/peernexus-relay.env
+Environment=PEERNEXUS_RELAY_WEB_SOCKET_PORT=8443
+Environment=PEERNEXUS_RELAY_TRUST_FORWARDED_FOR=true
+ExecStart=/usr/bin/java -XX:MaxRAMPercentage=60 -Djava.awt.headless=true -cp /opt/peernexus/jtorrent-gui.jar com.example.jtorrent.relay.RelayMain --bind 0.0.0.0 --tcp-port 7700 --http-port 7701
+Restart=on-failure
+RestartSec=5
+# SIGTERM makes the relay tell every node to move to a backup relay before it exits
+TimeoutStopSec=30
+
+# A relay needs the network and nothing else
+DynamicUser=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=no
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+UMask=0077
+LimitNOFILE=65536
+MemoryMax=768M
+
+[Install]
+WantedBy=multi-user.target

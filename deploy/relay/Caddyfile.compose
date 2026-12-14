@@ -1,0 +1,5 @@
+# The Caddyfile for docker-compose.yml: Caddy reaches the relay by its service name.
+# Replace relay.example.org with your DNS name (an A/AAAA record that points at this machine).
+relay.example.org {
+    reverse_proxy /relay relay:8443
+}

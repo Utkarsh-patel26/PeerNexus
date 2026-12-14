@@ -41,6 +41,7 @@
   - [CLI Commands](#3-cli-commands)
   - [Docker](#4-docker)
   - [Docker Compose (Staging)](#5-docker-compose-staging)
+- [Share files with anyone](#share-files-with-anyone)
 - [Running a relay](#running-a-relay)
 - [CLI Reference](#cli-reference)
 - [Configuration](#configuration)
@@ -643,6 +644,62 @@ The staging compose file pre-configures:
 
 ---
 
+## Share files with anyone
+
+PeerNexus can send a file or folder to someone who has nothing installed but PeerNexus and a link. No account, no
+upload to a server: the receiver downloads straight from your computer.
+
+### How it works
+
+1. You run `peernexus share <path>` (or Tools > My shares in the desktop application). The content is hashed and a
+   link is printed: `peernexus://s/...`.
+2. You send the link any way you like (chat, e-mail). The link holds your node's identity, your addresses, the relay
+   you use, and the hash of the content.
+3. The receiver opens the link (`peernexus get <link>`, or pastes it into Open Link, or clicks it once the link handler
+   is registered, see [packaging/README.md](packaging/README.md)). Every way of reaching you is tried at the same
+   time: your addresses in the link, a session through your relay, and a direct connection punched through both
+   routers. The first one to finish its encrypted handshake carries the transfer; a direct connection that opens later
+   takes over without restarting it.
+4. Everything between the two computers is encrypted (Noise, bound to the node identity in the link), and every piece
+   is checked against the hash. A relay forwards frames it cannot read.
+
+### What the sender must do
+
+- **Keep PeerNexus running** until the receiver has all of it. The desktop application says "safe to go offline" when
+  at least one recipient holds a complete copy and others can fetch from them.
+- **Set a relay** (`"relays": [...]` in `config.json`, see [Running a relay](#running-a-relay)) unless the receiver can
+  reach you directly. Without one the link works on the same network and where your router lets connections in
+  (UPnP/NAT-PMP, IPv6, a port forward). Run `peernexus doctor` to see which case you are in before you send anything.
+- Send the **whole** link.
+
+### Public and private shares
+
+| | Public (default) | Private (`share --private`) |
+|---|---|---|
+| Content on the wire | encrypted by the connection | encrypted by the connection **and** AES-256-GCM under a key that is only in the link |
+| Found through | the link; the DHT and local network may also find the swarm by its hash | the link only; never announced to the DHT, peers, local network or a tracker |
+| Cost to the sender | none | an encrypted copy on disk (needs as much free space as the content) |
+| If the link leaks | anyone with it can download | anyone with the whole link can download and decrypt |
+
+### The "via" labels
+
+While a transfer runs `get` prints, and the peer list shows, how the sender is being reached:
+
+| via | Meaning |
+|---|---|
+| LAN | the same local network |
+| direct IPv6 / direct IPv4 | a direct connection over the internet |
+| punched | a direct connection opened through both routers with the relay's help |
+| relay | everything goes through the relay: slower, limited by the relay's bandwidth settings |
+
+### Limits
+
+- A share link names one sender. If that computer is off and nobody else has the data, the link does nothing.
+- Networks that allow only web traffic (some colleges and offices) can still use a relay on port 443 (`https://`); a
+  network that blocks everything but an allow-list of sites cannot be crossed at all.
+- A relay's speed is capped by its settings (default 2 Mbit/s per node); most transfers move to a direct connection.
+- An expired or paused share (My shares) refuses new downloads; removing a share never deletes your files.
+
 ## Running a relay
 
 A relay lets two computers that cannot reach each other directly (home routers, company firewalls, mobile networks)
@@ -716,6 +773,37 @@ relay bound to `127.0.0.1` the raw TCP port is not reachable from outside; if yo
 a second relay process without `--bind`, or bind to the public address and let Caddy use `127.0.0.1` through a port
 mapping. To terminate TLS in the relay instead, create a PKCS12 file from the certificate and give it with
 `--tls-keystore` and `PEERNEXUS_RELAY_TLS_KEYSTORE_PASSWORD`.
+
+### One command: Docker Compose with Caddy on 443
+
+[`deploy/relay/docker-compose.yml`](deploy/relay/docker-compose.yml) runs the relay and Caddy together (Caddy gets and
+renews the certificate). On a VM with Docker:
+
+```bash
+git clone <this repository> && cd PeerNexus/deploy/relay
+sed -i 's/relay.example.org/your.dns.name/' Caddyfile.compose
+cp relay.env.example relay.env        # set the bandwidth caps you can afford
+docker compose up -d
+```
+
+Open **443/tcp**, **80/tcp** (certificate challenge), **7700/tcp** and **7700/udp** in the machine's firewall; keep 7701
+(metrics) and 8443 (the relay's WebSocket port, reachable by Caddy only) closed. Without Docker use the systemd unit
+[`peernexus-relay.service`](deploy/relay/peernexus-relay.service). Before announcing the address, go through
+[`deploy/relay/HARDENING.md`](deploy/relay/HARDENING.md).
+
+**Resources.** The relay needs little CPU and about 256-512 MB of memory for a few hundred nodes. What you pay for is
+bandwidth: every relayed byte is received and sent, so a 50 000 kbit/s total cap can use roughly 540 GB a day in each
+direction. Set `PEERNEXUS_RELAY_GLOBAL_KBPS` to what your allowance can carry.
+
+### Put your relay in the release build
+
+A build from source has no relay. A release build can carry yours so users change nothing: in the repository's
+Settings > Secrets and variables > Actions > Variables, add `PEERNEXUS_RELAYS` with a JSON list, for example
+`["https://relay.example.org", "tcp://203.0.113.9:7700"]`, then push a `v*` tag. The release workflow adds
+`{"relays": [...]}` to the jar as `release-config.json` after the tests have run. To do the same by hand:
+`jar uf target/jtorrent-gui.jar -C <folder holding release-config.json> release-config.json`.
+
+A user's own `relays` in `config.json` always replaces it.
 
 ### Several relays
 
