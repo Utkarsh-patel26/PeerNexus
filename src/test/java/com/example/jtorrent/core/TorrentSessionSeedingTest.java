@@ -127,6 +127,40 @@ class TorrentSessionSeedingTest {
 
     @Test
     @Timeout(120)
+    void aPeerThatSaysItIsInterestedGetsAFreeSlotAtOnceWithoutWaitingForTheTenSecondRound() throws Exception {
+        try (FakeHttpTracker tracker = new FakeHttpTracker().withInterval(1800)) {
+            Path source = Files.createDirectories(tempDir.resolve("src"));
+            TorrentFixture fixture = TorrentFixture.create(source, PIECES, PIECE, tracker.announceUrl());
+            try (FakeSeeder seeder = new FakeSeeder(fixture.torrent.infoHash(), fixture.content, PIECE)) {
+                tracker.returningPeers(seeder.address());
+                Config config = config(Files.createDirectories(tempDir.resolve("state")), true);
+                config.setUploadSlots(1);
+                ManualPeriodic chokeTimer = new ManualPeriodic();
+                TorrentSession session = new TorrentSession(fixture.torrentPath.toUri(),
+                        tempDir.resolve("downloads"), config, Logger.getLogger("at-once"), chokeTimer);
+                run(session);
+                await().atMost(Duration.ofSeconds(60)).until(() -> tracker.events().contains("completed"));
+
+                try (FakeLeecher first = new FakeLeecher(fixture.torrent.infoHash(), config.getPort(), "127.0.0.2");
+                        FakeLeecher second = new FakeLeecher(fixture.torrent.infoHash(), config.getPort(),
+                                "127.0.0.3")) {
+                    first.sendInterested();
+                    // the choke round is never fired in this test: the unchoke must not wait for it
+                    await().atMost(Duration.ofSeconds(30)).until(first::isUnchoked);
+                    first.request(0, 0, PIECE);
+                    await().atMost(Duration.ofSeconds(30)).until(() -> first.bytesReceived() == PIECE);
+
+                    second.sendInterested();
+                    await().during(Duration.ofSeconds(2)).atMost(Duration.ofSeconds(10))
+                            .until(() -> !second.isUnchoked());
+                }
+                session.stop();
+            }
+        }
+    }
+
+    @Test
+    @Timeout(120)
     void theConfiguredNumberOfUploadSlotsPlusOneOptimisticSlotAreUnchoked() throws Exception {
         try (FakeHttpTracker tracker = new FakeHttpTracker().withInterval(1800)) {
             Path source = Files.createDirectories(tempDir.resolve("src"));

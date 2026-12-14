@@ -43,6 +43,7 @@ nothing useful was written first, so the RED is an assertion and not a compile e
 | `034d3f9` | N14 My shares | no stub RED (written with the code); proved by mutants: root check without prefix test, expiry off by one, max-copies off by one, copy detection by cardinality, restore starting paused shares, resume allowed for changed content | 1935 unit + 43 IT, 0 failed, 0 skipped |
 | 1124ee3 | N15 private shares | no stub RED (written with the code); proved by mutants: last-chunk flag dropped, nonce not per chunk, one key for every file, `..` allowed in a name, size check removed, DHT lookup before metadata, key left out of the link, receiver not private before metadata | unit 1958 + 49 integration; the one failure, ConnectionLadder "drops" (a piece announced twice, an end-game race), is fixed in 2606ba4 |
 
+| PENDING16 | N16 performance: the first byte of a share waited up to 10 s for the unchoke round; one connection was capped at about 3 MiB/s by a 5 ms pause after every received block | `DownloadSpeedTest` (new): `[MiB/s over one loopback connection] Expecting actual: 2.4 to be greater than: 6.0` with the pause restored as a mutant; `TorrentSessionSeedingTest` (new test): `ConditionTimeout` with the immediate unchoke removed as a mutant. No stub RED for the stress test (it measures) | PENDINGCOUNT16 |
 ## N0a, N0b notes
 
 - **N0a.** A multi-file torrent is saved in `<output>/<torrent name>/`. The name is made a safe folder name (no
@@ -191,3 +192,28 @@ Mutants killed (each in its own targeted run under `timeout 300`, file restored 
 ## N8: Noise transport
 
 Mutants killed: the listener ignoring the Noise magic (the handshake is then misread: `A frame of 28552 bytes is longer than 1024`), the NodeId binding not checked, no rekey on receive (2 tests), HKDF counter byte, nonce byte order, DH roles (both vectors), the link's sender dialled in plaintext. Equivalent: the explicit expected-NodeId comparison after IK (the binding check already refuses any other NodeId). Bug found: `PeriodicRunner.system()` stopped a schedule for good after one failing run; one `ListenerDemuxTest` run had no choking round for 60 s after the first Noise peer (not reproduced in five later runs; the hardened runner logs any failure from now on).
+
+
+## N16: performance and stress
+
+`SharePerformanceStressTest` (run with `-Pstress`; it appends to `target/perf-report.txt`, or the file named by `-Dperf.report`). One developer laptop (Windows 11, Java 21, loopback only, two other JVMs of the editor running), `-Xmx1536m` for the test JVM. Final run, 6 tests, 0 failures, 439 s:
+
+| Measure | Result |
+|---|---|
+| Hashing a 1 GiB file when sharing | 969 MiB/s (`sha1sum` on the same machine and size: 415 MiB/s, 2.5 s; the JVM's SHA-1 intrinsics win) |
+| Hashing a 4 GiB sparse file | 3.6 s |
+| Direct, loopback, sender capped at 16 MiB/s | 16.1 MiB/s (101% of the cap), first byte after 0.19 s |
+| Through the relay (relay with no bandwidth limit of its own), same cap | 16.1 MiB/s, first byte after 0.30 s |
+| 4 GiB sparse file, direct, no cap | 20 MiB/s, 210 s |
+| 4 GiB sparse file, relay, no cap | 26 MiB/s, 157 s (the order of the two is not meaningful: both are limited by the single test JVM running sender, relay and receiver) |
+| Heap growth during both 4 GiB transfers | 312 MiB (limit asserted: 700 MiB) |
+| 1000 files (11.8 MB in total) | shared in 0.38 s, received in 4.0 s, every file byte for byte |
+| 10 recipients at once, one sender | all complete in 14.1 s, 91 MiB/s aggregate |
+| Allocation on the receive path | 9.9 bytes allocated per payload byte (a number to watch, not a limit; the first run measured 20) |
+
+Two real findings, both fixed:
+
+1. **A share's first byte waited for the next 10-second unchoke round.** A peer that said it was interested was unchoked only at the round. First byte on loopback: 10.1 s direct and 20 s through the relay. A peer that declares interest now gets a free upload slot at once; further peers still wait for the round, which stays in charge of who keeps a slot. First byte is now 0.2 to 0.3 s.
+2. **One connection could not carry more than about 3 MiB/s whatever the link.** The download loop slept 5 ms after every received message, 200 blocks a second of 16 KiB. The sleep now happens only when nothing arrived. Direct throughput on loopback went from 2.4 MiB/s to the 16 MiB/s cap (the cap was the limit, so the true ceiling is higher: the 4 GiB run shows 20 to 26 MiB/s with everything on one JVM).
+
+Not fixed, recorded: a relay running with its default per-node cap (2000 kbit/s) carries 1.7 MiB/s, which is the cap and not a defect; the upgrade from the relay to a direct connection took about 50 s in the first run (the first punch attempt fails on the loopback emulation and the next is tried 30 s later: `SenderPaths.through` uses a flat 30 s retry); the two JVMs of the editor on the test machine add noise, so the numbers are indicative, not a benchmark.

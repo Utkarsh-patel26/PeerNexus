@@ -27,7 +27,7 @@ Audit taken at commit `deb5b66`.
 | N13 reachability doctor | Done (CLI, REST, GUI menu and status bar) | `79a9004` |
 | N14 My shares | Done (REST, CLI, GUI window) | `034d3f9` |
 | N15 Private shares | Done (sender, receiver, CLI, REST, GUI); Range reads of private files not done | 1124ee3 |
-| N16 performance | Not started (one 2 GiB hashing stress test from N2) | |
+| N16 performance | Done: numbers in SHARE_REPORT.md; two bottlenecks found and fixed (10 s unchoke wait, 5 ms pause per block). Open: flat 30 s retry of a failed punch | PENDING16 |
 | Installer pipeline | Not started | |
 | N17 docs and relay deploy files | Not started (only `packaging/README.md`) | |
 | N18 real-world plan, `doctor --report` | Not started | |

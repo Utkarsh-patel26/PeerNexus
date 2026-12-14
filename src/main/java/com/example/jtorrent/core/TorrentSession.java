@@ -2491,6 +2491,26 @@ public class TorrentSession implements PeerControl, TransferView {
     logger.info("Started choking rounds (6 regular + 1 optimistic unchoke)");
   }
 
+  /**
+   * A peer that has just said it is interested gets a free upload slot at once instead of at the next ten-second
+   * round: someone who opened a share link would otherwise wait up to ten seconds for the first byte. Peers beyond the
+   * slots still wait for the round, which stays in charge of who keeps a slot.
+   */
+  private void unchokeAtOnceIfSlotFree(String peerId, PeerConnection connection) {
+    if (!running.get() || currentlyUnchokedPeers.size() >= config.getUploadSlots()
+        || !currentlyUnchokedPeers.add(peerId)) {
+      return;
+    }
+    try {
+      connection.send(new Message(Message.UNCHOKE));
+      transferStats.recordPeerUnchoked();
+      logger.info("[UPLOAD] Unchoked %s at once (free upload slot)", peerId);
+    } catch (IOException e) {
+      currentlyUnchokedPeers.remove(peerId);
+      logger.debug("Failed to unchoke %s: %s", peerId, e.getMessage());
+    }
+  }
+
   /** One unchoke round: tit-for-tat while downloading, by upload rate once seeding. */
   private void runChokeRound() {
     if (!running.get()) {
@@ -2680,6 +2700,7 @@ public class TorrentSession implements PeerControl, TransferView {
             case Message.INTERESTED:
               logger.info("[UPLOAD] Incoming peer %s is INTERESTED", remoteAddress);
               finalChokerStats.setPeerInterested(true);
+              unchokeAtOnceIfSlotFree(peerIdStr, finalPeer);
               break;
 
             case Message.NOT_INTERESTED:
@@ -3363,9 +3384,11 @@ public class TorrentSession implements PeerControl, TransferView {
           // This loop only receives and processes messages
 
           // Check for incoming messages
+          boolean handledMessage = false;
           try {
             Message incomingMsg = peer.receive();
             if (incomingMsg != null) {
+              handledMessage = true;
 
               if (incomingMsg.type() == Message.PIECE) {
                 // SUCCESS! We got a piece block
@@ -3520,8 +3543,11 @@ public class TorrentSession implements PeerControl, TransferView {
             }
           }
 
-          // Very small delay to prevent busy-waiting but keep loop fast
-          Thread.sleep(5);
+          // A pause only when nothing arrived: pausing after every message capped a connection at about 200 blocks
+          // (3 MiB) a second however fast the link was
+          if (!handledMessage) {
+            Thread.sleep(5);
+          }
 
         } catch (InterruptedException e) {
           Thread.currentThread().interrupt();
