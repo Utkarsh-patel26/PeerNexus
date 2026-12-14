@@ -166,8 +166,9 @@ public final class MpvBackend implements PlayerBackend {
     switch (String.valueOf(event)) {
       case "property-change" -> propertyChanged(message);
       case "file-loaded" -> {
-        loaded.countDown();
+        // the state first: load() returns as soon as the latch opens and its caller reads the state
         setState(paused ? PlayerState.PAUSED : PlayerState.PLAYING);
+        loaded.countDown();
         fire(new PlayerEvent.Loaded(durationMillis));
       }
       case "playback-restart" -> {

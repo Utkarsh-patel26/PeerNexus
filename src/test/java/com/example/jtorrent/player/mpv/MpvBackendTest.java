@@ -45,6 +45,37 @@ class MpvBackendTest {
     }
 
     @Test
+    void loadDoesNotReturnBeforeTheStateIsPausedForEveryoneWhoListens() throws Exception {
+        java.util.concurrent.CountDownLatch inListener = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        backend.subscribe(event -> {
+            if (event instanceof PlayerEvent.StateChanged changed && changed.state() == PlayerState.PAUSED) {
+                inListener.countDown();
+                try {
+                    release.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        });
+
+        CompletableFuture<Void> loading = CompletableFuture.runAsync(() -> {
+            try {
+                backend.load("http://x/1", 0);
+            } catch (PlayerException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        assertThat(inListener.await(10, TimeUnit.SECONDS)).isTrue();
+
+        // the state is being announced: load must still be waiting for that, or its caller reads LOADING
+        await().during(Duration.ofMillis(300)).atMost(Duration.ofSeconds(5)).until(() -> !loading.isDone());
+        release.countDown();
+        loading.get(10, TimeUnit.SECONDS);
+        assertThat(backend.state()).isEqualTo(PlayerState.PAUSED);
+    }
+
+    @Test
     void loadingOpensTheFilePausedAndReportsItsLengthAndTracks() throws Exception {
         backend.load("http://127.0.0.1:1/stream/abc/0", 0);
 
