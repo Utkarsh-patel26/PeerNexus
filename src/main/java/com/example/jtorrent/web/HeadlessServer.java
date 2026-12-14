@@ -47,6 +47,7 @@ public class HeadlessServer {
                 com.example.jtorrent.logging.PerformanceMetrics.shared()));
         router.setManagement(new ManagementController(services));
         router.setShares(new ShareController(services));
+        router.setPlayer(new PlayerController(services.player()));
         AuthManager authManager = new AuthManager(config.getWebPassword());
 
         this.webServer = new WebServer(config, router, authManager, sessionManager::getAllSessions);

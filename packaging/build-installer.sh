@@ -41,13 +41,21 @@ common=(
   --dest "$root/$out"
 )
 
+# mpv for the installers of Windows and macOS (from packaging/mpv-sources.txt, checked against its sha256); the Linux
+# packages depend on the distribution's mpv instead. No pinned source, no bundle: the app then finds mpv elsewhere.
+if [ "${PEERNEXUS_BUNDLE_MPV:-1}" = 1 ]; then
+  content="$("$here/fetch-mpv.sh" "$stage/mpv-work")"
+  [ -z "$content" ] || common+=(--app-content "$content/mpv")
+fi
+
 case "$(uname -s)" in
   Linux)
     cp "$here/linux/jpackage.desktop" "$stage/resources/PeerNexus.desktop"
     for type in deb rpm; do
       command -v rpmbuild >/dev/null 2>&1 || [ "$type" = deb ] || { echo "no rpmbuild: skipping the .rpm"; continue; }
       jpackage "${common[@]}" --type "$type" --resource-dir "$stage/resources" \
-        --linux-shortcut --linux-menu-group "Network;FileTransfer" --install-dir /opt
+        --linux-shortcut --linux-menu-group "Network;FileTransfer" --install-dir /opt \
+        --linux-package-deps mpv
     done
     ;;
   Darwin)

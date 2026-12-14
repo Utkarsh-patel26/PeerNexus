@@ -1,0 +1,8 @@
+# Where the installers get the mpv they bundle. One line per system: <system> <url> <sha256> <archive type>
+# The build refuses a download whose sha256 differs. A line with no sha256 is not used (the installer is then built
+# without mpv, and the app looks for mpv on the PATH or in PEERNEXUS_MPV, see "Watch while downloading" in the README).
+# Windows: the build mpv.io links to (shinchiro), mpv 0.42.0, checked on 2026-12-14.
+windows https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/mpv-x86_64-20261210-git-afd386480c.7z f91b579ecbbf620c7dcd4de100e5a79589fb5ea224e9d2e95c78c792d5eea63a 7z
+# macOS: mpv.io points to the stolendata builds (laboratory.stolendata.net/~djinn/mpv_osx/). Not pinned yet: put the
+# url and the sha256 of the build you checked here to bundle it.
+macos - - -

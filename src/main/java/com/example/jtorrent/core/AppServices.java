@@ -559,6 +559,20 @@ public final class AppServices {
     return streaming != null && streaming.getPort() > 0;
   }
 
+  private com.example.jtorrent.player.PlayerService player;
+
+  /**
+   * The player: plays a file of a download while it is still downloading.
+   *
+   * @return the player service
+   */
+  public synchronized com.example.jtorrent.player.PlayerService player() {
+    if (player == null) {
+      player = com.example.jtorrent.player.PlayerService.standard(this::streaming, sessions::getSession);
+    }
+    return player;
+  }
+
   /**
    * The stream server for media players, started on the configured port the first time it is asked for.
    *
@@ -635,6 +649,9 @@ public final class AppServices {
     if (punchService != null) {
       punchService.close();
       punchService = null;
+    }
+    if (player != null) {
+      player.close();
     }
     if (streaming != null) {
       streaming.stop();

@@ -1,0 +1,5 @@
+This folder holds mpv (https://mpv.io), a separate program that PeerNexus starts to play video and audio.
+mpv is free software under the GNU GPL v2 or later (the build used here is GPL); its source is at
+https://github.com/mpv-player/mpv and the build recipe of the binaries at the address it was downloaded from.
+PeerNexus does not link mpv: it starts it as its own process and talks to it over a pipe. You may delete this folder;
+PeerNexus then uses an mpv from the PATH or from the PEERNEXUS_MPV variable, or plays what the JavaFX player can.

@@ -964,6 +964,12 @@ public class TorrentSession implements PeerControl, TransferView {
       }
 
       @Override
+      public boolean hasPiece(int pieceIndex) {
+        PieceManager manager = pieceManager;
+        return manager != null && manager.getPieceState(pieceIndex) == PieceState.COMPLETE;
+      }
+
+      @Override
       public byte[] readBlock(int pieceIndex, int offset, int length) throws IOException {
         DiskManager disk = diskManager;
         if (disk == null) {

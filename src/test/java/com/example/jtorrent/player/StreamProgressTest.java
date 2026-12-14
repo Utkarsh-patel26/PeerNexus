@@ -1,0 +1,82 @@
+package com.example.jtorrent.player;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.within;
+
+import com.example.jtorrent.streaming.StreamProgress;
+import com.example.jtorrent.support.DiskStreamSource;
+import com.example.jtorrent.support.TorrentFixture;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/** A 10-piece file: what is on disk becomes ranges for the seek bar and a percentage for "buffering". */
+class StreamProgressTest {
+
+    private static final int PIECE = 16_384;
+
+    @TempDir
+    Path tempDir;
+
+    private DiskStreamSource source;
+
+    @AfterEach
+    void tearDown() throws Exception {
+        if (source != null) {
+            source.close();
+        }
+    }
+
+    private StreamProgress progress() throws Exception {
+        TorrentFixture fixture = TorrentFixture.create(Files.createDirectories(tempDir.resolve("src")), 10, PIECE,
+                "http://127.0.0.1:9/announce");
+        source = new DiskStreamSource(fixture, tempDir.resolve("dl"));
+        return new StreamProgress(source, 0);
+    }
+
+    @Test
+    void separateRunsOfDownloadedPiecesAreSeparateRangesAndTouchingPiecesAreOne() throws Exception {
+        StreamProgress progress = progress();
+        for (int piece : new int[] {0, 1, 2, 5, 9}) {
+            source.complete(piece);
+        }
+
+        List<double[]> ranges = progress.downloadedFractions();
+
+        assertThat(ranges).hasSize(3);
+        assertThat(ranges.get(0)[0]).isEqualTo(0.0);
+        assertThat(ranges.get(0)[1]).isCloseTo(0.3, within(1e-9));
+        assertThat(ranges.get(1)[0]).isCloseTo(0.5, within(1e-9));
+        assertThat(ranges.get(1)[1]).isCloseTo(0.6, within(1e-9));
+        assertThat(ranges.get(2)[1]).isCloseTo(1.0, within(1e-9));
+        assertThat(progress.fractionComplete()).isCloseTo(0.5, within(1e-9));
+    }
+
+    @Test
+    void nothingDownloadedGivesNoRangesAndEverythingGivesOne() throws Exception {
+        StreamProgress progress = progress();
+        assertThat(progress.downloadedFractions()).isEmpty();
+        assertThat(progress.fractionComplete()).isZero();
+
+        source.completeAll();
+
+        assertThat(progress.downloadedFractions()).hasSize(1);
+        assertThat(progress.fractionComplete()).isCloseTo(1.0, within(1e-9));
+    }
+
+    @Test
+    void thePercentageIsTheShareOfTheNextPiecesThatAreThere() throws Exception {
+        StreamProgress progress = progress();
+        source.complete(4);
+        source.complete(5);
+
+        assertThat(progress.percentReady(4L * PIECE + 10, 4)).as("pieces 4 to 7, two of four").isEqualTo(50);
+        assertThat(progress.percentReady(0, 4)).as("pieces 0 to 3, none").isZero();
+        assertThat(progress.percentReady(4L * PIECE, 2)).isEqualTo(100);
+        assertThat(progress.percentReady(9L * PIECE, 8)).as("the window stops at the end of the file").isZero();
+        assertThat(progress.percentReady(1L << 40, 4)).as("past the end counts as the last piece").isZero();
+    }
+}

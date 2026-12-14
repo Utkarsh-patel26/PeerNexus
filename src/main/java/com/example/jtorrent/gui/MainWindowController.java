@@ -175,6 +175,7 @@ public class MainWindowController {
     filesTab.setClosable(false);
     fileListPanel = new FileListPanel();
     fileListPanel.setStreamingProvider(services::streaming);
+    fileListPanel.setPlayer(services.player());
     filesTab.setContent(fileListPanel);
     tabPane.getTabs().add(filesTab);
 

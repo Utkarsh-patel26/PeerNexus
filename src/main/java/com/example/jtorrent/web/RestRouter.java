@@ -90,6 +90,24 @@ public class RestRouter {
     }
 
     /**
+     * Add the player routes.
+     *
+     * @param controller the player controller
+     */
+    public void setPlayer(PlayerController controller) {
+        register("GET", "/api/player", (ex, p) -> controller.state());
+        register("POST", "/api/player/play", (ex, p) -> controller.play(readBody(ex)));
+        register("POST", "/api/player/pause", (ex, p) -> controller.pause());
+        register("POST", "/api/player/resume", (ex, p) -> controller.resume());
+        register("POST", "/api/player/stop", (ex, p) -> controller.stop());
+        register("POST", "/api/player/seek", (ex, p) -> controller.seek(readBody(ex)));
+        register("POST", "/api/player/speed", (ex, p) -> controller.speed(readBody(ex)));
+        register("POST", "/api/player/volume", (ex, p) -> controller.volume(readBody(ex)));
+        register("POST", "/api/player/audio", (ex, p) -> controller.audio(readBody(ex)));
+        register("POST", "/api/player/subtitle", (ex, p) -> controller.subtitle(readBody(ex)));
+    }
+
+    /**
      * Add the "My shares" routes.
      *
      * @param controller the shares controller

@@ -32,6 +32,7 @@ public class FileListPanel extends BorderPane {
     private Timeline refreshTimeline;
     private boolean filesLoaded = false;
     private StreamingProvider streamingProvider;
+    private com.example.jtorrent.player.PlayerService player;
 
     /** Gives the stream server, starting it if needed (it can move to another port when the settings change). */
     @FunctionalInterface
@@ -89,9 +90,16 @@ public class FileListPanel extends BorderPane {
         fileTable.getColumns().addAll(List.of(nameCol, sizeCol, progressCol, priorityCol));
         fileTable.setItems(files);
 
+        MenuItem play = new MenuItem("Play");
+        play.setOnAction(e -> playSelected());
         MenuItem stream = new MenuItem("Stream");
         stream.setOnAction(e -> streamSelected());
-        fileTable.setContextMenu(new ContextMenu(stream));
+        fileTable.setContextMenu(new ContextMenu(play, stream));
+        fileTable.setOnMouseClicked(e -> {
+            if (e.getClickCount() == 2 && fileTable.getSelectionModel().getSelectedItem() != null) {
+                playSelected();
+            }
+        });
 
         VBox.setVgrow(fileTable, Priority.ALWAYS);
         setCenter(fileTable);
@@ -105,6 +113,36 @@ public class FileListPanel extends BorderPane {
      */
     public void setStreamingProvider(StreamingProvider provider) {
         this.streamingProvider = provider;
+    }
+
+    /**
+     * Where the Play action gets the player.
+     *
+     * @param player the player
+     */
+    public void setPlayer(com.example.jtorrent.player.PlayerService player) {
+        this.player = player;
+    }
+
+    /** Play the selected file (the biggest playable one if none is selected) in the player window. */
+    private void playSelected() {
+        TorrentFile torrentFile = session == null ? null : session.getTorrentFile();
+        if (player == null || torrentFile == null) {
+            PlayerWindow.showError(null, "The file list of this download has not arrived yet.");
+            return;
+        }
+        int selected = fileTable.getSelectionModel().getSelectedIndex();
+        int index = selected >= 0 ? selected : StreamActionPresenter.largestFile(torrentFile);
+        String hash = torrentFile.infoHashHex();
+        PlayerWindow window = new PlayerWindow(player);
+        window.show();
+        Thread.ofVirtual().name("player-start").start(() -> {
+            try {
+                player.play(hash, index, 0);
+            } catch (com.example.jtorrent.player.PlayerException ex) {
+                Platform.runLater(() -> PlayerWindow.showError(window.stage(), ex.getMessage()));
+            }
+        });
     }
 
     /** Start streaming the selected file (the largest one if none is selected) and put its URL on the clipboard. */
