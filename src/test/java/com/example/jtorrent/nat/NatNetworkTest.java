@@ -196,7 +196,7 @@ class NatNetworkTest {
         }
     }
 
-    @Test
+    @org.junit.jupiter.api.RepeatedTest(40)
     void twoHostsBehindPortRestrictedRoutersThatConnectToEachOtherAtOnceGetOneConnection() throws Exception {
         try (NatNetwork net = network()) {
             NatNetwork.Node a = net.node("a", "192.168.1.2",
@@ -214,6 +214,7 @@ class NatNetworkTest {
             sa.getOutputStream().write(new byte[] {42});
             assertThat(sb.getInputStream().read()).isEqualTo(42);
             assertThat(sa.getRemoteSocketAddress()).isEqualTo(at("198.51.100.20", 6881));
+            assertThat(sb.getRemoteSocketAddress()).isEqualTo(at("198.51.100.10", 6881));
         }
     }
 

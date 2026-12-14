@@ -42,8 +42,15 @@ class CliDoctorIntegrationTest {
 
     /** The relay's UDP discovery port is its TCP port number; a number free for both may be taken in between. */
     private static RelayServer startRelay() throws Exception {
-        for (int attempt = 0; ; attempt++) {
+        for (int attempt = 0; attempt < 1000; attempt++) {
             int port = TorrentFixture.freePort();
+            try (java.net.DatagramSocket probe = new java.net.DatagramSocket(port,
+                    java.net.InetAddress.getLoopbackAddress())) {
+                // the same number must be free for UDP too
+                probe.getLocalPort();
+            } catch (java.io.IOException e) {
+                continue;
+            }
             RelayServer relay = new RelayServer(RelayConfig.defaults().bindAddress("127.0.0.1").ports(port, port, 0)
                     .ipRates(0, 0));
             try {
@@ -51,11 +58,12 @@ class CliDoctorIntegrationTest {
                 return relay;
             } catch (java.io.IOException | RuntimeException e) {
                 relay.close();
-                if (attempt >= 5) {
+                if (attempt >= 30) {
                     throw e;
                 }
             }
         }
+        throw new IllegalStateException("no port free for both TCP and UDP");
     }
 
     @Test

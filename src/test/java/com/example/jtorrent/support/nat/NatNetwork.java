@@ -256,7 +256,10 @@ public final class NatNetwork implements AutoCloseable {
             if (from.result.isDone() || (crossing != null && crossing.result.isDone())) {
                 return;
             }
-            EmulatedSocket.Pair pair = EmulatedSocket.pair(fromPublic, new InetSocketAddress(to.address, toPort),
+            // the dialling side sees the address it dialled (for crossing dials the other node's address as seen from
+            // outside, not its address inside its own network)
+            InetSocketAddress seenByDialler = crossing != null ? from.remote : new InetSocketAddress(to.address, toPort);
+            EmulatedSocket.Pair pair = EmulatedSocket.pair(fromPublic, seenByDialler,
                     from.node.inside(from.localPort), to.inside(toPort));
             if (crossing != null) {
                 crossing.result.complete(pair.second());
