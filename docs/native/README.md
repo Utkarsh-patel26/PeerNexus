@@ -32,7 +32,7 @@ build time in `build.sh`.
   of the 200-seeder download 150 MB (the memory figures are read on all three systems);
 * a figure is more than 20% worse than this operating system's entry in `baseline.json` (a figure under 100 ms is compared from 100 ms: below that the noise exceeds 20%). The baselines were taken from
   the first green CI run of each operating system (run 49548386188), because a runner is not this
-  machine. On CI: Linux 8 ms, 30.4 MB idle, 72.1 MB with 200 seeders; macOS 44 ms, 23.4 MB, 79.7 MB; Windows 66 ms (memory added to the baseline from its next run).
+  machine. On CI: Linux 8 ms, 30.4 MB idle, 72.1 MB with 200 seeders; macOS 44 ms, 23.4 MB, 79.7 MB; Windows 66 ms, 18.7 MB, 90.6 MB.
 
 ## Measured (Linux, build in the GraalVM 21 container, run in a plain Linux container, 16 cores)
 
