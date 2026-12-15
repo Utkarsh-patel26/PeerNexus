@@ -51,7 +51,10 @@ for (const theme of themes) {
       check(clipped, `${where}: the long name is cut with an ellipsis (it does not fit, as designed)`);
     }
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-    check(overflow <= 0, `${where}: page scrolls sideways by ${overflow}px`);
+    const wide = overflow > 0 ? await page.evaluate(() => [...document.body.querySelectorAll('*')]
+      .filter((e) => e.getBoundingClientRect().right > window.innerWidth + 0.5 && e.offsetParent !== null)
+      .slice(0, 4).map((e) => `${e.tagName.toLowerCase()}.${String(e.className).split(' ')[0]} → ${Math.round(e.getBoundingClientRect().right)}px`)) : [];
+    check(overflow <= 0, `${where}: page scrolls sideways by ${overflow}px${wide.length ? ' (' + wide.join(', ') + ')' : ''}`);
 
     if (screen === 'dashboard') {
       const fonts = await page.evaluate(async () => {
