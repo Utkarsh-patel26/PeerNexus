@@ -2,6 +2,7 @@
   import Panel from '../lib/components/Panel.svelte';
   import Bar from '../lib/components/Bar.svelte';
   import Chip from '../lib/components/Chip.svelte';
+  import Hero from '../lib/components/Hero.svelte';
   import { theme } from '../lib/theme.svelte';
   import { themes } from '../lib/themes';
   import { contrast } from '../lib/contrast';
@@ -17,8 +18,9 @@
   const ratio = (a: string, b: string) => contrast(a, b).toFixed(1);
 </script>
 
-<div class="page-head"><div><h1>Design</h1><p>The style guide of PeerNexus: one layout, six themes. You are looking at <b>{t.name}</b> — {t.tagline}</p></div>
-  <div class="row wrap">{#each themes as x}<button class="btn small" class:primary={x.id === theme.id} onclick={() => theme.set(x.id)}>{x.name}</button>{/each}</div></div>
+<Hero title="Design" kicker="dev-only style guide" sub={`${t.name}: ${t.tagline}`} sfx="STYLE">
+  {#snippet actions()}{#each themes as x}<button class="btn small" class:primary={x.id === theme.id} onclick={() => theme.set(x.id)}>{x.name}</button>{/each}{/snippet}
+</Hero>
 
 <div class="grid cols-2e">
   <Panel title="Colour">
@@ -36,11 +38,11 @@
 
   <Panel title="Type and shape">
     <div class="stack">
-      <div><span class="muted">Display · {t.fonts.display.split(',')[0].replaceAll('"', '')}</span><h1>Share a file in one link</h1></div>
+      <div><span class="muted">Display · {t.fonts.displayFamily}</span><h1>Share a file in one link</h1></div>
       <div><span class="muted">Heading</span><h2>Who is getting it</h2></div>
-      <div><span class="muted">Body · {t.fonts.body.split(',')[0].replaceAll('"', '')}</span><div>The file goes straight from your computer to theirs.</div></div>
+      <div><span class="muted">Body · {t.fonts.bodyFamily}</span><div>The file goes straight from your computer to theirs.</div></div>
       <div><span class="muted">Mono · figures, hashes, addresses</span><div class="mono">3a2f9c…b8e1 · 185.125.190.58:51413 · 9.8 MB/s</div></div>
-      <div class="row wrap muted"><span>radius {t.radius}</span><span>border {t.border}</span><span>mode {t.mode}</span><span>style {t.style}</span></div>
+      <div class="row wrap muted"><span>radius {t.radius}</span><span>border {t.border}</span><span>mode {t.mode}</span><span>style {t.style}</span><span>art {t.art}</span><span>chart {t.chart}</span><span>motion {t.motion}</span></div>
     </div>
   </Panel>
 </div>
@@ -57,9 +59,9 @@
       <li>One accent colour does the primary job on a screen; the second accent only marks the second series or a highlight.</li>
       <li>State is never colour alone: a chip always carries its word, a bar its percentage.</li>
       <li>Figures use the mono face and are right-aligned, so columns of speeds line up.</li>
-      <li>Motion is limited to a bar easing in; it is off for people who ask for less motion.</li>
+      <li>Motion belongs to the theme (ink wipe, glow pulse, petal fade, panel slide, drift, typewriter). The effects slider scales it; 0 or the system's reduced-motion setting turns every animation off and leaves still art.</li>
       <li>Everything works with the keyboard; focus is a 2 px accent outline on every theme.</li>
-      <li>No fonts or images are fetched: the type is what the system has, so the app is the same offline.</li>
+      <li>Nothing is fetched: fonts are bundled (SIL OFL), art is drawn in SVG, CSS and canvas, so the app is the same offline.</li>
     </ul>
   </Panel>
 </div>
@@ -68,6 +70,7 @@
   <div class="grid cols-3">
     {#each themes as x}
       <div class="stack" style={`background:${x.colors.surface};color:${x.colors.text};border:${x.border} solid ${x.colors.lineStrong};border-radius:${x.radius};padding:14px;font-family:${x.fonts.body}`}>
+        <span class="mono" style={`color:${x.colors.textMuted}`}>{x.motion} · {x.chart} chart · {x.art} art</span>
         <b style={`font-family:${x.fonts.display};font-size:17px`}>{x.name}</b>
         <span style={`color:${x.colors.textMuted}`}>{x.tagline}</span>
         <div class="swatches" aria-hidden="true">{#each Object.values({ a: x.colors.bg, b: x.colors.surface2, c: x.colors.accent, d: x.colors.accent2, e: x.colors.success, f: x.colors.warning, g: x.colors.danger }) as c}<i style={`background:${c}`}></i>{/each}</div>

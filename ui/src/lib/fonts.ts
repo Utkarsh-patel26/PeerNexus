@@ -1,0 +1,23 @@
+// Every font is bundled with the app (SIL OFL, from @fontsource); the browser fetches a file only when a theme that uses it is on screen.
+import '@fontsource/playfair-display/latin-700.css';
+import '@fontsource/playfair-display/latin-900.css';
+import '@fontsource/source-sans-3/latin-400.css';
+import '@fontsource/source-sans-3/latin-600.css';
+import '@fontsource/orbitron/latin-500.css';
+import '@fontsource/orbitron/latin-800.css';
+import '@fontsource/exo-2/latin-400.css';
+import '@fontsource/exo-2/latin-600.css';
+import '@fontsource/zen-maru-gothic/latin-500.css';
+import '@fontsource/zen-maru-gothic/latin-900.css';
+import '@fontsource/nunito/latin-400.css';
+import '@fontsource/nunito/latin-700.css';
+import '@fontsource/bangers/latin-400.css';
+import '@fontsource/barlow/latin-400.css';
+import '@fontsource/barlow/latin-600.css';
+import '@fontsource/fraunces/latin-400.css';
+import '@fontsource/fraunces/latin-700.css';
+import '@fontsource/figtree/latin-400.css';
+import '@fontsource/figtree/latin-600.css';
+import '@fontsource/vt323/latin-400.css';
+import '@fontsource/jetbrains-mono/latin-400.css';
+import '@fontsource/jetbrains-mono/latin-700.css';

@@ -23,6 +23,9 @@ class ThemeState {
       root.style.setProperty(name, value);
     }
     root.dataset.style = this.current.style;
+    root.dataset.art = this.current.art;
+    root.dataset.chart = this.current.chart;
+    root.dataset.motionKind = this.current.motion;
     root.dataset.mode = this.current.mode;
     root.dataset.theme = this.current.id;
     root.style.colorScheme = this.current.mode;

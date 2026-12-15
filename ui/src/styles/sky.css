@@ -1,0 +1,36 @@
+/* ===== Blue Hour (light): a painted sky, soft clouds, nothing in a hurry. ===== */
+[data-style='twilight'] { --panel-a: 90%; }
+[data-style='twilight'] .backdrop { background: linear-gradient(180deg, #bcd8f2 0%, #d9eaf8 38%, #f3f1ea 72%, #fbe6d2 100%); }
+[data-style='twilight'] .backdrop .sky { background: radial-gradient(ellipse at 82% 96%, rgba(255, 205, 160, 0.65), transparent 55%), radial-gradient(ellipse at 18% 8%, rgba(255, 255, 255, 0.55), transparent 50%); }
+[data-style='twilight'] .backdrop .sun { position: absolute; right: 12%; bottom: 8%; width: 220px; height: 220px; border-radius: 50%; background: radial-gradient(circle, rgba(255, 244, 220, 0.95), rgba(255, 220, 180, 0) 68%); }
+[data-style='twilight'] .backdrop .clouds { opacity: calc(0.35 + var(--fx) * 0.65); }
+[data-style='twilight'] h1, [data-style='twilight'] h2, [data-style='twilight'] .stat .value { font-weight: 600; letter-spacing: -0.01em; }
+[data-style='twilight'] .stat .value { font-weight: 700; }
+[data-style='twilight'] .side { background: rgba(255, 255, 255, 0.72); border-right: 1px solid rgba(255, 255, 255, 0.8); }
+[data-style='twilight'] .top { background: rgba(255, 255, 255, 0.7); border-bottom: 1px solid rgba(255, 255, 255, 0.8); }
+[data-style='twilight'] .brand .mark { background: linear-gradient(135deg, #5b8be6, #2a5fd1); border-radius: 50% 50% 50% 14%; }
+[data-style='twilight'] .nav a { border-radius: 12px; } [data-style='twilight'] .nav a[aria-current='page'] { background: #fff; border-color: transparent; box-shadow: 0 3px 14px rgba(42, 95, 209, 0.16); }
+[data-style='twilight'] .nav a:hover { background: rgba(255, 255, 255, 0.7); }
+
+[data-style='twilight'] .panel { background: rgba(255, 255, 255, 0.88); border: 1px solid rgba(255, 255, 255, 0.95); box-shadow: 0 10px 34px rgba(40, 80, 140, 0.13); }
+[data-style='twilight'] .hero { border: 0; border-radius: 26px; min-height: 210px; box-shadow: 0 16px 50px rgba(40, 80, 140, 0.22); background: #cfe3f7; }
+[data-style='twilight'] .hero-title { font-weight: 400; font-family: var(--font-display); letter-spacing: -0.025em; color: #10224a; font-size: clamp(36px, 5.8vw, 76px); }
+[data-style='twilight'] .hero .kicker, [data-style='twilight'] .hero .hero-sub { color: #2a3c60; }
+[data-style='twilight'] .btn { border-radius: 999px; background: rgba(255, 255, 255, 0.85); border-color: rgba(100, 134, 190, 0.45); }
+[data-style='twilight'] .btn.primary { background: linear-gradient(135deg, #4a7be0, #2a5fd1); border-color: transparent; box-shadow: 0 6px 18px rgba(42, 95, 209, 0.35); }
+[data-style='twilight'] .chip { background: color-mix(in srgb, currentColor 10%, #fff); border-color: transparent; }
+[data-style='twilight'] .bar { height: 7px; border: 0; background: rgba(60, 100, 160, 0.14); border-radius: 99px; }
+[data-style='twilight'] .bar > i { border-radius: 99px; background: linear-gradient(90deg, #7ea6f0, #2a5fd1); }
+[data-style='twilight'] .bar.done > i { background: linear-gradient(90deg, #6ccaa8, #16765a); }
+[data-style='twilight'] .bar.paused > i { background: #9aa9c4; }
+[data-style='twilight'] .pieces { gap: 4px; }
+[data-style='twilight'] .pieces i { border: 0; border-radius: 50%; background: rgba(60, 100, 160, 0.13); }
+[data-style='twilight'] .pieces i.c { background: radial-gradient(circle at 35% 30%, #8db3f5, #2a5fd1); } [data-style='twilight'] .pieces i.d { background: radial-gradient(circle at 35% 30%, #ffc79a, #e0793f); }
+[data-style='twilight'] .spark.soft .down { stroke-width: 2.4; } [data-style='twilight'] .spark.soft .up { stroke-width: 1.8; }
+[data-style='twilight'] .spark .grid-line { stroke: rgba(60, 100, 160, 0.14); }
+[data-style='twilight'] td { border-top-color: rgba(80, 120, 180, 0.16); }
+[data-style='twilight'] tr.sel td, [data-style='twilight'] tr.link:hover td { background: rgba(42, 95, 209, 0.07); }
+[data-style='twilight'] .input, [data-style='twilight'] .search, [data-style='twilight'] select.theme-pick { background: rgba(255, 255, 255, 0.9); }
+[data-style='twilight'] .sheet { border-radius: 24px; } [data-style='twilight'] .scrim { background: rgba(30, 50, 90, 0.35); }
+[data-style='twilight'] .toast { background: #fff; border-color: transparent; box-shadow: 0 14px 40px rgba(40, 80, 140, 0.25); }
+[data-style='twilight'] .screen { background: #0f1b33; }
