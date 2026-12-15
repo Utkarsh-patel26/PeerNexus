@@ -29,6 +29,7 @@ class ReadmeEndpointsTest {
         router.setManagement(mock(ManagementController.class));
         router.setShares(mock(com.example.jtorrent.web.ShareController.class));
         router.setPlayer(mock(com.example.jtorrent.web.PlayerController.class));
+        router.setRooms(mock(com.example.jtorrent.web.RoomController.class));
         return router;
     }
 

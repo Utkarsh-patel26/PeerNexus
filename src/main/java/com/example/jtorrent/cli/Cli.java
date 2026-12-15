@@ -61,6 +61,7 @@ public final class Cli {
     private static final Set<String> GET_VALUE_OPTIONS = new java.util.HashSet<>(TRANSFER_VALUE_OPTIONS);
     /** The options of share: its own instance, so that --private can be allowed for it alone. */
     private static final Set<String> SHARE_VALUE_OPTIONS = new java.util.HashSet<>(Set.of("--config", "-c"));
+    private static final Set<String> ROOM_VALUE_OPTIONS = Set.of("--config", "-c", "--as", "--name");
     private static final Set<String> DOCTOR_VALUE_OPTIONS = Set.of("--config", "-c", "--report");
     private static final Set<String> CREATE_VALUE_OPTIONS = Set.of("--add-tracker", "--comment", "--piece-size");
     private static final Set<String> FLAGS = Set.of("--verbose", "-v", "--private", "-f", "--force",
@@ -198,6 +199,7 @@ public final class Cli {
             case "magnet" -> checkOptions(rest, TRANSFER_VALUE_OPTIONS, 1, 2, "magnet <magnet-uri> [output-dir]");
             case "get" -> checkOptions(rest, GET_VALUE_OPTIONS, 1, 2, "get <link> [output-dir] [--files]");
             case "play" -> checkOptions(rest, PLAY_VALUE_OPTIONS, 1, 1, "play <link|hash|file> [--file N]");
+            case "room" -> checkRoom(rest);
             case "create" -> checkOptions(rest, CREATE_VALUE_OPTIONS, 2, 3,
                     "create <source> <output.torrent> [announce-url]");
             case "validate-torrent", "validate" -> checkOptions(rest, Set.of(), 1, 1, "validate-torrent <torrent-file>");
@@ -209,6 +211,20 @@ public final class Cli {
             default -> first.startsWith("-") ? checkOptions(List.of(args), GUI_VALUE_OPTIONS, 0, 0, "gui")
                     : Optional.of("Unknown command: " + first);
         };
+    }
+
+    private Optional<String> checkRoom(List<String> rest) {
+        String usage = "room create [--name <room>] [--as <name>] | room join <link> [--as <name>] | "
+                + "room say <link> <text> [--as <name>]";
+        if (rest.isEmpty() || !Set.of("create", "join", "say").contains(rest.get(0))) {
+            return Optional.of("room needs create, join or say: " + usage);
+        }
+        int arguments = switch (rest.get(0)) {
+            case "create" -> 1;
+            case "join" -> 2;
+            default -> 3;
+        };
+        return checkOptions(rest, ROOM_VALUE_OPTIONS, arguments, arguments, usage);
     }
 
     private Optional<String> checkDebug(List<String> rest) {
@@ -291,6 +307,7 @@ public final class Cli {
         valued.addAll(CREATE_VALUE_OPTIONS);
         valued.add("--tracker");
         valued.addAll(PLAY_VALUE_OPTIONS);
+        valued.addAll(ROOM_VALUE_OPTIONS);
         List<String> rest = List.of(args).subList(1, args.length);
         for (int i = 0; i < rest.size(); i++) {
             String arg = rest.get(i);
@@ -323,6 +340,7 @@ public final class Cli {
         return switch (invocation.command()) {
             case "download", "magnet", "get" -> download(invocation);
             case "play" -> play(invocation);
+            case "room" -> room(invocation);
             case "create" -> create(invocation);
             case "validate-torrent", "validate" -> validate(invocation.positionals().get(0));
             case "id" -> identity(invocation);
@@ -521,6 +539,96 @@ public final class Cli {
             player.stop();
             services.shutdown();
         }
+    }
+
+    private int room(Invocation invocation) throws Exception {
+        String action = invocation.positionals().get(0);
+        AppServices services = AppServices.open(LaunchOptions.configFile(invocation.options()), invocation.options());
+        com.example.jtorrent.room.Room room = null;
+        try {
+            LoggingSettings.apply(services.config());
+            com.example.jtorrent.room.RoomService rooms = services.rooms();
+            String as = option(invocation, "--as");
+            if (action.equals("create")) {
+                room = rooms.create(option(invocation, "--name"), as);
+                out.println("Room \"" + room.name() + "\" is open. Send one of these links to the people to invite:");
+                out.println("  " + room.link().peerNexus());
+                out.println("  " + room.link().https());
+            } else {
+                room = rooms.join(invocation.positionals().get(1), as);
+                out.println("Joined \"" + room.name() + "\" with " + room.members().size() + " member(s).");
+            }
+            if (action.equals("say")) {
+                room.say(invocation.positionals().get(2));
+                return 0;
+            }
+            return chat(room);
+        } catch (com.example.jtorrent.room.RoomException e) {
+            err.println("Error: " + e.getMessage());
+            return 1;
+        } finally {
+            if (room != null) {
+                room.leave();
+            }
+            services.shutdown();
+        }
+    }
+
+    /** Show what happens in a room and send each line typed; /leave or the end of the input leaves. */
+    int chat(com.example.jtorrent.room.Room room) throws java.io.IOException {
+        java.util.concurrent.CountDownLatch closed = new java.util.concurrent.CountDownLatch(1);
+        room.addListener(event -> {
+            switch (event) {
+                case com.example.jtorrent.room.RoomEvent.Chat chat ->
+                    out.println("[" + chat.from().name() + "] " + chat.text());
+                case com.example.jtorrent.room.RoomEvent.Reaction reaction ->
+                    out.println("* " + reaction.from().name() + " reacts " + reaction.emoji());
+                case com.example.jtorrent.room.RoomEvent.MemberJoined joined ->
+                    out.println("* " + joined.member().name() + " joined");
+                case com.example.jtorrent.room.RoomEvent.MemberLeft left ->
+                    out.println("* " + left.member().name() + " left (" + left.reason() + ")");
+                case com.example.jtorrent.room.RoomEvent.PresenceChanged changed ->
+                    out.println("* " + changed.member().name() + (changed.member().present() ? " is back" : " went away"));
+                case com.example.jtorrent.room.RoomEvent.HostChanged changed ->
+                    out.println("* " + changed.host().name() + " is the host now");
+                case com.example.jtorrent.room.RoomEvent.Reconnecting reconnecting ->
+                    out.println("* connection to the host lost, trying again");
+                case com.example.jtorrent.room.RoomEvent.Reconnected reconnected -> out.println("* connected");
+                case com.example.jtorrent.room.RoomEvent.Notice notice -> err.println("! " + notice.text());
+                case com.example.jtorrent.room.RoomEvent.Closed ended -> closed.countDown();
+                case com.example.jtorrent.room.RoomEvent.Message other -> {
+                    // messages of other features are shown by those features
+                }
+            }
+        });
+        out.println("Type a message and press Enter. /react <emoji>, /members, /link, /leave (or Ctrl+D) to leave.");
+        java.io.BufferedReader reader = new java.io.BufferedReader(
+                new java.io.InputStreamReader(in, java.nio.charset.StandardCharsets.UTF_8));
+        String line;
+        while (!room.isClosed() && (line = reader.readLine()) != null) {
+            line = line.strip();
+            if (line.isEmpty()) {
+                continue;
+            }
+            try {
+                if (line.equals("/leave")) {
+                    break;
+                } else if (line.startsWith("/react ")) {
+                    room.react(line.substring("/react ".length()));
+                } else if (line.equals("/members")) {
+                    for (com.example.jtorrent.room.RoomMember member : room.members()) {
+                        out.println("  " + member.name() + (member.host() ? " (host)" : "") + (member.present() ? "" : " (away)"));
+                    }
+                } else if (line.equals("/link")) {
+                    out.println(room.link().peerNexus());
+                } else {
+                    room.say(line);
+                }
+            } catch (com.example.jtorrent.room.RoomException e) {
+                err.println("! " + e.getMessage());
+            }
+        }
+        return 0;
     }
 
     /** Add what the user named (a link, a magnet, a torrent file) or find the download with that hash. */
@@ -998,6 +1106,11 @@ public final class Cli {
                 "  play <link|hash|file> [--file N] Play a video or audio file while it downloads (a link, the hash of a",
                 "                                   download this node has, a .torrent file, or a file on this computer);",
                 "                                   needs mpv for most formats; --file N picks the Nth file (1 is the first)",
+                "  room create [--name <room>] [--as <name>]",
+                "                                   Open a watch-party room: prints the links to invite people with, then",
+                "                                   shows the chat; type to talk, /react <emoji>, /members, /leave",
+                "  room join <link> [--as <name>]   Join a room by its peernexus://room/ or https://<relay>/r/ link",
+                "  room say <link> <text>           Join a room, say one thing and leave",
                 "  create <source> <out.torrent> [announce-url]",
                 "                                   Create a torrent (--add-tracker, --comment, --piece-size,",
                 "                                   --private, -f to overwrite)",
