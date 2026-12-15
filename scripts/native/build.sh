@@ -6,7 +6,10 @@ set -eu
 INPUT="$1"
 OUT="${2:-native-out}"
 mkdir -p "$OUT"
-native-image \
+# on Windows the tool is native-image.cmd, which a POSIX shell does not find under its short name
+NI=native-image
+command -v native-image >/dev/null 2>&1 || NI=native-image.cmd
+"$NI" \
   --no-fallback \
   -O2 \
   -march=compatibility \

@@ -113,12 +113,16 @@ def serve_tracker(ports, tracker_port):
 
 
 def rss_kb(pid):
+    """Resident memory of a process in kB on Linux and macOS, None elsewhere."""
     try:
+        if sys.platform == "darwin":
+            out = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+            return int(out) if out else None
         with open(f"/proc/{pid}/status") as f:
             for line in f:
                 if line.startswith("VmRSS"):
                     return int(line.split()[1])
-    except OSError:
+    except (OSError, ValueError):
         pass
     return None
 
