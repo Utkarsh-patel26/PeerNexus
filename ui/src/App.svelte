@@ -15,38 +15,66 @@
   import Design from './screens/Design.svelte';
   import { theme } from './lib/theme.svelte';
   import { fx } from './lib/fx.svelte';
+  import { untrack } from 'svelte';
   import { startAmbient } from './lib/ambient';
+  import { app } from './lib/store.svelte';
+  import DropOverlay from './lib/components/DropOverlay.svelte';
+  import Palette from './lib/components/Palette.svelte';
+  import ToastHost from './lib/components/ToastHost.svelte';
+  import Incoming from './lib/components/Incoming.svelte';
 
-  /** `#/torrent/a1`, `#/add`, ... ; the design guide is a developer route, not in the navigation and not in a release build. */
+  const SECTIONS = ['dashboard', 'shares', 'party', 'network', 'settings'];
+
+  /** `#/torrent/<hash>/files`, `#/add?link=…`, ... ; the design guide is a developer route, not in the navigation and not in a release build. */
   function parse() {
-    const [path] = location.hash.replace(/^#\/?/, '').split('?');
-    const [name, arg] = path.split('/');
+    const [path, query = ''] = location.hash.replace(/^#\/?/, '').split('?');
+    const [name, arg, sub] = path.split('/');
     const dev = import.meta.env.DEV || localStorage.getItem('peernexus.dev') === '1';
-    return { name: name === 'design' && !dev ? 'dashboard' : name || 'dashboard', arg };
+    return { name: name === 'design' && !dev ? 'dashboard' : name || 'dashboard', arg, sub, params: new URLSearchParams(query) };
   }
 
   let current = $state(parse());
   $effect(() => theme.apply());
   $effect(() => fx.apply());
   $effect(() => (fx.motion ? startAmbient() : undefined));
+  $effect(() => app.start());
   $effect(() => {
-    const onHash = () => (current = parse());
+    const onHash = () => {
+      current = parse();
+      // The sidebar keeps the section the person came from while they look at one torrent or the player
+      if (SECTIONS.includes(current.name)) app.section = current.name;
+    };
+    untrack(onHash);
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   });
+  // A link handed over from outside (the shell, a browser handler): show what it is before adding anything
+  $effect(() => { if (current.name === 'incoming' && link && !app.incoming) app.openLink(link); });
+  $effect(() => { const q = new URLSearchParams(location.search).get('link'); if (q) { history.replaceState(null, '', location.pathname); location.hash = `#/incoming?link=${encodeURIComponent(q)}`; } });
+  // First run: ask three questions once
+  $effect(() => { if (!app.isDemo && !localStorage.getItem('peernexus.setup') && app.loaded && app.torrents.length === 0 && current.name === 'dashboard') location.hash = '#/setup'; });
+  $effect(() => { const pw = sessionStorage.getItem('peernexus.pw'); if (pw) app.client.setPassword(pw); });
 
   const nav = $derived(
-    ({ torrent: 'dashboard', add: 'dashboard', player: 'dashboard', 'empty-torrents': 'dashboard', 'empty-shares': 'shares', design: 'none' } as Record<string, string>)[current.name] ?? current.name
+    SECTIONS.includes(current.name) ? current.name
+    : ({ 'empty-torrents': 'dashboard', 'empty-shares': 'shares', design: 'none' } as Record<string, string>)[current.name] ?? app.section
   );
+  const link = $derived(current.params.get('link') ?? '');
 </script>
+
+<DropOverlay />
+<Palette />
+<ToastHost />
+<Incoming />
 
 {#if current.name === 'setup'}
   <Backdrop />
   <Setup />
 {:else}
   <Shell route={current.name + (current.arg ?? '')} {nav}>
-    {#if current.name === 'torrent'}<Detail id={current.arg} />
-    {:else if current.name === 'add'}<Dashboard /><AddSheet />
+    {#if current.name === 'torrent'}<Detail id={current.arg} tab={current.sub ?? 'overview'} back={`#/${app.section}`} />
+    {:else if current.name === 'add'}<Dashboard />{#key link}<AddSheet {link} />{/key}
+    {:else if current.name === 'incoming'}<Dashboard />
     {:else if current.name === 'player'}<Player />
     {:else if current.name === 'shares'}<Shares />
     {:else if current.name === 'party'}<Party />

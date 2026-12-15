@@ -18,7 +18,7 @@ for (const theme of themes) {
   const context = await browser.newContext({ viewport: { width: 1100, height: 700 }, recordVideo: { dir, size: { width: 1100, height: 700 } } });
   await context.addInitScript(() => localStorage.setItem('peernexus.dev', '1'));
   const page = await context.newPage();
-  await page.goto(`${server.base}#/dashboard?theme=${theme}&fx=100`);
+  await page.goto(`${server.base}#/dashboard?theme=${theme}&fx=100&demo=1`);
   await page.reload();
   await page.evaluate(() => document.fonts.ready);
   await wait(page, 2600);                                   // page-in motion, then the completion toast

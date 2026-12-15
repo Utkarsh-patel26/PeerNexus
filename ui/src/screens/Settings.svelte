@@ -3,47 +3,86 @@
   import Hero from '../lib/components/Hero.svelte';
   import ThemeCards from '../lib/components/ThemeCards.svelte';
   import { fx } from '../lib/fx.svelte';
+  import { app } from '../lib/store.svelte';
+  import { ApiError } from '../lib/engine/client';
+  import type { Settings } from '../lib/engine/types';
 
-  let dht = $state(true);
-  let encrypt = $state(true);
-  let utp = $state(true);
+  let saved = $state<Settings | null>(null);
+  let form = $state<Settings>({});
+  let errors = $state<Record<string, string>>({});
+  let busy = $state(false);
+
+  async function load() {
+    try { const s = await app.client.get<Settings>('/api/settings'); saved = s; form = { ...s }; app.settings = s; errors = {}; }
+    catch (e) { app.toast('error', `Settings: ${(e as Error).message}`); }
+  }
+  $effect(() => { void load(); });
+
+  const changed = $derived(saved ? Object.keys(form).filter((k) => form[k] !== saved![k]) : []);
+  async function save() {
+    busy = true; errors = {};
+    const patch = Object.fromEntries(changed.map((k) => [k, form[k]]));
+    try {
+      await app.client.put('/api/settings', patch);
+      app.toast('done', 'Settings saved');
+      await load();
+    } catch (e) {
+      if (e instanceof ApiError) { errors = e.fields; app.toast('error', e.message); }
+    }
+    busy = false;
+  }
+  const num = (k: string) => ({ value: String(form[k] ?? ''), oninput: (e: Event) => (form[k] = (e.currentTarget as HTMLInputElement).value) });
+  const flip = (k: string) => (form[k] = !form[k]);
 </script>
 
-<Hero title="Settings" kicker="saved to config.json" sub="Everything here also works from the command line." sfx="SET">
-  {#snippet actions()}<button class="btn">Revert</button><button class="btn primary">Save</button>{/snippet}
+{#snippet field(k: string, label: string, hint: string, width = '')}
+  <div class="field"><div><b>{label}</b><div class="hint">{hint}</div>{#if errors[k]}<div class="err" role="alert">{errors[k]}</div>{/if}</div>
+    <input class="input" style={width} aria-label={label} aria-invalid={!!errors[k]} {...num(k)} /></div>
+{/snippet}
+{#snippet toggle(k: string, label: string, hint: string)}
+  <div class="field"><div><b>{label}</b><div class="hint">{hint}</div></div>
+    <button class="switch" class:on={!!form[k]} role="switch" aria-checked={!!form[k]} aria-label={label} onclick={() => flip(k)}></button></div>
+{/snippet}
+
+<Hero title="Settings" kicker={changed.length ? `${changed.length} unsaved change${changed.length === 1 ? '' : 's'}` : 'saved'} sub="Everything here also works from the command line." sfx="SET">
+  {#snippet actions()}<button class="btn" onclick={load} disabled={!changed.length}>Revert</button><button class="btn primary" onclick={save} disabled={!changed.length || busy}>{busy ? 'Saving…' : 'Save'}</button>{/snippet}
 </Hero>
 
-<div class="grid cols-2e">
-  <Panel title="Network">
-    <div class="field"><div><b>Listening port</b><div class="hint">TCP and uTP</div></div><input class="input" value="6881" aria-label="Listening port" /></div>
-    <div class="field"><div><b>DHT</b><div class="hint">find peers without a tracker</div></div>
-      <button class="switch" class:on={dht} role="switch" aria-checked={dht} aria-label="DHT" onclick={() => (dht = !dht)}></button></div>
-    <div class="field"><div><b>Encryption</b><div class="hint">prefer encrypted peers</div></div>
-      <button class="switch" class:on={encrypt} role="switch" aria-checked={encrypt} aria-label="Encryption" onclick={() => (encrypt = !encrypt)}></button></div>
-    <div class="field"><div><b>uTP</b><div class="hint">TCP is tried first</div></div>
-      <button class="switch" class:on={utp} role="switch" aria-checked={utp} aria-label="uTP" onclick={() => (utp = !utp)}></button></div>
-  </Panel>
-  <Panel title="Limits">
-    <div class="field"><div><b>Connections</b><div class="hint">all torrents / one torrent</div></div><div class="row"><input class="input" value="500" style="width:90px" aria-label="Global peers" /><input class="input" value="200" style="width:90px" aria-label="Peers per torrent" /></div></div>
-    <div class="field"><div><b>Download limit</b><div class="hint">KB/s, 0 = no limit</div></div><input class="input" value="0" aria-label="Download limit" /></div>
-    <div class="field"><div><b>Upload limit</b><div class="hint">KB/s, 0 = no limit</div></div><input class="input" value="0" aria-label="Upload limit" /></div>
-    <div class="field"><div><b>Download folder</b></div><div class="row"><input class="input grow" value="D:\Downloads\PeerNexus" aria-label="Download folder" /><button class="btn small">Browse</button></div></div>
-  </Panel>
-</div>
+{#if saved}
+  <div class="grid cols-2e">
+    <Panel title="Network">
+      {@render field('port', 'Listening port', 'TCP and uTP')}
+      {@render toggle('upnpEnabled', 'Port mapping', 'ask the router to open the port (UPnP)')}
+      {@render toggle('dhtEnabled', 'DHT', 'find peers without a tracker')}
+      {@render field('dhtPort', 'DHT port', 'UDP')}
+      <div class="field"><div><b>Encryption</b><div class="hint">of peer connections</div></div>
+        <select class="input" aria-label="Encryption" value={String(form.encryption)} onchange={(e) => (form.encryption = e.currentTarget.value)}>
+          <option value="disabled">Off</option><option value="enabled">Prefer encrypted peers</option><option value="forced">Only encrypted peers</option></select></div>
+    </Panel>
+    <Panel title="Limits">
+      {@render field('maxPeers', 'Connections per torrent', 'peers one torrent may use', 'width:110px')}
+      {@render field('maxDownloadKBps', 'Download limit', 'KB/s, 0 = no limit', 'width:110px')}
+      {@render field('maxUploadKBps', 'Upload limit', 'KB/s, 0 = no limit', 'width:110px')}
+      {@render field('uploadSlots', 'Upload slots', 'peers served at once', 'width:110px')}
+    </Panel>
+  </div>
+
+  <div class="grid cols-2e">
+    <Panel title="Folders">
+      {@render field('downloadDirectory', 'Download folder', 'where new downloads go')}
+      {@render toggle('autoStart', 'Start on launch', 'resume what was running')}
+      {@render toggle('seedAfterComplete', 'Keep seeding', 'after a download finishes')}
+    </Panel>
+    <Panel title="Queue">
+      {@render field('maxActiveDownloads', 'Active downloads', 'at once; the rest wait', 'width:110px')}
+      {@render field('maxActiveSeeds', 'Active seeds', 'at once', 'width:110px')}
+      {@render field('maxActiveTorrents', 'Active torrents', 'downloads and seeds together', 'width:110px')}
+    </Panel>
+  </div>
+{/if}
 
 <Panel title="Appearance">
   <div class="field"><div><b>Effects</b><div class="hint">backdrop art, rain, petals, transitions. 0 turns every animation off; your system's reduced-motion setting does the same.</div></div>
     <div class="row"><input type="range" min="0" max="100" class="grow" value={fx.level} oninput={(e) => fx.set(Number(e.currentTarget.value))} aria-label="Effects level" /><output class="mono">{fx.reduced ? 'off (system)' : fx.level}</output></div></div>
   <ThemeCards />
 </Panel>
-
-<div class="grid cols-2e">
-  <Panel title="Player">
-    <div class="field"><div><b>mpv</b><div class="hint">plays any format</div></div><div class="row"><input class="input grow" value="C:\Program Files\mpv\mpv.exe" aria-label="mpv" /><button class="btn small">Browse</button></div></div>
-    <div class="field"><div><b>Built-in player</b><div class="hint">MP4 and common audio only</div></div><span class="muted">used when mpv is missing</span></div>
-  </Panel>
-  <Panel title="Privacy">
-    <div class="field"><div><b>Relays</b><div class="hint">none are built in</div></div><input class="input" placeholder="https://your-relay.example" aria-label="Relay" /></div>
-    <div class="field"><div><b>Banned addresses</b><div class="hint">kept across restarts</div></div><span class="muted">3 addresses · <a href="#/settings">edit</a></span></div>
-  </Panel>
-</div>

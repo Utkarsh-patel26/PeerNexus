@@ -31,7 +31,7 @@ for (const theme of themes) {
   for (const mode of ['active', 'settled', 'off']) {
     const fx = mode === 'off' ? 0 : 70;
     const { context, page } = await newPage(browser, { width: 1440, height: 900 });
-    await page.goto(`${server.base}#/dashboard?theme=${theme}&fx=${fx}&idle=${mode === 'settled' ? 3000 : 0}`);
+    await page.goto(`${server.base}#/dashboard?theme=${theme}&fx=${fx}&demo=1&idle=${mode === 'settled' ? 3000 : 0}`);
     await page.reload();
     await page.evaluate(() => document.fonts.ready);
     await wait(page, 7000);                      // let the toast and the page-in finish: this is idle

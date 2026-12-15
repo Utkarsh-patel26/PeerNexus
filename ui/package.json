@@ -9,6 +9,7 @@
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "test": "vitest run",
     "screenshots": "node scripts/screenshots.mjs",
+    "screenshots:review": "node scripts/review-shots.mjs",
     "verify": "node scripts/verify-layout.mjs",
     "clips": "node scripts/clips.mjs",
     "perf": "node scripts/perf.mjs"

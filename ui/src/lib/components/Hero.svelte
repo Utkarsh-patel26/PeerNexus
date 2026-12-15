@@ -17,7 +17,16 @@
         <defs><filter id="heroRough"><feTurbulence type="fractalNoise" baseFrequency="0.04" numOctaves="3" seed="6" /><feDisplacementMap in="SourceGraphic" scale="10" /></filter></defs>
         <g filter="url(#heroRough)"><path d="M-20,158 C150,140 300,172 520,150 S800,142 940,158 L940,188 C760,176 560,194 330,184 S60,190 -20,188Z" fill="var(--accent)" opacity="0.92" /></g>
         <path d={brush} transform="translate(210 20)" stroke="#000" stroke-opacity="0.55" stroke-width="1.4" fill="none" />
-        <g class="seal" transform="translate(640 74) scale(0.72)"><circle r="54" fill="none" stroke="var(--accent)" stroke-width="5" /><circle r="42" fill="var(--accent)" opacity="0.22" /><path d="M-22,-4 H22 M0,-26 V26 M-14,16 L14,-16" stroke="var(--accent)" stroke-width="6" stroke-linecap="round" /></g>
+        <!-- the hanko: a red seal with a hand-cut edge and a brushed capital P, drawn for this app -->
+        <g class="seal" transform="translate(690 82) rotate(-5)">
+          <g filter="url(#heroRough)"><rect x="-50" y="-50" width="100" height="100" rx="7" fill="var(--accent)" /><rect x="-41" y="-41" width="82" height="82" rx="3" fill="none" stroke="#170f10" stroke-opacity="0.55" stroke-width="2.6" /></g>
+          <g filter="url(#heroRough)" fill="none" stroke="#170f10" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M-16,30 C-17,10 -15,-10 -14,-30" stroke-width="12" />
+            <path d="M-12,-30 C6,-34 26,-28 25,-12 C24,4 8,8 -12,4" stroke-width="10" />
+            <path d="M-8,4 L12,34" stroke-width="5" stroke-opacity="0.55" />
+          </g>
+          <path d="M-36,38 H-8 M20,-38 H36" stroke="#170f10" stroke-opacity="0.35" stroke-width="1.6" stroke-linecap="round" />
+        </g>
       </svg>
     {:else if art === 'city'}
       <svg viewBox="0 0 900 200" preserveAspectRatio="xMaxYMid slice">

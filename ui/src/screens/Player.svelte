@@ -4,48 +4,82 @@
   import Bar from '../lib/components/Bar.svelte';
   import Hero from '../lib/components/Hero.svelte';
   import Icon from '../lib/components/Icon.svelte';
+  import { app } from '../lib/store.svelte';
+  import { clock } from '../lib/fmt';
+  import type { PlayerState } from '../lib/engine/types';
+
+  let p = $state<PlayerState | null>(app.player);
+  let volume = $state(80);
+  let dragging = $state(false);
+  let drag = $state(0);
+
+  $effect(() => {
+    let alive = true;
+    const load = async () => { try { const s = await app.client.get<PlayerState>('/api/player'); if (alive) { p = s; app.player = s; } } catch { /* the banner says the engine is away */ } };
+    void load();
+    const timer = setInterval(load, 1000);
+    return () => { alive = false; clearInterval(timer); };
+  });
+
+  const playing = $derived(p?.state === 'playing');
+  const idle = $derived(!p || p.state === 'idle' || p.state === 'stopped');
+  const dur = $derived(p?.durationMs ?? 0);
+  const pos = $derived(dragging ? drag : (p?.positionMs ?? 0));
+  const frac = $derived(dur > 0 ? Math.min(1, pos / dur) : 0);
+  const ranges = $derived((p?.downloaded as [number, number][] | undefined) ?? []);
+  const call = (label: string, path: string, body: unknown = {}) => app.act(label, async () => { p = await app.client.post<PlayerState>(path, body); });
+  const toggle = () => call(playing ? 'Pause' : 'Play', playing ? '/api/player/pause' : '/api/player/resume');
+  function commit(e: Event) {
+    const v = Number((e.currentTarget as HTMLInputElement).value);
+    dragging = false;
+    void call('Seek', '/api/player/seek', { positionMs: Math.round(v * dur) });
+  }
+  const select = (kind: 'audio' | 'subtitle', id: number) => call(kind === 'audio' ? 'Audio track' : 'Subtitles', `/api/player/${kind}`, { id });
 </script>
 
-<Hero title="Player" kicker="ubuntu-24.04.5-live-server-amd64.iso · playing while it downloads" sub="mpv · 4 min 12 s buffered ahead" sfx="PLAY">
-  {#snippet actions()}<Chip tone="ok">buffer healthy</Chip><a class="btn" href="#/torrent/a1">Back to torrent</a>{/snippet}
+<Hero title="Player" kicker={p?.file ? `${p.file}` : 'Nothing is playing'} sub={p && !idle ? `${p.backend ?? ''} · ${p.buffering ? 'buffering ' + Math.round(p.bufferPercent ?? 0) + '%' : 'playing while it downloads'}` : 'Open a torrent and choose “Watch while it downloads”.'} sfx="PLAY">
+  {#snippet actions()}{#if p?.hash}<Chip tone={p.buffering ? 'warn' : 'ok'}>{p.buffering ? 'buffering' : 'buffer healthy'}</Chip><a class="btn" href={`#/torrent/${p.hash}/overview`}>Back to torrent</a>{:else}<a class="btn" href="#/dashboard">Pick a torrent</a>{/if}{/snippet}
 </Hero>
 
 <div class="grid cols-player">
   <Panel class="player-panel">
-    <div class="screen" role="img" aria-label="Video placeholder">
+    <div class="screen" role="img" aria-label={idle ? 'Nothing is playing' : `Playing ${p?.file} in ${p?.backend}`}>
       <svg viewBox="0 0 640 360" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
         <defs><linearGradient id="vidSky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--accent)" stop-opacity="0.45" /><stop offset="1" stop-color="var(--accent2)" stop-opacity="0.3" /></linearGradient></defs>
         <rect width="640" height="360" fill="url(#vidSky)" /><circle cx="470" cy="130" r="54" fill="var(--text)" opacity="0.8" />
         <path d="M0,300 L120,200 L210,270 L330,160 L460,280 L560,210 L640,290 V360 H0Z" fill="var(--bg)" opacity="0.88" />
       </svg>
-      <button class="big-play" aria-label="Play"><Icon name="play" size={34} /></button>
-      <span class="subtitle">“Welcome to the live installer.”</span>
+      <button class="big-play" aria-label={playing ? 'Pause' : 'Play'} onclick={toggle} disabled={idle}><Icon name={playing ? 'pause' : 'play'} size={34} /></button>
+      {#if p?.note}<span class="subtitle">{p.note}</span>{/if}
     </div>
     <div class="controls">
-      <button class="btn small" aria-label="Pause"><Icon name="pause" size={14} /></button>
-      <span class="mono">12:47</span>
-      <div class="seek" role="slider" aria-label="Seek" aria-valuenow="34" aria-valuemin="0" aria-valuemax="100">
-        <i class="have" style="width:64%"></i><i class="played" style="width:34%"></i><i class="knob" style="left:34%"></i>
+      <button class="btn small" aria-label={playing ? 'Pause' : 'Play'} onclick={toggle} disabled={idle}><Icon name={playing ? 'pause' : 'play'} size={14} /></button>
+      <span class="mono">{clock(pos)}</span>
+      <div class="seek">
+        {#each ranges as r}<i class="have" style={`left:${r[0] * 100}%;width:${Math.max(0, r[1] - r[0]) * 100}%`}></i>{/each}
+        <i class="played" style={`width:${frac * 100}%`}></i>
+        <input type="range" min="0" max="1" step="0.001" value={frac} aria-label="Seek" disabled={idle || dur <= 0} oninput={(e) => { dragging = true; drag = Number(e.currentTarget.value) * dur; }} onchange={commit} />
       </div>
-      <span class="mono">37:30</span>
-      <button class="btn small" aria-label="Volume"><Icon name="volume" size={14} /></button>
-      <button class="btn small" aria-label="Full screen"><Icon name="full" size={14} /></button>
+      <span class="mono">{clock(dur)}</span>
+      <label class="vol" title="Volume"><Icon name="volume" size={14} /><input type="range" min="0" max="100" bind:value={volume} aria-label="Volume" onchange={() => call('Volume', '/api/player/volume', { percent: volume })} disabled={idle} /></label>
+      <button class="btn small" aria-label="Stop" onclick={() => call('Stop', '/api/player/stop')} disabled={idle}><Icon name="x" size={14} /></button>
     </div>
     <div class="row muted legend wrap"><span class="k-played">played</span><span class="k-have">downloaded</span><span class="k-miss">still to come</span></div>
   </Panel>
   <div class="stack">
     <Panel title="Download keeps ahead">
-      <Bar value={0.64} active />
-      <div class="row spread"><span class="mono">9.8 MB/s</span><span class="muted">needs 1.1 MB/s to play</span></div>
+      <Bar value={(p?.bufferPercent ?? 0) / 100} active={!!p?.buffering} />
       <p class="muted" style="margin:0">Pieces are fetched in playing order near the playhead, then the rest.</p>
     </Panel>
-    <Panel title="Playlist">
-      <table class="fixed"><tbody>
-        <tr class="sel"><td><span class="tname" title="01 - Welcome to the installer.mkv">01 - Welcome to the installer.mkv</span></td><td class="num" style="width:70px">37:30</td></tr>
-        <tr><td><span class="tname">02 - Partitioning disks.mkv</span></td><td class="num">22:05</td></tr>
-        <tr><td><span class="tname">03 - First boot and updates.mkv</span></td><td class="num">18:40</td></tr>
-      </tbody></table>
+    <Panel title="Tracks">
+      <div class="field"><div><b>Audio</b></div>
+        <select class="input" aria-label="Audio track" onchange={(e) => select('audio', Number(e.currentTarget.value))} disabled={!p?.audioTracks?.length}>
+          {#each p?.audioTracks ?? [] as t}<option value={t.id} selected={t.selected}>{t.label}</option>{:else}<option>none</option>{/each}</select></div>
+      <div class="field"><div><b>Subtitles</b></div>
+        <select class="input" aria-label="Subtitles" onchange={(e) => select('subtitle', Number(e.currentTarget.value))} disabled={!p?.subtitleTracks?.length}>
+          <option value="-1">Off</option>{#each p?.subtitleTracks ?? [] as t}<option value={t.id} selected={t.selected}>{t.label}</option>{/each}</select></div>
+      <div class="row wrap">{#each [0.75, 1, 1.25, 1.5, 2] as s}<button class="chip-btn" onclick={() => call('Speed', '/api/player/speed', { speed: s })} disabled={idle}>{s}×</button>{/each}</div>
     </Panel>
-    <Panel title="Player"><div class="row wrap"><Chip tone="ok">mpv found</Chip><Chip>subtitles: English</Chip><Chip>audio: 5.1</Chip></div></Panel>
+    <Panel title="Player"><div class="row wrap"><Chip tone={p?.backend ? 'ok' : 'mute'}>{p?.backend ?? 'idle'}</Chip>{#if p?.error}<Chip tone="bad">{p.error}</Chip>{/if}</div></Panel>
   </div>
 </div>

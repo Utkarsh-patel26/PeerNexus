@@ -3,40 +3,104 @@
   import Chip from '../lib/components/Chip.svelte';
   import Hero from '../lib/components/Hero.svelte';
   import Icon from '../lib/components/Icon.svelte';
-  import { chat, tiles } from '../lib/mock';
+  import { app } from '../lib/store.svelte';
+  import { clock } from '../lib/fmt';
+  import type { Room } from '../lib/engine/types';
+
+  interface Watch { host: boolean; playing: boolean; positionMs: number; speed: number; synced: boolean; clockOffsetMs: number; policy: string; [k: string]: unknown }
+  let watch = $state<Watch | null>(null);
+  let say = $state('');
+  let name = $state('');
+  let display = $state('');
+  let joinLink = $state('');
+  let locator = $state('');
+  const room = $derived(app.room);
+
+  async function load() {
+    try {
+      const rooms = await app.client.get<Room[]>('/api/rooms');
+      app.room = rooms[0] ?? null;
+      if (app.room) watch = await app.client.get<Watch>(`/api/rooms/${app.room.id}/watch`).catch(() => null);
+    } catch { /* banner */ }
+  }
+  $effect(() => { void load(); const t = setInterval(load, 1500); return () => clearInterval(t); });
+  $effect(() => app.client.onEvent((e) => { if (e.type === 'room') void load(); }));
+
+  const create = () => app.act('Create the room', async () => { app.room = await app.client.post<Room>('/api/rooms', { name: name || undefined, displayName: display || undefined }); await load(); });
+  const join = () => app.act('Join the room', async () => { app.room = await app.client.post<Room>('/api/rooms/join', { link: joinLink.trim(), displayName: display || undefined }); joinLink = ''; await load(); });
+  const leave = () => room && confirm('Leave this room?') && app.act('Leave', async () => { await app.client.del(`/api/rooms/${room.id}`); app.room = null; watch = null; });
+  async function send(e: SubmitEvent) {
+    e.preventDefault();
+    if (!room || !say.trim()) return;
+    const text = say; say = '';
+    await app.act('Send', () => app.client.post(`/api/rooms/${room.id}/say`, { text }));
+    await load();
+  }
+  const react = (emoji: string) => room && app.act('React', () => app.client.post(`/api/rooms/${room.id}/react`, { emoji }));
+  const cmd = (what: string, body?: unknown) => room && app.act('Watch party', async () => { await app.client.post(`/api/rooms/${room.id}/watch/${what}`, body ?? {}); await load(); });
+  const attach = () => room && app.act('Attach', async () => { await app.client.post(`/api/rooms/${room.id}/watch`, { locator: locator.trim() }); locator = ''; await load(); });
+  async function copy(text: string) { try { await navigator.clipboard.writeText(text); app.toast('done', 'Invite copied'); } catch { app.toast('error', 'Copying is blocked here; select the invite and copy it by hand'); } }
+  const initials = (n: string) => n.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+  const here = $derived(room?.members.filter((m) => m.present).length ?? 0);
+  const chat = $derived((room?.messages ?? []).filter((m) => m.event === 'chat' || m.event === 'reaction'));
 </script>
 
-<Hero title="Watch party" kicker="Room · friday-film · 4 people" sub="Everyone's video stays within 0.2 seconds." sfx="LIVE!">
-  {#snippet actions()}<Chip tone="ok">host · you</Chip><button class="btn"><Icon name="link" size={16} /> Copy invite</button><button class="btn">Leave room</button>{/snippet}
-</Hero>
+{#if !room}
+  <Hero title="Watch party" kicker="No room yet" sub="Make a room, send the invite, and everyone's video stays together." sfx="LIVE!" />
+  <div class="grid cols-2e">
+    <Panel title="Start a room">
+      <div class="field-row"><label for="rn">Room name</label><input id="rn" class="input" bind:value={name} placeholder="Friday film night" /></div>
+      <div class="field-row"><label for="dn">Your name</label><input id="dn" class="input" bind:value={display} placeholder="Shown to the others" /></div>
+      <button class="btn primary" onclick={create}>Create the room</button>
+    </Panel>
+    <Panel title="Join with an invite">
+      <div class="field-row"><label for="jl">Invite</label><input id="jl" class="input" bind:value={joinLink} placeholder="peernexus://room/…" /></div>
+      <p class="muted" style="margin:0">Rooms meet through a relay you set up; none is built in. If joining fails, check the <a href="#/network">network page</a>.</p>
+      <button class="btn primary" disabled={!joinLink.trim()} onclick={join}>Join</button>
+    </Panel>
+  </div>
+{:else}
+  <Hero title="Watch party" kicker={`Room · ${room.name} · ${here} here`} sub={watch ? (watch.synced ? `In sync, ${Math.abs(watch.clockOffsetMs)} ms apart.` : 'Catching up…') : 'Nothing is attached to the room yet.'} sfx="LIVE!">
+    {#snippet actions()}<Chip tone="ok">{room.host ? 'host · you' : 'guest'}</Chip><button class="btn" onclick={() => copy(room.link)}><Icon name="link" size={16} /> Copy invite</button><button class="btn" onclick={leave}>Leave room</button>{/snippet}
+  </Hero>
 
-<div class="grid cols-party">
-  <div class="stack">
-    <div class="tiles">
-      {#each tiles as t}
-        <div class="tile" class:behind={t.state !== 'in sync'}>
-          <div class="avatar" aria-hidden="true">{t.initials}</div>
-          <div class="tile-meta"><span class="tname" title={t.name}>{t.name}</span><span class="mono muted">{t.offset}</span></div>
-          <Chip tone={t.state === 'in sync' ? 'ok' : 'warn'}>{t.state}</Chip>
-        </div>
-      {/each}
+  <div class="grid cols-party">
+    <div class="stack">
+      <div class="tiles">
+        {#each room.members as m (m.nodeId)}
+          <div class="tile" class:behind={!m.present}>
+            <div class="avatar" aria-hidden="true">{initials(m.name)}</div>
+            <div class="tile-meta"><span class="tname" title={m.name}>{m.name}{m.me ? ' (you)' : ''}</span><span class="mono muted">{m.host ? 'host' : 'guest'}</span></div>
+            <Chip tone={m.present ? 'ok' : 'warn'}>{m.present ? 'here' : 'away'}</Chip>
+          </div>
+        {/each}
+      </div>
+      <Panel title="Now playing">
+        {#if watch}
+          <div class="row spread wrap"><span class="tname grow">{String(watch.title ?? watch.file ?? 'Attached video')}</span><span class="mono">{clock(watch.positionMs)}</span></div>
+          <div class="row wrap">
+            {#if watch.playing}<button class="btn" onclick={() => cmd('pause')}><Icon name="pause" size={14} /> Pause for everyone</button>{:else}<button class="btn" onclick={() => cmd('play')}><Icon name="play" size={14} /> Play for everyone</button>{/if}
+            <button class="btn" onclick={() => cmd('seek', { positionMs: watch?.positionMs ?? 0 })}>Resync everyone</button>
+            <Chip>{watch.speed}×</Chip><Chip>{watch.policy.toLowerCase()} controls</Chip>
+          </div>
+        {:else if room.host}
+          <div class="field-row"><label for="loc">Video link</label><input id="loc" class="input" bind:value={locator} placeholder="a magnet link, a share link or a torrent hash" /></div>
+          <button class="btn primary" disabled={!locator.trim()} onclick={attach}>Attach to the room</button>
+        {:else}<p class="muted" style="margin:0">The host has not chosen a video yet.</p>{/if}
+      </Panel>
     </div>
-    <Panel title="Now playing">
-      <div class="row spread wrap"><span class="tname grow" title="Big Buck Bunny (2008) 1080p.mkv">Big Buck Bunny (2008) 1080p.mkv</span><span class="mono">12:47 / 9:56:00</span></div>
-      <div class="seek"><i class="have" style="width:100%"></i><i class="played" style="width:21%"></i><i class="knob" style="left:21%"></i></div>
-      <div class="row wrap"><button class="btn"><Icon name="pause" size={14} /> Pause for everyone</button><button class="btn">Resync everyone</button><button class="btn ghost">Seek to…</button></div>
-    </Panel>
+    <div class="stack">
+      <Panel title="Sync">
+        <div class="stat"><div class="label">Offset from the host</div><div class="value">{watch ? `${Math.abs(watch.clockOffsetMs)} ms` : '—'}</div><div class="sub">the gap between your clock and the room's</div></div>
+        <div class="row wrap"><Chip tone={watch?.synced ? 'ok' : 'warn'}>{watch ? (watch.synced ? 'in sync' : 'catching up') : 'nothing attached'}</Chip></div>
+      </Panel>
+      <Panel title="Chat" class="chat-panel">
+        <ul class="chat" aria-label="Messages">
+          {#each chat as m, i (i)}<li class:me={m.nodeId === room.members.find((x) => x.me)?.nodeId}><span class="who">{m.from}</span><span class="text">{m.event === 'reaction' ? m.emoji : m.text}</span></li>{/each}
+        </ul>
+        <div class="row">{#each ['🎉', '😂', '👍', '😮'] as e}<button class="chip-btn" aria-label={`React ${e}`} onclick={() => react(e)}>{e}</button>{/each}</div>
+        <form class="row" onsubmit={send}><input class="input grow" placeholder="Say something" aria-label="Message" bind:value={say} /><button class="btn primary" type="submit" aria-label="Send"><Icon name="send" size={16} /></button></form>
+      </Panel>
+    </div>
   </div>
-  <div class="stack">
-    <Panel title="Sync">
-      <div class="stat"><div class="label">Spread now</div><div class="value">0.19 s</div><div class="sub">the widest gap between two people</div></div>
-      <div class="row wrap"><Chip tone="ok">relay connected</Chip><Chip>3 mpv · 1 built-in</Chip></div>
-    </Panel>
-    <Panel title="Chat" class="chat-panel">
-      <ul class="chat">
-        {#each chat as m}<li class:me={m.me}><span class="who">{m.who}</span><span class="text">{m.text}</span><span class="at mono muted">{m.at}</span></li>{/each}
-      </ul>
-      <div class="row"><input class="input grow" placeholder="Say something" aria-label="Message" /><button class="btn primary" aria-label="Send"><Icon name="send" size={16} /></button></div>
-    </Panel>
-  </div>
-</div>
+{/if}

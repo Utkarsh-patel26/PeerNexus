@@ -93,3 +93,6 @@ ui/node_modules/
 ui/dist/
 src-tauri/target/
 src-tauri/gen/
+
+# scratch scripts for measuring and debugging the UI
+ui/scripts/_*.mjs

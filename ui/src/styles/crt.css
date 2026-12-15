@@ -34,7 +34,7 @@
 [data-style='scan'] .spark.bars .seg { fill: var(--accent); } [data-style='scan'] .spark.bars .upseg { fill: var(--accent2); }
 [data-style='scan'] .spark .grid-line { stroke-dasharray: 1 5; }
 [data-style='scan'] th { color: var(--accent); } [data-style='scan'] td { border-top: 1px dashed var(--line); } [data-style='scan'] tr.sel td, [data-style='scan'] tr.link:hover td { background: rgba(60, 255, 122, 0.08); }
-[data-style='scan'] .tabs button[aria-selected='true']::before { content: '> '; color: var(--accent); }
+[data-style='scan'] .tabs :is(button, a)[aria-selected='true']::before { content: '> '; color: var(--accent); }
 [data-style='scan'] .input, [data-style='scan'] .search, [data-style='scan'] select.theme-pick, [data-style='scan'] select.compact { border-radius: 0; }
 [data-style='scan'] .switch, [data-style='scan'] .switch::after { border-radius: 0; }
 [data-style='scan'] .sheet { border-radius: 0; } [data-style='scan'] .tile { border-radius: 0; } [data-style='scan'] .tile .avatar { border-radius: 0; font-family: var(--font-display); font-weight: 400; font-size: 34px; }

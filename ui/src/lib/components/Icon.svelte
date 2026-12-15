@@ -21,7 +21,16 @@
     volume: 'M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 010 6',
     full: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
     down: 'M12 4v12M6 11l6 6 6-6M5 20h14',
-    up: 'M12 20V8M6 13l6-6 6 6M5 4h14'
+    up: 'M12 20V8M6 13l6-6 6 6M5 4h14',
+    clock: 'M12 4a8 8 0 100 16 8 8 0 000-16zM12 8v4l3 2',
+    files: 'M6 3h8l4 4v14H6zM14 3v5h5',
+    refresh: 'M20 12a8 8 0 11-3-6.2M20 4v5h-5',
+    bolt: 'M13 3L5 14h6l-1 7 8-11h-6z',
+    offline: 'M3 3l18 18M5 12a10 10 0 015-2.7M9 16a5 5 0 016 0M12 20v.01',
+    cmd: 'M9 6a3 3 0 10-3 3h12a3 3 0 10-3-3v12a3 3 0 103-3H6a3 3 0 103 3z',
+    trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',
+    lock: 'M6 11h12v9H6zM8 11V8a4 4 0 018 0v3',
+    bell: 'M6 16V11a6 6 0 0112 0v5l2 2H4zM10 20h4'
   };
 </script>
 

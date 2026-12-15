@@ -50,7 +50,7 @@
 [data-style='brush'] .spark.brush .area { opacity: 0.55; }
 
 [data-style='brush'] tr.sel td, [data-style='brush'] tr.link:hover td { background: rgba(238, 58, 80, 0.1); }
-[data-style='brush'] .tabs button[aria-selected='true'] { border-bottom: 4px solid var(--accent); }
+[data-style='brush'] .tabs :is(button, a)[aria-selected='true'] { border-bottom: 4px solid var(--accent); }
 
 /* ink wipe between pages */
 .wipe { display: none; }
