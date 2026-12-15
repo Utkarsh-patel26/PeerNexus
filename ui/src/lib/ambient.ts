@@ -2,7 +2,7 @@ import { rng } from './art';
 
 /**
  * All ambient motion (rain, petals, clouds, sign flicker, the terminal cursor) is driven from one timer at two
- * updates a second that moves a few layers with `transform`/`opacity`. There are no looping CSS animations: a running CSS
+ * updates a second that moves a few layers (the large ones, rain and petals, once a second; clouds every two) with `transform`/`opacity`. There are no looping CSS animations: a running CSS
  * animation keeps the browser ticking at 60 Hz even when it changes rarely, which cost 4 to 30 % of a core in the measurements.
  */
 export const AMBIENT_TICK_MS = 500;

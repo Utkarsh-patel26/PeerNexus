@@ -83,11 +83,15 @@ def serve_once(binary, work):
     cfg = os.path.join(work, f"serve-{api}.json")
     write_config(cfg, free_port(), os.path.join(work, f"state-{api}"))
     begin = time.time()
-    proc = subprocess.Popen([binary, "serve", "-c", cfg, "--port", str(api), "--password", "native-check-pw"],
-                            cwd=work, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    log_path = os.path.join(work, f"serve-{api}.log")
+    with open(log_path, "wb") as log:
+        proc = subprocess.Popen([binary, "serve", "-c", cfg, "--port", str(api), "--password", "native-check-pw"],
+                                cwd=work, stdout=log, stderr=subprocess.STDOUT)
     try:
         if not wait_port(api):
-            raise SystemExit("serve did not open its port")
+            with open(log_path, "rb") as log:
+                said = log.read().decode("utf-8", "replace")[-3000:]
+            raise SystemExit(f"serve did not open its port (exit status {proc.poll()}); it said:\n{said}")
         startup = (time.time() - begin) * 1000
         time.sleep(3)
         return startup, rss_mb(proc.pid)

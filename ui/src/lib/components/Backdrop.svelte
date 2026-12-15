@@ -120,7 +120,7 @@
         {/each}
       </svg>
     {/each}
-    {#each tiles.rain as url, i}<div class="fx-layer rain rain-{i}" data-cycle="4" data-dx="-240" data-dy="1200" style={`background-image:url(${url})`}></div>{/each}
+    {#each tiles.rain as url, i}<div class="fx-layer rain rain-{i}" data-cycle="4" data-every="2" data-dx="-240" data-dy="1200" style={`background-image:url(${url})`}></div>{/each}
   {:else if theme.current.art === 'dusk'}
     <svg class="art dusk" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
       <defs>
@@ -144,7 +144,7 @@
         <g transform={`translate(${x} ${y})`}>{#each [0, 72, 144, 216, 288] as a}<ellipse cx="0" cy="-8" rx="5.5" ry="9" fill="var(--accent)" opacity="0.9" transform={`rotate(${a})`} />{/each}<circle r="3" fill="var(--accent2)" /></g>
       {/each}
     </svg>
-    {#each tiles.petals as url, i}<div class="fx-layer petals petals-{i}" data-cycle={i ? 32 : 26} data-dx="640" data-dy={i ? 1280 : 640} style={`background-image:url(${url})`}></div>{/each}
+    {#each tiles.petals as url, i}<div class="fx-layer petals petals-{i}" data-cycle={i ? 32 : 26} data-every="2" data-dx="640" data-dy={i ? 1280 : 640} style={`background-image:url(${url})`}></div>{/each}
     <div class="bloom"></div>
     <div class="burst" bind:this={burstHost}></div>
   {:else if theme.current.art === 'manga'}
