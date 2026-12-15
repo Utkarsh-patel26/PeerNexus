@@ -61,6 +61,8 @@ public final class Cli {
     private static final Set<String> GET_VALUE_OPTIONS = new java.util.HashSet<>(TRANSFER_VALUE_OPTIONS);
     /** The options of share: its own instance, so that --private can be allowed for it alone. */
     private static final Set<String> SHARE_VALUE_OPTIONS = new java.util.HashSet<>(Set.of("--config", "-c"));
+    private static final Set<String> BENCH_VALUE_OPTIONS = Set.of("--config", "-c", "-o", "--output", "--seconds",
+            "--csv", "--timeline", "--max-upload", "--max-download", "--stream-port");
     private static final Set<String> ROOM_VALUE_OPTIONS = Set.of("--config", "-c", "--as", "--name");
     private static final Set<String> DOCTOR_VALUE_OPTIONS = Set.of("--config", "-c", "--report");
     private static final Set<String> CREATE_VALUE_OPTIONS = Set.of("--add-tracker", "--comment", "--piece-size");
@@ -199,6 +201,8 @@ public final class Cli {
             case "magnet" -> checkOptions(rest, TRANSFER_VALUE_OPTIONS, 1, 2, "magnet <magnet-uri> [output-dir]");
             case "get" -> checkOptions(rest, GET_VALUE_OPTIONS, 1, 2, "get <link> [output-dir] [--files]");
             case "play" -> checkOptions(rest, PLAY_VALUE_OPTIONS, 1, 1, "play <link|hash|file> [--file N]");
+            case "bench" -> checkOptions(rest, BENCH_VALUE_OPTIONS, 1, 1,
+                    "bench <torrent|magnet> [--seconds N] [--csv file] [--timeline file]");
             case "room" -> checkRoom(rest);
             case "create" -> checkOptions(rest, CREATE_VALUE_OPTIONS, 2, 3,
                     "create <source> <output.torrent> [announce-url]");
@@ -308,6 +312,7 @@ public final class Cli {
         valued.add("--tracker");
         valued.addAll(PLAY_VALUE_OPTIONS);
         valued.addAll(ROOM_VALUE_OPTIONS);
+        valued.addAll(BENCH_VALUE_OPTIONS);
         List<String> rest = List.of(args).subList(1, args.length);
         for (int i = 0; i < rest.size(); i++) {
             String arg = rest.get(i);
@@ -340,6 +345,7 @@ public final class Cli {
         return switch (invocation.command()) {
             case "download", "magnet", "get" -> download(invocation);
             case "play" -> play(invocation);
+            case "bench" -> bench(invocation);
             case "room" -> room(invocation);
             case "create" -> create(invocation);
             case "validate-torrent", "validate" -> validate(invocation.positionals().get(0));
@@ -493,6 +499,26 @@ public final class Cli {
     }
 
     private static final java.util.regex.Pattern HASH = java.util.regex.Pattern.compile("(?i)[0-9a-f]{40}");
+
+    /** Download for a fixed time and print how it went: peers, rates, and what happened when. */
+    private int bench(Invocation invocation) throws Exception {
+        String seconds = option(invocation, "--seconds");
+        int duration = seconds == null ? 120 : Integer.parseInt(seconds);
+        if (duration < 5) {
+            err.println("Error: --seconds is at least 5");
+            return 2;
+        }
+        String input = invocation.positionals().get(0);
+        ConfigStore store = new ConfigStore(LaunchOptions.configFile(invocation.options()));
+        Config config = store.load();
+        LaunchOptions.apply(config, invocation.options());
+        config.setSeedAfterComplete(false);
+        LoggingSettings.apply(config);
+        String csv = option(invocation, "--csv");
+        String timeline = option(invocation, "--timeline");
+        return com.example.jtorrent.perf.Bench.run(config, input, duration, out, err,
+                csv == null ? null : Path.of(csv), timeline == null ? null : Path.of(timeline));
+    }
 
     /** Play a file: of a link, of a download this node has, or on this computer. */
     private int play(Invocation invocation) throws Exception {
@@ -1103,6 +1129,8 @@ public final class Cli {
                 "  magnet <uri> [output-dir]        Download from a magnet link",
                 "  get <link> [output-dir] [--files] Download a share link (peernexus://, https:// or magnet:);",
                 "                                   --files lists the files first and asks which to get",
+                "  bench <torrent|magnet> [--seconds N] [--csv file] [--timeline file]",
+                "                                   Download for a fixed time and print peers, rates and a timeline",
                 "  play <link|hash|file> [--file N] Play a video or audio file while it downloads (a link, the hash of a",
                 "                                   download this node has, a .torrent file, or a file on this computer);",
                 "                                   needs mpv for most formats; --file N picks the Nth file (1 is the first)",

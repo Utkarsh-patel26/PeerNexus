@@ -958,6 +958,26 @@ public class TorrentSession implements PeerControl, TransferView {
     return tracker == null ? 0 : tracker.getTotalRequestCount();
   }
 
+  /**
+   * How many block requests are outstanding to each connected peer (for benchmarks).
+   *
+   * @return one count per peer that has any
+   */
+  public List<Integer> requestDepths() {
+    BlockRequestTracker tracker = requestTracker;
+    List<Integer> depths = new ArrayList<>();
+    if (tracker == null) {
+      return depths;
+    }
+    for (ActivePeer peer : getActivePeersSnapshot()) {
+      int depth = tracker.getRequestCount(peer.getAddress());
+      if (depth > 0) {
+        depths.add(depth);
+      }
+    }
+    return depths;
+  }
+
   BlockRequestTracker requestTracker() {
     return requestTracker;
   }
@@ -1582,6 +1602,10 @@ public class TorrentSession implements PeerControl, TransferView {
   private void announcePiece(int pieceIndex, boolean hashValid) {
     if (torrentFile == null) {
       return;
+    }
+    if (hashValid) {
+      com.example.jtorrent.perf.Timeline.shared().mark("piece", Integer.toString(pieceIndex),
+          pieceManager.getPieceLength(pieceIndex));
     }
     com.example.jtorrent.events.EventBus.getInstance().publishAsync(
         new com.example.jtorrent.events.PieceCompletedEvent(
@@ -2319,12 +2343,15 @@ public class TorrentSession implements PeerControl, TransferView {
     for (String trackerUrl : trackersToQuery) {
       try {
         logger.info("Querying tracker: %s", trackerUrl);
+        com.example.jtorrent.perf.Timeline.shared().mark("tracker-ask", trackerUrl, 0);
         List<PeerEndpoint> trackerPeers = queryTracker(trackerUrl);
         for (PeerEndpoint peer : trackerPeers) {
           peers.add(peer.address());
         }
+        com.example.jtorrent.perf.Timeline.shared().mark("tracker-reply", trackerUrl, trackerPeers.size());
         logger.info("Tracker %s returned %d peer(s)", trackerUrl, trackerPeers.size());
       } catch (Exception e) {
+        com.example.jtorrent.perf.Timeline.shared().mark("tracker-fail", trackerUrl, 0);
         logger.warn("Tracker query failed (%s): %s", trackerUrl, e.getMessage());
       }
     }
@@ -2333,7 +2360,9 @@ public class TorrentSession implements PeerControl, TransferView {
     if (!isPrivateTorrent && config.isDhtEnabled() && dhtNode != null) {
       try {
         logger.info("Querying DHT...");
+        com.example.jtorrent.perf.Timeline.shared().mark("dht-ask", "get_peers", 0);
         List<InetSocketAddress> dhtPeers = dhtNode.getPeers(torrentFile.infoHash());
+        com.example.jtorrent.perf.Timeline.shared().mark("dht-reply", "get_peers", dhtPeers.size());
         peers.addAll(dhtPeers);
         logger.info("DHT returned %d peer(s)", dhtPeers.size());
       } catch (Exception e) {
@@ -3106,6 +3135,7 @@ public class TorrentSession implements PeerControl, TransferView {
 
     try {
       logger.info("Attempting to connect to peer: %s", peerAddress);
+      com.example.jtorrent.perf.Timeline.shared().mark("connect-try", peerAddress.toString(), 0);
 
       if (isBanned(peerAddress)) {
         logger.debug("Not connecting to banned peer %s", peerAddress);
@@ -3153,6 +3183,7 @@ public class TorrentSession implements PeerControl, TransferView {
         utpConnections.incrementAndGet();
       }
       logger.info("Connected to peer: %s", peerAddress);
+      com.example.jtorrent.perf.Timeline.shared().mark("connect-ok", peerAddress.toString(), System.currentTimeMillis() - connectionStartTime);
 
       // Perform handshake
       try {
@@ -3185,6 +3216,7 @@ public class TorrentSession implements PeerControl, TransferView {
         return;
       }
 
+      com.example.jtorrent.perf.Timeline.shared().mark("handshake-ok", peerAddress.toString(), System.currentTimeMillis() - connectionStartTime);
       logger.info("Handshake successful with peer: %s, amChoking=%s, peerChoking=%s", peerAddress,
           peer.amChoking(), peer.peerChoking());
 
@@ -3624,6 +3656,8 @@ public class TorrentSession implements PeerControl, TransferView {
 
     Exception e) {
       logger.warn("Failed to connect to peer %s: %s", peerAddress, e.getMessage());
+      com.example.jtorrent.perf.Timeline.shared().mark(e instanceof java.net.SocketTimeoutException ? "connect-timeout" : "connect-fail",
+          peerAddress.toString(), System.currentTimeMillis() - connectionStartTime);
       if (learnedNoise && peer != null && !peer.isNoise()) {
         // the node that named itself did not answer Noise (it moved, or lied): dial it as any other peer from now on
         noiseRefused.add(peerAddress);
