@@ -41,9 +41,11 @@ jobs:
         run: npm test
       - name: Build
         run: npm run build
+      - name: Layout checks in a real browser (one-line names, no sideways scroll, fonts, QR)
+        run: npm run verify
       - name: Screenshots of every theme and screen
-        run: npm run screenshots
+        run: command -v ffmpeg >/dev/null || sudo apt-get install -y ffmpeg; npm run screenshots
       - uses: actions/upload-artifact@v4
         with:
           name: ui-review-screenshots
-          path: docs/ui/review/*.png
+          path: docs/ui/review/*.webp

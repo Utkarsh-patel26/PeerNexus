@@ -10,6 +10,7 @@ export const torrents: MockTorrent[] = [
   { id: 'c3', name: 'Fedora-Workstation-Live-x86_64-41.iso', size: '2.28 GB', progress: 0.27, status: 'downloading', down: '3.1 MB/s', up: '88 KB/s', peers: 23, seeds: 19, eta: '9 min', ratio: '0.02' },
   { id: 'd4', name: 'Big Buck Bunny (2008) 1080p', size: '884 MB', progress: 1, status: 'seeding', down: '0 B/s', up: '640 KB/s', peers: 9, seeds: 0, eta: '—', ratio: '1.07' },
   { id: 'e5', name: 'archlinux-2025.01.01-x86_64.iso', size: '1.19 GB', progress: 0.82, status: 'paused', down: '0 B/s', up: '0 B/s', peers: 0, seeds: 0, eta: '—', ratio: '0.00' },
+  { id: 'g7', name: 'Public.Domain.Film.Collection.1080p.Remastered.Edition.With.Extras.Disc.One.Of.Three.Restored.Subtitles.Multi', size: '14.6 GB', progress: 0.12, status: 'downloading', down: '1.4 MB/s', up: '0 B/s', peers: 12, seeds: 9, eta: '2h 10m', ratio: '0.00' },
   { id: 'f6', name: 'Sintel (2010) 4K', size: '1.97 GB', progress: 0.05, status: 'checking', down: '0 B/s', up: '0 B/s', peers: 0, seeds: 0, eta: '—', ratio: '0.00' }
 ];
 
@@ -47,4 +48,37 @@ export const recipients = [
   { name: 'Mika (laptop)', state: 'downloading', progress: 0.72, since: '3 min ago' },
   { name: 'Anonymous link', state: 'waiting', progress: 0, since: 'not opened yet' },
   { name: 'Jonas (phone)', state: 'done', progress: 1, since: 'yesterday' }
+];
+
+export const chat = [
+  { who: 'Mika', me: false, text: 'ready when you are', at: '21:02' },
+  { who: 'You', me: true, text: 'starting in 10 seconds, I paused at 00:00', at: '21:02' },
+  { who: 'Jonas', me: false, text: 'phone is a bit behind, 0.2 s', at: '21:03' },
+  { who: 'Mika', me: false, text: 'fine here', at: '21:03' },
+  { who: 'You', me: true, text: 'resyncing everyone now', at: '21:03' }
+];
+
+export const tiles = [
+  { name: 'You (host)', initials: 'YO', offset: '0 ms', state: 'in sync' },
+  { name: 'Mika', initials: 'MI', offset: '+38 ms', state: 'in sync' },
+  { name: 'Jonas (phone)', initials: 'JO', offset: '+190 ms', state: 'catching up' },
+  { name: 'Aiko', initials: 'AI', offset: '-62 ms', state: 'in sync' }
+];
+
+export const checks = [
+  { name: 'Listening port 6881', detail: 'reachable from outside (TCP and uTP)', state: 'ok' },
+  { name: 'NAT', detail: 'port mapping worked through your router (UPnP)', state: 'ok' },
+  { name: 'DHT', detail: '312 nodes in the routing table, last lookup 0.9 s', state: 'ok' },
+  { name: 'Trackers', detail: '5 of 6 answered in under 2 s; one timed out', state: 'warn' },
+  { name: 'Encryption', detail: '92% of peers use an encrypted connection', state: 'ok' },
+  { name: 'Disk', detail: 'writes 410 MB/s, 412 GB free on D:', state: 'ok' },
+  { name: 'Relay', detail: 'none set: a share needs a direct connection', state: 'warn' }
+];
+
+export const filesAdd = [
+  { path: 'ubuntu-24.04.5-live-server-amd64.iso', size: '3.80 GB', on: true },
+  { path: 'SHA256SUMS', size: '202 B', on: true },
+  { path: 'SHA256SUMS.gpg', size: '833 B', on: true },
+  { path: 'extras/README.txt', size: '4 KB', on: false },
+  { path: 'extras/screenshots/installer-01.png', size: '1.2 MB', on: false }
 ];

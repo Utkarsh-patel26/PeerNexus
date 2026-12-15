@@ -1,15 +1,17 @@
 <script lang="ts">
   import Panel from '../lib/components/Panel.svelte';
-  import { theme } from '../lib/theme.svelte';
-  import { themes } from '../lib/themes';
+  import Hero from '../lib/components/Hero.svelte';
+  import ThemeCards from '../lib/components/ThemeCards.svelte';
+  import { fx } from '../lib/fx.svelte';
 
   let dht = $state(true);
   let encrypt = $state(true);
   let utp = $state(true);
 </script>
 
-<div class="page-head"><div><h1>Settings</h1><p>Everything here is saved to <code>config.json</code> and also works from the command line.</p></div>
-  <div class="row"><button class="btn">Revert</button><button class="btn primary">Save</button></div></div>
+<Hero title="Settings" kicker="saved to config.json" sub="Everything here also works from the command line." sfx="SET">
+  {#snippet actions()}<button class="btn">Revert</button><button class="btn primary">Save</button>{/snippet}
+</Hero>
 
 <div class="grid cols-2e">
   <Panel title="Network">
@@ -25,28 +27,19 @@
     <div class="field"><div><b>Connections</b><div class="hint">all torrents / one torrent</div></div><div class="row"><input class="input" value="500" style="width:90px" aria-label="Global peers" /><input class="input" value="200" style="width:90px" aria-label="Peers per torrent" /></div></div>
     <div class="field"><div><b>Download limit</b><div class="hint">KB/s, 0 = no limit</div></div><input class="input" value="0" aria-label="Download limit" /></div>
     <div class="field"><div><b>Upload limit</b><div class="hint">KB/s, 0 = no limit</div></div><input class="input" value="0" aria-label="Upload limit" /></div>
-    <div class="field"><div><b>Download folder</b></div><div class="row"><input class="input" style="flex:1" value="D:\Downloads\PeerNexus" aria-label="Download folder" /><button class="btn small">Browse</button></div></div>
+    <div class="field"><div><b>Download folder</b></div><div class="row"><input class="input grow" value="D:\Downloads\PeerNexus" aria-label="Download folder" /><button class="btn small">Browse</button></div></div>
   </Panel>
 </div>
 
 <Panel title="Appearance">
-  <div class="grid cols-3">
-    {#each themes as t}
-      <button class="theme-card" aria-pressed={theme.id === t.id} onclick={() => theme.set(t.id)}
-        style={`background:${t.colors.surface};color:${t.colors.text};border-color:${theme.id === t.id ? t.colors.accent : t.colors.line};border-radius:${t.radius};border-width:${t.border === '2px' ? '2px' : '1px'};font-family:${t.fonts.body}`}>
-        <div class="row" style="justify-content:space-between"><b style={`font-family:${t.fonts.display}`}>{t.name}</b><span style={`color:${t.colors.accent}`}>{theme.id === t.id ? '● in use' : ''}</span></div>
-        <div style={`color:${t.colors.textMuted};font-size:12px`}>{t.tagline}</div>
-        <div class="swatches" aria-hidden="true">
-          {#each [t.colors.bg, t.colors.surface2, t.colors.accent, t.colors.accent2, t.colors.success, t.colors.danger] as c}<i style={`background:${c}`}></i>{/each}
-        </div>
-      </button>
-    {/each}
-  </div>
+  <div class="field"><div><b>Effects</b><div class="hint">backdrop art, rain, petals, transitions. 0 turns every animation off; your system's reduced-motion setting does the same.</div></div>
+    <div class="row"><input type="range" min="0" max="100" class="grow" value={fx.level} oninput={(e) => fx.set(Number(e.currentTarget.value))} aria-label="Effects level" /><output class="mono">{fx.reduced ? 'off (system)' : fx.level}</output></div></div>
+  <ThemeCards />
 </Panel>
 
 <div class="grid cols-2e">
   <Panel title="Player">
-    <div class="field"><div><b>mpv</b><div class="hint">plays any format</div></div><div class="row"><input class="input" style="flex:1" value="found: C:\Program Files\mpv\mpv.exe" aria-label="mpv" /><button class="btn small">Browse</button></div></div>
+    <div class="field"><div><b>mpv</b><div class="hint">plays any format</div></div><div class="row"><input class="input grow" value="C:\Program Files\mpv\mpv.exe" aria-label="mpv" /><button class="btn small">Browse</button></div></div>
     <div class="field"><div><b>Built-in player</b><div class="hint">MP4 and common audio only</div></div><span class="muted">used when mpv is missing</span></div>
   </Panel>
   <Panel title="Privacy">

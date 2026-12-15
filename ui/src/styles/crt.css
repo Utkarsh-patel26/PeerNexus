@@ -1,0 +1,44 @@
+/* ===== Terminal: phosphor on black, monospace everywhere, typed text, an optional CRT glow. ===== */
+[data-style='scan'] { --panel-a: 94%; --glow: calc(var(--fx) * 7px); }
+[data-style='scan'] body { font-size: 14px; }
+[data-style='scan'] .backdrop .crt { background: radial-gradient(ellipse at 50% 40%, rgba(60, 255, 122, calc(0.05 + var(--fx) * 0.09)), transparent 70%); }
+[data-style='scan'] .backdrop .overlay { background: repeating-linear-gradient(0deg, rgba(0, 0, 0, calc(var(--fx) * 0.22)) 0 1px, transparent 1px 3px), radial-gradient(ellipse at center, transparent 60%, rgba(0, 0, 0, calc(var(--fx) * 0.5)) 100%); }
+[data-style='scan'] body, [data-style='scan'] .app { text-shadow: 0 0 var(--glow) color-mix(in srgb, var(--accent) 55%, transparent); }
+[data-style='scan'] h1, [data-style='scan'] h2, [data-style='scan'] .stat .value { font-weight: 400; letter-spacing: 0; }
+[data-style='scan'] h1 { font-size: 34px; } [data-style='scan'] h2 { font-size: 24px; } [data-style='scan'] .stat .value { font-size: 38px; }
+[data-style='scan'] h2::before { content: '# '; color: var(--accent); }
+[data-style='scan'] .side { background: rgba(4, 7, 4, 0.9); }
+[data-style='scan'] .brand .mark { background: transparent; color: var(--accent); border: 1px solid var(--accent); font-family: var(--font-display); }
+[data-style='scan'] .nav a { border-radius: 0; } [data-style='scan'] .nav a[aria-current='page']::before { content: '>'; color: var(--accent); margin-right: -6px; }
+[data-style='scan'] .nav a[aria-current='page'] { background: rgba(60, 255, 122, 0.09); border-color: var(--line-strong); }
+[data-style='scan'] .panel { border: 1px solid var(--line-strong); background: rgba(6, 12, 6, 0.9); }
+[data-style='scan'] .panel > header h2::before { content: '[ '; color: var(--accent); } [data-style='scan'] .panel > header h2::after { content: ' ]'; color: var(--accent); }
+[data-style='scan'] .hero { background: rgba(4, 9, 4, 0.9); border: 1px solid var(--accent); box-shadow: 0 0 calc(var(--fx) * 22px) rgba(60, 255, 122, 0.25); }
+[data-style='scan'] .hero-art { display: flex; align-items: flex-start; justify-content: flex-end; padding: 14px 18px; }
+[data-style='scan'] .hero-art .ascii { margin: 0; font-family: var(--font-mono); font-size: 12px; line-height: 1.25; color: var(--line-strong); text-shadow: none; }
+[data-style='scan'] .hero-title { font-family: var(--font-display); font-weight: 400; font-size: clamp(42px, 6.4vw, 84px); color: var(--accent); letter-spacing: 0.02em; }
+[data-style='scan'] .hero-title span::before { content: '> '; } [data-style='scan'] .hero-title span::after { content: '█'; margin-left: 4px; animation: none; }
+[data-style='scan'] .kicker { color: var(--accent2); } [data-style='scan'] .kicker::before { content: '$ '; }
+[data-style='scan'] .btn { border-radius: 0; background: transparent; } [data-style='scan'] .btn::before { content: '[ '; } [data-style='scan'] .btn::after { content: ' ]'; }
+[data-style='scan'] .btn.primary { background: var(--accent); } [data-style='scan'] .btn.small { padding: 3px 6px; }
+[data-style='scan'] .btn svg { display: none; }
+[data-style='scan'] .chip { border: 0; border-radius: 0; padding: 0; } [data-style='scan'] .chip::before { content: '['; } [data-style='scan'] .chip::after { content: ']'; }
+[data-style='scan'] .bar { height: 14px; border: 0; background: transparent; border-radius: 0; overflow: visible; display: flex; }
+[data-style='scan'] .bar::before { content: '['; color: var(--line-strong); line-height: 14px; margin-right: 3px; font-family: var(--font-mono); } [data-style='scan'] .bar::after { content: ']'; color: var(--line-strong); line-height: 14px; margin-left: 3px; font-family: var(--font-mono); }
+[data-style='scan'] .bar > i { height: 14px; background: repeating-linear-gradient(90deg, var(--accent) 0 7px, transparent 7px 9px); } [data-style='scan'] .bar.done > i { background: repeating-linear-gradient(90deg, var(--success) 0 7px, transparent 7px 9px); }
+[data-style='scan'] .bar.paused > i { background: repeating-linear-gradient(90deg, var(--muted) 0 7px, transparent 7px 9px); }
+[data-style='scan'] .bar { background: repeating-linear-gradient(90deg, rgba(60, 255, 122, 0.14) 0 7px, transparent 7px 9px) 0 0 / 100% 14px no-repeat; background-clip: content-box; }
+[data-style='scan'] .pieces { gap: 0; grid-template-columns: repeat(45, 1fr); }
+[data-style='scan'] .pieces i { aspect-ratio: auto; background: none; border: 0; height: 15px; line-height: 15px; text-align: center; color: var(--line-strong); font-family: var(--font-mono); font-size: 14px; }
+[data-style='scan'] .pieces i::before { content: '░'; } [data-style='scan'] .pieces i.c { color: var(--accent); } [data-style='scan'] .pieces i.c::before { content: '█'; } [data-style='scan'] .pieces i.d { color: var(--accent2); } [data-style='scan'] .pieces i.d::before { content: '▒'; }
+[data-style='scan'] .spark.bars .seg { fill: var(--accent); } [data-style='scan'] .spark.bars .upseg { fill: var(--accent2); }
+[data-style='scan'] .spark .grid-line { stroke-dasharray: 1 5; }
+[data-style='scan'] th { color: var(--accent); } [data-style='scan'] td { border-top: 1px dashed var(--line); } [data-style='scan'] tr.sel td, [data-style='scan'] tr.link:hover td { background: rgba(60, 255, 122, 0.08); }
+[data-style='scan'] .tabs button[aria-selected='true']::before { content: '> '; color: var(--accent); }
+[data-style='scan'] .input, [data-style='scan'] .search, [data-style='scan'] select.theme-pick, [data-style='scan'] select.compact { border-radius: 0; }
+[data-style='scan'] .switch, [data-style='scan'] .switch::after { border-radius: 0; }
+[data-style='scan'] .sheet { border-radius: 0; } [data-style='scan'] .tile { border-radius: 0; } [data-style='scan'] .tile .avatar { border-radius: 0; font-family: var(--font-display); font-weight: 400; font-size: 34px; }
+[data-style='scan'] .stat .value, [data-style='scan'] .brand { font-family: var(--font-display); }
+[data-style='scan'] .toast { border-radius: 0; background: #020502; }
+[data-style='scan'] .big-play { border-radius: 0; } [data-style='scan'] .seek, [data-style='scan'] .seek i { border-radius: 0; }
+[data-style='scan'] .checks .mark { border-radius: 0; }

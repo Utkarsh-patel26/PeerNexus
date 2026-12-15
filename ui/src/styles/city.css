@@ -1,0 +1,47 @@
+/* ===== Neon District: a rainy city at night. Glass, neon tubes, scanlines, flicker. ===== */
+[data-style='glow'] { --panel-a: 84%; }
+[data-style='glow'] .backdrop .art { opacity: calc(0.55 + var(--fx) * 0.45); }
+[data-style='glow'] .backdrop .rain { opacity: calc(0.25 + var(--fx) * 0.75); }
+[data-style='glow'] .backdrop .overlay { background: repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.16) 0 1px, transparent 1px 3px), radial-gradient(ellipse at 50% 120%, rgba(255, 79, 174, 0.18), transparent 60%); }
+[data-style='glow'] body { text-transform: none; }
+[data-style='glow'] h1, [data-style='glow'] h2, [data-style='glow'] .stat .value, [data-style='glow'] .brand { text-transform: uppercase; letter-spacing: 0.1em; font-weight: 800; }
+[data-style='glow'] h1 { font-size: 24px; } [data-style='glow'] h2 { font-size: 15px; color: var(--accent); text-shadow: 0 0 10px color-mix(in srgb, var(--accent) 70%, transparent); }
+[data-style='glow'] .brand { font-size: 17px; letter-spacing: 0.05em; }
+[data-style='glow'] .stat .value { font-size: 25px; text-shadow: 0 0 14px color-mix(in srgb, var(--accent) 60%, transparent); }
+[data-style='glow'] .brand .mark { background: transparent; color: var(--accent); border: 2px solid var(--accent); box-shadow: 0 0 12px var(--accent), inset 0 0 10px color-mix(in srgb, var(--accent) 50%, transparent); }
+[data-style='glow'] .side, [data-style='glow'] .top { border-color: color-mix(in srgb, var(--accent) 40%, transparent); box-shadow: 0 0 22px rgba(25, 227, 245, 0.12); }
+[data-style='glow'] .nav a[aria-current='page'] { border-color: var(--accent2); box-shadow: 0 0 14px rgba(255, 79, 174, 0.45), inset 0 0 12px rgba(255, 79, 174, 0.18); color: #fff; }
+[data-style='glow'] .nav a svg { filter: drop-shadow(0 0 5px var(--accent)); }
+
+[data-style='glow'] .panel { border-color: color-mix(in srgb, var(--accent) 45%, transparent); box-shadow: 0 0 0 1px rgba(25, 227, 245, 0.12), 0 0 22px rgba(25, 227, 245, 0.14), inset 0 0 26px rgba(25, 227, 245, 0.06); }
+/* corner brackets in two neon colours */
+[data-style='glow'] .panel::before, [data-style='glow'] .panel::after { content: ''; position: absolute; width: 16px; height: 16px; pointer-events: none; }
+[data-style='glow'] .panel::before { left: -2px; top: -2px; border-left: 3px solid var(--accent); border-top: 3px solid var(--accent); filter: drop-shadow(0 0 4px var(--accent)); }
+[data-style='glow'] .panel::after { right: -2px; bottom: -2px; border-right: 3px solid var(--accent2); border-bottom: 3px solid var(--accent2); filter: drop-shadow(0 0 4px var(--accent2)); }
+
+[data-style='glow'] .hero { background: linear-gradient(120deg, rgba(8, 9, 32, 0.88), rgba(26, 12, 56, 0.78)); border: 1px solid var(--accent); box-shadow: 0 0 30px rgba(25, 227, 245, 0.35), inset 0 0 40px rgba(255, 79, 174, 0.14); }
+[data-style='glow'] .hero-title { font-family: var(--font-display); font-size: clamp(30px, 4.4vw, 54px); text-transform: uppercase; letter-spacing: 0.12em; color: #fff; text-shadow: 0 0 8px var(--accent), 0 0 24px var(--accent), 0 0 44px var(--accent2); }
+[data-style='glow'] .kicker { color: var(--accent2); text-shadow: 0 0 8px var(--accent2); }
+[data-style='glow'] .hero::after { content: ''; position: absolute; inset: 0; background: repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.22) 0 1px, transparent 1px 3px); pointer-events: none; z-index: 2; }
+
+[data-style='glow'] .btn { background: transparent; border-color: var(--accent); color: var(--accent); text-transform: uppercase; letter-spacing: 0.08em; font-size: 12px; box-shadow: 0 0 10px rgba(25, 227, 245, 0.35), inset 0 0 8px rgba(25, 227, 245, 0.18); }
+[data-style='glow'] .btn.primary { background: var(--accent); color: var(--on-accent); box-shadow: 0 0 20px var(--accent); }
+[data-style='glow'] .chip { text-shadow: 0 0 8px currentColor; box-shadow: 0 0 8px color-mix(in srgb, currentColor 40%, transparent); background: rgba(0, 0, 0, 0.3); }
+
+[data-style='glow'] .bar { height: 10px; background: rgba(0, 0, 0, 0.55); border-color: color-mix(in srgb, var(--accent) 35%, transparent); border-radius: 2px; }
+[data-style='glow'] .bar > i { background: linear-gradient(90deg, var(--accent), var(--accent2)); box-shadow: 0 0 12px var(--accent), 0 0 4px #fff inset; }
+[data-style='glow'] .bar.done > i { background: var(--success); box-shadow: 0 0 12px var(--success); }
+
+[data-style='glow'] .pieces { gap: 3px; }
+[data-style='glow'] .pieces i { border-radius: 1px; background: rgba(255, 255, 255, 0.04); border-color: rgba(25, 227, 245, 0.18); }
+[data-style='glow'] .pieces i.c { background: var(--accent); box-shadow: 0 0 7px var(--accent); }
+[data-style='glow'] .pieces i.d { background: var(--accent2); box-shadow: 0 0 8px var(--accent2); }
+
+[data-style='glow'] .spark.glow .down { stroke-width: 2.6; } [data-style='glow'] .spark.glow .up { stroke: var(--accent2); filter: drop-shadow(0 0 4px var(--accent2)); }
+[data-style='glow'] .spark.glow .dot { filter: drop-shadow(0 0 6px var(--accent)); }
+[data-style='glow'] .spark .grid-line { stroke: rgba(25, 227, 245, 0.18); stroke-dasharray: 2 6; }
+[data-style='glow'] th { color: var(--accent); }
+[data-style='glow'] td { border-top-color: rgba(25, 227, 245, 0.14); }
+[data-style='glow'] tr.sel td, [data-style='glow'] tr.link:hover td { background: rgba(25, 227, 245, 0.08); }
+[data-style='glow'] .bar > i { position: relative; overflow: hidden; }
+[data-style='glow'] .bar > i::after { content: ''; position: absolute; inset: 0 auto 0 -40%; width: 40%; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.55), transparent); }

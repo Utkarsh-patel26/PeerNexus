@@ -1,0 +1,63 @@
+/* ===== Crimson Ink: ink on paper in the dark. Brush, splatter, a red seal, ink seeping into the cards. ===== */
+[data-style='brush'] { --panel-a: 93%; }
+[data-style='brush'] .backdrop { background: radial-gradient(ellipse at 90% 0%, #260a10 0, #0d0a0b 55%); }
+[data-style='brush'] .backdrop .art { opacity: calc(0.35 + var(--fx) * 0.65); }
+[data-style='brush'] h1, [data-style='brush'] h2, [data-style='brush'] .stat .value { font-weight: 900; letter-spacing: 0.005em; }
+[data-style='brush'] h2 { font-size: 20px; }
+[data-style='brush'] .brand .mark { border-radius: 50%; box-shadow: 0 0 0 3px var(--bg), 0 0 0 4px var(--accent); font-family: var(--font-display); }
+[data-style='brush'] .nav a[aria-current='page'] { border-color: transparent; border-left: 4px solid var(--accent); border-radius: 0 var(--radius) var(--radius) 0; background: linear-gradient(90deg, rgba(238, 58, 80, 0.2), transparent); }
+
+[data-style='brush'] .panel { border-left: 5px solid var(--accent); border-radius: 0 var(--radius) var(--radius) 0; box-shadow: 6px 6px 0 rgba(0, 0, 0, 0.55); }
+/* red ink seeping into the top edge of every card */
+[data-style='brush'] .panel::before {
+  content: ''; position: absolute; left: -5px; right: 36%; top: -1px; height: 15px; background: var(--accent); pointer-events: none;
+  clip-path: polygon(0 0, 100% 0, 96% 20%, 88% 18%, 85% 55%, 79% 22%, 66% 28%, 61% 85%, 56% 30%, 44% 24%, 39% 60%, 34% 24%, 22% 30%, 17% 70%, 12% 28%, 4% 40%, 0 100%);
+  opacity: 0.88;
+}
+[data-style='brush'] .panel::after {
+  content: ''; position: absolute; right: -1px; bottom: -1px; width: 56px; height: 34px; pointer-events: none; background: var(--accent); opacity: 0.8;
+  clip-path: polygon(100% 0, 100% 100%, 0 100%, 8% 78%, 26% 84%, 38% 58%, 54% 70%, 66% 36%, 82% 44%);
+}
+[data-style='brush'] .panel.empty::after, [data-style='brush'] .sheet::after { display: none; }
+
+[data-style='brush'] .hero { background: linear-gradient(105deg, #170f10 0%, #241315 100%); border: 0; border-radius: 0; border-bottom: 3px solid #000; box-shadow: 0 0 0 1px var(--line); }
+[data-style='brush'] .hero-title { font-family: var(--font-display); font-weight: 900; text-shadow: 3px 3px 0 #000; }
+[data-style='brush'] .hero::before { content: ''; position: absolute; inset: 0; z-index: 0; background-image: radial-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1.2px); background-size: 5px 5px; }
+[data-style='brush'] .hero-actions .btn.primary { box-shadow: 4px 4px 0 #000; }
+[data-style='brush'] .kicker { color: var(--accent2); }
+
+[data-style='brush'] .btn { border-radius: 1px; }
+[data-style='brush'] .btn.primary { box-shadow: 3px 3px 0 #000; }
+[data-style='brush'] .chip { border-radius: 1px; border-width: 2px; text-transform: uppercase; letter-spacing: 0.05em; font-size: 11px; transform: rotate(-1.5deg); }
+
+/* a brush stroke for progress: ragged ends, dry bristles */
+[data-style='brush'] .bar { height: 12px; background: repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.04) 0 3px, transparent 3px 7px), #0a0707; border: 0; border-radius: 0; overflow: visible; }
+[data-style='brush'] .bar > i {
+  position: relative; height: 150%; top: -25%; background: repeating-linear-gradient(0deg, var(--accent) 0 3px, color-mix(in srgb, var(--accent) 55%, #000) 3px 4px);
+  clip-path: polygon(0 12%, 3% 0, 20% 10%, 40% 2%, 70% 8%, 100% 0, 98% 50%, 100% 100%, 76% 92%, 52% 100%, 26% 90%, 6% 100%, 0 80%);
+}
+[data-style='brush'] .bar.done > i { background: repeating-linear-gradient(0deg, var(--success) 0 3px, color-mix(in srgb, var(--success) 55%, #000) 3px 4px); }
+[data-style='brush'] .bar.paused > i { background: repeating-linear-gradient(0deg, #8c8079 0 3px, #5d544f 3px 4px); }
+
+/* pieces are ink drops */
+[data-style='brush'] .pieces { gap: 2px; }
+[data-style='brush'] .pieces i { border: 0; border-radius: 50%; background: #1d1516; transform: scale(calc(0.5 + var(--k) * 0.045)); }
+[data-style='brush'] .pieces i.c { background: var(--accent); } [data-style='brush'] .pieces i.d { background: var(--accent2); }
+
+/* the chart is a brush stroke over a wash */
+[data-style='brush'] .spark.brush .down { stroke-width: 6; stroke-linecap: round; }
+[data-style='brush'] .spark.brush .up { stroke-width: 3; stroke-linecap: round; stroke-dasharray: 2 7; }
+[data-style='brush'] .spark.brush .area { opacity: 0.55; }
+
+[data-style='brush'] tr.sel td, [data-style='brush'] tr.link:hover td { background: rgba(238, 58, 80, 0.1); }
+[data-style='brush'] .tabs button[aria-selected='true'] { border-bottom: 4px solid var(--accent); }
+
+/* ink wipe between pages */
+.wipe { display: none; }
+[data-motion='on'][data-motion-kind='ink-wipe'] .wipe {
+  display: block; position: fixed; z-index: 45; pointer-events: none; top: 0; bottom: 0; left: -130%; width: 130%;
+  background: #050303; animation: ink-wipe 0.78s cubic-bezier(0.6, 0, 0.3, 1) both;
+  clip-path: polygon(0 0, 100% 0, 99.2% 6%, 100% 12%, 98.8% 19%, 100% 27%, 99% 35%, 100% 44%, 98.6% 52%, 100% 61%, 99.1% 70%, 100% 79%, 98.9% 88%, 100% 100%, 0 100%);
+}
+[data-motion='on'][data-motion-kind='ink-wipe'] .wipe::after { content: ''; position: absolute; right: 0; top: 0; bottom: 0; width: 26px; background: var(--accent); clip-path: polygon(100% 0, 0 0, 40% 8%, 10% 17%, 60% 26%, 20% 36%, 70% 47%, 25% 58%, 55% 69%, 10% 80%, 45% 90%, 0 100%, 100% 100%); }
+@keyframes ink-wipe { from { transform: translateX(0); } to { transform: translateX(215%); } }
