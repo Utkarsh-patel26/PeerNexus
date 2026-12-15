@@ -1,0 +1,49 @@
+# =============================================================================
+# The new interface (ui/): type-check, test, build, and take the review screenshots of every theme.
+# =============================================================================
+
+name: UI
+
+on:
+  push:
+    branches: [main, develop, 'feat/**']
+    paths: ['ui/**', 'docs/ui/**', '.github/workflows/ui.yml']
+  pull_request:
+    branches: [main, develop]
+    paths: ['ui/**', 'docs/ui/**', '.github/workflows/ui.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ui-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ui:
+    name: Build and review
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm ci
+      - name: Type-check
+        run: npm run check
+      - name: Test (the themes' contrast)
+        run: npm test
+      - name: Build
+        run: npm run build
+      - name: Screenshots of every theme and screen
+        run: npm run screenshots
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ui-review-screenshots
+          path: docs/ui/review/*.png
