@@ -101,9 +101,9 @@ def share_and_get(binary, work):
         os.makedirs(d)
     write_config(os.path.join(sender_dir, "config.json"), free_port(), os.path.join(sender_dir, "state"))
     write_config(os.path.join(receiver_dir, "config.json"), free_port(), os.path.join(receiver_dir, "state"))
-    sender_log = open(os.path.join(sender_dir, "share.log"), "w+")
+    sender_log = open(os.path.join(sender_dir, "share.log"), "w+", encoding="utf-8", errors="replace")
     sender = subprocess.Popen([binary, "share", "-c", os.path.join(sender_dir, "config.json"), source],
-                              cwd=sender_dir, stdout=sender_log, stderr=subprocess.STDOUT, text=True)
+                              cwd=sender_dir, stdout=sender_log, stderr=subprocess.STDOUT)
     try:
         link = None
         end = time.time() + 30

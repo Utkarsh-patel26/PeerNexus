@@ -182,7 +182,7 @@ def main():
                       "seconds": round(seconds, 1), "peak_rss_mb": round(peak / 1024, 1) if peak else None,
                       "identical": identical, "exit_code": proc.returncode}))
     if not identical:
-        print(open(os.path.join(work, "daemon.log"), errors="replace").read()[-60000:], file=sys.stderr)
+        print(open(os.path.join(work, "daemon.log"), encoding="utf-8", errors="replace").read()[-60000:], file=sys.stderr)
     sys.exit(0 if identical else 1)
 
 
