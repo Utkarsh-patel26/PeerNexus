@@ -54,11 +54,11 @@ public class PeerScoring {
      */
     public void recordHashFailure(InetSocketAddress peer, int pieceIndex) {
         Score score = score(peer);
-        score.hashFailures.incrementAndGet();
+        int failures = score.hashFailures.incrementAndGet(); // the value this call made: other threads add theirs
         score.adjust(-PENALTY_HASH_FAIL);
         logger.warn("Peer %s sent corrupt data for piece %d (%d corrupt pieces, score %d)", peer, pieceIndex,
-            score.hashFailures.get(), score.get());
-        if (score.hashFailures.get() == maxCorruptPieces) {
+            failures, score.get());
+        if (failures == maxCorruptPieces) {
             logger.warn("Banning %s after %d corrupt pieces", peer.getAddress(), maxCorruptPieces);
             banHandler.accept(peer.getAddress());
         }

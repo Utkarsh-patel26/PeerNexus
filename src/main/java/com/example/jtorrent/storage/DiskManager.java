@@ -109,11 +109,14 @@ public class DiskManager implements AutoCloseable {
    * @throws IOException if the write fails
    */
   public void writeBlock(int pieceIndex, int offset, byte[] data, int dataOffset, int length) throws IOException {
+    long waitStart = System.nanoTime();
     lock.writeLock().lock();
+    long writeStart = System.nanoTime();
     try {
       long globalOffset = (long) pieceIndex * pieceLength + offset;
       writeAtGlobalOffset(globalOffset, data, dataOffset, length);
       PerformanceMetrics.shared().incrementCounter(PerformanceMetrics.DISK_WRITES);
+      com.example.jtorrent.perf.Timeline.shared().diskWrite(writeStart - waitStart, System.nanoTime() - writeStart);
 
       // Invalidate cache for this piece since it's being modified
       if (cache != null) {

@@ -32,9 +32,9 @@ public class PeerConnectionManager {
     private static final Logger logger = Logger.getLogger(PeerConnectionManager.class);
 
     // Connection limits
-    private static final int MAX_GLOBAL_PEERS = 150;
-    private static final int MAX_PEERS_PER_TORRENT = 80;
-    private static final int MAX_HALF_OPEN = 30;
+    private static final int MAX_GLOBAL_PEERS = 500;
+    private static final int MAX_PEERS_PER_TORRENT = 200;
+    private static final int MAX_HALF_OPEN = 50;
     private static final int MIN_DOWNLOAD_RATE_BYTES_PER_SEC = 1024; // 1 KB/s minimum
     private static final long IDLE_TIMEOUT_MS = 60000; // 60 seconds
     private static final long CLEANUP_INTERVAL_MS = 30000; // 30 seconds
@@ -326,6 +326,15 @@ public class PeerConnectionManager {
      */
     public void setMaxHalfOpen(int max) {
         this.maxHalfOpen = Math.max(0, max);
+    }
+
+    /**
+     * The most connections that may be in progress at once.
+     *
+     * @return the limit
+     */
+    public int getMaxHalfOpen() {
+        return maxHalfOpen;
     }
 
     /**

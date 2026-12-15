@@ -188,6 +188,12 @@ public final class ShareReceiver {
     PrivateShareFiles.delete(downloaded);
   }
 
+  /** The event names only the info hash: act on it only when this receiver's own download is the one that finished. */
+  private boolean isCompleteHere(String hash) {
+    TorrentSession session = sessions.getSession(hash);
+    return session != null && session.getTorrentFile() != null && session.isComplete();
+  }
+
   private void watchCompletion(String hash, ShareLink link, Path saveDirectory) {
     byte[] key = link.contentKey();
     java.util.concurrent.atomic.AtomicBoolean once = new java.util.concurrent.atomic.AtomicBoolean();
@@ -196,6 +202,7 @@ public final class ShareReceiver {
         com.example.jtorrent.events.TorrentStateChangedEvent.class, event -> {
           if (!hash.equals(java.util.HexFormat.of().formatHex(event.getInfoHash()))
               || event.getNewStatus() != com.example.jtorrent.persistence.DownloadState.DownloadStatus.COMPLETED
+              || !isCompleteHere(hash)
               || !once.compareAndSet(false, true)) {
             return;
           }

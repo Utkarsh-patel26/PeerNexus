@@ -77,4 +77,16 @@ class DhtPingBootstrapTest {
             assertThat(ok).isFalse();
         }
     }
+
+    @Test
+    @Timeout(20)
+    void aLookupMayStartAsSoonAsOneBootstrapNodeHasAnswered() throws Exception {
+        try (DhtNode a = new DhtNode(settings()); DhtNode b = new DhtNode(settings())) {
+            assertThat(a.awaitFirstContact(50)).as("nobody has answered yet").isFalse();
+
+            a.bootstrap(List.of(addressOf(b)));
+
+            assertThat(a.awaitFirstContact(50)).isTrue();
+        }
+    }
 }

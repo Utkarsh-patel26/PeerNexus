@@ -273,14 +273,35 @@ public class PeerConnection implements AutoCloseable {
    * Try every transport at once (TCP and uTP: a path a NAT or firewall blocks can hang for the whole timeout) and keep
    * the first that connects; a path that connects later is closed.
    */
+  /** How long each later transport waits before it is tried, so that the first one wins when it works. */
+  static final int TRANSPORT_HEAD_START_MS = 250;
+
   private Socket race(java.util.List<java.util.function.Supplier<Socket>> transports, InetSocketAddress address,
       int timeout) throws IOException {
     java.util.concurrent.CompletableFuture<Socket> first = new java.util.concurrent.CompletableFuture<>();
     java.util.concurrent.atomic.AtomicInteger failures = new java.util.concurrent.atomic.AtomicInteger();
     java.util.concurrent.atomic.AtomicReference<IOException> last = new java.util.concurrent.atomic.AtomicReference<>();
+    int order = 0;
     for (java.util.function.Supplier<Socket> transport : transports) {
+      // The first transport (TCP) starts at once; each later one (uTP) waits a little, so when TCP works it wins:
+      // TCP carries bulk data faster than uTP, which backs off to stay out of the way of other traffic. uTP still
+      // connects within a quarter of a second when TCP is blocked, which is what hole punching and uTP-only peers need.
+      long head = order++ * (long) TRANSPORT_HEAD_START_MS;
       Thread.ofVirtual().name("dial-" + address).start(() -> {
         try {
+          if (head > 0 && !first.isDone()) {
+            try {
+              first.get(head, java.util.concurrent.TimeUnit.MILLISECONDS);
+              return; // another transport already connected
+            } catch (java.util.concurrent.TimeoutException e) {
+              // TCP did not connect in time: try this one as well
+            } catch (java.util.concurrent.ExecutionException e) {
+              // every earlier path failed: this one is the last hope
+            } catch (InterruptedException e) {
+              Thread.currentThread().interrupt();
+              return;
+            }
+          }
           Socket connected = dial(transport, address, timeout);
           if (!first.complete(connected)) {
             closeQuietly(connected);

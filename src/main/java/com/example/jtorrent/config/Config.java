@@ -17,8 +17,8 @@ import java.util.Map;
 public class Config {
 
   private static final int DEFAULT_PORT = 6881;
-  private static final int DEFAULT_MAX_PEERS = 50;
-  private static final int DEFAULT_MAX_GLOBAL_PEERS = 200;
+  private static final int DEFAULT_MAX_PEERS = 200;
+  private static final int DEFAULT_MAX_GLOBAL_PEERS = 500;
   private static final int DEFAULT_UPLOAD_SLOTS = 4;
   private static final long DEFAULT_MAX_UPLOAD_BPS = 0; // unlimited
   private static final long DEFAULT_MAX_DOWNLOAD_BPS = 0; // unlimited

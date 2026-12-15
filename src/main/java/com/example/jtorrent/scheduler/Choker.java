@@ -27,7 +27,7 @@ public class Choker {
   public static final long CHOKE_INTERVAL_MS = 10000;
   public static final long SNUB_AFTER_MS = 60000;
 
-  private final int uploadSlots;
+  private volatile int uploadSlots;
   private final Map<String, PeerStats> peerStats;
   private final Set<String> unchokedPeers;
   private final Set<String> regularPeers;
@@ -122,6 +122,28 @@ public class Choker {
    *
    * @return peer IDs that should be unchoked
    */
+  /**
+   * How many peers to upload to at once for a given upload capacity: the square root of 0.6 per kB/s, the long-used rule
+   * of thumb, so that each of them gets a useful share of the bandwidth instead of a trickle.
+   *
+   * @param uploadBytesPerSec the upload capacity, measured
+   * @param minimum the fewest slots (the configured number)
+   * @return the number of regular slots, at most 50
+   */
+  public static int slotsForRate(double uploadBytesPerSec, int minimum) {
+    int byRate = (int) Math.floor(Math.sqrt(0.6 * Math.max(0, uploadBytesPerSec) / 1024.0));
+    return Math.min(50, Math.max(Math.max(1, minimum), byRate));
+  }
+
+  /**
+   * Change the number of regular upload slots from the next round on.
+   *
+   * @param slots number of slots (at least 1)
+   */
+  public void setUploadSlots(int slots) {
+    this.uploadSlots = Math.max(1, slots);
+  }
+
   public Set<String> runChokingAlgorithm() {
     return runChokingAlgorithm(false);
   }

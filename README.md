@@ -43,6 +43,7 @@
   - [Docker Compose (Staging)](#5-docker-compose-staging)
 - [Watch while downloading](#watch-while-downloading)
 - [Watch parties: rooms](#watch-parties-rooms)
+- [Measuring speed](#measuring-speed)
 - [Share files with anyone](#share-files-with-anyone)
 - [Running a relay](#running-a-relay)
 - [CLI Reference](#cli-reference)
@@ -746,6 +747,21 @@ repair that.
 arrives on the WebSocket as `{"type": "room", "room": "<id>", "event": "chat" | "reaction" | "joined" | "left" | "away" |
 "back" | "host" | "reconnecting" | "reconnected" | "notice" | "closed", ...}`.
 
+## Measuring speed
+
+`bench` downloads a torrent for a fixed time and prints what happened from the inside: when the first peer and the first
+piece came, how many peers were connected after 5, 10, 30 and 60 seconds, the rate, the request queue per peer, and what
+the trackers, the DHT and the connection attempts did.
+
+```bash
+java -jar jtorrent-gui.jar bench ubuntu-24.04.5-live-server-amd64.iso.torrent --seconds 120 --csv bench.csv --timeline timeline.csv
+```
+
+`scripts/bench/bench.py` runs PeerNexus and qBittorrent-nox one after the other in Docker, each cold, on the same torrent,
+and measures both from the outside (peers and bytes, CPU and memory as Docker reports them); `scripts/bench/summarize.py`
+turns the files into a table. It uses the real internet, so it is never part of `mvn verify`. Use only legal public
+torrents (for example the Ubuntu, Debian or Fedora ISOs). Results are in `docs/bench/`.
+
 ## Share files with anyone
 
 PeerNexus can send a file or folder to someone who has nothing installed but PeerNexus and a link. No account, no
@@ -934,6 +950,8 @@ Commands:
   magnet <uri> [output-dir]        Download from a magnet link
   get <link> [output-dir] [--files] Download a share link (peernexus://, https:// or magnet:);
                                    --files lists the files first and asks which to get
+  bench <torrent|magnet> [--seconds N] [--csv file] [--timeline file]
+                                   Download for a fixed time and print peers, rates and a timeline
   play <link|hash|file> [--file N] Play a video or audio file while it downloads (a link, the hash of a
                                    download this node has, a .torrent file, or a file on this computer);
                                    needs mpv for most formats; --file N picks the Nth file (1 is the first)
@@ -1006,7 +1024,7 @@ cp config.example.json config.json
   // Network
   "port": 6881,                      // TCP+UDP BitTorrent port
   "listenAddress": "0.0.0.0",        // Bind address (use 0.0.0.0 for all interfaces)
-  "maxPeers": 50,                    // Maximum simultaneous peer connections
+  "maxPeers": 200,                   // Maximum simultaneous peer connections per torrent (500 in all)
 
   // Bandwidth (0 = unlimited)
   "uploadSlots": 4,                  // Concurrent upload slots per torrent

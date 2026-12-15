@@ -21,7 +21,7 @@ class ConfigTest {
         Config config = new Config();
         assertNotNull(config);
         assertEquals(6881, config.getPort());
-        assertEquals(50, config.getMaxPeers());
+        assertEquals(200, config.getMaxPeers());
         assertTrue(config.isDhtEnabled());
     }
 

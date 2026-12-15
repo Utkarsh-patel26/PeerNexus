@@ -1,0 +1,18 @@
+== PeerNexus bench ==
+first peer (handshake)  : 28.14 s
+first piece             : 29.99 s
+peers at  5 s           : 0
+peers at 10 s           : 0
+peers at 30 s           : 10
+peers at 60 s           : 19
+rate at  30 s (10 s avg): 0.14 MB/s
+rate at  60 s (10 s avg): 0.10 MB/s
+rate at 120 s (10 s avg): 0.05 MB/s
+downloaded in 120 s      : 8.2 MB (mean 0.07 MB/s)
+request queue per peer : mean 5.1, max 15
+cpu                     : 92710 ms of CPU in 120 s; rss 307 MB
+connect attempts        : 1742 tried, 194 connected, 0 timed out, 137 failed
+trackers                : 8 asked, 8 answered (first at 23.68 s), 0 failed
+dht                     : 4 lookups, first answer at 28.01 s
+disk                    : writes=478 mean_us=3749.5 max_us=795143.9 lock_wait_ms=2798
+window                  : 120 s

@@ -21,6 +21,12 @@ public class RequestScheduler {
     private static final int MAX_REQUESTS_PER_PEER = 15; // Increased from 5 for better pipelining
     private final java.util.concurrent.ConcurrentSkipListSet<Integer> startedPieces =
             new java.util.concurrent.ConcurrentSkipListSet<>();
+    // guarded by reservationLock: every piece that was chosen once (so it is left out of the next choice) and, of
+    // those, the ones whose blocks are all requested
+    private final java.util.BitSet excluded = new java.util.BitSet();
+    private final java.util.BitSet fullyRequested = new java.util.BitSet();
+    private final java.util.concurrent.ConcurrentLinkedQueue<Integer> released =
+            new java.util.concurrent.ConcurrentLinkedQueue<>();
 
     private final java.util.function.IntSupplier requestQueueSize;
     private final BlockRequestTracker requestTracker;
@@ -28,6 +34,9 @@ public class RequestScheduler {
     private final TransferStats transferStats;
     private final Logger logger;
     private final EndgameManager endgame;
+    private final PeerWindows windows;
+    private volatile java.util.function.BiPredicate<Integer, Integer> pendingWrite = (piece, offset) -> false;
+    private final java.util.function.LongSupplier clockMillis;
 
     /**
      * The endgame policy of this scheduler.
@@ -50,12 +59,94 @@ public class RequestScheduler {
      */
     public RequestScheduler(BlockRequestTracker requestTracker, PieceManager pieceManager,
             TransferStats transferStats, Logger logger, java.util.function.IntSupplier requestQueueSize) {
+        this(requestTracker, pieceManager, transferStats, logger, requestQueueSize, null, System::currentTimeMillis);
+    }
+
+    /**
+     * Create a scheduler that sizes each peer's request queue by what the peer can carry.
+     *
+     * @param windows the per-peer queue sizes
+     * @param clockMillis epoch clock for the time a request was made
+     */
+    RequestScheduler(BlockRequestTracker requestTracker, PieceManager pieceManager, TransferStats transferStats,
+            Logger logger, java.util.function.IntSupplier requestQueueSize, PeerWindows windows,
+            java.util.function.LongSupplier clockMillis) {
         this.requestQueueSize = requestQueueSize;
         this.requestTracker = requestTracker;
         this.pieceManager = pieceManager;
         this.transferStats = transferStats;
         this.logger = logger;
+        this.windows = windows;
+        this.clockMillis = clockMillis;
         this.endgame = new EndgameManager(pieceManager, requestTracker);
+        requestTracker.setReleaseListener(released::add);
+    }
+
+    /**
+     * Tell the scheduler which blocks have arrived but are still waiting to be written: they are not missing, and must
+     * not be asked for again.
+     *
+     * @param pendingWrite whether a block (piece, offset) is waiting for the disk
+     */
+    public void setPendingWrites(java.util.function.BiPredicate<Integer, Integer> pendingWrite) {
+        this.pendingWrite = pendingWrite;
+    }
+
+    /** Requests to keep outstanding to a peer: what it can carry, or the configured number without measurements. */
+    private int queueSizeFor(InetSocketAddress peer) {
+        return windows != null ? windows.sizeFor(peer) : Math.max(1, requestQueueSize.getAsInt());
+    }
+
+    /** Requests to keep outstanding in all (a fixed number without measurements; the queues alone decide with them). */
+    private int pipelineGoal() {
+        return windows != null ? Integer.MAX_VALUE : PIPELINE_GOAL;
+    }
+
+    /**
+     * A block arrived from a peer: learn from how long it took. Call before {@code fulfillBlock} forgets the request.
+     *
+     * @param peer who sent it
+     * @param pieceIndex piece
+     * @param offset block offset
+     * @param bytes block size
+     */
+    public void blockReceived(InetSocketAddress peer, int pieceIndex, int offset, int bytes) {
+        if (windows == null) {
+            return;
+        }
+        BlockRequest request = requestTracker.findRequest(pieceIndex, offset, peer);
+        if (request != null) {
+            windows.onBlock(peer, bytes, Math.max(0, clockMillis.getAsLong() - request.getRequestTime()));
+        }
+    }
+
+    /**
+     * A peer disconnected: forget what was learned about it.
+     *
+     * @param peer the peer
+     */
+    public void peerGone(InetSocketAddress peer) {
+        if (windows != null) {
+            windows.forget(peer);
+        }
+    }
+
+    /**
+     * Fill one peer's queue now (a block just arrived from it, so there is room).
+     *
+     * @param activePeer the peer
+     */
+    public void refill(ActivePeer activePeer) {
+        if (activePeer == null || !activePeer.isConnected() || activePeer.isDeprioritized()
+                || activePeer.isPeerChoking()) {
+            return;
+        }
+        int room = queueSizeFor(activePeer.getAddress()) - requestTracker.getRequestCount(activePeer.getAddress());
+        for (int i = 0; i < room && requestTracker.getTotalRequestCount() < pipelineGoal(); i++) {
+            if (!issueRequestToPeer(activePeer)) {
+                break;
+            }
+        }
     }
 
     /**
@@ -83,9 +174,12 @@ public class RequestScheduler {
                 continue;
             }
             // Remove just this one stale request, not all from the peer
-            boolean removed = requestTracker.fulfillRequest(stale.getPieceIndex(), stale.getOffset());
+            boolean removed = requestTracker.cancelRequest(stale);
             if (removed) {
                 staleCount++;
+                if (windows != null) {
+                    windows.onTimeout(stale.getPeer());
+                }
                 logger.debug("Stale request removed: piece=%d offset=%d peer=%s (timeout after 15s)",
                         stale.getPieceIndex(), stale.getOffset(), stale.getPeer());
             }
@@ -96,12 +190,12 @@ public class RequestScheduler {
 
         // Fill pipeline to goal
         int currentRequests = requestTracker.getTotalRequestCount();
-        if (currentRequests >= PIPELINE_GOAL) {
+        if (currentRequests >= pipelineGoal()) {
             return; // Pipeline is full
         }
 
         logger.debug("[SCHEDULER] Processing %d active peers, current pipeline: %d/%d",
-                activePeers.size(), currentRequests, PIPELINE_GOAL);
+                activePeers.size(), currentRequests, pipelineGoal());
 
         // Issue requests to active peers
         int requestsIssued = 0;
@@ -123,7 +217,7 @@ public class RequestScheduler {
             }
 
             int peerRequestCount = requestTracker.getRequestCount(activePeer.getAddress());
-            int queueSize = Math.max(1, requestQueueSize.getAsInt());
+            int queueSize = queueSizeFor(activePeer.getAddress());
             if (peerRequestCount >= queueSize) {
                 logger.debug("[SCHEDULER] Peer %s has max requests (%d)",
                         activePeer.getAddress(), peerRequestCount);
@@ -136,7 +230,7 @@ public class RequestScheduler {
                     requestsToIssue, activePeer.getAddress(), peerRequestCount);
 
             for (int i = 0; i < requestsToIssue; i++) {
-                if (requestTracker.getTotalRequestCount() >= PIPELINE_GOAL) {
+                if (requestTracker.getTotalRequestCount() >= pipelineGoal()) {
                     break; // Pipeline full
                 }
 
@@ -151,8 +245,8 @@ public class RequestScheduler {
         }
 
         if (requestsIssued > 0) {
-            logger.info("[SCHEDULER] Issued %d new requests, pipeline now: %d/%d",
-                    requestsIssued, requestTracker.getTotalRequestCount(), PIPELINE_GOAL);
+            logger.debug("[SCHEDULER] Issued %d new requests, pipeline now: %d/%d",
+                    requestsIssued, requestTracker.getTotalRequestCount(), pipelineGoal());
         }
     }
 
@@ -208,8 +302,11 @@ public class RequestScheduler {
             if (block == null) {
                 return false;
             }
-            request = new BlockRequest(block.pieceIndex(), block.offset(), block.length(), peerAddress);
-            requestTracker.addRequest(request);
+            request = new BlockRequest(block.pieceIndex(), block.offset(), block.length(), peerAddress,
+                    clockMillis.getAsLong());
+            if (!requestTracker.addRequest(request)) {
+                return false; // a limit is reached: asking anyway would send the same block again and again
+            }
         }
 
         // Create and send REQUEST message
@@ -225,7 +322,7 @@ public class RequestScheduler {
 
             activePeer.setLastRequestTime(System.currentTimeMillis());
 
-            logger.info("[ISSUE_REQUEST] SUCCESS - Sent REQUEST to %s for piece %d offset %d length %d",
+            logger.debug("[ISSUE_REQUEST] SUCCESS - Sent REQUEST to %s for piece %d offset %d length %d",
                     peerAddress, block.pieceIndex(), block.offset(), block.length());
             endgame.update();
             return true;
@@ -242,6 +339,13 @@ public class RequestScheduler {
 
     /** The next block nobody has been asked for, by priority and the piece selection strategy; null if there is none. */
     private BlockInfo nextRegularBlock(java.util.BitSet peerBitfield, InetSocketAddress peerAddress) {
+        // pieces that got a request dropped (a timeout, a peer that left) have blocks to ask for again
+        for (Integer piece; (piece = released.poll()) != null;) {
+            if (fullyRequested.get(piece)) {
+                fullyRequested.clear(piece);
+                startedPieces.add(piece);
+            }
+        }
         // Pieces a stream is waiting for come first, lowest index first
         for (int priorityPiece : pieceManager.getPriorityCandidates(peerBitfield)) {
             BlockInfo block = firstUnrequestedBlock(priorityPiece);
@@ -250,7 +354,9 @@ public class RequestScheduler {
             }
         }
         // Strict priority: finish a piece that was started before starting another, so pieces complete (and can be
-        // verified, shared and streamed) instead of every request opening a new piece.
+        // verified, shared and streamed) instead of every request opening a new piece. Only pieces that still have a
+        // block nobody was asked for are looked at: one whose blocks are all requested leaves this set until a request
+        // for it is dropped, so the cost of a choice does not grow with the number of pieces in flight.
         for (Integer started : startedPieces) {
             if (!peerBitfield.get(started) || !pieceManager.isWanted(started)) {
                 continue;
@@ -259,36 +365,61 @@ public class RequestScheduler {
             if (block != null) {
                 return block;
             }
-            if (pieceManager.getMissingBlocks(started).isEmpty()) {
-                startedPieces.remove(started);
+            startedPieces.remove(started);
+            if (pieceManager.getPieceState(started) == com.example.jtorrent.storage.PieceState.COMPLETE) {
+                excluded.clear(started);
+            } else {
+                fullyRequested.set(started);
             }
         }
         PieceSelectionStrategy strategy = pieceManager.getRecommendedStrategy();
         // The strategy may pick a piece whose blocks were all asked for already (a random pick, or a piece another
         // peer is on): ask again, a bounded number of times, instead of giving the peer nothing this tick.
+        // Pieces that are started or fully requested are left out of the choice, so a pick is a piece nobody is on.
         for (int attempt = 0; attempt < MAX_PIECE_PICKS; attempt++) {
-            int pieceIndex = pieceManager.selectPiece(peerBitfield, strategy);
+            int pieceIndex = pieceManager.selectPiece(peerBitfield, strategy, excluded);
             if (pieceIndex < 0) {
                 logger.debug("[ISSUE_REQUEST] No suitable piece for peer %s (strategy: %s)", peerAddress, strategy);
                 return null;
             }
             BlockInfo block = firstUnrequestedBlock(pieceIndex);
+            excluded.set(pieceIndex);
             if (block != null) {
                 startedPieces.add(pieceIndex);
                 return block;
             }
+            fullyRequested.set(pieceIndex);
         }
         return null;
     }
 
+    /**
+     * A piece went back to missing (it failed verification): it can be chosen again from scratch.
+     *
+     * @param pieceIndex the piece
+     */
+    public void pieceReset(int pieceIndex) {
+        synchronized (reservationLock) {
+            excluded.clear(pieceIndex);
+            fullyRequested.clear(pieceIndex);
+            startedPieces.remove(pieceIndex);
+        }
+    }
+
+    /** Forget which pieces were started (after a recheck the picture of what is missing is new). */
+    public void resetAll() {
+        synchronized (reservationLock) {
+            excluded.clear();
+            fullyRequested.clear();
+            startedPieces.clear();
+        }
+        endgame.reset();
+    }
+
     /** First missing block of a piece that nobody has been asked for yet, or null. */
     private BlockInfo firstUnrequestedBlock(int pieceIndex) {
-        for (BlockInfo candidate : pieceManager.getMissingBlocks(pieceIndex)) {
-            if (!requestTracker.isRequested(candidate.pieceIndex(), candidate.offset())) {
-                return candidate;
-            }
-        }
-        return null;
+        return pieceManager.nextMissingBlock(pieceIndex,
+                (piece, offset) -> requestTracker.isRequested(piece, offset) || pendingWrite.test(piece, offset));
     }
 
     /**

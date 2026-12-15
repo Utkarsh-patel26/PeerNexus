@@ -27,6 +27,7 @@ public class EndgameManager {
     private final PieceManager pieceManager;
     private final BlockRequestTracker requestTracker;
     private final AtomicBoolean active = new AtomicBoolean();
+    private volatile int unrequestedHint;
 
     /**
      * Create the manager.
@@ -51,16 +52,23 @@ public class EndgameManager {
         if (pieceManager.isComplete()) {
             return false;
         }
+        // Look first where a block nobody was asked for was found last time, and on from there: while a download is
+        // running that is almost always still the place, so this costs one piece, not all the pieces in flight.
+        int start = Math.max(0, unrequestedHint);
         boolean anyMissing = false;
-        for (int piece = 0; piece < pieceManager.getPieceCount(); piece++) {
-            if (pieceManager.getPieceState(piece) == PieceState.COMPLETE || !pieceManager.isWanted(piece)) {
-                continue;
-            }
-            for (BlockInfo block : pieceManager.getMissingBlocks(piece)) {
-                anyMissing = true;
-                if (!requestTracker.isRequested(block.pieceIndex(), block.offset())) {
-                    return false;
+        for (int pass = 0; pass < 2; pass++) {
+            int from = pass == 0 ? start : 0;
+            int to = pass == 0 ? Integer.MAX_VALUE : start;
+            for (int piece = pieceManager.nextIncompletePiece(from); piece >= 0 && piece < to;
+                    piece = pieceManager.nextIncompletePiece(piece + 1)) {
+                if (!pieceManager.isWanted(piece)) {
+                    continue;
                 }
+                if (pieceManager.nextMissingBlock(piece, requestTracker::isRequested) != null) {
+                    unrequestedHint = piece;
+                    return false; // a block nobody was asked for
+                }
+                anyMissing = anyMissing || pieceManager.nextMissingBlock(piece, (p, o) -> false) != null;
             }
         }
         if (anyMissing && active.compareAndSet(false, true)) {
