@@ -77,6 +77,12 @@ public class TorrentSession implements PeerControl, TransferView {
       new java.util.concurrent.CompletableFuture<>();
   private volatile com.example.jtorrent.storage.DiskSpace diskSpace = com.example.jtorrent.storage.DiskSpace.SYSTEM;
   private volatile List<InetSocketAddress> initialPeers = List.of();
+
+  /**
+   * Peers the trackers and the DHT named while the metadata of a magnet link was fetched. A tracker is not asked again
+   * before its interval is up, so these are the peers the download starts with.
+   */
+  private volatile List<InetSocketAddress> metadataPeers = List.of();
   private volatile byte[] linkSender;
   private volatile com.example.jtorrent.share.SenderPaths senderPaths;
   private final java.util.concurrent.atomic.AtomicBoolean upgrading = new java.util.concurrent.atomic.AtomicBoolean();
@@ -720,6 +726,7 @@ public class TorrentSession implements PeerControl, TransferView {
     }
 
     logger.info("Peers discovered for metadata: %d (plus %d from the link)", peers.size(), initialPeers.size());
+    metadataPeers = List.copyOf(peers);
 
     // Fetch metadata using BEP-9
     logger.info("Starting metadata exchange via BEP-9 (ut_metadata)...");
@@ -2449,7 +2456,7 @@ public class TorrentSession implements PeerControl, TransferView {
     }
 
     // what the link and the local network named needs no asking
-    Set<InetSocketAddress> known = withoutBanned(dialOrder(initialPeers, localPeers, List.of()));
+    Set<InetSocketAddress> known = withoutBanned(dialOrder(initialPeers, localPeers, metadataPeers));
     if (!known.isEmpty()) {
       onPeers.accept(known);
     }

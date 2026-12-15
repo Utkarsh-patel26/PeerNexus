@@ -56,4 +56,35 @@ class PeerScoringTest {
         }
         assertThat(scoring.getPeerScore(peer)).isEqualTo(150);
     }
+
+    @Test
+    @org.junit.jupiter.api.Timeout(60)
+    void corruptPiecesRecordedByHashThreadsAtTheSameTimeStillBanTheSenderExactlyOnce() throws Exception {
+        int rounds = 300;
+        int threads = 8;
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(threads);
+        try {
+            for (int round = 0; round < rounds; round++) {
+                java.util.concurrent.CopyOnWriteArrayList<InetAddress> bans =
+                        new java.util.concurrent.CopyOnWriteArrayList<>();
+                PeerScoring scoring = new PeerScoring(3, bans::add);
+                java.util.concurrent.CyclicBarrier together = new java.util.concurrent.CyclicBarrier(threads);
+                List<java.util.concurrent.Future<?>> done = new ArrayList<>();
+                for (int t = 0; t < threads; t++) {
+                    int piece = t;
+                    done.add(pool.submit(() -> {
+                        together.await();
+                        scoring.recordHashFailure(peer("10.0.0.9", 51000), piece);
+                        return null;
+                    }));
+                }
+                for (java.util.concurrent.Future<?> f : done) {
+                    f.get();
+                }
+                assertThat(bans).as("round " + round).hasSize(1);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+    }
 }
