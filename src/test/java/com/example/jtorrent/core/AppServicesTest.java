@@ -5,7 +5,6 @@ import static org.awaitility.Awaitility.await;
 
 import com.example.jtorrent.config.Config;
 import com.example.jtorrent.config.ConfigStore;
-import com.example.jtorrent.gui.presenter.PeerActionsPresenter;
 import com.example.jtorrent.support.FakeHttpTracker;
 import com.example.jtorrent.support.FakeSeeder;
 import com.example.jtorrent.support.TorrentFixture;
@@ -121,10 +120,9 @@ class AppServicesTest {
                         && !second.getActivePeersSnapshot().isEmpty());
 
                 // the user bans the peer shown in the FIRST torrent's peer list
-                PeerActionsPresenter.Outcome outcome = new PeerActionsPresenter(services.peerControl(first))
-                        .ban("127.0.0.1:" + s1.address().getPort());
+                int closed = services.peerControl(first).banPeer("127.0.0.1");
 
-                assertThat(outcome.ok()).isTrue();
+                assertThat(closed).as("connections closed by the ban").isPositive();
                 assertThat(s1.awaitDisconnect(10, TimeUnit.SECONDS)).as("first torrent's peer closed").isTrue();
                 assertThat(s2.awaitDisconnect(10, TimeUnit.SECONDS)).as("same IP in the second torrent closed").isTrue();
                 assertThat(second.getActivePeersSnapshot()).isEmpty();

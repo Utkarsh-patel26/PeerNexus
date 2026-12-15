@@ -204,6 +204,10 @@ class WebAccessTest {
 
     /** Send an upgrade request and return the first line and the headers of the answer. */
     private String upgrade(String origin, String protocol) throws IOException {
+        return upgrade(origin, protocol, null);
+    }
+
+    private String upgrade(String origin, String protocol, String authorization) throws IOException {
         try (Socket socket = new Socket(InetAddress.getByName("127.0.0.1"), server.getWebSocketPort())) {
             socket.setSoTimeout(5000);
             StringBuilder request = new StringBuilder("GET / HTTP/1.1\r\nHost: 127.0.0.1:" + server.getWebSocketPort() + "\r\n"
@@ -214,6 +218,9 @@ class WebAccessTest {
             }
             if (protocol != null) {
                 request.append("Sec-WebSocket-Protocol: ").append(protocol).append("\r\n");
+            }
+            if (authorization != null) {
+                request.append("Authorization: ").append(authorization).append("\r\n");
             }
             request.append("\r\n");
             socket.getOutputStream().write(request.toString().getBytes(StandardCharsets.UTF_8));
@@ -242,6 +249,17 @@ class WebAccessTest {
         start("", site());
 
         assertThat(upgrade("http://evil.example", null)).doesNotStartWith("HTTP/1.1 101").startsWith("HTTP/1.1 403");
+    }
+
+    @Test
+    void aClientThatIsNotABrowserCanSendTheAuthorizationHeaderOfTheRestApi() throws Exception {
+        start("s3cret", site());
+        String good = "Basic " + Base64.getEncoder().encodeToString("admin:s3cret".getBytes(StandardCharsets.UTF_8));
+        String bad = "Basic " + Base64.getEncoder().encodeToString("admin:nope".getBytes(StandardCharsets.UTF_8));
+
+        assertThat(upgrade(null, null, good)).startsWith("HTTP/1.1 101");
+        assertThat(upgrade(null, null, bad)).startsWith("HTTP/1.1 401");
+        assertThat(upgrade(null, null, null)).startsWith("HTTP/1.1 401");
     }
 
     @Test

@@ -64,7 +64,7 @@ table.kv { table-layout: fixed; width: 100%; } .kv td:first-child { width: 40%; 
   .stat .sub, .stat .label { overflow-wrap: anywhere; white-space: normal; }
   table.shares td .btn.small { padding: 3px 6px; font-size: 12px; }
   .link-box { overflow-wrap: anywhere; }
-  table.peers :is(th, td, col):nth-child(2), table.peers :is(th, td, col):nth-child(3), table.peers :is(th, td, col):nth-child(5) { display: none; }
+  table.peers :is(th, td, col):nth-child(2), table.peers :is(th, td, col):nth-child(3), table.peers :is(th, td, col):nth-child(5), table.peers :is(th, td, col):nth-child(7) { display: none; }
   table.peers col:nth-child(1) { width: auto !important; } table.peers col:nth-child(4), table.peers col:nth-child(6) { width: 96px !important; }
   table.shares :is(th, td, col):nth-child(2), table.shares :is(th, td, col):nth-child(3) { display: none; }
   table.shares col:nth-child(4) { width: 96px !important; } table.shares col:nth-child(5) { width: 128px !important; }

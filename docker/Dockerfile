@@ -22,7 +22,7 @@ RUN --mount=type=cache,target=/root/.m2/repository \
 COPY src ./src
 RUN --mount=type=cache,target=/root/.m2/repository \
     mvn clean package -B -q -DskipTests \
-    && mv target/jtorrent-gui.jar /build/app.jar
+    && mv target/peernexus.jar /build/app.jar
 
 # ---------------------------------------------------------------------------
 # Stage 2 — Runtime
@@ -64,7 +64,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
     CMD curl -sf http://localhost:8080/health || exit 1
 
 # The image's command is `peernexus`: `peernexus relay` runs a relay, `peernexus serve` the headless server (the
-# default, as before). The wrapper starts the headless server without Application.launch() so JavaFX is never loaded.
+# default, as before). `peernexus serve` is the server with the browser interface when a ui folder is given (--ui-dir).
 #   Relay ports: 7700 (TCP and UDP), 7701 (/healthz and /metrics); with --ws-port also that port.
 ENTRYPOINT ["peernexus"]
 

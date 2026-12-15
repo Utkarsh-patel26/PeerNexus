@@ -9,7 +9,7 @@ cold (fresh state, fresh download folder, no DHT table) and is measured the same
 
 Use only legal public torrents (Ubuntu, Debian, Fedora ISOs ...). Usage:
 
-  python scripts/bench/bench.py --jar target/jtorrent-gui.jar --torrent ubuntu.iso.torrent --runs 3 --seconds 120 \
+  python scripts/bench/bench.py --jar target/peernexus.jar --torrent ubuntu.iso.torrent --runs 3 --seconds 120 \
       --out docs/bench/runs/2026-12-15
 
 Needs Docker and Python 3.9+, nothing else.

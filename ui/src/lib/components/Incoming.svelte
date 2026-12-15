@@ -12,6 +12,8 @@
   function close() { app.incoming = null; location.hash = '#/dashboard'; }
 </script>
 
+<svelte:window onkeydown={(e) => { if (l && e.key === 'Escape') close(); }} />
+
 {#if l}
   <div class="scrim" role="presentation">
     <div class="sheet incoming" role="dialog" aria-modal="true" aria-label="A link was opened">

@@ -110,7 +110,8 @@ class App {
       // a share of your own is complete from the start: that is not news
       if (!this.shares.some((x) => x.id === e.hash)) this.toast('done', `${t?.name ?? 'A download'} finished`);
       void this.refresh();
-    } else if (e.type === 'torrent') void this.refresh();
+    } else if (e.type === 'link') this.openLink(e.link);
+    else if (e.type === 'torrent') void this.refresh();
   }
 
   toast(kind: ToastKind, text: string, sticky = false) {

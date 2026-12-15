@@ -37,7 +37,7 @@ class UnreachableSenderIntegrationTest {
                 StandardCharsets.UTF_8);
         ByteArrayOutputStream err = new ByteArrayOutputStream();
         Cli cli = new Cli(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
-                new PrintStream(err, true, StandardCharsets.UTF_8), args -> { }, args -> { });
+                new PrintStream(err, true, StandardCharsets.UTF_8), args -> { });
         long started = System.nanoTime();
 
         int code = cli.run(new String[] {"get", link, tempDir.resolve("out").toString(), "--config",

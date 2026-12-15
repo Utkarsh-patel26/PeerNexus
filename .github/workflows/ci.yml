@@ -195,8 +195,8 @@ jobs:
       - name: Upload JAR artifact
         uses: actions/upload-artifact@v4
         with:
-          name: jtorrent-gui-jar
-          path: target/jtorrent-gui.jar
+          name: peernexus-jar
+          path: target/peernexus.jar
           retention-days: 30
 
       - uses: actions/setup-node@v4
@@ -208,7 +208,7 @@ jobs:
       - name: The interface against the real daemon (page, password, adding a .torrent, saving a setting)
         working-directory: ui
         env:
-          PEERNEXUS_JAR: ${{ github.workspace }}/target/jtorrent-gui.jar
+          PEERNEXUS_JAR: ${{ github.workspace }}/target/peernexus.jar
         run: npm ci && npm run build && npm run e2e
 
       - name: Generate SBOM

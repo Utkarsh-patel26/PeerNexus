@@ -26,7 +26,6 @@
   "connectionTimeoutMs": 5000,
   "upnpEnabled": false,
   "autoStart": true,
-  "closeToTray": true,
   "maxCorruptPieces": 3,
   "maxActiveDownloads": 3,
   "maxActiveSeeds": 5,

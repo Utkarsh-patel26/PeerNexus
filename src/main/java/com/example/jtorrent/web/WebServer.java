@@ -81,7 +81,7 @@ public class WebServer {
         server.createContext("/api/rooms", new AuthenticatedHandler(this::handleRouted));
         if (uiDirectory != null) {
             server.createContext("/", new StaticSite(uiDirectory));
-            logger.info("Serving the interface from %s", uiDirectory);
+            logger.info("Serving the interface from %s: open http://localhost:%d/", uiDirectory, port);
         }
 
         server.start();

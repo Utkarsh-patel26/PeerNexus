@@ -44,6 +44,14 @@
     if (!confirm(`Remove “${title}” from the list? The files stay on disk.`)) return;
     if (await app.act('Remove', () => app.client.del(`/api/torrents/${id}`))) { app.toast('info', `Removed ${title}`); location.hash = back; }
   }
+  async function dropPeer(address: string) {
+    if (await app.act('Disconnect', () => app.client.post(`/api/torrents/${id}/peers/disconnect`, { address }))) { app.toast('info', `Disconnected ${address}`); peerList = await app.peers(id); }
+  }
+  async function banPeer(address: string) {
+    const ip = address.replace(/:\d+$/, '');
+    if (!confirm(`Ban ${ip}? Every connection from it is closed, for all torrents, and it is refused from now on.`)) return;
+    if (await app.act('Ban', () => app.client.post(`/api/torrents/${id}/peers/ban`, { ip }))) { app.toast('info', `Banned ${ip}`); peerList = await app.peers(id); }
+  }
   async function watch() {
     if (!detail) return;
     const biggest = detail.files.reduce((a, b) => (b.size > a.size ? b : a), detail.files[0]);
@@ -103,13 +111,14 @@
       <Panel title="Peers">
         {#snippet actions()}<Chip tone="ok">{peerList.length} connected</Chip><Chip>TCP first, uTP when needed</Chip>{/snippet}
         <table class="fixed peers">
-          <colgroup><col style="width:28%" /><col /><col style="width:76px" /><col style="width:110px" /><col style="width:110px" /><col style="width:70px" /></colgroup>
-          <thead><tr><th>Address</th><th>Client</th><th>Flags</th><th class="num">Down</th><th class="num">Up</th><th>Via</th></tr></thead>
+          <colgroup><col style="width:28%" /><col /><col style="width:76px" /><col style="width:110px" /><col style="width:110px" /><col style="width:70px" /><col style="width:150px" /></colgroup>
+          <thead><tr><th>Address</th><th>Client</th><th>Flags</th><th class="num">Down</th><th class="num">Up</th><th>Via</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
           <tbody>
             {#each peerList as p (p.address)}
               <tr><td class="mono"><span class="tname" title={p.address}>{p.address}</span></td><td><span class="tname">{p.client}</span></td><td class="mono" title="S seeder, C choking you, U unchoked, I interested">{flags(p)}</td>
-                <td class="num">{rate(p.downloadRate)}</td><td class="num">{rate(p.uploadRate)}</td><td><Chip tone={p.via === 'TCP' ? 'info' : 'warn'}>{p.via}</Chip></td></tr>
-            {:else}<tr><td colspan="6" class="muted">No peers connected right now.</td></tr>{/each}
+                <td class="num">{rate(p.downloadRate)}</td><td class="num">{rate(p.uploadRate)}</td><td><Chip tone={p.via === 'TCP' ? 'info' : 'warn'}>{p.via}</Chip></td>
+                <td><span class="row"><button class="btn small" aria-label={`Disconnect ${p.address}`} onclick={() => dropPeer(p.address)}>Drop</button><button class="btn small ghost" aria-label={`Ban ${p.address.replace(/:\d+$/, '')}`} onclick={() => banPeer(p.address)}>Ban</button></span></td></tr>
+            {:else}<tr><td colspan="7" class="muted">No peers connected right now.</td></tr>{/each}
           </tbody>
         </table>
       </Panel>

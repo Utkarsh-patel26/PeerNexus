@@ -1,7 +1,7 @@
 #!/bin/sh
 # Fallback when a native build is not possible: a small Java runtime of only the modules the daemon uses, started
 # with a small heap and a serial collector. Usage: scripts/native/jlink.sh <class-path> <out-dir>
-# The class path is the one of the native build (target/classes and the jars it needs, never the JavaFX ones).
+# The class path is the one of the native build (target/classes and the jars it needs).
 set -eu
 CP="$1"
 OUT="${2:-jlink-out}"
@@ -13,7 +13,7 @@ cat > "$OUT/peernexus" <<'LAUNCH'
 #!/bin/sh
 HERE=$(cd "$(dirname "$0")" && pwd)
 exec "$HERE/runtime/bin/java" -XX:+UseSerialGC -Xss512k -Xmx160m -Xms16m -XX:MaxNewSize=24m -XX:TieredStopAtLevel=1 \
-  -XX:+UseStringDeduplication -XX:-UsePerfData -Xshare:auto -cp "$HERE/app/*" com.example.jtorrent.DaemonMain "$@"
+  -XX:+UseStringDeduplication -XX:-UsePerfData -Xshare:auto -cp "$HERE/app/*" com.example.jtorrent.Main "$@"
 LAUNCH
 chmod +x "$OUT/peernexus"
 mkdir -p "$OUT/app"

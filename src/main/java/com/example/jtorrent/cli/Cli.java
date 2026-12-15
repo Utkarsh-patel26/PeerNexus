@@ -37,7 +37,7 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * The command line: decides whether to start the GUI, the headless server or one of the commands, and runs the commands.
+ * The command line: decides whether to start the server or one of the commands, and runs the commands.
  * Exit codes: 0 success, 1 the command failed, 2 the command line is wrong.
  */
 public final class Cli {
@@ -52,8 +52,6 @@ public final class Cli {
             "--bind");
     private static final Set<String> RELAY_VALUE_OPTIONS = Set.of("--config", "-c", "--bind", "--tcp-port",
             "--udp-port", "--http-port", "--ws-port", "--tls-keystore");
-    private static final Set<String> GUI_VALUE_OPTIONS = Set.of("--config", "-c", "-o", "--output", "--max-upload",
-            "--max-download", "--stream-port");
     private static final Set<String> TRANSFER_VALUE_OPTIONS = Set.of("--config", "-c", "-o", "--output",
             "--max-upload", "--max-download", "--stream-port");
     private static final Set<String> PLAY_VALUE_OPTIONS = Set.of("--config", "-c", "-o", "--output", "--max-upload",
@@ -68,15 +66,14 @@ public final class Cli {
     private static final Set<String> DOCTOR_VALUE_OPTIONS = Set.of("--config", "-c", "--report");
     private static final Set<String> CREATE_VALUE_OPTIONS = Set.of("--add-tracker", "--comment", "--piece-size");
     private static final Set<String> FLAGS = Set.of("--verbose", "-v", "--private", "-f", "--force",
-            "--reset-identity", "--files", "--json");
+            "--reset-identity", "--files", "--json", "--open");
     private static final Set<String> NUMERIC = Set.of("--max-upload", "--max-download", "--stream-port", "--port",
             "--ws-port", "--piece-size", "--tcp-port", "--udp-port", "--http-port", "--file");
 
     private final java.io.InputStream in;
     private final PrintStream out;
     private final PrintStream err;
-    private final Launcher gui;
-    private final Launcher headless;
+    private final Launcher server;
     private Launcher relay;
 
     /**
@@ -84,11 +81,10 @@ public final class Cli {
      *
      * @param out standard output
      * @param err standard error
-     * @param gui starts the desktop application
-     * @param headless starts the headless server
+     * @param server starts the server (what {@code serve} and a start with no command do)
      */
-    public Cli(PrintStream out, PrintStream err, Launcher gui, Launcher headless) {
-        this(out, err, gui, headless, System.in);
+    public Cli(PrintStream out, PrintStream err, Launcher server) {
+        this(out, err, server, System.in);
     }
 
     /**
@@ -96,16 +92,14 @@ public final class Cli {
      *
      * @param out standard output
      * @param err standard error
-     * @param gui starts the desktop application
-     * @param headless starts the headless server
+     * @param server starts the server (what {@code serve} and a start with no command do)
      * @param in standard input
      */
-    public Cli(PrintStream out, PrintStream err, Launcher gui, Launcher headless, java.io.InputStream in) {
+    public Cli(PrintStream out, PrintStream err, Launcher server, java.io.InputStream in) {
         this.in = in;
         this.out = out;
         this.err = err;
-        this.gui = gui;
-        this.headless = headless;
+        this.server = server;
         this.relay = args -> com.example.jtorrent.relay.RelayMain.run(args, System.getenv(), out, err);
     }
 
@@ -141,7 +135,7 @@ public final class Cli {
 
     private int dispatch(String[] args) throws Exception {
         if (args.length == 0) {
-            gui.launch(List.of());
+            server.launch(List.of());
             return 0;
         }
         String first = args[0];
@@ -167,12 +161,11 @@ public final class Cli {
             return 2;
         }
         switch (first) {
-            case "--gui", "gui" -> gui.launch(rest);
-            case "serve", "headless" -> headless.launch(rest);
+            case "serve", "headless" -> server.launch(rest);
             case "relay" -> relay.launch(rest);
             default -> {
                 if (first.startsWith("-")) {
-                    gui.launch(List.of(args));
+                    server.launch(List.of(args));
                 } else {
                     return execute(parse(args));
                 }
@@ -195,7 +188,6 @@ public final class Cli {
         List<String> rest = List.of(args).subList(1, args.length);
         return switch (first) {
             case "--help", "-h", "help", "--version", "version" -> Optional.empty();
-            case "--gui", "gui" -> checkOptions(rest, GUI_VALUE_OPTIONS, 0, 0, "gui");
             case "serve", "headless" -> checkOptions(rest, SERVE_VALUE_OPTIONS, 0, 0, first);
             case "relay" -> checkOptions(rest, RELAY_VALUE_OPTIONS, 0, 0, "relay");
             case "download" -> checkOptions(rest, TRANSFER_VALUE_OPTIONS, 1, 2, "download <torrent-file> [output-dir]");
@@ -213,7 +205,7 @@ public final class Cli {
             case "share" -> checkOptions(rest, SHARE_VALUE_OPTIONS, 1, 1, "share [--private] <file-or-folder>");
             case "doctor" -> checkOptions(rest, DOCTOR_VALUE_OPTIONS, 0, 0, "doctor [--json] [--report <file.zip>]");
             case "shares" -> checkOptions(rest, Set.of("--config", "-c"), 0, 0, "shares [--json]");
-            default -> first.startsWith("-") ? checkOptions(List.of(args), GUI_VALUE_OPTIONS, 0, 0, "gui")
+            default -> first.startsWith("-") ? checkOptions(List.of(args), SERVE_VALUE_OPTIONS, 0, 0, "serve")
                     : Optional.of("Unknown command: " + first);
         };
     }
@@ -1120,11 +1112,10 @@ public final class Cli {
      */
     public static String usage() {
         return String.join("\n",
-                "Usage: java -jar jtorrent-gui.jar [command] [options]",
+                "Usage: java -jar peernexus.jar [command] [options]",
                 "",
                 "Commands:",
-                "  (none), gui                      Start the desktop application",
-                "  serve, headless                  Start the headless server (REST, WebSocket, streaming)",
+                "  (none), serve, headless          Start the server: REST API, WebSocket, streaming and the browser interface",
                 "  relay [options]                  Run a relay for other nodes to be reached through (see below)",
                 "  download <torrent> [output-dir]  Download a .torrent file and exit when it is complete",
                 "  magnet <uri> [output-dir]        Download from a magnet link",
@@ -1161,7 +1152,7 @@ public final class Cli {
                 "  help, --help, -h                 Show this text",
                 "  --version                        Show the version",
                 "",
-                "Options (gui, serve, download, magnet):",
+                "Options (serve, download, magnet):",
                 "  -c, --config <file>              Config file (default: config.json)",
                 "  -o, --output <dir>               Download directory",
                 "  --max-upload <KB/s>              Upload limit, 0 = unlimited",
@@ -1186,6 +1177,7 @@ public final class Cli {
                 "  --password <text>                Web password",
                 "  --ui-dir <dir>                   Also serve the browser interface from this folder at /",
                 "  --bind <address>                 Listen on this address only (127.0.0.1: this computer only)",
+                "  --open                           Open the interface in the default browser once it is up",
                 "  --download-dir <dir>             Same as --output");
     }
 }

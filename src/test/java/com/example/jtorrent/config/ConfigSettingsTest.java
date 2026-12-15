@@ -42,7 +42,6 @@ class ConfigSettingsTest {
         c.setConnectionTimeoutMs(2500);
         c.setUpnpEnabled(true);
         c.setAutoStart(false);
-        c.setCloseToTray(false);
         c.setMaxCorruptPieces(5);
         c.setPeerTimeoutSeconds(75);
         c.setMaxActiveDownloads(2);
@@ -68,7 +67,6 @@ class ConfigSettingsTest {
         assertThat(c.getMaxActiveDownloads()).isEqualTo(3);
         assertThat(c.getMaxActiveSeeds()).isEqualTo(5);
         assertThat(c.getMaxActiveTorrents()).isZero();
-        assertThat(c.isCloseToTray()).as("closing the window keeps the app in the tray by default").isTrue();
         assertThat(c.isSeedAfterComplete()).isTrue();
         assertThat(c.isUpnpEnabled()).isFalse();
         assertThat(c.isLsdEnabled()).as("local network discovery is on by default").isTrue();
@@ -88,7 +86,6 @@ class ConfigSettingsTest {
         assertThat(loaded.isLsdEnabled()).isFalse();
         assertThat(loaded.getTransport()).isEqualTo("utp");
         assertThat(loaded.isAutoStart()).isFalse();
-        assertThat(loaded.isCloseToTray()).isFalse();
         assertThat(loaded.getMaxCorruptPieces()).isEqualTo(5);
         assertThat(loaded.getPeerTimeoutSeconds()).isEqualTo(75);
         assertThat(loaded.getMaxActiveDownloads()).isEqualTo(2);

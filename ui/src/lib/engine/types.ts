@@ -57,6 +57,8 @@ export type EngineEvent =
   | { type: 'state'; hash: string; oldStatus: string; newStatus: string }
   | { type: 'dht'; nodes: number; queriesPerSecond: number; peers: number }
   | { type: 'torrent'; event: string; hash: string }
-  | { type: 'room'; room: string; event: string; [key: string]: unknown };
+  | { type: 'room'; room: string; event: string; [key: string]: unknown }
+  /** A link the system opened (a clicked peernexus:// or magnet link): the page shows what it is first. */
+  | { type: 'link'; link: string };
 
 export type Connection = 'connecting' | 'online' | 'reconnecting' | 'locked';

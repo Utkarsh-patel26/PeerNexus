@@ -70,7 +70,7 @@ Written from the code and the tests. Legend: ✅ implemented and tested, ⚠️ 
 ## How to try it on a real movie-sized file
 
 1. Install mpv (`winget install mpv`, `brew install mpv`, `apt install mpv`), or point `PEERNEXUS_MPV` at an mpv program.
-2. `java -jar target/jtorrent-gui.jar play <link>` with a link whose sender has a movie (an MKV and an MP4 with the index at the end are both worth a try). A window of mpv opens after the first pieces arrive.
+2. `java -jar target/peernexus.jar play <link>` with a link whose sender has a movie (an MKV and an MP4 with the index at the end are both worth a try). A window of mpv opens after the first pieces arrive.
 3. Seek far ahead with the mpv window (click on its bar): the console shows "Buffering N%" and the download jumps to that position.
 4. Same from a program: `POST /api/player/play {"hash": "...", "file": 0}`, then `GET /api/player` for the state and the downloaded ranges.
 5. In the desktop application: right click a file in the Files tab (or double click it), Play.

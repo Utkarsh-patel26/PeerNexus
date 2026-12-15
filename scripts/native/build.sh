@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build the headless daemon as a native executable with GraalVM native-image.
 # Usage: scripts/native/build.sh <classes-or-jar> <output-dir>
-# The input is the class path of the daemon: target/classes and the jars it needs, never the JavaFX ones.
+# The input is the class path of the daemon: target/classes and the jars it needs.
 set -eu
 INPUT="$1"
 OUT="${2:-native-out}"
@@ -18,4 +18,4 @@ command -v native-image >/dev/null 2>&1 || NI=native-image.cmd
   -R:MaxNewSize=24m \
   -cp "$INPUT" \
   -o "$OUT/peernexus" \
-  com.example.jtorrent.DaemonMain
+  com.example.jtorrent.Main

@@ -35,7 +35,7 @@ class CliRoomIntegrationTest {
 
     private static Cli cli(ByteArrayOutputStream out, ByteArrayOutputStream err, java.io.InputStream in) {
         return new Cli(new PrintStream(out, true, StandardCharsets.UTF_8),
-                new PrintStream(err, true, StandardCharsets.UTF_8), args -> { }, args -> { }, in);
+                new PrintStream(err, true, StandardCharsets.UTF_8), args -> { }, in);
     }
 
     private static String text(ByteArrayOutputStream out) {

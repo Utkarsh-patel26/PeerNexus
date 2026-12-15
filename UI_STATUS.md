@@ -19,9 +19,9 @@ The new interface replaces the JavaFX one: Tauri v2 shell, Svelte 5 + TypeScript
 
 | Step | Status | Notes |
 |---|---|---|
-| R1 delete the JavaFX application, its tests and dependencies | ⏸ | after the new interface runs |
-| R2 `Main` without JavaFX; one entry point | ⏸ | `DaemonMain` already exists (Part L) |
-| R3 update README, installers, CI | ⏸ | |
+| R1 delete the JavaFX application, its tests and dependencies | ✅ | `gui/` (41 classes), its 24 tests, `JavaFxMediaBackend`, `FallbackPlayer`, the JavaFX and TestFX/Monocle dependencies and the `closeToTray` setting are gone. The presenters that the REST API uses moved to `app/`; the player is mpv only (no mpv: a message that says what to install) |
+| R2 `Main` without JavaFX; one entry point | ✅ | `Main` is the only entry point (`DaemonMain` is gone; the native build and `jlink` use `Main`). No command, or `serve`: the server with the interface; a bare start serves this computer only and opens the browser. A clicked `peernexus://` or magnet link reaches the open page as the incoming-link prompt (or opens the page on it); `DaemonIsolationGuardTest` now guards the whole program against JavaFX |
+| R3 update README, installers, CI | ✅ | README rewritten for one program; the jar is `peernexus.jar`; installers build `ui/` and carry it in a `ui` folder; the CI e2e step runs the page against the jar. Not done: the Tauri shell (U5) has never been compiled, so it still has to be tried on a machine with Rust and a signing story |
 
 ## Open decisions (U2)
 

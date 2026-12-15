@@ -44,7 +44,7 @@ class CliShareGetIntegrationTest {
             Files.write(file, content);
             ByteArrayOutputStream senderOut = new ByteArrayOutputStream();
             Cli sender = new Cli(new PrintStream(senderOut, true, StandardCharsets.UTF_8),
-                    new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8), args -> { },
+                    new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
                     args -> { });
             Path senderConfig = config("sender", "\"ws://127.0.0.1:" + relay.webSocketPort() + "/relay\"");
             int[] senderCode = {-1};
@@ -63,7 +63,7 @@ class CliShareGetIntegrationTest {
 
                 ByteArrayOutputStream receiverErr = new ByteArrayOutputStream();
                 Cli receiver = new Cli(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
-                        new PrintStream(receiverErr, true, StandardCharsets.UTF_8), args -> { }, args -> { });
+                        new PrintStream(receiverErr, true, StandardCharsets.UTF_8), args -> { });
                 Path out = tempDir.resolve("received");
                 int code = receiver.run(new String[] {"get", link, out.toString(), "--config",
                     config("receiver", "").toString()});
@@ -84,7 +84,7 @@ class CliShareGetIntegrationTest {
     void shareOfSomethingThatIsNotThereSaysSoAndReturns() {
         ByteArrayOutputStream err = new ByteArrayOutputStream();
         Cli cli = new Cli(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
-                new PrintStream(err, true, StandardCharsets.UTF_8), args -> { }, args -> { });
+                new PrintStream(err, true, StandardCharsets.UTF_8), args -> { });
 
         int code = cli.run(new String[] {"share", tempDir.resolve("nothing.bin").toString()});
 

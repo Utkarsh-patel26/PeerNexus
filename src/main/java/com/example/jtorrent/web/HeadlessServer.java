@@ -21,6 +21,8 @@ public class HeadlessServer {
     private final TorrentSessionManager sessionManager;
     private final WebServer webServer;
     private volatile boolean running = false;
+    private boolean openBrowser;
+    private com.example.jtorrent.cli.InstanceHandoff handoff;
 
     public HeadlessServer(Config config) {
         this(config, new ConfigStore(ConfigStore.DEFAULT_FILE));
@@ -90,7 +92,11 @@ public class HeadlessServer {
         logger.info("WebSocket: ws://localhost:%d", config.getWebSocketPort());
         logger.info("Media streams: http://127.0.0.1:%d/stream/{infoHash}/{fileIndex}", streaming.getPort());
 
+        listenForLinks();
         Runtime.getRuntime().addShutdownHook(new Thread(this::stop));
+        if (openBrowser) {
+            openInBrowser("http://localhost:" + webServer.getPort() + "/");
+        }
 
         while (running) {
             try {
@@ -102,12 +108,59 @@ public class HeadlessServer {
         }
     }
 
+    /**
+     * Take the links that the system hands over (a clicked {@code peernexus://} or magnet link): to the page when one is
+     * open, otherwise by opening the page on the prompt that shows what the link is.
+     */
+    private void listenForLinks() {
+        java.util.function.Consumer<String> onLink = link -> {
+            if (webServer.getStatsPublisher().clientCount() > 0) {
+                webServer.getStatsPublisher().announceLink(link);
+            } else if (openBrowser) {
+                openInBrowser("http://localhost:" + webServer.getPort() + "/#/incoming?link="
+                        + java.net.URLEncoder.encode(link, java.nio.charset.StandardCharsets.UTF_8));
+            } else {
+                logger.info("A link was opened but no page is open to show it: %s", link.length() > 60 ? link.substring(0, 60) + "..." : link);
+            }
+        };
+        try {
+            handoff = com.example.jtorrent.cli.InstanceHandoff.listen(
+                    java.nio.file.Path.of(config.getStateDirectory()), onLink);
+        } catch (java.io.IOException e) {
+            logger.warn("Links opened while this runs will start a command-line download instead: %s", e.getMessage());
+        }
+        com.example.jtorrent.platform.MacOpenUri.install(onLink);
+        Thread.ofVirtual().name("register-link-scheme").start(() -> {
+            try {
+                com.example.jtorrent.platform.UriSchemeRegistrar.registerThisInstallation();
+            } catch (java.io.IOException e) {
+                logger.debug("The link scheme was not registered: %s", e.getMessage());
+            }
+        });
+    }
+
+    /** Show the page in the default browser with the system's own opener; when that fails the address is in the log. */
+    private static void openInBrowser(String address) {
+        String os = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT);
+        String[] command = os.contains("win") ? new String[] {"rundll32", "url.dll,FileProtocolHandler", address}
+                : os.contains("mac") ? new String[] {"open", address} : new String[] {"xdg-open", address};
+        try {
+            new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
+            logger.info("Opened %s in the browser", address);
+        } catch (java.io.IOException | RuntimeException e) {
+            logger.info("Open %s in a browser", address);
+        }
+    }
+
     public void stop() {
         if (!running) {
             return;
         }
 
         running = false;
+        if (handoff != null) {
+            handoff.close();
+        }
         webServer.stop();
         services.shutdown();
         logger.info("Headless server stopped");
@@ -158,8 +211,14 @@ public class HeadlessServer {
         com.example.jtorrent.cli.LaunchOptions.apply(config, java.util.List.of(args));
 
         java.util.List<String> options = java.util.List.of(args);
-        java.nio.file.Path ui = LaunchOptionsValue.of(options, "--ui-dir") == null ? null
-                : java.nio.file.Paths.get(LaunchOptionsValue.of(options, "--ui-dir"));
-        new HeadlessServer(config, store, ui, LaunchOptionsValue.of(options, "--bind")).start();
+        String named = LaunchOptionsValue.of(options, "--ui-dir");
+        java.nio.file.Path ui = UiLocator.find(named == null ? null : java.nio.file.Paths.get(named), UiLocator.usualPlaces())
+                .orElse(null);
+        if (ui == null) {
+            logger.info("No browser interface found (--ui-dir, or a ui folder next to the program): only the API is served");
+        }
+        HeadlessServer server = new HeadlessServer(config, store, ui, LaunchOptionsValue.of(options, "--bind"));
+        server.openBrowser = options.contains("--open") && ui != null;
+        server.start();
     }
 }

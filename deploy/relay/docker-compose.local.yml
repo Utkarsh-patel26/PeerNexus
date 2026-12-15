@@ -5,7 +5,7 @@
 #
 # Then point PeerNexus at https://localhost:8443 and let Java trust that authority:
 #   keytool -importcert -noprompt -alias caddy-local -file caddy-root.crt -keystore caddy-trust.p12 -storetype PKCS12 -storepass changeit
-#   java -Djavax.net.ssl.trustStore=caddy-trust.p12 -Djavax.net.ssl.trustStorePassword=changeit -jar jtorrent-gui.jar ...
+#   java -Djavax.net.ssl.trustStore=caddy-trust.p12 -Djavax.net.ssl.trustStorePassword=changeit -jar peernexus.jar ...
 services:
   caddy:
     ports: !override

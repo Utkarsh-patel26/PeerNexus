@@ -4,8 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 import com.example.jtorrent.config.Config;
-import com.example.jtorrent.gui.presenter.PeerRowPresenter;
-import com.example.jtorrent.gui.presenter.PeerRowPresenter.PeerRow;
 import com.example.jtorrent.logging.Logger;
 import com.example.jtorrent.persistence.DownloadState;
 import com.example.jtorrent.support.FakeHttpTracker;
@@ -75,24 +73,28 @@ class TorrentSessionPeerTableTest {
                         leecher.request(0, 0, PIECE);
                         await().atMost(Duration.ofSeconds(30)).until(() -> leecher.bytesReceived() == PIECE);
 
-                        List<PeerRow> rows = session.getActivePeersSnapshot().stream()
-                                .map(PeerRowPresenter::row).toList();
+                        @SuppressWarnings("unchecked")
+                        List<java.util.Map<String, Object>> rows = (List<java.util.Map<String, Object>>)
+                                ((java.util.Map<String, Object>) com.example.jtorrent.web.JsonResponse.parse(
+                                        new com.example.jtorrent.web.PeerController(null).peersOf(session))
+                                        .get("data")).get("peers");
 
                         assertThat(rows).as("one outbound and one inbound peer").hasSize(2);
                         String outboundAddress = "127.0.0.1:" + seeder.address().getPort();
-                        PeerRow outbound = rows.stream().filter(r -> r.address().equals(outboundAddress))
+                        java.util.Map<String, Object> outbound = rows.stream()
+                                .filter(r -> String.valueOf(r.get("address")).endsWith(outboundAddress))
                                 .findFirst().orElseThrow();
-                        PeerRow inbound = rows.stream().filter(r -> !r.address().equals(outboundAddress))
+                        java.util.Map<String, Object> inbound = rows.stream()
+                                .filter(r -> !String.valueOf(r.get("address")).endsWith(outboundAddress))
                                 .findFirst().orElseThrow();
 
-                        assertThat(inbound.address()).startsWith("127.0.0.1:");
-                        assertThat(inbound.client()).isEqualTo("FL 0.0.0.1");
-                        assertThat(outbound.client()).isEqualTo("FS 0.0.0.1");
-                        assertThat(inbound.uploadRate()).as("inbound peer received a piece")
-                                .isEqualTo(PeerRowPresenter.formatRate(PIECE / 5));
-                        assertThat(outbound.uploadRate()).as("nothing uploaded to the seeder")
-                                .isEqualTo("0 B/s");
-                        assertThat(inbound.flags()).contains("I");
+                        assertThat(String.valueOf(inbound.get("address"))).contains("127.0.0.1:");
+                        assertThat(inbound.get("client")).isEqualTo("FL 0.0.0.1");
+                        assertThat(outbound.get("client")).isEqualTo("FS 0.0.0.1");
+                        assertThat(((Number) inbound.get("uploaded")).longValue()).as("inbound peer received a piece")
+                                .isEqualTo(PIECE);
+                        assertThat(((Number) outbound.get("uploaded")).longValue()).as("nothing uploaded to the seeder")
+                                .isZero();
                     }
                 } finally {
                     session.stop();

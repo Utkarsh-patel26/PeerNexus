@@ -31,7 +31,7 @@ class CliDoctorIntegrationTest {
                 + tempDir.resolve("state").toString().replace("\\", "\\\\") + "\"}", StandardCharsets.UTF_8);
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         Cli cli = new Cli(new PrintStream(out, true, StandardCharsets.UTF_8),
-                new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8), args -> { }, args -> { });
+                new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8), args -> { });
         java.util.List<String> args = new java.util.ArrayList<>(java.util.List.of("doctor", "--config",
                 config.toString()));
         args.addAll(java.util.List.of(extra));

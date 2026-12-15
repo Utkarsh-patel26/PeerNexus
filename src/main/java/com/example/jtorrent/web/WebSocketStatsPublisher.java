@@ -132,6 +132,28 @@ public class WebSocketStatsPublisher {
         executor.shutdown();
     }
 
+    /**
+     * How many clients are connected.
+     *
+     * @return the number of open connections
+     */
+    public int clientCount() {
+        return connections.size();
+    }
+
+    /**
+     * Tell every client that a link was opened from outside (a clicked {@code peernexus://} or magnet link), so the page
+     * shows what it is before anything is added.
+     *
+     * @param link the link
+     */
+    public void announceLink(String link) {
+        java.util.Map<String, Object> message = new java.util.LinkedHashMap<>();
+        message.put("type", "link");
+        message.put("link", link);
+        broadcast(com.example.jtorrent.util.Json.write(message));
+    }
+
     public void broadcast(String message) {
         byte[] frame = createTextFrame(message);
         connections.removeIf(conn -> !conn.send(frame));
@@ -194,7 +216,8 @@ public class WebSocketStatsPublisher {
         String chosen = null;
         AuthManager auth = access;
         if (auth != null) {
-            String basic = null;
+            // a client that is not a browser may send the same Authorization header as for the REST API
+            String basic = header(request, "authorization");
             for (String protocol : offered == null ? new String[0] : offered.split("\\s*,\\s*")) {
                 if (protocol.startsWith("pn-basic.")) {
                     chosen = protocol;

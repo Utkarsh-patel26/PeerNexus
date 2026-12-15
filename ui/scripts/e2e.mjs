@@ -37,6 +37,7 @@ const daemon = spawn('java', ['-jar', jar, 'serve', '--config', config, '--port'
 const relay = spawn('java', ['-cp', jar, 'com.example.jtorrent.relay.RelayMain', '--bind', '127.0.0.1', '--tcp-port', String(PORT + 20),
   '--udp-port', String(PORT + 20), '--http-port', String(PORT + 21), '--ws-port', String(PORT + 22)], { stdio: 'ignore' });
 let log = '';
+let openedLog = '';
 daemon.stdout.on('data', (d) => (log += d));
 daemon.stderr.on('data', (d) => (log += d));
 
@@ -127,6 +128,16 @@ try {
   await page.getByRole('button', { name: 'Resume' }).first().waitFor({ timeout: 15000 });
   check(true, 'a share can be paused');
 
+  // a link opened by the system (a second start of the program, with only the link, next to config.json) reaches the open page as the "incoming link" prompt
+  await page.goto(`${base}/?ws=${WS}#/dashboard`);
+  await page.getByText('Add torrent').first().waitFor({ timeout: 15000 });
+  const opened = spawn('java', ['-jar', jar, 'magnet:?xt=urn:btih:3a2f9c20b7e41d5586c9a0f3e1b2d4c7a98e5f1a&dn=Opened+From+Outside'], { cwd: work, stdio: ['ignore', 'pipe', 'pipe'] });
+  opened.stdout.on('data', (d) => (openedLog += d)); opened.stderr.on('data', (d) => (openedLog += d));
+  await page.getByText('Opened From Outside').first().waitFor({ timeout: 30000 });
+  opened.kill();
+  check(true, 'a link opened from outside shows the incoming-link prompt in the open page');
+  await page.keyboard.press('Escape');
+
   // a watch-party room through a relay on the loopback: create it, chat, and see the invite
   await page.goto(`${base}/?ws=${WS}#/party`);
   await page.getByLabel('Room name').fill('E2E night');
@@ -146,6 +157,7 @@ try {
   console.log('FAIL', e.message);
   const pg = browser?.contexts()[0]?.pages()[0];
   await pg?.screenshot({ path: join(work, 'fail.png') }).catch(() => {});
+  console.log('second process said:', openedLog.slice(0, 600));
   console.log('screenshot', join(work, 'fail.png'));
   console.log('--- page ---', await pg?.evaluate(() => location.hash).catch(() => '?'));
   console.log(((await pg?.locator('body').innerText().catch(() => '')) ?? '').slice(0, 1500));

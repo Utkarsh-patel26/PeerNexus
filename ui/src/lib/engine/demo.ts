@@ -39,7 +39,7 @@ const settings: Settings = {
   port: '51413', maxPeers: '200', connectionTimeoutSeconds: '10', upnpEnabled: true, maxUploadKBps: '0', maxDownloadKBps: '0', uploadSlots: '4',
   dhtEnabled: true, dhtPort: '6881', bootstrapNodes: '', downloadDirectory: 'D:\\Downloads\\PeerNexus', stateDirectory: 'D:\\PeerNexus\\state',
   autoStart: true, seedAfterComplete: true, logLevel: 'INFO', logFile: '', pieceTimeoutSeconds: '30', requestQueueSize: '16', streamPort: '8082',
-  encryption: 'enabled', closeToTray: true, maxActiveDownloads: '3', maxActiveSeeds: '5', maxActiveTorrents: '8'
+  encryption: 'enabled', maxActiveDownloads: '3', maxActiveSeeds: '5', maxActiveTorrents: '8'
 };
 
 const network: NetworkReport = {

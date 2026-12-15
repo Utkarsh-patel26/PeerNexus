@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Builds the installer for the system this runs on from the jar in target/ (the jar holds JavaFX for the system it
-# was built on, so build it on the same system):
+# Builds the installer for the system this runs on from the jar in target/ and the built interface in ui/dist:
 #   Linux   -> .deb and .rpm        Windows -> .msi        macOS -> .dmg
 # Usage: packaging/build-installer.sh <version> [output-dir]      (the version of the tag, e.g. 1.2.3 or 1.2.3-rc1)
 # Needs a JDK 21 with jpackage; the .msi needs WiX 3 (present on GitHub's Windows runners), the .rpm needs rpmbuild.
@@ -11,8 +10,9 @@ out="${2:-installers}"
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(dirname "$here")"
 build_dir="${BUILD_DIR:-target}"
-jar="$root/$build_dir/jtorrent-gui.jar"
+jar="$root/$build_dir/peernexus.jar"
 [ -f "$jar" ] || { echo "missing $jar: run mvn verify first" >&2; exit 1; }
+[ -f "$root/ui/dist/index.html" ] || { echo "missing ui/dist: run npm ci && npm run build in ui/ first" >&2; exit 1; }
 
 # jpackage wants 1-3 numeric parts, and a macOS version must not start with 0
 numeric="$(printf '%s' "$version" | sed -E 's/^v//; s/[-+].*$//' | cut -d. -f1-3)"
@@ -25,7 +25,9 @@ esac
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/input" "$stage/resources" "$root/$out"
-cp "$jar" "$stage/input/jtorrent-gui.jar"
+cp "$jar" "$stage/input/peernexus.jar"
+# the interface sits next to the program's folder, where the server looks for a ui folder
+mkdir -p "$stage/content" && cp -r "$root/ui/dist" "$stage/content/ui"
 
 modules="java.base,java.desktop,java.logging,java.management,java.naming,java.net.http,java.prefs,java.sql,java.xml,jdk.unsupported,jdk.crypto.ec,jdk.httpserver,java.scripting,jdk.jfr"
 common=(
@@ -34,9 +36,10 @@ common=(
   --vendor PeerNexus
   --description "Share files with a link"
   --input "$stage/input"
-  --main-jar jtorrent-gui.jar
+  --main-jar peernexus.jar
   --main-class com.example.jtorrent.Main
   --add-modules "$modules"
+  --app-content "$stage/content/ui"
   --java-options "-Xmx1g"
   --dest "$root/$out"
 )

@@ -9,7 +9,7 @@
 ╚═╝     ╚══════╝╚══════╝╚═╝  ╚═╝╚═╝  ╚═══╝╚══════╝╚═╝  ╚═╝ ╚═════╝ ╚══════╝
 ```
 
-*A Modern BitTorrent Client — Java 21 · JavaFX · Docker*
+*A Modern BitTorrent Client — Java 21 · a browser interface · Docker*
 
 </div>
 
@@ -18,7 +18,7 @@
 [![CI](https://github.com/Utkarsh-patel26/PeerNexus/actions/workflows/ci.yml/badge.svg)](https://github.com/Utkarsh-patel26/PeerNexus/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/Utkarsh-patel26/PeerNexus/actions/workflows/codeql.yml/badge.svg)](https://github.com/Utkarsh-patel26/PeerNexus/actions/workflows/codeql.yml)
 [![Java](https://img.shields.io/badge/Java-21-orange?logo=openjdk)](https://openjdk.org/projects/jdk/21/)
-[![JavaFX](https://img.shields.io/badge/JavaFX-21.0.2-blue?logo=java)](https://openjfx.io/)
+[![Svelte](https://img.shields.io/badge/Interface-Svelte%205-orange?logo=svelte)](https://svelte.dev/)
 [![Maven](https://img.shields.io/badge/Maven-3.8+-red?logo=apachemaven)](https://maven.apache.org/)
 [![Docker](https://img.shields.io/badge/Docker-ready-2496ED?logo=docker)](https://hub.docker.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green)](LICENSE)
@@ -36,7 +36,7 @@
 - [Quick Start](#quick-start)
 - [Building the Project](#building-the-project)
 - [Running the Application](#running-the-application)
-  - [GUI Mode](#1-gui-mode-desktop)
+  - [Interface Mode](#1-interface-mode)
   - [Headless / Server Mode](#2-headless--server-mode)
   - [CLI Commands](#3-cli-commands)
   - [Docker](#4-docker)
@@ -58,7 +58,7 @@
 
 ## Overview
 
-**PeerNexus** is a BitTorrent client built from scratch in Java 21 (version `1.0.0-SNAPSHOT`; `--version` prints it). It ships with a full JavaFX desktop GUI, a headless REST/WebSocket server mode, and a rich command-line interface — all in a single fat JAR. The same binary runs interactively on a developer's laptop or silently inside a Docker container.
+**PeerNexus** is a BitTorrent client built from scratch in Java 21 (version `1.0.0-SNAPSHOT`; `--version` prints it). It ships as one program: a server with a REST API and a WebSocket stream, a browser interface (the `ui/` folder: Svelte, six themes) that it serves on the same address, and a rich command-line interface — all in a single fat JAR. The same binary runs on a laptop, where it opens the interface in your browser, or silently inside a Docker container.
 
 Under the hood, PeerNexus implements eight BitTorrent Enhancement Proposals (BEPs), a distributed hash table for trackerless peer discovery, peer exchange, UPnP port mapping, and an optional message-stream encryption layer. Downloads are managed by a request scheduler, token-bucket rate limiters and a connection manager, with the state of each download persisted to disk so a stopped download continues from the pieces it has. On the wire the client identifies itself with the peer id prefix `-PN1000-` (Azureus style, built from the version number).
 
@@ -84,15 +84,15 @@ Under the hood, PeerNexus implements eight BitTorrent Enhancement Proposals (BEP
 - **Rarest-first piece selection** with random first-piece strategy to help seeding health
 - **Endgame mode** — once every remaining block is requested, asks other peers for the same blocks (at most three per block) and cancels the losers
 - **Token-bucket rate limiter** — precise per-torrent and global upload/download caps
-- **Download queue** — `maxActiveDownloads`, `maxActiveSeeds` and `maxActiveTorrents` (0 = no limit); the rest show as Queued and start in priority order, which you can change (GUI context menu, `POST /api/torrents/{hash}/queue`, `GET|PUT /api/settings/queue`)
+- **Download queue** — `maxActiveDownloads`, `maxActiveSeeds` and `maxActiveTorrents` (0 = no limit); the rest show as Queued and start in priority order, which you can change (the interface, `POST /api/torrents/{hash}/queue`, `GET|PUT /api/settings/queue`)
 - **Persistent state** — resumes incomplete downloads across restarts
-- **Pause all / resume all** from the tray menu
+- **Pause all / resume all** from the interface or the command palette
 
 ### Interfaces
-- **JavaFX GUI** — live speed graph, piece map, peer list, file browser, log viewer, system tray
+- **Browser interface** — dashboard, torrent pages with Overview, Files, Peers and Trackers, shares, watch party, network check, settings; six themes, a command palette (Ctrl/Cmd+K), drag and drop of .torrent files and links
 - **REST API** (port 8080) — programmatic control over downloads
 - **WebSocket stream** (port 8081) — one JSON frame per event: `{"type":"stats",...}` per running torrent every second, `{"type":"state","hash","oldStatus","newStatus"}` when a torrent starts, completes, seeds or pauses, `{"type":"dht","nodes","queriesPerSecond","peers"}` while a DHT node runs, and `{"type":"torrent","event","hash"}` when a torrent is added or removed
-- **Built-in player** — plays a video or audio file while it downloads (mpv, with a JavaFX fallback); see [Watch while downloading](#watch-while-downloading)
+- **Player** — plays a video or audio file while it downloads, with mpv; see [Watch while downloading](#watch-while-downloading)
 - **Terminal UI** — lightweight TUI for headless environments
 - **CLI** — scriptable command-line tools for automation
 
@@ -100,7 +100,7 @@ Under the hood, PeerNexus implements eight BitTorrent Enhancement Proposals (BEP
 - **Multi-stage Docker build** — Maven builder → minimal JRE 21 image, non-root user
 - **Health endpoint** — `GET /api/stats` for container health checks
 - **Metrics and diagnostics** — `GET /api/metrics` (JSON, or Prometheus text with `Accept: text/plain`) and `GET /api/diagnostics` (text dump; also Help → Save diagnostics and `debug dump`); the web password is never included
-- **Rotating log file** — `logFile`, `logLevel`, `logMaxFileKB` and `logBackupCount` control the log; the GUI Log tab follows it
+- **Rotating log file** — `logFile`, `logLevel`, `logMaxFileKB` and `logBackupCount` control the log; `GET /api/diagnostics` shows it
 - **Structured logging** — configurable log level and file output
 - **SBOM generation** — CycloneDX software bill of materials on every release
 - **Security scanning** — CodeQL, OWASP Dependency-Check, Trivy, Gitleaks
@@ -114,8 +114,8 @@ Under the hood, PeerNexus implements eight BitTorrent Enhancement Proposals (BEP
 |                            PeerNexus Runtime                             |
 |                                                                          |
 |  +--------------+   +--------------+   +----------------------------+    |
-|  |  JavaFX GUI  |   |   REST API   |   |     CLI / Terminal UI      |    |
-|  |  (GUI mode)  |   |  (port 8080) |   |     (stdin / stdout)       |    |
+|  |   Browser    |   |   REST API   |   |     CLI / Terminal UI      |    |
+|  |  interface   |   |  (port 8080) |   |     (stdin / stdout)       |    |
 |  +------+-------+   +------+-------+   +-------------+--------------+    |
 |         |                  |                          |                  |
 |         +------------------+--------------------------+                  |
@@ -174,9 +174,9 @@ Network Ports:
 | `tracker` | HTTP and UDP tracker announces and responses |
 | `dht` | Kademlia DHT node, routing table, peer lookup |
 | `scheduler` | Bandwidth limiter, choker, peer statistics |
-| `gui` | JavaFX controllers, speed graph, piece map, tray |
+| `app` | What the REST API shares with the settings: validation and saving of settings, blocklist import, file progress, torrent creation |
 | `web` | REST endpoints, WebSocket broadcaster |
-| `cli` | Command line: dispatch to the GUI, the headless server and the commands (download, magnet, create, validate-torrent, debug) |
+| `cli` | Command line: dispatch to the server and the commands (download, magnet, create, validate-torrent, debug) |
 | `persistence` | Torrent state serialisation / deserialisation |
 | `events` | Internal event bus (decoupled pub/sub) |
 | `encryption` | Optional MSE/PE message stream encryption |
@@ -195,7 +195,7 @@ Network Ports:
 | Docker | 20.10+ | Optional — only needed for Docker/integration tests |
 | Docker Compose | v2 | Optional — staging environment |
 
-> **GUI mode** additionally requires a display server. On a machine without a display (CI, server) use `serve`.
+> The interface is a web page, so any machine with a browser can use it; a server needs no display at all.
 
 ---
 
@@ -209,11 +209,11 @@ cd PeerNexus
 # 2. Build
 mvn clean package -DskipTests
 
-# 3a. Launch GUI
-java -jar target/jtorrent-gui.jar
+# 3a. Start the server and open the interface in your browser (needs the built ui/, see below)
+java -jar target/peernexus.jar
 
 # 3b. Or run headless with REST API
-java -jar target/jtorrent-gui.jar serve
+java -jar target/peernexus.jar serve
 
 # 3c. Or run in Docker
 docker build -f docker/Dockerfile -t peernexus:latest .
@@ -245,7 +245,7 @@ The build produces:
 
 ```
 target/
-├── jtorrent-gui.jar        # Fat JAR — all dependencies bundled, ~50-80 MB
+├── peernexus.jar        # Fat JAR — all dependencies bundled, ~50-80 MB
 ├── bom.xml                 # CycloneDX SBOM
 └── site/jacoco/            # Coverage HTML report (after jacoco:report)
 ```
@@ -254,39 +254,39 @@ target/
 
 ## Running the Application
 
-### 1. GUI Mode (Desktop)
+### 1. Interface Mode
 
-The default mode launches the full JavaFX desktop application.
+Started with no command, the program runs the server for this computer only (`--bind 127.0.0.1`) and opens the browser interface. Build the interface once (`cd ui && npm ci && npm run build`); the program finds it in a `ui` folder next to the jar or in `ui/dist` of a checkout, or in the folder named by `--ui-dir`.
 
 ```bash
-java -jar target/jtorrent-gui.jar
+java -jar target/peernexus.jar
 ```
 
-You can also double-click `jtorrent-gui.jar` from your file manager if your OS associates `.jar` files with a JRE.
+The page asks for the web password (`webPassword`, `admin` unless you changed it).
 
 **With a custom config file:**
 ```bash
-java -jar target/jtorrent-gui.jar --config /path/to/my-config.json
+java -jar target/peernexus.jar --config /path/to/my-config.json
 ```
 
 **With a custom download directory:**
 ```bash
-java -jar target/jtorrent-gui.jar \
+java -jar target/peernexus.jar \
   --config config.json \
   -o /mnt/data/downloads
 ```
 
 **With a different media stream port:**
 ```bash
-java -jar target/jtorrent-gui.jar --stream-port 9000
+java -jar target/peernexus.jar --stream-port 9000
 ```
 
-The options only apply to this run; settings you save in the dialog are written to the config file.
+The options only apply to this run; settings you save in the interface are written to the config file.
 
 **With bandwidth limits:**
 ```bash
 # Limit upload to 500 KB/s, download to 2000 KB/s
-java -jar target/jtorrent-gui.jar \
+java -jar target/peernexus.jar \
   --max-upload 500 \
   --max-download 2000
 ```
@@ -298,14 +298,14 @@ java -jar target/jtorrent-gui.jar \
 Run without a display — suitable for servers, Docker containers, and CI.
 
 ```bash
-java -jar target/jtorrent-gui.jar serve
+java -jar target/peernexus.jar serve
 ```
 
 `headless` is an alias for `serve`. The REST API listens on port **8080**, WebSocket stats on port **8081** and the media stream server on the stream port (default **8082**).
 
 **Custom ports:**
 ```bash
-java -jar target/jtorrent-gui.jar serve \
+java -jar target/peernexus.jar serve \
   --port 9090 \
   --ws-port 9091 \
   --stream-port 9092
@@ -315,15 +315,15 @@ java -jar target/jtorrent-gui.jar serve \
 ```bash
 java -XX:MaxRAMPercentage=75.0 \
      -XX:+UseG1GC \
-     -jar target/jtorrent-gui.jar serve
+     -jar target/peernexus.jar serve
 ```
 
 **The browser interface.** Build `ui/` (`npm ci && npm run build`) and give the folder to the server; the page is then served at `/`, on the same address as the API, so it needs no cross-site permission:
 ```bash
-java -jar target/jtorrent-gui.jar serve --ui-dir ui/dist --bind 127.0.0.1
+java -jar target/peernexus.jar serve --ui-dir ui/dist --bind 127.0.0.1
 # open http://127.0.0.1:8080/ and enter the web password
 ```
-`--bind 127.0.0.1` makes the REST API and the WebSocket reachable from this computer only. The API refuses a request that carries an `Origin` from another site (403), and the WebSocket takes the password as the sub-protocol `pn-basic.<admin:password in base64url>`, since a page cannot add a header to a WebSocket. A `.torrent` file chosen in the page is sent as `torrentBase64` in `POST /api/torrents` (4 MB at most) and kept in `<stateDirectory>/uploads`; `"chooseFiles": true` makes the torrent wait for `POST /api/torrents/{hash}/files/confirm`.
+`--bind 127.0.0.1` makes the REST API and the WebSocket reachable from this computer only. The API refuses a request that carries an `Origin` from another site (403), and the WebSocket needs the same password: the `Authorization` header from a program, or from a page the sub-protocol `pn-basic.<admin:password in base64url>` (a page cannot add a header to a WebSocket). Without the right password the upgrade is answered 401. A `.torrent` file chosen in the page is sent as `torrentBase64` in `POST /api/torrents` (4 MB at most) and kept in `<stateDirectory>/uploads`; `"chooseFiles": true` makes the torrent wait for `POST /api/torrents/{hash}/files/confirm`.
 
 **Check the REST API:**
 ```bash
@@ -402,26 +402,26 @@ The separate media stream server (`--stream-port`) serves `GET /stream/{infoHash
 
 ### 3. CLI Commands
 
-Every command is `java -jar target/jtorrent-gui.jar <command> [options]`; `--help` lists them. A command that fails exits with a non-zero status (1 = the command failed, 2 = the command line is wrong).
+Every command is `java -jar target/peernexus.jar <command> [options]`; `--help` lists them. A command that fails exits with a non-zero status (1 = the command failed, 2 = the command line is wrong).
 
 #### Download a torrent file
 
 ```bash
-java -jar target/jtorrent-gui.jar download <torrent-file> [output-dir]
+java -jar target/peernexus.jar download <torrent-file> [output-dir]
 
 # Examples
-java -jar target/jtorrent-gui.jar download ubuntu.torrent
-java -jar target/jtorrent-gui.jar download ubuntu.torrent /mnt/data/downloads
-java -jar target/jtorrent-gui.jar download ubuntu.torrent ./out --max-download 1000
+java -jar target/peernexus.jar download ubuntu.torrent
+java -jar target/peernexus.jar download ubuntu.torrent /mnt/data/downloads
+java -jar target/peernexus.jar download ubuntu.torrent ./out --max-download 1000
 ```
 
 #### Download from a magnet link
 
 ```bash
-java -jar target/jtorrent-gui.jar magnet <magnet-uri> [output-dir]
+java -jar target/peernexus.jar magnet <magnet-uri> [output-dir]
 
 # Example
-java -jar target/jtorrent-gui.jar magnet \
+java -jar target/peernexus.jar magnet \
   "magnet:?xt=urn:btih:HASH&dn=Name&tr=udp%3A%2F%2Ftracker.example.com" \
   ./downloads
 ```
@@ -429,7 +429,7 @@ java -jar target/jtorrent-gui.jar magnet \
 #### Download a share link
 
 ```bash
-java -jar target/jtorrent-gui.jar get <link> [output-dir]
+java -jar target/peernexus.jar get <link> [output-dir]
 ```
 
 The link is a `peernexus://s/...` link, the same link behind `https://<relay>/s/...`, or a magnet link. The same link
@@ -439,15 +439,15 @@ Every path to the sender is tried at the same time: the addresses in the link, a
 (or, when that relay is gone, the relay in the sender's record in the DHT), and a direct connection punched through both
 routers. The first that finishes its encrypted handshake carries the transfer, and a direct connection that opens later
 takes over without restarting it. The command prints `Connected to the sender via relay` (or `LAN`, `direct IPv6`,
-`direct IPv4`, `punched`) as the path changes; the peer list of the GUI and the `via` field of `GET /api/peers` show the
+`direct IPv4`, `punched`) as the path changes; the peer list of the interface and the `via` field of `GET /api/peers` show the
 same. Without a relay in the link, a sender that cannot be reached directly is reported as "Can't reach the sender"
 after about half a minute rather than waited for.
 
 #### Share a file or folder
 
 ```bash
-java -jar target/jtorrent-gui.jar share <file-or-folder>
-java -jar target/jtorrent-gui.jar share --private <file-or-folder>
+java -jar target/peernexus.jar share <file-or-folder>
+java -jar target/peernexus.jar share --private <file-or-folder>
 ```
 
 Prints the link to send and serves the share until you press Ctrl+C. Put the address of a relay you run (see
@@ -467,12 +467,12 @@ encrypted copy. Anyone holding the whole link can read the share, so send it the
 #### My shares
 
 ```bash
-java -jar target/jtorrent-gui.jar shares
-java -jar target/jtorrent-gui.jar shares --json
+java -jar target/peernexus.jar shares
+java -jar target/peernexus.jar shares --json
 ```
 
 Lists what this node shares: status (sharing, paused, expired, content changed), size, how many recipients finished,
-and any limit. Shares are kept across restarts. In the desktop application the same list is Tools > My shares, with
+and any limit. Shares are kept across restarts. In the interface the same list is the Shares page, with
 pause, resume and remove, each connected recipient with how it is connected, and "safe to go offline" once a
 recipient holds a whole copy. A share can stop by itself at a date or after a number of recipients finished
 (`PUT /api/shares/{hash}/terms`). Removing a share never touches your files.
@@ -484,9 +484,9 @@ symbolic links cannot leave a root).
 #### Check how this computer can be reached
 
 ```bash
-java -jar target/jtorrent-gui.jar doctor
-java -jar target/jtorrent-gui.jar doctor --json
-java -jar target/jtorrent-gui.jar doctor --report peernexus-report.zip
+java -jar target/peernexus.jar doctor
+java -jar target/peernexus.jar doctor --json
+java -jar target/peernexus.jar doctor --report peernexus-report.zip
 ```
 
 Reports IPv4 and IPv6 availability, the public addresses the relay sees, the NAT type (cone or symmetric, told apart
@@ -500,13 +500,13 @@ share links, keys, passwords, the last part of IP addresses, node ids and your h
 #### Create a torrent file
 
 ```bash
-java -jar target/jtorrent-gui.jar create <source-dir> <output.torrent> [announce-url]
+java -jar target/peernexus.jar create <source-dir> <output.torrent> [announce-url]
 
 # Minimal
-java -jar target/jtorrent-gui.jar create ./my-files output.torrent
+java -jar target/peernexus.jar create ./my-files output.torrent
 
 # With tracker and options
-java -jar target/jtorrent-gui.jar create ./my-files output.torrent \
+java -jar target/peernexus.jar create ./my-files output.torrent \
   http://tracker.example.com/announce \
   --add-tracker udp://tracker2.example.com:1337/announce \
   --comment "My release" \
@@ -514,28 +514,28 @@ java -jar target/jtorrent-gui.jar create ./my-files output.torrent \
   --private
 
 # Force overwrite existing output file
-java -jar target/jtorrent-gui.jar create ./my-files output.torrent -f
+java -jar target/peernexus.jar create ./my-files output.torrent -f
 ```
 
 #### Validate a torrent file
 
 ```bash
-java -jar target/jtorrent-gui.jar validate-torrent <torrent-file>
+java -jar target/peernexus.jar validate-torrent <torrent-file>
 
 # Example
-java -jar target/jtorrent-gui.jar validate-torrent ubuntu.torrent
+java -jar target/peernexus.jar validate-torrent ubuntu.torrent
 ```
 
 #### Check what a tracker answers
 
 ```bash
-java -jar target/jtorrent-gui.jar debug announce <torrent-file> --tracker http://tracker.example.com/announce
+java -jar target/peernexus.jar debug announce <torrent-file> --tracker http://tracker.example.com/announce
 ```
 
 To collect what a bug report needs (system, settings, log tail; the web password is never included):
 
 ```bash
-java -jar target/jtorrent-gui.jar debug dump --output diagnostics
+java -jar target/peernexus.jar debug dump --output diagnostics
 ```
 
 ---
@@ -689,8 +689,8 @@ moves the download to the new position at once; and an MP4 whose index (`moov`) 
 pieces first, so it can start at all.
 
 ```bash
-java -jar target/jtorrent-gui.jar play <link>
-java -jar target/jtorrent-gui.jar play <link> --file 2
+java -jar target/peernexus.jar play <link>
+java -jar target/peernexus.jar play <link> --file 2
 ```
 
 Instead of a link you can give the hash of a download this node already has, a `.torrent` file, or a file on this
@@ -702,16 +702,15 @@ plays, the command prints
 Windows, a Unix socket elsewhere), so it plays MKV, MP4, WebM, AVI, HEVC, AV1 and audio files with their embedded
 subtitle and audio tracks. mpv is found in this order: the `PEERNEXUS_MPV` environment variable, an `mpv` folder next to
 the application (where the installers put it), then the PATH (on macOS also Homebrew). mpv is a separate program that is
-never linked into PeerNexus, so its GPL does not reach this code. If mpv is not found, PeerNexus falls back to the
-JavaFX media player, which plays MP4 (H.264/AAC), M4V and the audio formats MP3, WAV, AAC, M4A and AIFF; for anything else it
-says so and how to install mpv (`apt install mpv`, `brew install mpv`, or `winget install mpv`).
+never linked into PeerNexus, so its GPL does not reach this code. If mpv is not found, PeerNexus says so and how to
+install it (`apt install mpv`, `brew install mpv`, or `winget install mpv`).
 
 **Subtitles and audio.** Embedded tracks are listed and selectable. A `.srt`, `.ass`, `.ssa`, `.vtt` or `.sub` file in
 the same torrent (next to the video or in a `Subs` folder) is offered automatically, and a subtitle file from your
 computer can be added.
 
 **Where the picture appears.** mpv opens its own window, with its own on-screen controls. Embedding the picture in the
-PeerNexus window (`--wid`) is not done by default: it cannot be checked without a screen.
+PeerNexus page (`--wid`) is not done by default: it cannot be checked without a screen.
 
 **From a program.** The REST API starts playback and reads its state; see `/api/player` in the endpoint list above.
 
@@ -722,9 +721,9 @@ same file in step. One member, the host, is whoever made the room. The others jo
 through a relay, so nobody needs an open port.
 
 ```bash
-java -jar target/jtorrent-gui.jar room create --name "Movie night" --as Ada
-java -jar target/jtorrent-gui.jar room join <link> --as Bea
-java -jar target/jtorrent-gui.jar room say <link> "running ten minutes late"
+java -jar target/peernexus.jar room create --name "Movie night" --as Ada
+java -jar target/peernexus.jar room join <link> --as Bea
+java -jar target/peernexus.jar room say <link> "running ten minutes late"
 ```
 
 `room create` prints two links for the same room: `peernexus://room/<id>?n=...&r=...&k=...` and
@@ -761,7 +760,7 @@ piece came, how many peers were connected after 5, 10, 30 and 60 seconds, the ra
 the trackers, the DHT and the connection attempts did.
 
 ```bash
-java -jar jtorrent-gui.jar bench ubuntu-24.04.5-live-server-amd64.iso.torrent --seconds 120 --csv bench.csv --timeline timeline.csv
+java -jar peernexus.jar bench ubuntu-24.04.5-live-server-amd64.iso.torrent --seconds 120 --csv bench.csv --timeline timeline.csv
 ```
 
 `scripts/bench/bench.py` runs PeerNexus and qBittorrent-nox one after the other in Docker, each cold, on the same torrent,
@@ -776,7 +775,7 @@ upload to a server: the receiver downloads straight from your computer.
 
 ### How it works
 
-1. You run `peernexus share <path>` (or Tools > My shares in the desktop application). The content is hashed and a
+1. You run `peernexus share <path>` (or the Shares page of the interface). The content is hashed and a
    link is printed: `peernexus://s/...`.
 2. You send the link any way you like (chat, e-mail). The link holds your node's identity, your addresses, the relay
    you use, and the hash of the content.
@@ -790,7 +789,7 @@ upload to a server: the receiver downloads straight from your computer.
 
 ### What the sender must do
 
-- **Keep PeerNexus running** until the receiver has all of it. The desktop application says "safe to go offline" when
+- **Keep PeerNexus running** until the receiver has all of it. The interface says "safe to go offline" when
   at least one recipient holds a complete copy and others can fetch from them.
 - **Set a relay** (`"relays": [...]` in `config.json`, see [Running a relay](#running-a-relay)) unless the receiver can
   reach you directly. Without one the link works on the same network and where your router lets connections in
@@ -825,8 +824,8 @@ While a transfer runs `get` prints, and the peer list shows, how the sender is b
 - Networks that allow only web traffic (some colleges and offices) can still use a relay on port 443 (`https://`); a
   network that blocks everything but an allow-list of sites cannot be crossed at all.
 - A relay's speed is capped by its settings (default 25 Mbit/s per node, enough for a video stream); most transfers move to a direct connection.
-- An expired or paused share (My shares) refuses new downloads; removing a share never deletes your files. In the
-  My shares window the "Stops after" box and the "Copies" number set when a share ends; they apply to new shares and,
+- An expired or paused share (My shares) refuses new downloads; removing a share never deletes your files. On the
+  Shares page the "Stops after" box and the "Copies" number set when a share ends; they apply to new shares and,
   with "Set limits", to the one selected.
 
 ## Running a relay
@@ -848,7 +847,7 @@ docker run -d --name relay --restart unless-stopped \
   peernexus relay
 
 # or from the jar
-java -jar jtorrent-gui.jar relay --tcp-port 7700 --http-port 7701
+java -jar peernexus.jar relay --tcp-port 7700 --http-port 7701
 ```
 
 | Port | Used for |
@@ -930,7 +929,7 @@ A build from source has no relay. A release build can carry yours so users chang
 Settings > Secrets and variables > Actions > Variables, add `PEERNEXUS_RELAYS` with a JSON list, for example
 `["https://relay.example.org", "tcp://203.0.113.9:7700"]`, then push a `v*` tag. The release workflow adds
 `{"relays": [...]}` to the jar as `release-config.json` after the tests have run. To do the same by hand:
-`jar uf target/jtorrent-gui.jar -C <folder holding release-config.json> release-config.json`.
+`jar uf target/peernexus.jar -C <folder holding release-config.json> release-config.json`.
 
 A user's own `relays` in `config.json` always replaces it.
 
@@ -947,11 +946,10 @@ connection drops, and registers again when the network changes.
 The same text is printed by `--help`:
 
 ```
-Usage: java -jar jtorrent-gui.jar [command] [options]
+Usage: java -jar peernexus.jar [command] [options]
 
 Commands:
-  (none), gui                      Start the desktop application
-  serve, headless                  Start the headless server (REST, WebSocket, streaming)
+  (none), serve, headless          Start the server: REST API, WebSocket, streaming and the browser interface
   relay [options]                  Run a relay for other nodes to be reached through (see below)
   download <torrent> [output-dir]  Download a .torrent file and exit when it is complete
   magnet <uri> [output-dir]        Download from a magnet link
@@ -988,7 +986,7 @@ Commands:
   help, --help, -h                 Show this text
   --version                        Show the version
 
-Options (gui, serve, download, magnet):
+Options (serve, download, magnet):
   -c, --config <file>              Config file (default: config.json)
   -o, --output <dir>               Download directory
   --max-upload <KB/s>              Upload limit, 0 = unlimited
@@ -1013,6 +1011,7 @@ Options (serve only):
   --password <text>                Web password
   --ui-dir <dir>                   Also serve the browser interface from this folder at /
   --bind <address>                 Listen on this address only (127.0.0.1: this computer only)
+  --open                           Open the interface in the default browser once it is up
   --download-dir <dir>             Same as --output
 ```
 
@@ -1067,7 +1066,7 @@ cp config.example.json config.json
 Then pass it at runtime:
 
 ```bash
-java -jar target/jtorrent-gui.jar --config config.json
+java -jar target/peernexus.jar --config config.json
 ```
 
 ---
@@ -1130,7 +1129,7 @@ mvn clean test-compile failsafe:integration-test failsafe:verify -Pstress
 - **Test first.** Each fix starts with a test that fails for the right reason (an assertion or a timeout, not a compile error); `FIX_REPORT.md` records the failure message of every one.
 - **No skipped or empty runs.** The build has no `-DskipTests`, no `failIfNoTests=false` and no hidden excludes; `BuildConfigurationGuardTest` fails if one appears, and `.github/scripts/check-test-reports.sh` fails CI when any report shows a skipped test or no tests ran, after every Maven test step.
 - **Nothing unreachable, nothing unfinished.** `ReachabilityGuardTest` fails for production classes that no entry point reaches; `NoPlaceholdersGuardTest` fails for placeholder wording in `src/main`; `ReadmeScopeTest`, `ReadmeCliExamplesTest` and `ReadmeEndpointsTest` keep this file in line with the code (features, CLI usage text, REST endpoints).
-- **GUI logic is tested without JavaFX** in presenters; one TestFX smoke test runs the real window headless (Monocle).
+- **The interface is tested in a real browser.** `npm test`, `npm run verify` (layout checks in every theme), `npm run perf` (idle CPU budget) and `npm run e2e` (the built page against the real jar: password, adding a .torrent, saving a setting, sharing, a watch-party room, an incoming link) run in CI.
 
 ---
 
@@ -1239,7 +1238,7 @@ PeerNexus/
 │   │   ├── dht/                        Kademlia DHT implementation
 │   │   ├── encryption/                 Message stream encryption (MSE/PE)
 │   │   ├── events/                     Internal event bus
-│   │   ├── gui/                        JavaFX controllers and components
+│   │   ├── app/                        Settings, blocklist, file progress, torrent creation
 │   │   ├── logging/                    Structured logging and metrics
 │   │   ├── metadata/                   Torrent file creation and info parsing
 │   │   ├── network/                    Connection utilities

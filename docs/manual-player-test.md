@@ -11,14 +11,14 @@ Write down what you see in the right-hand column of each table; a "no" is a bug 
 - A **movie-sized file** (1 GB or more is best) and a second computer, or a second copy of PeerNexus on the same one
   with another state folder, to be the sender. Good test files: one MKV with several audio tracks and subtitles, and
   one MP4 whose index is at the end (make one with `ffmpeg -i in.mkv -c copy -movflags -faststart out.mp4`).
-- The jar: `mvn -B clean package -DskipTests`, then `java -jar target/jtorrent-gui.jar` (or an installed PeerNexus).
+- The jar: `mvn -B clean package -DskipTests`, then `java -jar target/peernexus.jar` (or an installed PeerNexus).
 
 ## 1. The sender
 
 On the computer that has the movie:
 
 ```
-java -jar target/jtorrent-gui.jar share --config sender.json "D:\movies\Movie.mkv"
+java -jar target/peernexus.jar share --config sender.json "D:\movies\Movie.mkv"
 ```
 
 It prints a `peernexus://s/...` link. Leave it running. (Give the sender its own `--config` and state folder if the
@@ -31,7 +31,7 @@ For a slow sender, limit its upload so that streaming is visible: add `"maxUploa
 On the receiving computer:
 
 ```
-java -jar target/jtorrent-gui.jar play "<the link>"
+java -jar target/peernexus.jar play "<the link>"
 ```
 
 | Step | What to check | Seen |
@@ -49,21 +49,18 @@ file is needed first (`Buffering` may show once at the start). If it hangs for m
 Other forms: `play <40-hex hash>` for a download you already have, `play movie.torrent`, `play "D:\movies\Movie.mkv"`
 (a local file), and `play "<link>" --file 2` for the second file of a multi-file share.
 
-## 3. The desktop window
+## 3. The interface
 
-The JavaFX window is being replaced by a new interface, so it is not part of this test. The player itself (what you
-check in steps 2, 4 and 5) is the same program under any interface.
+The interface is not part of this test. The player itself (what you check in steps 2, 4 and 5) is the same program under any interface.
 
-## 4. Without mpv (the fallback)
+## 4. Without mpv
 
 Make mpv invisible to PeerNexus: rename it, or start PeerNexus from a terminal where it is not on the PATH, and make sure
 `PEERNEXUS_MPV` is not set.
 
 | File | Expected | Seen |
 |---|---|---|
-| an MP4 (H.264/AAC) or an MP3 | plays with the JavaFX player; the command prints "mpv was not found, so the built-in player is used" | |
-| the MKV | **does not play** and says which format it is and how to install mpv (`apt install mpv`, `brew install mpv`, `winget install mpv`) | |
-| `POST /api/player/audio` or `/subtitle` in the fallback | refused with "install mpv": JavaFX cannot choose tracks | |
+| any video or audio file, an MP4 or an MP3 included | **does not play** and says which format it is, that mpv was not found, and how to install it (`apt install mpv`, `brew install mpv`, `winget install mpv`) | |
 
 ## 5. Over REST (for a script)
 

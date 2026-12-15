@@ -8,8 +8,8 @@ A release tag (`v*`) builds, on each system, an installer that carries its own J
 | Windows | `.msi` (per user, no admin rights) | the application writes the keys under `HKEY_CURRENT_USER\Software\Classes\peernexus` each time it starts (`UriSchemeRegistrar`; no administrator rights), so a link works after the first start; `windows/peernexus-uri-scheme.reg` does the same by hand |
 | macOS | `.dmg` (unsigned) | the app bundle's `Info.plist` names the scheme (`CFBundleURLTypes`, from `macos/Info.plist` through jpackage's resource dir), and the running application takes the link from the system's open-URL event |
 
-`packaging/build-installer.sh <version>` builds the installer for the system it runs on from `target/jtorrent-gui.jar`
-(the jar holds JavaFX for the system it was built on). The installers are **not code-signed**: Windows SmartScreen and
+`packaging/build-installer.sh <version>` builds the installer for the system it runs on from `target/peernexus.jar`
+(the installer carries the built interface in a `ui` folder next to the program). The installers are **not code-signed**: Windows SmartScreen and
 macOS Gatekeeper will warn on first start until you sign them with your own certificates.
 
 ## One running application

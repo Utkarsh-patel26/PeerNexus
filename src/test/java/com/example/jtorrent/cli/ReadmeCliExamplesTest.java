@@ -17,7 +17,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
 /**
- * Every {@code java -jar target/jtorrent-gui.jar ...} command in the README goes through the same parser and dispatcher as
+ * Every {@code java -jar target/peernexus.jar ...} command in the README goes through the same parser and dispatcher as
  * the real program. The long-running modes are replaced by recording launchers and the commands that need the network
  * are only checked, not run (they are run against fakes in {@link CliCommandsTest}).
  */
@@ -113,14 +113,14 @@ class ReadmeCliExamplesTest {
         List<List<String>> started = new ArrayList<>();
         ByteArrayOutputStream err = new ByteArrayOutputStream();
         Cli cli = new Cli(new PrintStream(new ByteArrayOutputStream()), new PrintStream(err, true,
-                StandardCharsets.UTF_8), started::add, started::add);
+                StandardCharsets.UTF_8), started::add);
 
         assertThat(cli.check(args.toArray(new String[0]))).as("README command: %s", args).isEmpty();
         boolean longRunning = args.isEmpty() || args.get(0).startsWith("-") || args.get(0).equals("serve")
-                || args.get(0).equals("headless") || args.get(0).equals("gui");
+                || args.get(0).equals("headless");
         if (longRunning) {
             assertThat(cli.run(args.toArray(new String[0]))).as(err.toString(StandardCharsets.UTF_8)).isZero();
-            assertThat(started).as("the GUI or the server was started with the flags").hasSize(1);
+            assertThat(started).as("the server was started with the flags").hasSize(1);
         }
     }
 }

@@ -2,16 +2,15 @@
 
 `peernexus` (the headless program: `serve`, `download`, `magnet`, `get`, `share`, `doctor`, `create`, `bench`, `room`,
 `relay`...) can be built as a native executable with GraalVM `native-image`. It has no JavaFX and no Java runtime to
-install, starts in milliseconds and keeps a small resident set. The window application is not part of it (`DaemonMain`
-is its entry point; a test, `DaemonIsolationGuardTest`, fails if anything of JavaFX or of the window application becomes
-reachable from it).
+install, starts in milliseconds and keeps a small resident set. `Main` is its entry point; a test,
+`DaemonIsolationGuardTest`, fails if anything of JavaFX becomes reachable from it.
 
 ## Build
 
 ```
 mvn -B -q compile
 mvn -B -q dependency:build-classpath -Dmdep.outputFile=native-cp.txt -Dmdep.includeScope=runtime
-# the class path without the JavaFX jars, then:
+# the class path, then:
 sh scripts/native/build.sh "target/classes:<jars>" native-out
 ```
 
