@@ -3980,6 +3980,23 @@ public class TorrentSession implements PeerControl, TransferView {
     } finally {
       lock.unlock();
     }
+    if (pieceManager.isComplete()) {
+      releaseDownloadConnections();
+    }
+  }
+
+  /**
+   * The last piece was verified on a hash thread, where the workers cannot see it: close the connections we
+   * downloaded over so their workers end and the connection slots are free again (peers that connected to us stay).
+   */
+  private void releaseDownloadConnections() {
+    for (ActivePeer peer : List.copyOf(activePeers.values())) {
+      try {
+        peer.getConnection().close();
+      } catch (RuntimeException e) {
+        logger.debug("[DOWNLOAD] closing %s after completion: %s", peer.getAddress(), e.getMessage());
+      }
+    }
   }
 
   /**
