@@ -10,7 +10,8 @@ Written from the measurements, in the style of SHARE_STATUS.md. Legend: ✅ done
 | S0 `peernexus bench` with a timeline | ✅ | `TimelineTest`, `CliBenchTest`; used for the baseline |
 | S0 JFR baseline and `docs/bench/baseline.md` | ✅ | `docs/bench/baseline.md` |
 | S1 finding peers fast | ❌ | |
-| S2 download pipeline | ❌ | the main bottleneck is in piece selection, see baseline.md |
+| S2a piece selection, request tracker | ✅ | `PieceManagerSelectionTest`, `RequestSchedulerSelectionCostTest`; delta below |
+| S2b dynamic per-peer queue, event-driven requests, adaptive timeout | ❌ | |
 | S3 network I/O | ❌ | |
 | S4 disk | ❌ | |
 | S5 uploading and choking | ❌ | |
@@ -29,6 +30,19 @@ Written from the measurements, in the style of SHARE_STATUS.md. Legend: ✅ done
 | Rate at 60 s (MB/s) | 0.10 | 9.48 |
 | Downloaded in 120 s (MB) | 8 | 1053 |
 | CPU (%) / memory peak (MB) | 69 / 284 | 19 / 40 |
+
+## Deltas (each row is the same torrent and link; "1 run" rows are one 60 s run, not the median of 3)
+
+| Step | First peer (s) | Peers at 60 s | Rate at 60 s (MB/s) | Downloaded (MB) | CPU % | Memory peak (MB) |
+|---|---|---|---|---|---|---|
+| Baseline (median of 3 x 120 s) | 29.0 | 17 | 0.10 | 8 in 120 s | 69 | 284 |
+| S2a, 1 run x 60 s | 29.0 | 21 | 6.66 | 164 in 60 s | 33 | 333 |
+
+What S2a changed: choosing a piece costs a few word-wide bit operations instead of a scan of all 15,566 pieces (99% of CPU
+samples in the baseline), pieces of a started download are left out of the choice instead of being picked and rejected, the
+request tracker is indexed (it copied its whole list on every add), a request the tracker refused is no longer sent anyway
+(a fast peer was sent the same block again and again once 25 were outstanding), and the tracker limits are raised so the
+queue of each peer decides. The first peer is still at 29 s: that is S1.
 
 ## Open items
 
