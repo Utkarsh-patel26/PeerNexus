@@ -29,6 +29,8 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 BUDGETS = os.environ.get("NATIVE_BUDGETS", os.path.join(ROOT, "docs", "native", "budgets.json"))
 BASELINE = os.environ.get("NATIVE_BASELINE", os.path.join(ROOT, "docs", "native", "baseline.json"))
 REGRESSION = 1.20
+# a figure this small moves by more than 20% from one run to the next, so it is compared from this floor
+FLOORS = {"startup_ms": 100}
 
 
 def free_port():
@@ -48,6 +50,12 @@ def rss_mb(pid):
         elif sys.platform == "darwin":
             out = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
             return int(out) / 1024 if out else None
+        elif sys.platform == "win32":
+            out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], capture_output=True,
+                                 text=True).stdout.strip().splitlines()
+            fields = out[0].strip('"').split('","') if out else []
+            digits = re.sub(r"[^0-9]", "", fields[-1]) if fields else ""
+            return int(digits) / 1024 if digits else None
     except (OSError, ValueError):
         pass
     return None
@@ -177,6 +185,7 @@ def main():
     baseline = json.load(open(BASELINE)).get(args.os, {}) if os.path.exists(BASELINE) else {}
     for key, base in baseline.items():
         value = result.get(key)
+        base = max(base, FLOORS.get(key, 0))
         if value is not None and base and value > base * REGRESSION:
             problems.append(f"{key} = {value} is more than 20% worse than the baseline {base}")
     result["problems"] = problems

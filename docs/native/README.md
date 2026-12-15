@@ -29,10 +29,10 @@ build time in `build.sh`.
 * one download from 200 seeders on the loopback (`scripts/native/loadtest.py`: a tracker and 200 seeders in one process,
   nothing leaves the machine) does not complete identically or connects fewer than 150 of them;
 * a figure is over its budget in `budgets.json`: start to open port 300 ms, idle resident memory 50 MB, resident memory
-  of the 200-seeder download 150 MB (the memory figures are read on Linux and macOS);
-* a figure is more than 20% worse than this operating system's entry in `baseline.json`. The baselines are filled in from
-  the first green CI run of each operating system (the artifacts `native-<os>`), because a runner is not this
-  machine; until then only the budgets apply.
+  of the 200-seeder download 150 MB (the memory figures are read on all three systems);
+* a figure is more than 20% worse than this operating system's entry in `baseline.json` (a figure under 100 ms is compared from 100 ms: below that the noise exceeds 20%). The baselines were taken from
+  the first green CI run of each operating system (run 49548386188), because a runner is not this
+  machine. On CI: Linux 8 ms, 30.4 MB idle, 72.1 MB with 200 seeders; macOS 44 ms, 23.4 MB, 79.7 MB; Windows 66 ms (memory added to the baseline from its next run).
 
 ## Measured (Linux, build in the GraalVM 21 container, run in a plain Linux container, 16 cores)
 

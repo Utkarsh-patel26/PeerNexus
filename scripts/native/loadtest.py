@@ -118,6 +118,12 @@ def rss_kb(pid):
         if sys.platform == "darwin":
             out = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
             return int(out) if out else None
+        if sys.platform == "win32":
+            out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], capture_output=True,
+                                 text=True).stdout.strip().splitlines()
+            fields = out[0].strip('"').split('","') if out else []
+            digits = "".join(c for c in fields[-1] if c.isdigit()) if fields else ""
+            return int(digits) if digits else None
         with open(f"/proc/{pid}/status") as f:
             for line in f:
                 if line.startswith("VmRSS"):
