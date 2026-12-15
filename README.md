@@ -42,6 +42,7 @@
   - [Docker](#4-docker)
   - [Docker Compose (Staging)](#5-docker-compose-staging)
 - [Watch while downloading](#watch-while-downloading)
+- [Watch parties: rooms](#watch-parties-rooms)
 - [Share files with anyone](#share-files-with-anyone)
 - [Running a relay](#running-a-relay)
 - [CLI Reference](#cli-reference)
@@ -367,6 +368,20 @@ curl http://localhost:8080/api/stats
 | `POST` | `/api/player/volume` | `{"percent": 80}` (0 to 130) |
 | `POST` | `/api/player/audio` | Use an audio track: `{"id": 2}` |
 | `POST` | `/api/player/subtitle` | Use a subtitle track: `{"id": 1}`, or `{"id": -1}` for none |
+| `GET` | `/api/rooms` | The rooms this node is in, each with its members, its last messages and its invitation links |
+| `POST` | `/api/rooms` | Make a room and host it: `{"name": "Movie night", "displayName": "Ada"}` (both optional); the answer has the links |
+| `POST` | `/api/rooms/join` | Join a room: `{"link": "peernexus://room/...", "displayName": "Bea"}` |
+| `GET` | `/api/rooms/{id}` | One room: members with presence and who the host is, and the last 100 chat lines and reactions |
+| `DELETE` | `/api/rooms/{id}` | Leave a room (the host hands it to the member who has been there longest) |
+| `POST` | `/api/rooms/{id}/say` | Say something: `{"text": "hello"}` (up to 1000 bytes, five messages a second) |
+| `POST` | `/api/rooms/{id}/react` | React: `{"emoji": "🎉"}` |
+| `GET` | `/api/rooms/{id}/watch` | What the room watches together: playing or not, the position, the speed, whether this node's clock is in step with the host's, and the policy |
+| `POST` | `/api/rooms/{id}/watch` | Attach what the room watches (host only): `{"locator": "peernexus://s/...", "file": 0, "title": "Movie"}`; every member streams it |
+| `POST` | `/api/rooms/{id}/watch/play` | Everyone plays, a moment from now (host only) |
+| `POST` | `/api/rooms/{id}/watch/pause` | Everyone pauses (host only) |
+| `POST` | `/api/rooms/{id}/watch/seek` | Everyone goes to a position: `{"positionMs": 600000}` (host only) |
+| `POST` | `/api/rooms/{id}/watch/speed` | Everyone plays at a speed: `{"speed": 1.25}` (host only) |
+| `POST` | `/api/rooms/{id}/watch/policy` | What the room does when somebody waits for data: `{"policy": "PAUSE_ROOM"}` or `"LAGGARD_CATCHES_UP"` (host only) |
 | `GET` | `/api/network` | How this computer can be reached (NAT, addresses, relay, what to expect); kept for a minute |
 | `POST` | `/api/network/check` | Run that check again now |
 | `GET` | `/api/metrics` | Counters, gauges and histograms; Prometheus text with `Accept: text/plain` |
@@ -692,6 +707,45 @@ PeerNexus window (`--wid`) is not done by default: it cannot be checked without 
 
 **From a program.** The REST API starts playback and reads its state; see `/api/player` in the endpoint list above.
 
+## Watch parties: rooms
+
+A room is a few people who chat and react together; the playback feature builds on it so that everyone watches the
+same file in step. One member, the host, is whoever made the room. The others join with a link and talk to the host
+through a relay, so nobody needs an open port.
+
+```bash
+java -jar target/jtorrent-gui.jar room create --name "Movie night" --as Ada
+java -jar target/jtorrent-gui.jar room join <link> --as Bea
+java -jar target/jtorrent-gui.jar room say <link> "running ten minutes late"
+```
+
+`room create` prints two links for the same room: `peernexus://room/<id>?n=...&r=...&k=...` and
+`https://<relay>/r/<id>#n=...&r=...&k=...`. In the https form everything after `#` stays in the browser and is never
+sent to the relay that serves the page. Then it shows the chat: type a line to say it, `/react <emoji>`, `/members`,
+`/link` and `/leave` (or Ctrl+D). `room say` joins, says one thing and leaves, for scripts. A node with no relay of its
+own joins through the relay named in the link. Making a room needs a relay with a web address (`ws://` or `wss://`)
+under `relays` in the settings, because a raw TCP relay cannot be named in a link.
+
+**Privacy.** Every message is sealed with the room key (AES-256-GCM) that is in the link, and signed with the sender's
+node key, so the host and the relay can neither read a message nor write one in somebody's name; a member who knows the
+key still cannot speak for another member. The connection to the host is a second layer: the same Noise handshake as
+other PeerNexus connections, with the host's NodeId from the link. Anyone who has the whole link can join, so share it
+as you would a key. The relay sees which two nodes talk and how much, not what.
+
+**Limits.** At most 32 members, a chat message up to 1000 bytes, a reaction up to 32 bytes, a name up to 40 bytes, five
+messages a second per member (a burst of ten); a member that sends faster is told to slow down and the rest is dropped.
+
+**Leaving and losing the host.** A member who loses its connection is shown as away and keeps its place for a minute
+if it comes back. When the host leaves, it names the member who has been in the room longest as the next host; when it
+disappears, every member tries the old host for a few seconds and then the others in the same order, so they agree
+without talking to each other. Everyone who is still there stays; the invitation of the room now names the new host.
+If two groups of members lose each other at the same time, each may end up with a host of its own; the room does not
+repair that.
+
+**From a program.** The REST API makes, joins and drives rooms (see `/api/rooms` above), and everything that happens
+arrives on the WebSocket as `{"type": "room", "room": "<id>", "event": "chat" | "reaction" | "joined" | "left" | "away" |
+"back" | "host" | "reconnecting" | "reconnected" | "notice" | "closed", ...}`.
+
 ## Share files with anyone
 
 PeerNexus can send a file or folder to someone who has nothing installed but PeerNexus and a link. No account, no
@@ -883,6 +937,11 @@ Commands:
   play <link|hash|file> [--file N] Play a video or audio file while it downloads (a link, the hash of a
                                    download this node has, a .torrent file, or a file on this computer);
                                    needs mpv for most formats; --file N picks the Nth file (1 is the first)
+  room create [--name <room>] [--as <name>]
+                                   Open a watch-party room: prints the links to invite people with, then
+                                   shows the chat; type to talk, /react <emoji>, /members, /leave
+  room join <link> [--as <name>]   Join a room by its peernexus://room/ or https://<relay>/r/ link
+  room say <link> <text>           Join a room, say one thing and leave
   create <source> <out.torrent> [announce-url]
                                    Create a torrent (--add-tracker, --comment, --piece-size,
                                    --private, -f to overwrite)

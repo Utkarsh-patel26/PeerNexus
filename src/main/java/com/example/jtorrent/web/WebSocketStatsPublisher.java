@@ -41,6 +41,8 @@ public class WebSocketStatsPublisher {
     private final java.util.function.Consumer<TorrentEvent> torrentListener = this::onTorrentEvent;
     private final java.util.function.Consumer<TorrentStateChangedEvent> stateListener = this::onStateChanged;
     private final java.util.function.Consumer<DhtStatsEvent> dhtListener = this::onDhtStats;
+    private final java.util.function.Consumer<com.example.jtorrent.events.RoomActivityEvent> roomListener =
+            this::onRoomActivity;
 
     private void subscribeToEvents() {
         EventBus.getInstance().subscribe(TransferStatsEvent.class, statsListener);
@@ -48,6 +50,7 @@ public class WebSocketStatsPublisher {
         EventBus.getInstance().subscribe(TorrentRemovedEvent.class, torrentListener);
         EventBus.getInstance().subscribe(TorrentStateChangedEvent.class, stateListener);
         EventBus.getInstance().subscribe(DhtStatsEvent.class, dhtListener);
+        EventBus.getInstance().subscribe(com.example.jtorrent.events.RoomActivityEvent.class, roomListener);
     }
 
     /**
@@ -102,6 +105,7 @@ public class WebSocketStatsPublisher {
         EventBus.getInstance().unsubscribe(TorrentRemovedEvent.class, torrentListener);
         EventBus.getInstance().unsubscribe(TorrentStateChangedEvent.class, stateListener);
         EventBus.getInstance().unsubscribe(DhtStatsEvent.class, dhtListener);
+        EventBus.getInstance().unsubscribe(com.example.jtorrent.events.RoomActivityEvent.class, roomListener);
         connections.forEach(WebSocketConnection::close);
         connections.clear();
         executor.shutdown();
@@ -245,6 +249,13 @@ public class WebSocketStatsPublisher {
         message.put("nodes", event.getNodeCount());
         message.put("queriesPerSecond", event.getQueriesPerSecond());
         message.put("peers", event.getPeersInDatabase());
+        broadcast(com.example.jtorrent.util.Json.write(message));
+    }
+
+    private void onRoomActivity(com.example.jtorrent.events.RoomActivityEvent event) {
+        java.util.Map<String, Object> message = new java.util.LinkedHashMap<>();
+        message.put("type", "room");
+        message.putAll(event.getMessage());
         broadcast(com.example.jtorrent.util.Json.write(message));
     }
 

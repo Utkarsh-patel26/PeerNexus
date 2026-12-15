@@ -155,7 +155,7 @@ jobs:
 
       # No screen and no sound card: the test starts mpv with --vo=null --ao=null.
       - name: Run the real-mpv test
-        run: mvn clean test-compile failsafe:integration-test failsafe:verify -B -Dit.includes='**/RealMpvPlaybackIT.java'
+        run: mvn clean test-compile failsafe:integration-test failsafe:verify -B -Dit.includes='**/*RealMpv*IT.java'
 
       - name: Fail on skipped or missing tests
         run: bash .github/scripts/check-test-reports.sh

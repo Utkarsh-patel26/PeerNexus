@@ -1,0 +1,318 @@
+package com.example.jtorrent.watchparty;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.example.jtorrent.player.PlayerState;
+import com.example.jtorrent.room.RoomException;
+import com.example.jtorrent.watchparty.SimWorld.Node;
+import org.junit.jupiter.api.Test;
+
+/**
+ * A watch party on a world with no real time in it: clocks that are seconds apart, players that run fast or slow, and a
+ * network that delays each message by 50 to 200 ms (a fixed seed, so every run is the same).
+ */
+class WatchPartySimTest {
+
+    private static final String MOVIE = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567";
+
+    private static final class Party {
+        final SimWorld world = new SimWorld(42, 50, 200);
+        final Node host = world.new Node("host", 1, 0, 0.01, true);
+        final Node ann = world.new Node("ann", 2, 5_000, 0.015, false);
+        final Node ben = world.new Node("ben", 3, -3_000, -0.012, false);
+
+        Party() {
+            WatchParty.Options options = new WatchParty.Options();
+            host.start(options);
+            ann.start(options);
+            ben.start(options);
+        }
+
+        /** Everybody has measured the host's clock and opened the movie, paused at the start. */
+        Party ready() {
+            world.run(4_000);
+            host.party.attach(MOVIE, 0, "A movie");
+            world.run(1_500);
+            return this;
+        }
+
+        long expected() {
+            return host.party.expectedPositionMillis();
+        }
+
+        long worst() {
+            long worst = world.spreadMillis();
+            for (Node node : world.nodes) {
+                worst = Math.max(worst, Math.abs(node.player.positionMillis() - host.party.timeline()
+                        .positionAt(world.now())));
+            }
+            return worst;
+        }
+    }
+
+    @Test
+    void membersWhoseClocksAreSecondsApartFindTheHostsClockWithinAFewMilliseconds() {
+        Party party = new Party();
+
+        party.world.run(6_000);
+
+        assertThat(party.ann.party.isSynced()).isTrue();
+        assertThat(party.ann.party.clockOffsetMillis()).as("the host is 5 s behind ann").isBetween(-5_040L, -4_960L);
+        assertThat(party.ben.party.clockOffsetMillis()).as("the host is 3 s ahead of ben").isBetween(2_960L, 3_040L);
+        assertThat(party.host.party.clockOffsetMillis()).isZero();
+    }
+
+    @Test
+    void whatTheHostAttachesIsOpenedByEveryoneAtTheStart() {
+        Party party = new Party().ready();
+
+        for (Node node : party.world.nodes) {
+            assertThat(node.opened).as(node.name).containsExactly(MOVIE + "#0");
+            assertThat(node.player.state()).isEqualTo(PlayerState.PAUSED);
+            assertThat(node.player.positionMillis()).isZero();
+        }
+    }
+
+    @Test
+    void afterEveryCommandThePlayersAreWithin150MillisecondsOfTheHost() {
+        Party party = new Party().ready();
+
+        party.host.party.play();
+        party.world.run(600 + 2_000);
+        long afterPlay = party.worst();
+        for (Node node : party.world.nodes) {
+            assertThat(node.player.state()).as(node.name).isEqualTo(PlayerState.PLAYING);
+        }
+        party.world.run(30_000);
+        long whilePlaying = party.worst();
+
+        party.host.party.pause();
+        party.world.run(600 + 2_000);
+        long afterPause = party.worst();
+        for (Node node : party.world.nodes) {
+            assertThat(node.player.state()).as(node.name).isEqualTo(PlayerState.PAUSED);
+        }
+
+        party.host.party.seek(1_800_000);
+        party.world.run(600 + 2_000);
+        long afterSeek = party.worst();
+        assertThat(party.ann.player.positionMillis()).isBetween(1_799_900L, 1_800_100L);
+
+        party.host.party.play();
+        party.world.run(600 + 1_000);
+        party.host.party.speed(1.5);
+        party.world.run(600 + 6_000);
+        long afterSpeed = party.worst();
+
+        System.out.printf("SPREAD sim after play=%d, while playing 30 s=%d, after pause=%d, after seek=%d, "
+                + "after speed=%d ms%n", afterPlay, whilePlaying, afterPause, afterSeek, afterSpeed);
+        assertThat(afterPlay).isLessThan(150);
+        assertThat(whilePlaying).isLessThan(150);
+        assertThat(afterPause).isLessThan(150);
+        assertThat(afterSeek).isLessThan(150);
+        assertThat(afterSpeed).isLessThan(150);
+        assertThat(party.ben.player.speed()).as("playing at 1.5 times, within the correction").isBetween(1.5 * 0.95,
+                1.5 * 1.05);
+    }
+
+    @Test
+    void aPlayerThatRunsFastIsSlowedDownAndNotSoughtBack() {
+        Party party = new Party().ready();
+        party.host.party.play();
+        party.world.run(3_000);
+        int seeksBefore = party.ann.player.seeks();
+
+        long worstOfMinute = 0;
+        for (int i = 0; i < 24; i++) {
+            party.world.run(2_500);
+            worstOfMinute = Math.max(worstOfMinute, party.worst());
+            assertThat(party.ann.player.speed()).as("ann runs 1.5% fast, so she is slowed").isBetween(0.95, 1.0);
+            assertThat(party.ben.player.speed()).as("ben runs 1.2% slow, so he is sped up").isBetween(1.0, 1.05);
+        }
+
+        System.out.printf("SPREAD sim worst of one minute with players 1.5%% fast and 1.2%% slow=%d ms%n",
+                worstOfMinute);
+        assertThat(worstOfMinute).isLessThan(150);
+        assertThat(party.ann.player.seeks()).as("small gaps are not closed by seeking").isEqualTo(seeksBefore);
+    }
+
+    @Test
+    void aBigGapIsClosedWithASeek() {
+        Party party = new Party().ready();
+        party.host.party.play();
+        party.world.run(3_000);
+        int seeksBefore = party.ben.player.seeks();
+
+        party.ben.player.seek(party.ben.player.positionMillis() + 8_000); // somebody dragged the slider
+        party.world.run(1_000);
+
+        assertThat(party.ben.player.seeks()).isGreaterThan(seeksBefore);
+        assertThat(party.worst()).isLessThan(150);
+    }
+
+    @Test
+    void aSlightlyWrongPlayerIsMovedByTheDriftControllerAlone() {
+        Party party = new Party().ready();
+        party.host.party.play();
+        party.world.run(3_000);
+
+        int seeksBefore = party.ann.player.seeks();
+        party.ann.player.seek(party.ann.player.positionMillis() + 400);
+        int seeksAfterTheDrag = party.ann.player.seeks();
+        party.world.run(12_000); // at most 5% of speed: 400 ms take 8 s to close, and the gap is allowed up to 150 ms
+
+        assertThat(party.ann.player.seeks()).as("the party did not seek, it only changed the speed")
+                .isEqualTo(seeksAfterTheDrag).isEqualTo(seeksBefore + 1);
+        assertThat(party.worst()).isLessThan(150);
+    }
+
+    @Test
+    void whenSomebodyWaitsForDataTheRoomWaitsToo() {
+        Party party = new Party().ready();
+        party.host.party.play();
+        party.world.run(3_000);
+
+        party.ben.player.setBuffering(true);
+        party.world.run(3_000);
+
+        for (Node node : party.world.nodes) {
+            assertThat(node.player.state()).as(node.name + " waits with ben").isEqualTo(PlayerState.PAUSED);
+        }
+        long paused = party.ann.player.positionMillis();
+        party.world.run(2_000);
+        assertThat(party.ann.player.positionMillis()).as("nobody moves while the room waits").isEqualTo(paused);
+        assertThat(party.worst()).isLessThan(150);
+
+        party.ben.player.setBuffering(false);
+        party.world.run(600 + 3_000);
+
+        for (Node node : party.world.nodes) {
+            assertThat(node.player.state()).as(node.name).isEqualTo(PlayerState.PLAYING);
+        }
+        assertThat(party.worst()).isLessThan(150);
+        assertThat(party.ann.player.positionMillis()).isGreaterThan(paused + 1_500);
+    }
+
+    @Test
+    void underTheOtherPolicyTheRoomPlaysOnAndTheLaggardCatchesUp() {
+        Party party = new Party().ready();
+        party.host.party.policy(BufferingPolicy.LAGGARD_CATCHES_UP);
+        party.host.party.play();
+        party.world.run(3_000);
+
+        party.ben.player.setBuffering(true);
+        party.world.run(4_000);
+
+        assertThat(party.host.player.state()).isEqualTo(PlayerState.PLAYING);
+        assertThat(party.ann.player.state()).isEqualTo(PlayerState.PLAYING);
+        assertThat(party.host.player.positionMillis() - party.ben.player.positionMillis()).as("ben fell behind")
+                .isGreaterThan(3_000);
+
+        party.ben.player.setBuffering(false);
+        party.world.run(1_500);
+
+        assertThat(party.worst()).as("ben has caught up").isLessThan(150);
+        assertThat(party.host.player.state()).isEqualTo(PlayerState.PLAYING);
+    }
+
+    @Test
+    void aMemberWhoJoinsLateIsToldWhatIsWatchedAndWhereTheRoomIs() {
+        Party party = new Party().ready();
+        party.host.party.play();
+        party.world.run(20_000);
+        Node late = party.world.new Node("late", 4, 777, -0.004, false);
+        late.start(new WatchParty.Options());
+
+        party.host.announceMember(late);
+        party.world.run(5_000);
+
+        assertThat(late.opened).containsExactly(MOVIE + "#0");
+        assertThat(late.player.state()).isEqualTo(PlayerState.PLAYING);
+        assertThat(party.worst()).isLessThan(150);
+        assertThat(late.player.positionMillis()).isGreaterThan(20_000);
+    }
+
+    @Test
+    void onlyTheHostSteersAndAMemberCannotSpeakForTheHost() {
+        Party party = new Party().ready();
+        party.host.party.play();
+        party.world.run(3_000);
+
+        assertThatThrownBy(() -> party.ann.party.play()).isInstanceOf(RoomException.class);
+        assertThatThrownBy(() -> party.ann.party.seek(5)).isInstanceOf(RoomException.class);
+        assertThatThrownBy(() -> party.ann.party.attach("magnet:?xt=urn:btih:x", 0, "x"))
+                .isInstanceOf(RoomException.class);
+        // ann broadcasts a "pause" as if she were the host, and a source of her own
+        party.ann.toAll(PartyMessages.TIMELINE, PartyMessages.state(new Timeline(99, false, 5, party.world.now(), 1.0),
+                BufferingPolicy.PAUSE_ROOM));
+        party.ann.toAll(PartyMessages.SOURCE, PartyMessages.source(new PartyMessages.Source("evil", 0, "")));
+        party.world.run(3_000);
+
+        assertThat(party.ben.player.state()).isEqualTo(PlayerState.PLAYING);
+        assertThat(party.ben.party.timeline().seq()).isEqualTo(party.host.party.timeline().seq());
+        assertThat(party.ben.opened).containsExactly(MOVIE + "#0");
+        assertThat(party.worst()).isLessThan(150);
+    }
+
+    @Test
+    void messagesThatAreNotWellFormedAreIgnored() {
+        Party party = new Party().ready();
+        party.host.party.play();
+        party.world.run(3_000);
+
+        party.ann.toAll(PartyMessages.TIMELINE, new byte[3]);
+        party.ann.toAll(PartyMessages.SOURCE, new byte[] {0, 0, 0, 1, 0, 9, 1});
+        party.ann.toAll(PartyMessages.PONG, new byte[5]);
+        party.ann.toHost(PartyMessages.PING, new byte[2]);
+        party.ann.toHost(PartyMessages.BUFFERING, new byte[0]);
+        party.ann.toAll(250, new byte[10]);
+        party.world.run(3_000);
+
+        assertThat(party.worst()).isLessThan(150);
+    }
+
+    @Test
+    void whenTheHostChangesTheNewHostGoesOnFromWhereTheRoomWas() {
+        Party party = new Party().ready();
+        party.host.party.play();
+        party.world.run(20_000);
+
+        party.ann.makeHost();
+        for (Node node : party.world.nodes) {
+            node.announceHost();
+        }
+        party.world.run(8_000);
+
+        assertThat(party.ann.party.isSynced()).isTrue();
+        assertThat(party.ben.party.clockOffsetMillis()).as("ben measures ann's clock now").isBetween(7_960L, 8_040L);
+        long expectedNow = party.ann.party.expectedPositionMillis();
+        assertThat(Math.abs(party.ann.player.positionMillis() - expectedNow)).isLessThan(150);
+        assertThat(party.world.spreadMillis()).isLessThan(150);
+        assertThat(party.ann.player.positionMillis()).as("it kept playing through the change").isGreaterThan(26_000);
+
+        party.ann.party.pause();
+        party.world.run(600 + 2_500);
+
+        for (Node node : party.world.nodes) {
+            assertThat(node.player.state()).as(node.name).isEqualTo(PlayerState.PAUSED);
+        }
+        assertThat(party.world.spreadMillis()).isLessThan(150);
+    }
+
+    @Test
+    void theSameSeedGivesTheSameWorldEveryTime() {
+        long[] first = run();
+        long[] second = run();
+
+        assertThat(second).isEqualTo(first);
+    }
+
+    private static long[] run() {
+        Party party = new Party().ready();
+        party.host.party.play();
+        party.world.run(15_000);
+        return new long[] {party.host.player.positionMillis(), party.ann.player.positionMillis(),
+            party.ben.player.positionMillis(), party.ann.party.clockOffsetMillis()};
+    }
+}

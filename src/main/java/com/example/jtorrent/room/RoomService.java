@@ -1,0 +1,310 @@
+package com.example.jtorrent.room;
+
+import com.example.jtorrent.events.EventBus;
+import com.example.jtorrent.events.RoomActivityEvent;
+import com.example.jtorrent.identity.NodeIdentity;
+import java.net.URI;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
+
+/**
+ * The rooms this node is in: makes them, joins them, keeps the last messages of each for a window that opens late, and
+ * tells the WebSocket what happens.
+ */
+public final class RoomService implements AutoCloseable {
+
+  private static final int HISTORY = 100;
+
+  private final NodeIdentity identity;
+  private final RoomTransport transport;
+  private final Supplier<List<URI>> relays;
+  private final RoomOptions options;
+  private final RelayConnector connector;
+  private final Map<String, Tracked> rooms = new ConcurrentHashMap<>();
+
+  /** Connects this node to the relays an invitation names, for a node that has none of its own. */
+  @FunctionalInterface
+  public interface RelayConnector {
+    /**
+     * Connect to the first relay that works.
+     *
+     * @param relays the http(s) addresses from the invitation
+     * @throws java.io.IOException if none can be reached
+     */
+    void connect(List<URI> relays) throws java.io.IOException;
+  }
+
+  private volatile long relayWaitMillis = 20_000;
+
+  private static final class Tracked {
+    final Room room;
+    final Deque<Map<String, Object>> history = new ArrayDeque<>();
+
+    Tracked(Room room) {
+      this.room = room;
+    }
+  }
+
+  /**
+   * Create the service.
+   *
+   * @param identity this node
+   * @param transport how nodes reach each other
+   * @param relays the relays that go into the invitations of rooms made here (http or https addresses)
+   * @param options limits and timings
+   * @param connector connects to the relays of an invitation when this node has none, or null
+   */
+  public RoomService(NodeIdentity identity, RoomTransport transport, Supplier<List<URI>> relays,
+      RoomOptions options, RelayConnector connector) {
+    this.connector = connector;
+    this.identity = identity;
+    this.transport = transport;
+    this.relays = relays;
+    this.options = options;
+  }
+
+  /**
+   * How long {@link #create} waits for this node's relay to connect: a node that has only just started is not connected
+   * for a moment.
+   *
+   * @param millis the longest wait; 0 does not wait
+   */
+  public void waitForRelay(long millis) {
+    this.relayWaitMillis = millis;
+  }
+
+  /** Whether the relay is connected, waiting up to the configured time for it. */
+  private boolean awaitRelay() {
+    long deadline = System.nanoTime() + relayWaitMillis * 1_000_000L;
+    while (!transport.isReady()) {
+      if (System.nanoTime() >= deadline) {
+        return false;
+      }
+      try {
+        Thread.sleep(25);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * The name used when none is given: not the name of the person using the computer, which nobody agreed to share.
+   *
+   * @return for example {@code Guest-4KQF}
+   */
+  public String defaultName() {
+    return "Guest-" + com.example.jtorrent.util.Base32.encode(identity.nodeId()).substring(0, 4);
+  }
+
+  /**
+   * Make a room and host it.
+   *
+   * @param roomName the room's name, or null
+   * @param displayName the name this node goes by, or null for the default
+   * @return the room
+   * @throws RoomException if no relay is set up, or the name is not allowed
+   */
+  public Room create(String roomName, String displayName) {
+    List<URI> uris = relays.get();
+    if (uris.isEmpty()) {
+      throw new RoomException("A room needs a relay to be reached through: add one under relays in the settings");
+    }
+    if (!awaitRelay()) {
+      throw new RoomException("This node is not connected to its relay yet; try again in a moment");
+    }
+    Room room = Room.create(identity, displayName == null ? defaultName() : displayName, roomName,
+        uris.subList(0, Math.min(uris.size(), RoomLink.MAX_RELAYS)), transport, options);
+    track(room);
+    return room;
+  }
+
+  /**
+   * Join a room by its invitation.
+   *
+   * @param link the link, in either form
+   * @param displayName the name this node goes by, or null for the default
+   * @return the room
+   * @throws RoomException if the link is not usable, the room cannot be reached, or this node is in it already
+   */
+  public Room join(String link, String displayName) {
+    RoomLink parsed;
+    try {
+      parsed = RoomLink.parse(link);
+    } catch (RoomLinkException e) {
+      throw new RoomException(e.getMessage(), e);
+    }
+    if (rooms.containsKey(parsed.idText())) {
+      throw new RoomException("You are in this room already");
+    }
+    if (!transport.isReady() && connector != null) {
+      try {
+        connector.connect(parsed.relays());
+      } catch (java.io.IOException e) {
+        throw new RoomException("The relay in the invitation could not be reached: " + e.getMessage(), e);
+      }
+    }
+    if (!awaitRelay()) {
+      throw new RoomException("This node is not connected to a relay yet; try again in a moment");
+    }
+    Room room = Room.join(parsed, identity, displayName == null ? defaultName() : displayName, transport, options);
+    track(room);
+    return room;
+  }
+
+  /**
+   * A room this node is in.
+   *
+   * @param id the room's id
+   * @return the room, or empty
+   */
+  public Optional<Room> room(String id) {
+    return Optional.ofNullable(rooms.get(id)).map(tracked -> tracked.room);
+  }
+
+  /** @return every room this node is in */
+  public List<Room> rooms() {
+    return rooms.values().stream().map(tracked -> tracked.room).toList();
+  }
+
+  /**
+   * Leave a room.
+   *
+   * @param id the room's id
+   * @return false if this node was not in it
+   */
+  public boolean leave(String id) {
+    Tracked tracked = rooms.remove(id);
+    if (tracked == null) {
+      return false;
+    }
+    tracked.room.leave();
+    return true;
+  }
+
+  /**
+   * What a client needs to show a room.
+   *
+   * @param room the room
+   * @return JSON-friendly data: members, the last messages and both forms of the invitation
+   */
+  public Map<String, Object> snapshot(Room room) {
+    Map<String, Object> out = new LinkedHashMap<>();
+    out.put("id", room.id());
+    out.put("name", room.name());
+    out.put("host", room.isHost());
+    out.put("epoch", room.epoch());
+    out.put("closed", room.isClosed());
+    RoomLink link = room.link();
+    out.put("link", link.peerNexus());
+    out.put("httpsLink", link.https());
+    List<Object> members = new ArrayList<>();
+    for (RoomMember member : room.members()) {
+      Map<String, Object> entry = new LinkedHashMap<>();
+      entry.put("nodeId", member.nodeIdText());
+      entry.put("name", member.name());
+      entry.put("order", member.order());
+      entry.put("present", member.present());
+      entry.put("host", member.host());
+      entry.put("me", java.util.Arrays.equals(member.nodeId(), room.myNodeId()));
+      members.add(entry);
+    }
+    out.put("members", members);
+    Tracked tracked = rooms.get(room.id());
+    List<Object> messages = new ArrayList<>();
+    if (tracked != null) {
+      synchronized (tracked.history) {
+        messages.addAll(tracked.history);
+      }
+    }
+    out.put("messages", messages);
+    return out;
+  }
+
+  @Override
+  public void close() {
+    for (String id : new ArrayList<>(rooms.keySet())) {
+      leave(id);
+    }
+  }
+
+  private void track(Room room) {
+    Tracked tracked = new Tracked(room);
+    rooms.put(room.id(), tracked);
+    room.addListener(event -> onEvent(tracked, event));
+  }
+
+  private void onEvent(Tracked tracked, RoomEvent event) {
+    Room room = tracked.room;
+    Map<String, Object> message = new LinkedHashMap<>();
+    message.put("room", room.id());
+    switch (event) {
+      case RoomEvent.Chat chat -> {
+        message.put("event", "chat");
+        message.put("from", chat.from().name());
+        message.put("nodeId", chat.from().nodeIdText());
+        message.put("text", chat.text());
+        message.put("at", chat.at());
+        remember(tracked, message);
+      }
+      case RoomEvent.Reaction reaction -> {
+        message.put("event", "reaction");
+        message.put("from", reaction.from().name());
+        message.put("nodeId", reaction.from().nodeIdText());
+        message.put("emoji", reaction.emoji());
+        message.put("at", reaction.at());
+        remember(tracked, message);
+      }
+      case RoomEvent.MemberJoined joined -> memberEvent(message, "joined", joined.member());
+      case RoomEvent.MemberLeft left -> {
+        memberEvent(message, "left", left.member());
+        message.put("reason", left.reason());
+      }
+      case RoomEvent.PresenceChanged changed -> memberEvent(message, changed.member().present() ? "back" : "away",
+          changed.member());
+      case RoomEvent.HostChanged changed -> {
+        memberEvent(message, "host", changed.host());
+        message.put("epoch", changed.epoch());
+      }
+      case RoomEvent.Reconnecting reconnecting -> message.put("event", "reconnecting");
+      case RoomEvent.Reconnected reconnected -> message.put("event", "reconnected");
+      case RoomEvent.Notice notice -> {
+        message.put("event", "notice");
+        message.put("text", notice.text());
+      }
+      case RoomEvent.Closed closed -> {
+        message.put("event", "closed");
+        message.put("reason", closed.reason());
+        rooms.remove(room.id(), tracked);
+      }
+      case RoomEvent.Message other -> {
+        return; // messages of other features are published by those features
+      }
+    }
+    EventBus.getInstance().publish(new RoomActivityEvent(message));
+  }
+
+  private static void memberEvent(Map<String, Object> message, String kind, RoomMember member) {
+    message.put("event", kind);
+    message.put("name", member.name());
+    message.put("nodeId", member.nodeIdText());
+  }
+
+  private static void remember(Tracked tracked, Map<String, Object> message) {
+    synchronized (tracked.history) {
+      tracked.history.addLast(Map.copyOf(message));
+      while (tracked.history.size() > HISTORY) {
+        tracked.history.removeFirst();
+      }
+    }
+  }
+}

@@ -48,6 +48,7 @@ public class HeadlessServer {
         router.setManagement(new ManagementController(services));
         router.setShares(new ShareController(services));
         router.setPlayer(new PlayerController(services.player()));
+        router.setRooms(new RoomController(services));
         AuthManager authManager = new AuthManager(config.getWebPassword());
 
         this.webServer = new WebServer(config, router, authManager, sessionManager::getAllSessions);

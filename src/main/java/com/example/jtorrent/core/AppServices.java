@@ -24,6 +24,12 @@ public final class AppServices {
   private com.example.jtorrent.relay.NetworkWatcher networkWatcher;
   private com.example.jtorrent.share.RecordPublisher recordPublisher;
   private com.example.jtorrent.holepunch.PunchService punchService;
+  private com.example.jtorrent.room.RelayRoomTransport roomTransport;
+  private com.example.jtorrent.room.RoomService rooms;
+  private com.example.jtorrent.watchparty.WatchPartyService watchParties;
+  private com.example.jtorrent.watchparty.SystemScheduler watchClock;
+  private com.example.jtorrent.identity.NodeIdentity roomIdentity;
+  private volatile com.example.jtorrent.relay.RelayClient guestRelay;
   private java.util.function.Supplier<java.util.List<java.net.InetAddress>> punchAddresses =
       com.example.jtorrent.holepunch.CandidateGatherer::interfaceAddresses;
   private com.example.jtorrent.dht.DhtNode ownedRecordDht;
@@ -176,15 +182,20 @@ public final class AppServices {
       sessions.startListening(); // the port a punched connection arrives at, and the UDP port it is punched from
       com.example.jtorrent.holepunch.PunchService punch = punchService(endpoints);
       sessions.takeInboundFirst(punch::offerInbound);
+      com.example.jtorrent.relay.RelayClient.Incoming roomIncoming = roomTransport().incoming();
       com.example.jtorrent.relay.RelayClient.Incoming declineAll = new com.example.jtorrent.relay.RelayClient.Incoming() {
         @Override
         public boolean accept(byte[] fromNodeId, byte[] tag) {
           return com.example.jtorrent.holepunch.RelayTags.isPunch(tag)
-              || com.example.jtorrent.holepunch.RelayTags.isTransfer(tag);
+              || com.example.jtorrent.holepunch.RelayTags.isTransfer(tag) || roomIncoming.accept(fromNodeId, tag);
         }
 
         @Override
         public void opened(com.example.jtorrent.relay.RelaySession session, byte[] fromNodeId, byte[] tag) {
+          if (com.example.jtorrent.room.RoomTransport.isRoomTag(tag)) {
+            roomIncoming.opened(session, fromNodeId, tag);
+            return;
+          }
           if (com.example.jtorrent.holepunch.RelayTags.isTransfer(tag)) {
             // the session carries the transfer itself: served like any incoming connection (Noise, then BitTorrent)
             sessions.serveInbound(new com.example.jtorrent.net.RelaySocket(session, fromNodeId, null));
@@ -236,6 +247,105 @@ public final class AppServices {
     } catch (IOException e) {
       throw new java.io.UncheckedIOException("The node identity could not be read, so no relay was joined", e);
     }
+  }
+
+  private synchronized com.example.jtorrent.room.RelayRoomTransport roomTransport() {
+    if (roomTransport == null) {
+      try {
+        roomIdentity = new com.example.jtorrent.identity.IdentityStore(Path.of(config.getStateDirectory()))
+            .loadOrCreate();
+      } catch (IOException e) {
+        throw new java.io.UncheckedIOException("The node identity could not be read, so no room was opened", e);
+      }
+      roomTransport = new com.example.jtorrent.room.RelayRoomTransport(this::roomRelayClient, roomIdentity);
+    }
+    return roomTransport;
+  }
+
+  /** The connection rooms use: the home relay's, or the one made to a relay that an invitation names. */
+  private com.example.jtorrent.relay.RelayClient roomRelayClient() {
+    com.example.jtorrent.relay.HomeRelay home = homeRelay;
+    if (home != null) {
+      java.util.Optional<com.example.jtorrent.relay.RelayClient> client = home.client();
+      if (client.isPresent() && client.get().isConnected()) {
+        return client.get();
+      }
+    }
+    return guestRelay;
+  }
+
+  /**
+   * The rooms of this node (watch parties). Starts the connection to the configured relays, which is how others reach
+   * a room made here.
+   *
+   * @return the room service
+   */
+  public synchronized com.example.jtorrent.room.RoomService rooms() {
+    if (rooms == null) {
+      startHomeRelay();
+      com.example.jtorrent.room.RelayRoomTransport transport = roomTransport();
+      rooms = new com.example.jtorrent.room.RoomService(roomIdentity, transport, this::linkRelays,
+          com.example.jtorrent.room.RoomOptions.defaults(), this::connectGuestRelay);
+    }
+    return rooms;
+  }
+
+  /**
+   * The watch parties of this node: what the rooms watch together.
+   *
+   * @return the watch party service
+   */
+  public synchronized com.example.jtorrent.watchparty.WatchPartyService watchParties() {
+    if (watchParties == null) {
+      watchClock = new com.example.jtorrent.watchparty.SystemScheduler();
+      watchParties = new com.example.jtorrent.watchparty.WatchPartyService(rooms(), this::player, this::addForPlayback,
+          sessions::getSession, watchClock, new com.example.jtorrent.watchparty.WatchParty.Options());
+    }
+    return watchParties;
+  }
+
+  /**
+   * Add a download for what a link, a magnet or a hash names, and start it, so that it can be played while it downloads.
+   *
+   * @param input a peernexus:// or https:// link, a magnet, or the hash of a download this node has
+   * @return the download's hash
+   * @throws Exception if it cannot be added
+   */
+  public String addForPlayback(String input) throws Exception {
+    String hash;
+    if (input.matches("[0-9a-fA-F]{40}")) {
+      hash = input.toLowerCase(java.util.Locale.ROOT);
+      if (sessions.getSession(hash) == null) {
+        throw new IllegalArgumentException("This node has no download " + hash);
+      }
+    } else {
+      hash = new com.example.jtorrent.share.ShareReceiver(sessions).add(input, Path.of(config.getDownloadDirectory()),
+          false);
+    }
+    if (!sessions.getSession(hash).isRunning()) {
+      sessions.startTorrent(hash);
+    }
+    return hash;
+  }
+
+  /** A node without relays of its own joins through the relay that its invitation names. */
+  private void connectGuestRelay(java.util.List<java.net.URI> relays) throws IOException {
+    IOException failure = null;
+    for (java.net.URI relay : relays) {
+      try {
+        com.example.jtorrent.relay.RelayClient old = guestRelay;
+        if (old != null) {
+          old.close();
+        }
+        guestRelay = com.example.jtorrent.relay.RelayClient.connect(
+            com.example.jtorrent.relay.RelayEndpoint.parse(relay.toString()), roomIdentity,
+            roomTransport().incoming(), null);
+        return;
+      } catch (IOException | IllegalArgumentException e) {
+        failure = e instanceof IOException io ? io : new IOException(e.getMessage(), e);
+      }
+    }
+    throw failure == null ? new IOException("The invitation names no relay") : failure;
   }
 
   /**
@@ -630,6 +740,26 @@ public final class AppServices {
   }
 
   public synchronized void shutdown() {
+    if (watchParties != null) {
+      watchParties.close();
+      watchParties = null;
+    }
+    if (watchClock != null) {
+      watchClock.close();
+      watchClock = null;
+    }
+    if (rooms != null) {
+      rooms.close();
+      rooms = null;
+    }
+    if (guestRelay != null) {
+      guestRelay.close();
+      guestRelay = null;
+    }
+    if (roomTransport != null) {
+      roomTransport.close();
+      roomTransport = null;
+    }
     if (networkWatcher != null) {
       networkWatcher.close();
       networkWatcher = null;

@@ -1,6 +1,6 @@
 # Built-in player: status
 
-Written from the code and the tests. Legend: ✅ implemented and tested, ⚠️ implemented but only partly tested or not run where it matters, ❌ missing. Branch `feat/player` (from `main` after PR #3).
+Written from the code and the tests. Legend: ✅ implemented and tested, ⚠️ implemented but only partly tested or not run where it matters, ❌ missing. Branch `feat/player` (from `main` after PR #3); PR #7 was merged as `e4adca1`, the follow-up fixes below are on the same branch.
 
 ## Summary table
 
@@ -21,9 +21,12 @@ Written from the code and the tests. Legend: ✅ implemented and tested, ⚠️ 
 | `peernexus play <link|hash|file> [--file N]` | ✅ | `CliPlayTest` (9), `ReadmeCliExamplesTest` |
 | REST `/api/player/*` | ✅ | `PlayerControllerTest` (6), `ReadmeEndpointsTest` |
 | GUI player window, Play in the file table | ⚠️ | written (`PlayerWindow`, double click or "Play" on a file); the logic (times, keys, ranges, status line) is `PlayerViewPresenterTest` (8); the window itself was not run (no screen here) |
-| Picture embedded in the PeerNexus window (`--wid`) | ❌ | not done by default: mpv opens its own window with its own controls. Documented in the README |
-| Bundled mpv in the installers | ⚠️ | Windows: pinned URL and sha256 in `packaging/mpv-sources.txt`, `fetch-mpv.sh`, `--app-content`. macOS: no pinned source yet (the build then goes without mpv, the app finds Homebrew's). Linux: `--linux-package-deps mpv`. The installer pipeline was not run (same limit as in SHARE_STATUS.md) |
-| Real-mpv test in CI | ✅ | job `player-real-mpv` installs mpv with apt and runs `RealMpvPlaybackIT`; without mpv the test fails, it is not skipped (checked) |
+| TestFX tests of the JavaFX player window | ❌ skipped on request | the JavaFX GUI is being replaced by a new UI, so no work goes into it |
+| Picture embedded in the PeerNexus window (`--wid`) | ❌ skipped on request | an experiment showed mpv does attach to a foreign window on Windows and can be moved and resized by its `geometry` property, but the JavaFX GUI is being replaced, so it was not built. mpv keeps its own window, with its own controls |
+| Bundled mpv in the installers | ⚠️ | Windows: pinned mpv 0.42.0 (7z, sha256 in `packaging/mpv-sources.txt`). macOS: pinned stolendata arm64 build 0.40.0 (tar.gz, sha256 `3170fb70…1260`, the value on the download page and the one measured here), shipped as `mpv.app` next to the application and found by `MpvLauncher` (test `theMacBundleOfMpvInsideTheApplicationIsFound`); it is arm64 only. Linux: `--linux-package-deps mpv`. The installer pipeline (`--app-content` with the macOS bundle) has been run by CI only as far as the dry-run jobs go |
+| Real-mpv test in CI | ✅ | job `player-real-mpv` installs mpv with apt and runs `RealMpvPlaybackIT` (and `WatchPartyRealMpvIT`, see WATCHPARTY_STATUS.md); without mpv the test fails, it is not skipped (checked). The first Ubuntu run found a race (below), fixed |
+| `docs/manual-player-test.md` | ✅ | CLI steps, the fallback, REST; the desktop window part says it is being replaced |
+| CI resilience (Maven Central timeout, registry blob) | ⚠️ | `.mvn/maven.config` (5 download retries, longer timeouts), the preview image push has a second try. Not yet seen to hold: both failures were transient |
 | README "Watch while downloading" | ✅ | `ReadmeCliExamplesTest`, `ReadmeEndpointsTest` |
 
 ## Mutant proofs (player)
@@ -48,11 +51,18 @@ Written from the code and the tests. Legend: ✅ implemented and tested, ⚠️ 
 - `--file` was not a value option of the parser in `Cli`, so `play x --file 2` took `2` as a second thing to play and ignored the option. Found by `CliPlayTest`, fixed.
 - `SubtitleFinder` offered the subtitles of every episode in a folder to each episode. Found by `SubtitleFinderTest`, fixed.
 
+## Bugs found after the merge (main's CI on `e4adca1`, the Ubuntu real-mpv job)
+
+- `MpvBackend.load` returned (`PAUSED` expected, `LOADING` seen) before it had set the state: the file-loaded event opened the waiting caller's latch first and set the state afterwards. Fixed by setting the state before the latch; the test holds the event listener and asserts the caller has not returned (`loadDoesNotReturnBeforeTheStateIsPausedForEveryoneWhoListens`). Mutant (latch first) killed.
+- The same race in the failure path: a file mpv cannot open threw from `load` before the failure event and the `IDLE` state were set (`MpvBackendTest.aFileMpvCannotOpenFailsTheLoad…`, red on Ubuntu CI). Fixed the same way; new test `aFailedLoadDoesNotReturnBeforeTheFailureIsAnnouncedAndTheStateIsIdle`, mutant (latch first) killed.
+- A seek ended at a `playback-restart` that belonged to the earlier load, so `seekAndPlay` returned early; a seek now ends at the restart that follows its own `seek` event (test with a held seek event).
+- `ShareLifecycleTest.aPrivateShareKeepsItsKey…` (an existing test) failed on main's CI: after `unshare` the encrypted copy of the share was still on disk. Cause: a session stopped while it was still starting goes on with its start and made its files again after they were deleted. Fixed in two places: a session that is stopped while its state loads returns before it creates any file, and `ShareService.unshare` waits for the session's `start()` to have returned (`TorrentSession.awaitStartFinished`, test `TorrentSessionStopWaitTest`, mutant killed) before it deletes. I could not make the original flake fail locally in 8 runs under CPU load, so the proof is the new test of the primitive, not a reproduction of the CI failure.
+
 ## Open items
 
 - The GUI window and the JavaFX fallback have not been run by anyone: no screen and no JavaFX media stack here. Try them by hand (below).
-- Embedding in the PeerNexus window (`--wid`) is not implemented.
-- No pinned macOS mpv build; Windows pins one build (mpv 0.42.0) by sha256. The installers were not built.
+- Embedding in the PeerNexus window (`--wid`) is not implemented (skipped on request).
+- The macOS mpv build is arm64 only (no Intel build is pinned). The installers were not built here.
 - The seek position estimate is linear in the file size (bytes proportional to time); a variable bitrate file may be off by some seconds, so after a seek the first data is the nearest guess and mpv's own reads (which also go through the stream server and are prioritised) correct it.
 - `peernexus play` plays one file at a time and ends when the player closes.
 - Mutants were run on the player core, not on the GUI.

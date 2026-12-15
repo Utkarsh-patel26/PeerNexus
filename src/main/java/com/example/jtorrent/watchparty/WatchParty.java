@@ -1,0 +1,619 @@
+package com.example.jtorrent.watchparty;
+
+import com.example.jtorrent.logging.Logger;
+import com.example.jtorrent.player.PlayerBackend;
+import com.example.jtorrent.player.PlayerException;
+import com.example.jtorrent.player.PlayerState;
+import com.example.jtorrent.room.RoomException;
+import com.example.jtorrent.watchparty.PartyMessages.Source;
+import com.example.jtorrent.watchparty.PartyMessages.State;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Set;
+import java.util.function.Supplier;
+
+/**
+ * Everybody in a room watches the same file at the same place. The host attaches a torrent or a share and gives the
+ * commands (play, pause, seek, speed); every command says when it starts, a little ahead, in the host's time, and each
+ * member works out its own time for that from a clock offset it measured with the host. Between commands every member
+ * keeps its player on the line the host drew ({@link Timeline}): a small gap is closed by playing slightly faster or
+ * slower, a big one by seeking.
+ *
+ * <p>
+ * All the state is touched on one thread, the scheduler's, so no part of it needs a lock; calls from other threads are
+ * handed over to it.
+ */
+public final class WatchParty implements AutoCloseable {
+
+  /** The timing of a party. */
+  public static final class Options {
+    long leadMillis = 600;
+    long tickMillis = 250;
+    long stateMillis = 2000;
+    long syncMillis = 3000;
+    java.util.concurrent.Executor opener = task -> Thread.ofVirtual().name("watchparty-open").start(task);
+
+    /**
+     * How far ahead of the moment a command is given it starts: enough for it to reach everybody.
+     *
+     * @param millis the time
+     * @return this
+     */
+    public Options leadMillis(long millis) {
+      this.leadMillis = Math.max(0, millis);
+      return this;
+    }
+
+    /**
+     * How often each player is checked against the timeline.
+     *
+     * @param millis the time
+     * @return this
+     */
+    public Options tickMillis(long millis) {
+      this.tickMillis = Math.max(10, millis);
+      return this;
+    }
+
+    /**
+     * How often the host repeats the state for those who missed a command and for those who arrive late.
+     *
+     * @param millis the time
+     * @return this
+     */
+    public Options stateMillis(long millis) {
+      this.stateMillis = Math.max(50, millis);
+      return this;
+    }
+
+    /**
+     * Where a source is opened (it can take a while); tests open it where they are.
+     *
+     * @param executor runs the opening
+     * @return this
+     */
+    public Options opener(java.util.concurrent.Executor executor) {
+      this.opener = executor;
+      return this;
+    }
+
+    /**
+     * How often a member measures the clock offset again.
+     *
+     * @param millis the time
+     * @return this
+     */
+    public Options syncMillis(long millis) {
+      this.syncMillis = Math.max(50, millis);
+      return this;
+    }
+  }
+
+  /** Opens what the party watches in the local player, paused at the start; may take a while. */
+  @FunctionalInterface
+  public interface SourceOpener {
+    /**
+     * Open it.
+     *
+     * @param locator a link, magnet or hash that names it
+     * @param fileIndex which file of it
+     * @throws Exception if it cannot be opened
+     */
+    void open(String locator, int fileIndex) throws Exception;
+  }
+
+  private static final Logger LOG = Logger.getLogger("watchparty");
+  private static final long PAUSED_TOLERANCE_MILLIS = 100;
+  private static final int SYNC_BURST = 5;
+  private static final long SYNC_BURST_GAP_MILLIS = 80;
+
+  private final PartyChannel channel;
+  private final Supplier<PlayerBackend> backend;
+  private final SourceOpener opener;
+  private final Scheduler clock;
+  private final Options options;
+  private final ClockSync sync = new ClockSync();
+  private final List<Runnable> cancels = new ArrayList<>();
+  private final Set<String> buffering = new HashSet<>();
+
+  // touched on the scheduler's thread only
+  private final List<Timeline> timelines = new ArrayList<>(List.of(Timeline.initial()));
+  private long highestSeq;
+  private BufferingPolicy policy = BufferingPolicy.PAUSE_ROOM;
+  private Source source;
+  private boolean autoPaused;
+  private boolean reportedBuffering;
+  private boolean forceNext = true;
+  private boolean wasSynced;
+  private double lastSpeed = 1.0;
+  private volatile Timeline latest = Timeline.initial();
+  private volatile long offset;
+  private volatile boolean closed;
+  private volatile java.util.function.Consumer<java.util.Map<String, Object>> listener = change -> { };
+
+  /**
+   * Start a party.
+   *
+   * @param channel how the members reach each other
+   * @param backend gives the local player once something is open in it, or null before
+   * @param opener opens a source in the local player
+   * @param clock this computer's clock and timer
+   * @param options the timing
+   */
+  public WatchParty(PartyChannel channel, Supplier<PlayerBackend> backend, SourceOpener opener, Scheduler clock,
+      Options options) {
+    this.channel = channel;
+    this.backend = backend;
+    this.opener = opener;
+    this.clock = clock;
+    this.options = options;
+    channel.setReceiver(new PartyChannel.Receiver() {
+      @Override
+      public void message(byte[] sender, int type, byte[] body, boolean direct) {
+        post(() -> onMessage(sender, type, body, direct));
+      }
+
+      @Override
+      public void memberReady(byte[] nodeId) {
+        post(() -> onMemberReady(nodeId));
+      }
+
+      @Override
+      public void hostChanged(boolean iAmHost) {
+        post(() -> onHostChanged(iAmHost));
+      }
+    });
+    cancels.add(clock.every(options.tickMillis, () -> guarded(this::tick)));
+    cancels.add(clock.every(options.stateMillis, () -> guarded(this::publish)));
+    cancels.add(clock.every(options.syncMillis, () -> guarded(this::ping)));
+    post(this::pingBurst);
+  }
+
+  // ---- what a caller can ask ---------------------------------------------------------------------------------
+
+  /**
+   * Be told when the party changes: a command arrives, or a source is attached. The map has {@code kind}
+   * ({@code timeline} or {@code source}) and the details; the link of a source is not in it.
+   *
+   * @param changes receives each change, on the party's thread
+   */
+  public void onChange(java.util.function.Consumer<java.util.Map<String, Object>> changes) {
+    this.listener = changes;
+  }
+
+  private void changed(String kind, java.util.Map<String, Object> details) {
+    java.util.Map<String, Object> change = new java.util.LinkedHashMap<>();
+    change.put("kind", kind);
+    change.putAll(details);
+    try {
+      listener.accept(change);
+    } catch (RuntimeException e) {
+      LOG.warn("A listener of the watch party failed: %s", e);
+    }
+  }
+
+  /** @return the line the party follows now (the host's last command) */
+  public Timeline timeline() {
+    return latest;
+  }
+
+  /** @return how far the host's clock is ahead of this one, in milliseconds */
+  public long clockOffsetMillis() {
+    return offset;
+  }
+
+  /** @return true once this node knows the host's clock well enough to follow it (always for the host) */
+  public boolean isSynced() {
+    return channel.isHost() || sync.isReady();
+  }
+
+  /** @return the position the party is at now, on the host's clock */
+  public long expectedPositionMillis() {
+    return latest.positionAt(hostNow());
+  }
+
+  /**
+   * Attach what the room watches.
+   *
+   * @param locator a link, magnet or hash
+   * @param fileIndex which file of it
+   * @param title what to show
+   * @throws RoomException if this node is not the host
+   */
+  public void attach(String locator, int fileIndex, String title) {
+    requireHost();
+    Source attached = new Source(locator, fileIndex, title == null ? "" : title);
+    post(() -> {
+      source = attached;
+      autoPaused = false;
+      changed("source", java.util.Map.of("title", attached.title(), "file", attached.fileIndex()));
+      channel.toAll(PartyMessages.SOURCE, PartyMessages.source(attached));
+      open(attached);
+    });
+  }
+
+  /** Start or go on playing, a moment from now. */
+  public void play() {
+    requireHost();
+    post(() -> {
+      autoPaused = false;
+      Timeline from = newest();
+      issue(true, from.positionAt(startAt()), from.speed());
+    });
+  }
+
+  /** Pause, a moment from now. */
+  public void pause() {
+    requireHost();
+    post(() -> {
+      autoPaused = false;
+      Timeline from = newest();
+      issue(false, from.positionAt(startAt()), from.speed());
+    });
+  }
+
+  /**
+   * Go to a position, a moment from now.
+   *
+   * @param positionMillis where to
+   */
+  public void seek(long positionMillis) {
+    requireHost();
+    post(() -> {
+      Timeline from = newest();
+      issue(from.playing(), Math.max(0, positionMillis), from.speed());
+    });
+  }
+
+  /**
+   * Change the speed for everybody, a moment from now.
+   *
+   * @param speed 0.25 to 4
+   */
+  public void speed(double speed) {
+    requireHost();
+    if (!(speed >= 0.25 && speed <= 4.0)) {
+      throw new RoomException("The speed must be between 0.25 and 4");
+    }
+    post(() -> {
+      Timeline from = newest();
+      issue(from.playing(), from.positionAt(startAt()), speed);
+    });
+  }
+
+  /**
+   * Choose what the room does when somebody has to wait for data.
+   *
+   * @param chosen the policy
+   */
+  public void policy(BufferingPolicy chosen) {
+    requireHost();
+    post(() -> {
+      policy = chosen;
+      autoPaused = false;
+      publish();
+      applyPolicy();
+    });
+  }
+
+  /** @return the policy now */
+  public BufferingPolicy policy() {
+    return policy;
+  }
+
+  @Override
+  public void close() {
+    closed = true;
+    cancels.forEach(Runnable::run);
+  }
+
+  // ---- the party's thread ------------------------------------------------------------------------------------
+
+  private void post(Runnable task) {
+    if (!closed) {
+      clock.at(clock.nowMillis(), () -> guarded(task));
+    }
+  }
+
+  /** Run something on the party's thread; a failure is reported and must not stop the timers. */
+  private void guarded(Runnable task) {
+    if (closed) {
+      return;
+    }
+    try {
+      task.run();
+    } catch (RuntimeException e) {
+      LOG.warn("The watch party failed to handle something: %s", e);
+    }
+  }
+
+  private void requireHost() {
+    if (!channel.isHost()) {
+      throw new RoomException("Only the host controls what the room watches");
+    }
+  }
+
+  /** The time on the host's clock. */
+  private long hostNow() {
+    return channel.isHost() ? clock.nowMillis() : clock.nowMillis() + sync.offsetMillis();
+  }
+
+  private long startAt() {
+    return hostNow() + options.leadMillis;
+  }
+
+  /** The newest line, which may not have started yet. */
+  private Timeline newest() {
+    return timelines.get(timelines.size() - 1);
+  }
+
+  /** The line in force at a time on the host's clock. */
+  private Timeline current(long hostMillis) {
+    Timeline found = timelines.get(0);
+    for (Timeline candidate : timelines) {
+      if (candidate.atHostMillis() <= hostMillis) {
+        found = candidate;
+      }
+    }
+    return found;
+  }
+
+  /** Make a command, and tell everybody. */
+  private void issue(boolean playing, long positionMillis, double speed) {
+    Timeline next = new Timeline(highestSeq + 1, playing, positionMillis, startAt(), speed);
+    accept(next);
+    publish();
+  }
+
+  /** Take a line in, if it is newer than the ones known, and make the player follow it when it starts. */
+  private boolean accept(Timeline line) {
+    if (line.seq() <= highestSeq) {
+      return false; // a copy, or an older command that arrived late
+    }
+    highestSeq = line.seq();
+    timelines.add(line);
+    if (channel.isHost() || sync.isReady()) {
+      long hostNow = hostNow();
+      Timeline inForce = current(hostNow);
+      timelines.removeIf(t -> t.atHostMillis() < inForce.atHostMillis());
+    }
+    latest = line;
+    changed("timeline", java.util.Map.of("seq", line.seq(), "playing", line.playing(), "positionMs",
+        line.positionMillis(), "speed", line.speed()));
+    long local = line.atHostMillis() - (channel.isHost() ? 0 : sync.offsetMillis());
+    clock.at(local, () -> post(() -> converge(true)));
+    return true;
+  }
+
+  private void onMessage(byte[] sender, int type, byte[] body, boolean direct) {
+    boolean fromHost = Arrays.equals(sender, channel.hostNodeId());
+    switch (type) {
+      case PartyMessages.PING -> {
+        Long t0 = PartyMessages.readPing(body);
+        if (channel.isHost() && direct && t0 != null) {
+          long now = clock.nowMillis();
+          channel.toMember(sender, PartyMessages.PONG, PartyMessages.pongBody(t0, now, now));
+        }
+      }
+      case PartyMessages.PONG -> {
+        long[] pong = PartyMessages.readPong(body);
+        if (!channel.isHost() && fromHost && direct && pong != null) {
+          sync.add(pong[0], pong[1], pong[2], clock.nowMillis());
+          offset = sync.offsetMillis();
+        }
+      }
+      case PartyMessages.SOURCE -> {
+        Source received = PartyMessages.readSource(body);
+        if (!channel.isHost() && fromHost && received != null && !received.equals(source)) {
+          source = received;
+          changed("source", java.util.Map.of("title", received.title(), "file", received.fileIndex()));
+          open(received);
+        }
+      }
+      case PartyMessages.TIMELINE -> {
+        State state = PartyMessages.readState(body);
+        if (!channel.isHost() && fromHost && state != null) {
+          policy = state.policy();
+          accept(state.timeline());
+        }
+      }
+      case PartyMessages.BUFFERING -> {
+        Boolean waiting = PartyMessages.readBuffering(body);
+        if (channel.isHost() && direct && waiting != null) {
+          setBuffering(HexFormat.of().formatHex(sender), waiting);
+        }
+      }
+      default -> LOG.debug("The watch party ignored a message of type %s", type);
+    }
+  }
+
+  private void onMemberReady(byte[] nodeId) {
+    if (!channel.isHost() || Arrays.equals(nodeId, channel.myNodeId())) {
+      return;
+    }
+    if (source != null) {
+      channel.toMember(nodeId, PartyMessages.SOURCE, PartyMessages.source(source));
+    }
+    channel.toMember(nodeId, PartyMessages.TIMELINE, PartyMessages.state(newest(), policy));
+  }
+
+  private void onHostChanged(boolean iAmHost) {
+    long old = sync.offsetMillis();
+    boolean synced = sync.isReady();
+    sync.reset();
+    offset = 0;
+    wasSynced = false;
+    buffering.clear();
+    forceNext = true;
+    if (iAmHost) {
+      // the lines are in the old host's time; they are this node's own time from now on
+      List<Timeline> rebased = new ArrayList<>();
+      for (Timeline line : timelines) {
+        rebased.add(new Timeline(line.seq(), line.playing(), line.positionMillis(),
+            synced ? line.atHostMillis() - old : line.atHostMillis(), line.speed()));
+      }
+      timelines.clear();
+      timelines.addAll(rebased);
+      Timeline from = newest();
+      issue(from.playing(), from.positionAt(startAt()), from.speed());
+    } else {
+      pingBurst();
+    }
+  }
+
+  private void publish() {
+    if (channel.isHost()) {
+      channel.toAll(PartyMessages.TIMELINE, PartyMessages.state(newest(), policy));
+    }
+  }
+
+  private void pingBurst() {
+    if (channel.isHost()) {
+      return;
+    }
+    for (int i = 0; i < SYNC_BURST; i++) {
+      clock.at(clock.nowMillis() + i * SYNC_BURST_GAP_MILLIS, () -> post(this::ping));
+    }
+  }
+
+  private void ping() {
+    if (channel.isHost() || closed) {
+      return;
+    }
+    try {
+      channel.toHost(PartyMessages.PING, PartyMessages.ping(clock.nowMillis()));
+    } catch (RoomException e) {
+      LOG.debug("A clock measurement could not be sent yet: %s", e.getMessage());
+    }
+  }
+
+  private void open(Source wanted) {
+    options.opener.execute(() -> {
+      try {
+        opener.open(wanted.locator(), wanted.fileIndex());
+        post(() -> {
+          forceNext = true;
+          converge(true);
+        });
+      } catch (Exception e) {
+        LOG.warn("The source of the watch party could not be opened: %s", e.getMessage());
+      }
+    });
+  }
+
+  private void tick() {
+    if (closed) {
+      return;
+    }
+    if (!channel.isHost() && sync.isReady() && !wasSynced) {
+      wasSynced = true;
+      forceNext = true; // the first time the clock is known the player is put where the party is
+    }
+    PlayerBackend player = backend.get();
+    if (player != null) {
+      boolean waiting = player.isBuffering();
+      if (waiting != reportedBuffering) {
+        reportedBuffering = waiting;
+        if (channel.isHost()) {
+          setBuffering(HexFormat.of().formatHex(channel.myNodeId()), waiting);
+        } else {
+          try {
+            channel.toHost(PartyMessages.BUFFERING, PartyMessages.buffering(waiting));
+          } catch (RoomException e) {
+            LOG.debug("The wait for data could not be reported: %s", e.getMessage());
+          }
+        }
+      }
+    }
+    boolean force = forceNext;
+    forceNext = false;
+    converge(force);
+  }
+
+  private void setBuffering(String member, boolean waiting) {
+    boolean changed = waiting ? buffering.add(member) : buffering.remove(member);
+    if (changed) {
+      applyPolicy();
+    }
+  }
+
+  /** The host's answer to someone waiting for data. */
+  private void applyPolicy() {
+    if (!channel.isHost() || policy != BufferingPolicy.PAUSE_ROOM) {
+      return;
+    }
+    Timeline from = newest();
+    if (!buffering.isEmpty() && from.playing() && !autoPaused) {
+      autoPaused = true;
+      issue(false, from.positionAt(startAt()), from.speed());
+    } else if (buffering.isEmpty() && autoPaused) {
+      autoPaused = false;
+      issue(true, from.positionAt(startAt()), from.speed());
+    }
+  }
+
+  /** Put the local player where the party is, and playing or paused as the party is. */
+  private void converge(boolean force) {
+    PlayerBackend player = backend.get();
+    if (player == null || !channel.isHost() && !sync.isReady()) {
+      return;
+    }
+    PlayerState state = player.state();
+    if (state == PlayerState.IDLE || state == PlayerState.LOADING || state == PlayerState.FAILED
+        || state == PlayerState.ENDED) {
+      return;
+    }
+    long hostNow = hostNow();
+    Timeline line = current(hostNow);
+    long expected = line.positionAt(hostNow);
+    long actual = player.positionMillis();
+    try {
+      if (!line.playing()) {
+        if (state == PlayerState.PLAYING) {
+          player.pause();
+        }
+        if (force || Math.abs(actual - expected) > PAUSED_TOLERANCE_MILLIS) {
+          player.seek(expected);
+        }
+        speedTo(player, line.speed());
+        return;
+      }
+      if (player.isBuffering()) {
+        return; // a laggard: it is the policy's business, and it catches up when its data arrives
+      }
+      if (state == PlayerState.PAUSED) {
+        if (force || Math.abs(actual - expected) > PAUSED_TOLERANCE_MILLIS) {
+          player.seek(expected);
+        }
+        speedTo(player, line.speed());
+        player.play();
+        return;
+      }
+      long gap = actual - expected;
+      if (force && Math.abs(gap) > PAUSED_TOLERANCE_MILLIS) {
+        player.seek(expected);
+        speedTo(player, line.speed());
+        return;
+      }
+      switch (DriftController.decide(actual, expected, line.speed())) {
+        case DriftController.Action.Seek seek -> {
+          player.seek(expected);
+          speedTo(player, line.speed());
+        }
+        case DriftController.Action.Speed speed -> speedTo(player, speed.speed());
+      }
+    } catch (PlayerException e) {
+      LOG.warn("The player could not follow the watch party: %s", e.getMessage());
+    }
+  }
+
+  private void speedTo(PlayerBackend player, double speed) throws PlayerException {
+    if (Math.abs(speed - lastSpeed) > 0.002) {
+      player.setSpeed(speed);
+      lastSpeed = speed;
+    }
+  }
+}
