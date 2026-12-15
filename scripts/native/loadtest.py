@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Run the daemon against many seeders on this machine and report its memory.
+
+A tracker and N seeders are started here (loopback only, nothing leaves the machine); the daemon downloads one torrent
+from all of them. Prints one JSON line: peers connected, seconds taken, peak resident memory (Linux), and whether the
+file came out byte for byte the same. Used by the native build in CI and by hand:
+
+  python scripts/native/loadtest.py --binary ./peernexus --peers 200 --size-mb 64
+"""
+import argparse
+import asyncio
+import hashlib
+import http.server
+import json
+import os
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+PIECE = 256 * 1024
+BLOCK = 16384
+
+
+def bencode(value):
+    if isinstance(value, int):
+        return b"i%de" % value
+    if isinstance(value, bytes):
+        return b"%d:%s" % (len(value), value)
+    if isinstance(value, str):
+        return bencode(value.encode())
+    if isinstance(value, list):
+        return b"l" + b"".join(bencode(v) for v in value) + b"e"
+    if isinstance(value, dict):
+        return b"d" + b"".join(bencode(k) + bencode(v) for k, v in sorted(value.items())) + b"e"
+    raise TypeError(type(value))
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class Seeders:
+    """N seeders in one event loop: each has its own port, all serve the same bytes."""
+
+    def __init__(self, data, info_hash, count):
+        self.data, self.info_hash, self.count = data, info_hash, count
+        self.pieces = (len(data) + PIECE - 1) // PIECE
+        self.ports = []
+        self.connections = 0
+        self.served = 0
+
+    async def handle(self, reader, writer):
+        try:
+            hello = await reader.readexactly(68)
+            if hello[28:48] != self.info_hash:
+                return
+            self.connections += 1
+            writer.write(b"\x13BitTorrent protocol" + bytes(8) + self.info_hash + os.urandom(20))
+            bits = bytearray((self.pieces + 7) // 8)
+            for i in range(self.pieces):
+                bits[i // 8] |= 0x80 >> (i % 8)
+            writer.write(struct.pack(">IB", 1 + len(bits), 5) + bytes(bits))
+            await writer.drain()
+            while True:
+                (length,) = struct.unpack(">I", await reader.readexactly(4))
+                if length == 0:
+                    continue
+                body = await reader.readexactly(length)
+                kind = body[0]
+                if kind == 2:  # interested
+                    writer.write(struct.pack(">IB", 1, 1))  # unchoke
+                elif kind == 6:  # request
+                    index, begin, size = struct.unpack(">III", body[1:13])
+                    start = index * PIECE + begin
+                    block = self.data[start:start + size]
+                    writer.write(struct.pack(">IBII", 9 + len(block), 7, index, begin) + block)
+                    self.served += len(block)
+                await writer.drain()
+        except (asyncio.IncompleteReadError, ConnectionError):
+            pass
+        finally:
+            writer.close()
+
+    async def start(self):
+        for _ in range(self.count):
+            server = await asyncio.start_server(self.handle, "127.0.0.1", 0)
+            self.ports.append(server.sockets[0].getsockname()[1])
+
+
+def serve_tracker(ports, tracker_port):
+    compact = b"".join(socket.inet_aton("127.0.0.1") + struct.pack(">H", p) for p in ports)
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = bencode({"interval": 1800, "complete": len(ports), "incomplete": 0, "peers": compact})
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", tracker_port), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def rss_kb(pid):
+    try:
+        with open(f"/proc/{pid}/status") as f:
+            for line in f:
+                if line.startswith("VmRSS"):
+                    return int(line.split()[1])
+    except OSError:
+        pass
+    return None
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--binary", required=True, help="the native executable")
+    ap.add_argument("--peers", type=int, default=200)
+    ap.add_argument("--size-mb", type=int, default=64)
+    ap.add_argument("--timeout", type=int, default=240)
+    args = ap.parse_args()
+
+    work = tempfile.mkdtemp(prefix="pn-load-")
+    data = os.urandom(args.size_mb * 1024 * 1024)
+    hashes = b"".join(hashlib.sha1(data[i:i + PIECE]).digest() for i in range(0, len(data), PIECE))
+    tracker_port = free_port()
+    info = {"name": "payload.bin", "length": len(data), "piece length": PIECE, "pieces": hashes}
+    info_hash = hashlib.sha1(bencode(info)).digest()
+    torrent = os.path.join(work, "payload.torrent")
+    with open(torrent, "wb") as f:
+        f.write(bencode({"announce": f"http://127.0.0.1:{tracker_port}/announce", "info": info}))
+
+    seeders = Seeders(data, info_hash, args.peers)
+    loop = asyncio.new_event_loop()
+    started = threading.Event()
+
+    def run_loop():
+        asyncio.set_event_loop(loop)
+        loop.run_until_complete(seeders.start())
+        started.set()
+        loop.run_forever()
+
+    threading.Thread(target=run_loop, daemon=True).start()
+    started.wait(30)
+    serve_tracker(seeders.ports, tracker_port)
+
+    out = os.path.join(work, "out")
+    os.makedirs(out)
+    config = os.path.join(work, "config.json")
+    with open(config, "w") as f:
+        json.dump({"port": free_port(), "dhtEnabled": False, "stateDirectory": os.path.join(work, "state")}, f)
+    begin = time.time()
+    proc = subprocess.Popen([args.binary, "download", torrent, out, "-c", config], cwd=work,
+                            stdout=open(os.path.join(work, "daemon.log"), "wb"), stderr=subprocess.STDOUT)
+    peak = 0
+    while proc.poll() is None and time.time() - begin < args.timeout:
+        current = rss_kb(proc.pid)
+        if current:
+            peak = max(peak, current)
+        time.sleep(0.05)
+    if proc.poll() is None:
+        proc.kill()
+    seconds = time.time() - begin
+    result = os.path.join(out, "payload.bin")
+    identical = os.path.exists(result) and open(result, "rb").read() == data
+    print(json.dumps({"peers_offered": args.peers, "peers_connected": seeders.connections,
+                      "seconds": round(seconds, 1), "peak_rss_mb": round(peak / 1024, 1) if peak else None,
+                      "identical": identical, "exit_code": proc.returncode}))
+    if not identical:
+        print(open(os.path.join(work, "daemon.log"), errors="replace").read()[-60000:], file=sys.stderr)
+    sys.exit(0 if identical else 1)
+
+
+if __name__ == "__main__":
+    main()

@@ -35,6 +35,8 @@ public final class Main {
       }
       args = new String[] {"get", link};
     }
+    com.example.jtorrent.player.PlayerFactory.setFallback(
+        com.example.jtorrent.player.JavaFxMediaBackend.asFallback());
     Cli cli = new Cli(System.out, System.err,
         launchArgs -> {
           com.example.jtorrent.logging.DiagnosticDump.installCrashHandler(java.nio.file.Path.of("diagnostics"));

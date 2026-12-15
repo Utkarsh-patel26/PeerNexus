@@ -1,0 +1,78 @@
+# =============================================================================
+# Native daemon: build the headless daemon as a native executable on Windows, macOS and Linux, run it against
+# loopback seeders, and fail on a broken transfer, a blown budget or a regression of more than 20%.
+# Budgets are in docs/native/budgets.json, per-OS baselines in docs/native/baseline.json.
+# =============================================================================
+
+name: Native daemon
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    name: Native (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux, runner: ubuntu-latest, exe: peernexus }
+          - { name: macos, runner: macos-latest, exe: peernexus }
+          - { name: windows, runner: windows-latest, exe: peernexus.exe }
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up GraalVM
+        uses: graalvm/setup-graalvm@v1
+        with:
+          java-version: "21"
+          distribution: graalvm-community
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          cache: maven
+
+      - name: Set up Python (for the checks)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Compile the classes (the daemon needs no JavaFX)
+        run: mvn -B -q compile
+
+      - name: Build the native executable
+        shell: bash
+        run: |
+          mvn -B -q dependency:build-classpath -Dmdep.outputFile=native-cp.txt -Dmdep.includeScope=runtime
+          CP=$(python - <<'PY'
+          import os
+          jars = [p for p in open("native-cp.txt").read().strip().split(os.pathsep) if "javafx" not in p.lower()]
+          print(os.pathsep.join(["target/classes"] + jars))
+          PY
+          )
+          sh scripts/native/build.sh "$CP" native-out
+          ls -la native-out
+
+      - name: Check it works and stays in budget
+        shell: bash
+        run: python scripts/native/native_check.py --binary "native-out/${{ matrix.exe }}" --os ${{ matrix.name }} --out native-result.json
+
+      - name: Keep the figures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.name }}
+          path: |
+            native-result.json
+            native-out/${{ matrix.exe }}

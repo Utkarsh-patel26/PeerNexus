@@ -1,0 +1,20 @@
+== PeerNexus bench ==
+first peer (handshake)  : 1.47 s
+first piece             : 4.48 s
+peers at  5 s           : 14
+peers at 10 s           : 29
+peers at 30 s           : 54
+peers at 60 s           : 56
+rate at  30 s (10 s avg): 9.90 MB/s
+rate at  60 s (10 s avg): 9.94 MB/s
+rate at 120 s (10 s avg): n/a
+downloaded in 90 s      : 801.4 MB (mean 8.90 MB/s)
+request queue per peer : mean 82.0, max 695
+cpu                     : 35190 ms of CPU in 90 s; rss 65 MB
+connect attempts        : 1419 tried, 322 connected, 0 timed out, 544 failed
+unchoked by peers      : 311 times by 154 peers (of 197 connected)
+trackers                : 10 asked, 10 answered (first at 1.15 s), 0 failed
+dht                     : 5 lookups, first answer at 3.21 s
+disk                    : writes=48278 mean_us=506.5 max_us=922027.0 lock_wait_ms=5819
+window                  : 90 s
+2026-12-15 12:36:01.694 [WARN ] [bench] Handshake failed with peer /125.110.94.141:16881: Read timed out
