@@ -22,7 +22,11 @@ function pick() {
   const saved = q.get('engine') ?? localStorage.getItem('peernexus.engine');
   const base = saved ?? '';
   const host = base ? new URL(base).hostname : location.hostname;
-  return { client: new Client({ base, wsUrl: `${location.protocol === 'https:' ? 'wss' : 'ws'}://${host}:${q.get('ws') ?? '8081'}/` }), demo: null };
+  const client = new Client({ base, wsUrl: `${location.protocol === 'https:' ? 'wss' : 'ws'}://${host}:${q.get('ws') ?? '8081'}/` });
+  // a password typed earlier in this tab is used from the first request, before any screen asks for anything
+  const pw = sessionStorage.getItem('peernexus.pw');
+  if (pw) client.setPassword(pw);
+  return { client, demo: null };
 }
 
 class App {
@@ -103,7 +107,8 @@ class App {
   private onEvent(e: EngineEvent) {
     if (e.type === 'state' && e.newStatus === 'COMPLETED') {
       const t = this.torrents.find((x) => x.hash === e.hash);
-      this.toast('done', `${t?.name ?? 'A download'} finished`);
+      // a share of your own is complete from the start: that is not news
+      if (!this.shares.some((x) => x.id === e.hash)) this.toast('done', `${t?.name ?? 'A download'} finished`);
       void this.refresh();
     } else if (e.type === 'torrent') void this.refresh();
   }

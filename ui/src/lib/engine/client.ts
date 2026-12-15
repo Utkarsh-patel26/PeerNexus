@@ -8,13 +8,13 @@ export class ApiError extends Error {
 export interface Transport {
   fetch: (url: string, init?: RequestInit) => Promise<Response>;
   /** Open the event stream; returns a function that closes it. `onClose` runs when the stream ends for any reason. */
-  socket: (url: string, on: { open: () => void; message: (e: EngineEvent) => void; close: () => void }) => () => void;
+  socket: (url: string, on: { open: () => void; message: (e: EngineEvent) => void; close: () => void }, protocols?: string[]) => () => void;
 }
 
 export const browserTransport: Transport = {
   fetch: (url, init) => fetch(url, init),
-  socket(url, on) {
-    const ws = new WebSocket(url);
+  socket(url, on, protocols) {
+    const ws = protocols?.length ? new WebSocket(url, protocols) : new WebSocket(url);
     ws.onopen = () => on.open();
     ws.onmessage = (m) => { try { on.message(JSON.parse(String(m.data))); } catch { /* a frame that is not JSON is ignored */ } };
     ws.onclose = () => on.close();
@@ -35,6 +35,8 @@ export class Client {
   private listeners = new Set<(c: Connection) => void>();
   private events = new Set<(e: EngineEvent) => void>();
   private auth: string | null = null;
+  /** What the event stream sends in place of a header: `pn-basic.` and user:password in base64url (UTF-8). */
+  private streamToken: string | null = null;
   private closeSocket: (() => void) | null = null;
   private retry: ReturnType<typeof setTimeout> | null = null;
   private stopped = true;
@@ -61,7 +63,10 @@ export class Client {
 
   /** Sign in: the daemon wants HTTP Basic (user "admin"); an empty password means it asks for nothing. */
   setPassword(password: string) {
-    this.auth = password ? `Basic ${btoa(`admin:${password}`)}` : null;
+    const bytes = new TextEncoder().encode(`admin:${password}`);
+    const binary = String.fromCharCode(...bytes);
+    this.auth = password ? `Basic ${btoa(binary)}` : null;
+    this.streamToken = password ? `pn-basic.${btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}` : null;
     if (this.connection === 'locked') this.set('connecting');
   }
 
@@ -119,7 +124,7 @@ export class Client {
         this.nextRetryIn = Math.ceil(wait / 1000);
         this.retry = this.timers.set(() => { this.retry = null; this.connect(); }, wait);
       }
-    });
+    }, this.streamToken ? [this.streamToken] : []);
   }
 
   /** Try again right now (the banner's button). */

@@ -33,6 +33,18 @@ public class HeadlessServer {
      * @param store where changed settings are saved
      */
     public HeadlessServer(Config config, ConfigStore store) {
+        this(config, store, null, null);
+    }
+
+    /**
+     * Create a server that also serves the browser interface and may listen on one address only.
+     *
+     * @param config settings in use
+     * @param store where changed settings are saved
+     * @param uiDirectory folder of the built interface, null to serve the API only
+     * @param bindAddress address to listen on, null for every address
+     */
+    public HeadlessServer(Config config, ConfigStore store, java.nio.file.Path uiDirectory, String bindAddress) {
         this.config = config;
         this.services = AppServices.create(store, config);
         this.sessionManager = services.sessions();
@@ -53,6 +65,12 @@ public class HeadlessServer {
 
         this.webServer = new WebServer(config, router, authManager, sessionManager::getAllSessions);
         this.webServer.setHealth(this::subsystems);
+        if (bindAddress != null) {
+            this.webServer.setBindAddress(bindAddress);
+        }
+        if (uiDirectory != null) {
+            this.webServer.setUiDirectory(uiDirectory);
+        }
     }
 
     public void start() throws Exception {
@@ -139,6 +157,9 @@ public class HeadlessServer {
 
         com.example.jtorrent.cli.LaunchOptions.apply(config, java.util.List.of(args));
 
-        new HeadlessServer(config, store).start();
+        java.util.List<String> options = java.util.List.of(args);
+        java.nio.file.Path ui = LaunchOptionsValue.of(options, "--ui-dir") == null ? null
+                : java.nio.file.Paths.get(LaunchOptionsValue.of(options, "--ui-dir"));
+        new HeadlessServer(config, store, ui, LaunchOptionsValue.of(options, "--bind")).start();
     }
 }

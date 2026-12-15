@@ -48,7 +48,8 @@ public final class Cli {
     }
 
     private static final Set<String> SERVE_VALUE_OPTIONS = Set.of("--config", "-c", "--port", "--ws-port",
-            "--stream-port", "--password", "--download-dir", "-o", "--output", "--max-upload", "--max-download");
+            "--stream-port", "--password", "--download-dir", "-o", "--output", "--max-upload", "--max-download", "--ui-dir",
+            "--bind");
     private static final Set<String> RELAY_VALUE_OPTIONS = Set.of("--config", "-c", "--bind", "--tcp-port",
             "--udp-port", "--http-port", "--ws-port", "--tls-keystore");
     private static final Set<String> GUI_VALUE_OPTIONS = Set.of("--config", "-c", "-o", "--output", "--max-upload",
@@ -1183,6 +1184,8 @@ public final class Cli {
                 "  --port <port>                    REST API port (default 8080)",
                 "  --ws-port <port>                 WebSocket port (default 8081)",
                 "  --password <text>                Web password",
+                "  --ui-dir <dir>                   Also serve the browser interface from this folder at /",
+                "  --bind <address>                 Listen on this address only (127.0.0.1: this computer only)",
                 "  --download-dir <dir>             Same as --output");
     }
 }

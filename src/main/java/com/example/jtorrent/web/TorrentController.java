@@ -37,15 +37,62 @@ public class TorrentController {
                 return JsonResponse.success(Map.of("hash", received, "status", "added"));
             }
 
+            if (request.get("torrentBase64") instanceof String encoded && !encoded.isEmpty()) {
+                input = saveUpload(encoded);
+            }
+
             if (input == null || input.isEmpty()) {
                 return JsonResponse.error("Missing input parameter");
             }
 
+            if (Boolean.TRUE.equals(request.get("chooseFiles"))) {
+                // wait for the choice of files: the torrent starts, and holds once the list of files is known
+                String held = sessionManager.addTorrent(input, outputDir, session -> session.holdForFileSelection(true));
+                boolean magnet = input.startsWith("magnet:");
+                sessionManager.remember(held, new com.example.jtorrent.persistence.DownloadList.Entry(
+                        magnet ? "magnet" : "file",
+                        magnet ? input : java.nio.file.Path.of(input).toAbsolutePath().toString(),
+                        java.nio.file.Path.of(outputDir).toAbsolutePath().toString()));
+                sessionManager.startTorrent(held);
+                return JsonResponse.success(Map.of("hash", held, "status", "added"));
+            }
             String hash = sessionManager.addTorrent(input, outputDir);
             return JsonResponse.success(Map.of("hash", hash, "status", "added"));
         } catch (Exception e) {
             return JsonResponse.error(e.getMessage());
         }
+    }
+
+    /** The largest .torrent file taken from a browser: a real one is a few hundred kilobytes at most. */
+    private static final int MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
+
+    /**
+     * Keep a .torrent file sent by the browser in the state directory, so the torrent is added from a file that is
+     * still there after a restart.
+     *
+     * @param encoded the file in base64
+     * @return the path of the saved file
+     * @throws Exception when the text is not base64, the file is too large or it is not a torrent
+     */
+    private String saveUpload(String encoded) throws Exception {
+        if (encoded.length() > MAX_UPLOAD_BYTES * 4L / 3 + 8) {
+            throw new IllegalArgumentException("The .torrent file is too large (the limit is 4 MB)");
+        }
+        byte[] bytes;
+        try {
+            bytes = java.util.Base64.getDecoder().decode(encoded.replaceAll("\\s", ""));
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("The .torrent file must be sent as base64 text");
+        }
+        if (bytes.length > MAX_UPLOAD_BYTES) {
+            throw new IllegalArgumentException("The .torrent file is too large (the limit is 4 MB)");
+        }
+        com.example.jtorrent.parser.TorrentFile torrent = com.example.jtorrent.parser.TorrentFile.parse(bytes);
+        java.nio.file.Path folder = java.nio.file.Path.of(sessionManager.getConfig().getStateDirectory(), "uploads");
+        java.nio.file.Files.createDirectories(folder);
+        java.nio.file.Path file = folder.resolve(torrent.infoHashHex() + ".torrent");
+        java.nio.file.Files.write(file, bytes);
+        return file.toString();
     }
 
     public String remove(String hash) {

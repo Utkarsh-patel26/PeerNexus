@@ -53,7 +53,6 @@
   $effect(() => { const q = new URLSearchParams(location.search).get('link'); if (q) { history.replaceState(null, '', location.pathname); location.hash = `#/incoming?link=${encodeURIComponent(q)}`; } });
   // First run: ask three questions once
   $effect(() => { if (!app.isDemo && !localStorage.getItem('peernexus.setup') && app.loaded && app.torrents.length === 0 && current.name === 'dashboard') location.hash = '#/setup'; });
-  $effect(() => { const pw = sessionStorage.getItem('peernexus.pw'); if (pw) app.client.setPassword(pw); });
 
   const nav = $derived(
     SECTIONS.includes(current.name) ? current.name

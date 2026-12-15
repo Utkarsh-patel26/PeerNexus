@@ -199,6 +199,18 @@ jobs:
           path: target/jtorrent-gui.jar
           retention-days: 30
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: The interface against the real daemon (page, password, adding a .torrent, saving a setting)
+        working-directory: ui
+        env:
+          PEERNEXUS_JAR: ${{ github.workspace }}/target/jtorrent-gui.jar
+        run: npm ci && npm run build && npm run e2e
+
       - name: Generate SBOM
         run: mvn cyclonedx:makeAggregateBom -B -q
 

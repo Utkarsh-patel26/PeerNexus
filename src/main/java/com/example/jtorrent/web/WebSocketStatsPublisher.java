@@ -30,6 +30,8 @@ public class WebSocketStatsPublisher {
     private final ExecutorService executor = Executors.newCachedThreadPool();
     private final AtomicBoolean running = new AtomicBoolean(false);
     private ServerSocket serverSocket;
+    private volatile java.net.InetAddress bindAddress;
+    private volatile AuthManager access;
     private Thread acceptThread;
 
     public WebSocketStatsPublisher(int port) {
@@ -51,6 +53,25 @@ public class WebSocketStatsPublisher {
         EventBus.getInstance().subscribe(TorrentStateChangedEvent.class, stateListener);
         EventBus.getInstance().subscribe(DhtStatsEvent.class, dhtListener);
         EventBus.getInstance().subscribe(com.example.jtorrent.events.RoomActivityEvent.class, roomListener);
+    }
+
+    /**
+     * Listen on one address only. Call before {@link #start()}.
+     *
+     * @param address the address, null for every address
+     */
+    void setBindAddress(java.net.InetAddress address) {
+        this.bindAddress = address;
+    }
+
+    /**
+     * Ask for the web password on every connection. A browser cannot add a header to a WebSocket, so it sends the
+     * credentials as the sub-protocol {@code pn-basic.<user:password in base64url>}, which the reply repeats.
+     *
+     * @param auth checks the credentials; with no password set every client is let in
+     */
+    void setAccess(AuthManager auth) {
+        this.access = auth;
     }
 
     /**
@@ -77,7 +98,7 @@ public class WebSocketStatsPublisher {
         }
 
         try {
-            serverSocket = new ServerSocket(port);
+            serverSocket = new ServerSocket(port, 50, bindAddress);
             acceptThread = new Thread(this::acceptLoop, "WebSocket-Accept");
             acceptThread.setDaemon(true);
             acceptThread.start();
@@ -132,7 +153,12 @@ public class WebSocketStatsPublisher {
     private void handleConnection(Socket socket) {
         try {
             String response = handshakeResponse(socket);
-            if (response != null) {
+            if (response != null && !response.startsWith("HTTP/1.1 101")) {
+                // a refusal is sent and the connection closed; it is never registered for the broadcasts
+                socket.getOutputStream().write(response.getBytes(StandardCharsets.UTF_8));
+                socket.getOutputStream().flush();
+                socket.close();
+            } else if (response != null) {
                 WebSocketConnection conn = new WebSocketConnection(socket);
                 // registered before the reply is written, both under the lock every broadcast takes: a client that
                 // has read the reply gets every later frame, and no frame can come before the reply
@@ -160,12 +186,52 @@ public class WebSocketStatsPublisher {
         if (key == null)
             return null;
 
+        // a page from another site may not read what this computer downloads
+        if (!Origins.sameHost(header(request, "origin"), header(request, "host"))) {
+            return refusal("403 Forbidden");
+        }
+        String offered = header(request, "sec-websocket-protocol");
+        String chosen = null;
+        AuthManager auth = access;
+        if (auth != null) {
+            String basic = null;
+            for (String protocol : offered == null ? new String[0] : offered.split("\\s*,\\s*")) {
+                if (protocol.startsWith("pn-basic.")) {
+                    chosen = protocol;
+                    try {
+                        basic = "Basic " + Base64.getEncoder().encodeToString(Base64.getUrlDecoder().decode(protocol.substring(9)));
+                    } catch (IllegalArgumentException e) {
+                        basic = null;
+                    }
+                }
+            }
+            if (!auth.authenticate(basic)) {
+                return refusal("401 Unauthorized");
+            }
+        }
+
         String acceptKey = generateAcceptKey(key);
         String response = "HTTP/1.1 101 Switching Protocols\r\n" +
                 "Upgrade: websocket\r\n" +
                 "Connection: Upgrade\r\n" +
+                (chosen == null ? "" : "Sec-WebSocket-Protocol: " + chosen + "\r\n") +
                 "Sec-WebSocket-Accept: " + acceptKey + "\r\n\r\n";
         return response;
+    }
+
+    private static String refusal(String status) {
+        return "HTTP/1.1 " + status + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    }
+
+    /** Value of a request header, null when absent. */
+    private static String header(String request, String name) {
+        String prefix = name + ":";
+        for (String line : request.split("\r\n")) {
+            if (line.toLowerCase(java.util.Locale.ROOT).startsWith(prefix)) {
+                return line.substring(prefix.length()).trim();
+            }
+        }
+        return null;
     }
 
     private String extractWebSocketKey(String request) {

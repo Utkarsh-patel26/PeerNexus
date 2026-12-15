@@ -12,6 +12,7 @@ function fake() {
   const answers: (Response | Error)[] = [];
   let sock: { open: () => void; message: (e: EngineEvent) => void; close: () => void } | null = null;
   let sockets = 0;
+  const protocols: string[][] = [];
   const transport: Transport = {
     async fetch(url, init) {
       calls.push({ url, init });
@@ -19,14 +20,14 @@ function fake() {
       if (a instanceof Error) throw a;
       return a ?? json({ success: true, data: null });
     },
-    socket(_url, on) { sock = on; sockets++; return () => { sock = null; }; }
+    socket(_url, on, offered) { sock = on; sockets++; protocols.push(offered ?? []); return () => { sock = null; }; }
   };
   const timers: { fn: () => void; ms: number }[] = [];
   const clock = {
     set: ((fn: () => void, ms: number) => { timers.push({ fn, ms }); return timers.length; }) as unknown as typeof setTimeout,
     clear: (() => {}) as unknown as typeof clearTimeout
   };
-  return { transport, calls, answers, timers, clock, socket: () => sock!, sockets: () => sockets };
+  return { transport, calls, answers, timers, clock, socket: () => sock!, sockets: () => sockets, protocols };
 }
 
 describe('engine client', () => {
@@ -105,6 +106,20 @@ describe('engine client', () => {
     expect(c.connection).toBe('online');
     f.socket().close();
     expect(f.timers.at(-1)!.ms).toBe(500);
+  });
+
+  it('sends the password to the event stream as a sub-protocol, since a page cannot add a header to a WebSocket', () => {
+    const f = fake();
+    const c = new Client({ wsUrl: 'ws://x:8081/', transport: f.transport, timers: f.clock });
+    c.connect();
+    expect(f.protocols[0]).toEqual([]);
+    c.close();
+    c.setPassword('p/w?é');
+    c.connect();
+    // admin:p/w?é in base64url, no padding
+    const bytes = new TextEncoder().encode('admin:p/w?é');
+    const expected = btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    expect(f.protocols[1]).toEqual(['pn-basic.' + expected]);
   });
 
   it('passes frames to listeners and stops trying after close()', () => {

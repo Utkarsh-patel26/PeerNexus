@@ -318,6 +318,13 @@ java -XX:MaxRAMPercentage=75.0 \
      -jar target/jtorrent-gui.jar serve
 ```
 
+**The browser interface.** Build `ui/` (`npm ci && npm run build`) and give the folder to the server; the page is then served at `/`, on the same address as the API, so it needs no cross-site permission:
+```bash
+java -jar target/jtorrent-gui.jar serve --ui-dir ui/dist --bind 127.0.0.1
+# open http://127.0.0.1:8080/ and enter the web password
+```
+`--bind 127.0.0.1` makes the REST API and the WebSocket reachable from this computer only. The API refuses a request that carries an `Origin` from another site (403), and the WebSocket takes the password as the sub-protocol `pn-basic.<admin:password in base64url>`, since a page cannot add a header to a WebSocket. A `.torrent` file chosen in the page is sent as `torrentBase64` in `POST /api/torrents` (4 MB at most) and kept in `<stateDirectory>/uploads`; `"chooseFiles": true` makes the torrent wait for `POST /api/torrents/{hash}/files/confirm`.
+
 **Check the REST API:**
 ```bash
 curl http://localhost:8080/api/stats
@@ -1004,6 +1011,8 @@ Options (serve only):
   --port <port>                    REST API port (default 8080)
   --ws-port <port>                 WebSocket port (default 8081)
   --password <text>                Web password
+  --ui-dir <dir>                   Also serve the browser interface from this folder at /
+  --bind <address>                 Listen on this address only (127.0.0.1: this computer only)
   --download-dir <dir>             Same as --output
 ```
 
