@@ -2,7 +2,7 @@
   import { theme } from '../theme.svelte';
   import { fx } from '../fx.svelte';
   import { dryBrush, rng, skyline, splatter } from '../art';
-  import { Scene, type SceneKind } from '../canvas';
+  import { CAPS, cloudStrip, petalTile, rainTile } from '../tiles';
 
   // Static pictures, generated once from fixed seeds.
   const r = rng(11);
@@ -12,35 +12,60 @@
   const near = skyline(rng(9), 1700, 90, 250, 0.32);
   const lit = ['', 'var(--accent)', 'var(--accent2)', '#ffd84a'];
 
-  const kind = $derived<SceneKind | null>(theme.current.art === 'city' ? 'rain' : theme.current.art === 'dusk' ? 'petals' : theme.current.art === 'sky' ? 'clouds' : null);
-
-  let canvas = $state<HTMLCanvasElement>();
-  let scene: Scene | undefined;
-
-  function colors() {
-    const s = getComputedStyle(document.documentElement);
-    return { a: s.getPropertyValue('--accent').trim(), b: s.getPropertyValue('--accent2').trim() };
-  }
-
+  // Moving art is a tile drawn once and then shifted by CSS (transform only, on the GPU). Redrawn only when the slider or theme changes.
+  let tiles = $state<{ rain: string[]; petals: string[]; clouds: string[] }>({ rain: [], petals: [], clouds: [] });
   $effect(() => {
-    const el = canvas;
-    const k = kind;
-    if (!el || !k) return;
-    const s = new Scene(el, k, () => fx.level, colors, () => window.scrollY);
-    scene = s;
-    const onResize = () => { s.resize(); if (!fx.motion) s.drawStill(); };
-    window.addEventListener('resize', onResize);
-    const off = fx.on('complete', ({ x, y }) => k === 'petals' && fx.motion && s.burst(x, y));
-    return () => { s.stop(); window.removeEventListener('resize', onResize); off(); scene = undefined; };
+    const art = theme.current.art;
+    const level = fx.level;
+    const c = theme.current.colors;
+    const timer = setTimeout(() => {
+      tiles =
+        art === 'city' ? { rain: [rainTile(3, level, c.accent, 0.5, 20), rainTile(8, level, c.accent2, 0.65, 34)], petals: [], clouds: [] }
+        : art === 'dusk' ? { rain: [], petals: [petalTile(5, level, [c.accent, c.accent2]), petalTile(9, level, [c.accent2, c.accent])], clouds: [] }
+        : art === 'sky' ? { rain: [], petals: [], clouds: [cloudStrip(2, level, 1.5), cloudStrip(4, level, 1.1), cloudStrip(6, level, 0.8)] }
+        : { rain: [], petals: [], clouds: [] };
+    }, 120);
+    return () => clearTimeout(timer);
   });
 
-  // Run only while motion is allowed: a hidden window, a reduced-motion request, or a slider at 0 stops the loop and leaves one still frame.
+  // Parallax for the sky: one custom property, set when the page scrolls.
   $effect(() => {
-    const s = scene;
-    void kind; void canvas;
-    if (!s) return;
-    if (fx.motion) s.start();
-    else { s.stop(); s.drawStill(); }
+    if (theme.current.art !== 'sky') return;
+    let pending = false;
+    const onScroll = () => {
+      if (pending) return;
+      pending = true;
+      requestAnimationFrame(() => { pending = false; document.documentElement.style.setProperty('--sy', String(window.scrollY)); });
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  });
+
+  // A burst of petals when a download finishes: at most CAPS.burst short-lived elements, animated by transform and opacity.
+  let burstHost = $state<HTMLDivElement>();
+  $effect(() => {
+    const host = burstHost;
+    if (!host) return;
+    return fx.on('complete', ({ x, y }) => {
+      if (!fx.motion) return;
+      const room = CAPS.burst - host.childElementCount;
+      for (let i = 0; i < Math.max(0, room); i++) {
+        const el = document.createElement('i');
+        el.className = 'petal';
+        el.style.left = `${x}px`;
+        el.style.top = `${y}px`;
+        host.appendChild(el);
+        const angle = -Math.PI / 2 + (Math.random() - 0.5) * 2.4;
+        const dist = 120 + Math.random() * 260;
+        const dx = Math.cos(angle) * dist;
+        const dy = Math.sin(angle) * dist;
+        const spin = (Math.random() - 0.5) * 540;
+        el.animate(
+          [{ transform: 'translate(0,0) rotate(0deg)', opacity: 1 }, { transform: `translate(${dx}px, ${dy + 160}px) rotate(${spin}deg)`, opacity: 0 }],
+          { duration: 1800 + Math.random() * 900, easing: 'cubic-bezier(0.15, 0.7, 0.35, 1)', fill: 'forwards' }
+        ).onfinish = () => el.remove();
+      }
+    });
   });
 </script>
 
@@ -82,7 +107,7 @@
       {/each}
     </svg>
     {#each [0, 1, 2] as kind}
-      <svg class="art signs signs-{kind}" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMax slice">
+      <svg class="art signs signs-{kind}" data-flicker={kind + 1} viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMax slice">
         <defs><filter id={`glow${kind}`} x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3.2" result="b" /><feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge></filter></defs>
         {#each [{ b: far, o: 0.9 }, { b: near, o: 1 }] as layer}
           {#each layer.b.filter((x) => x.sign === kind) as bld}
@@ -95,7 +120,7 @@
         {/each}
       </svg>
     {/each}
-    <canvas bind:this={canvas} class="layer rain"></canvas>
+    {#each tiles.rain as url, i}<div class="fx-layer rain rain-{i}" data-cycle="4" data-dx="-240" data-dy="1200" style={`background-image:url(${url})`}></div>{/each}
   {:else if theme.current.art === 'dusk'}
     <svg class="art dusk" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
       <defs>
@@ -119,8 +144,9 @@
         <g transform={`translate(${x} ${y})`}>{#each [0, 72, 144, 216, 288] as a}<ellipse cx="0" cy="-8" rx="5.5" ry="9" fill="var(--accent)" opacity="0.9" transform={`rotate(${a})`} />{/each}<circle r="3" fill="var(--accent2)" /></g>
       {/each}
     </svg>
-    <canvas bind:this={canvas} class="layer petals"></canvas>
+    {#each tiles.petals as url, i}<div class="fx-layer petals petals-{i}" data-cycle={i ? 32 : 26} data-dx="640" data-dy={i ? 1280 : 640} style={`background-image:url(${url})`}></div>{/each}
     <div class="bloom"></div>
+    <div class="burst" bind:this={burstHost}></div>
   {:else if theme.current.art === 'manga'}
     <svg class="art manga" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
       <defs>
@@ -136,7 +162,7 @@
     </svg>
   {:else if theme.current.art === 'sky'}
     <div class="art sky"><div class="sun"></div></div>
-    <canvas bind:this={canvas} class="layer clouds"></canvas>
+    {#each tiles.clouds as url, i}<div class="cloud-par cp-{i}"><div class="fx-layer cloud cloud-{i}" data-cycle={[320, 240, 180][i]} data-every="4" data-dx="1600" data-dy="0" style={`background-image:url(${url})`}></div></div>{/each}
   {:else}
     <div class="art crt"></div>
   {/if}

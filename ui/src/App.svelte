@@ -15,6 +15,7 @@
   import Design from './screens/Design.svelte';
   import { theme } from './lib/theme.svelte';
   import { fx } from './lib/fx.svelte';
+  import { startAmbient } from './lib/ambient';
 
   /** `#/torrent/a1`, `#/add`, ... ; the design guide is a developer route, not in the navigation and not in a release build. */
   function parse() {
@@ -27,6 +28,7 @@
   let current = $state(parse());
   $effect(() => theme.apply());
   $effect(() => fx.apply());
+  $effect(() => (fx.motion ? startAmbient() : undefined));
   $effect(() => {
     const onHash = () => (current = parse());
     window.addEventListener('hashchange', onHash);

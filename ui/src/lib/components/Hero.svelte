@@ -24,13 +24,13 @@
         <defs><filter id="heroGlow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="4" result="b" /><feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge></filter></defs>
         {#each strip as b}<g transform={`translate(${b.x} ${200 - b.h})`}><rect width={b.w} height={b.h + 4} fill="#05061a" opacity="0.8" />{#each b.windows as w}{#if w.lit}<rect x={w.x} y={w.y} width="4" height="5" fill={litColor[w.lit]} />{/if}{/each}</g>{/each}
       </svg>
-      <svg class="sign-layer a" viewBox="0 0 900 200" preserveAspectRatio="xMaxYMid slice">
+      <svg class="sign-layer a" data-flicker="7" viewBox="0 0 900 200" preserveAspectRatio="xMaxYMid slice">
         <defs><filter id="heroGlow2" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="4" result="b" /><feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge></filter></defs>
         <g filter="url(#heroGlow2)" fill="none" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" transform="translate(770 100) scale(0.8)">
           <path d="M0,-52 L45,-26 L45,26 L0,52 L-45,26 L-45,-26Z" stroke="var(--accent2)" /><path d="M-18,16 L0,-20 L18,16 M-10,6 H10" stroke="var(--accent)" />
         </g>
       </svg>
-      <svg class="sign-layer b" viewBox="0 0 900 200" preserveAspectRatio="xMaxYMid slice">
+      <svg class="sign-layer b" data-flicker="8" viewBox="0 0 900 200" preserveAspectRatio="xMaxYMid slice">
         <g filter="url(#heroGlow2)" fill="none" stroke="var(--accent)" stroke-width="3" stroke-linecap="round"><path d="M560,40 H640 M560,60 H620 M560,80 H650" /></g>
       </svg>
     {:else if art === 'dusk'}
@@ -66,7 +66,7 @@
   </div>
   <div class="hero-copy">
     {#if kicker}<div class="kicker">{kicker}</div>{/if}
-    <h1 class="hero-title"><span>{title}</span></h1>
+    <h1 class="hero-title" data-cursor="on"><span>{title}</span></h1>
     {#if sub}<p class="hero-sub">{sub}</p>{/if}
   </div>
   {#if actions}<div class="hero-actions">{@render actions()}</div>{/if}
