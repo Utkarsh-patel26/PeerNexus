@@ -22,7 +22,6 @@ import javafx.util.Duration;
  */
 public final class JavaFxMediaBackend implements PlayerBackend {
 
-  private static final Set<String> SUPPORTED = Set.of("mp4", "m4v", "mp3", "wav", "aac", "m4a", "aif", "aiff");
   private static final long LOAD_SECONDS = 60;
 
   private final CopyOnWriteArrayList<Consumer<PlayerEvent>> listeners = new CopyOnWriteArrayList<>();
@@ -38,7 +37,26 @@ public final class JavaFxMediaBackend implements PlayerBackend {
    * @return true for the formats it handles
    */
   public static boolean supports(String fileName) {
-    return SUPPORTED.contains(PlayableFiles.extension(fileName));
+    return PlayableFiles.builtInPlayerSupports(fileName);
+  }
+
+  /**
+   * This player as the fallback the window application registers with {@link PlayerFactory}.
+   *
+   * @return the fallback
+   */
+  public static FallbackPlayer asFallback() {
+    return new FallbackPlayer() {
+      @Override
+      public boolean running() {
+        return toolkitRunning();
+      }
+
+      @Override
+      public PlayerBackend create() {
+        return new JavaFxMediaBackend();
+      }
+    };
   }
 
   /**

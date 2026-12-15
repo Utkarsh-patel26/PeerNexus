@@ -1,0 +1,21 @@
+== PeerNexus bench ==
+first peer (handshake)  : 2.49 s
+first piece             : 5.01 s
+peers at  5 s           : 13
+peers at 10 s           : 25
+peers at 30 s           : 53
+peers at 60 s           : 57
+rate at  30 s (10 s avg): 10.07 MB/s
+rate at  60 s (10 s avg): 10.00 MB/s
+rate at 120 s (10 s avg): n/a
+downloaded in 90 s      : 803.4 MB (mean 8.93 MB/s)
+request queue per peer : mean 86.4, max 500
+cpu                     : 32980 ms of CPU in 90 s; rss 59 MB
+connect attempts        : 1634 tried, 277 connected, 0 timed out, 643 failed
+unchoked by peers      : 237 times by 136 peers (of 147 connected)
+trackers                : 12 asked, 4 answered (first at 10.21 s), 8 failed
+dht                     : 6 lookups, first answer at 3.28 s
+disk                    : writes=48467 mean_us=528.8 max_us=2377946.1 lock_wait_ms=5554
+window                  : 90 s
+2026-12-15 12:27:36.595 [INFO ] [bench] Handshake successful with peer: /81.187.66.57:6881, amChoking=true, peerChoking=true
+2026-12-15 12:27:36.888 [INFO ] [bench] Peer /81.187.66.57:6881 is a SEEDER (has all 15566 pieces)

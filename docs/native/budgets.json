@@ -1,0 +1,5 @@
+{
+  "startup_ms": 300,
+  "idle_rss_mb": 50,
+  "load_rss_mb": 150
+}
