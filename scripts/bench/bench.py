@@ -88,7 +88,7 @@ def log_free(text):
     return text[marker:] if marker >= 0 else "(the bench command printed no summary)\n"
 
 
-def run_peernexus(jar, torrent, seconds, out_dir, n, jfr):
+def run_peernexus(jar, torrent, seconds, out_dir, n, jfr, native=None):
     work = tempfile.mkdtemp(prefix="pn-bench-")
     for sub in ("dl", "cfg", "out"):
         os.makedirs(os.path.join(work, sub))
@@ -96,12 +96,19 @@ def run_peernexus(jar, torrent, seconds, out_dir, n, jfr):
     opts = "-Xmx512m"
     if jfr:
         opts += f" -XX:StartFlightRecording=filename=/out/pn-{n}.jfr,settings=profile,dumponexit=true"
-    cmd = ["docker", "run", "--rm", "--name", name, "-p", "6881:6881", "-p", "6881:6881/udp",
-           "-v", f"{os.path.abspath(jar)}:/app/app.jar:ro", "-v", f"{os.path.abspath(torrent)}:/t.torrent:ro",
-           "-v", f"{work}/dl:/dl", "-v", f"{work}/cfg:/cfg", "-v", f"{work}/out:/out", "-w", "/cfg",
-           "-e", f"JAVA_TOOL_OPTIONS={opts}", JRE_IMAGE, "java", "-jar", "/app/app.jar", "bench", "/t.torrent",
-           "--seconds", str(seconds), "--csv", "/out/pn.csv", "--timeline", "/out/pn-timeline.csv",
-           "-o", "/dl", "-c", "/cfg/config.json"]
+    bench_args = ["bench", "/t.torrent", "--seconds", str(seconds), "--csv", "/out/pn.csv", "--timeline",
+                  "/out/pn-timeline.csv", "-o", "/dl", "-c", "/cfg/config.json"]
+    common = ["docker", "run", "--rm", "--name", name, "-p", "6881:6881", "-p", "6881:6881/udp",
+              "-v", f"{os.path.abspath(torrent)}:/t.torrent:ro", "-v", f"{work}/dl:/dl", "-v", f"{work}/cfg:/cfg",
+              "-v", f"{work}/out:/out", "-w", "/cfg"]
+    if native:
+        # the native executable in a plain Linux image; the resident set of the process is sampled once a second
+        script = ("/app/peernexus " + " ".join(bench_args) + " & P=$!; while kill -0 $P 2>/dev/null; do "
+                  "grep VmRSS /proc/$P/status | tr -s ' ' | cut -d' ' -f2 >> /out/rss-kb.txt; sleep 1; done; wait $P")
+        cmd = common + ["-v", f"{os.path.abspath(native)}:/app/peernexus:ro", "ubuntu:24.04", "sh", "-c", script]
+    else:
+        cmd = common + ["-v", f"{os.path.abspath(jar)}:/app/app.jar:ro", "-e", f"JAVA_TOOL_OPTIONS={opts}",
+                        JRE_IMAGE, "java", "-jar", "/app/app.jar"] + bench_args
     stats, stop = [], threading.Event()
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
                             errors="replace")
@@ -116,6 +123,8 @@ def run_peernexus(jar, torrent, seconds, out_dir, n, jfr):
     shutil.copy(f"{work}/out/pn-timeline.csv", f"{out_dir}/peernexus-{n}-timeline.csv")
     if jfr and os.path.exists(f"{work}/out/pn-{n}.jfr"):
         shutil.copy(f"{work}/out/pn-{n}.jfr", f"{out_dir}/peernexus-{n}.jfr")
+    if os.path.exists(f"{work}/out/rss-kb.txt"):
+        shutil.copy(f"{work}/out/rss-kb.txt", f"{out_dir}/peernexus-{n}-rss-kb.txt")
     with open(f"{out_dir}/peernexus-{n}-summary.txt", "w", encoding="utf-8") as f:
         f.write(log_free(output))
     with open(f"{out_dir}/peernexus-{n}-docker.csv", "w", newline="", encoding="utf-8") as f:
@@ -216,12 +225,13 @@ def run_qbit(torrent, seconds, out_dir, n):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--jar", required=True)
+    ap.add_argument("--jar", default="")
     ap.add_argument("--torrent", required=True, help="a .torrent file of a legal public torrent")
     ap.add_argument("--runs", type=int, default=3)
     ap.add_argument("--seconds", type=int, default=120)
     ap.add_argument("--out", required=True)
     ap.add_argument("--clients", default="peernexus,qbittorrent")
+    ap.add_argument("--native", default="", help="run this native executable instead of the jar")
     ap.add_argument("--jfr", action="store_true", help="record a Java Flight Recorder profile of each PeerNexus run")
     ap.add_argument("--reference-url", default="", help="an HTTPS URL of a big file, to measure the link's plain speed")
     args = ap.parse_args()
@@ -236,7 +246,7 @@ def main():
         for client in clients:
             print(f"run {n}/{args.runs}: {client}", flush=True)
             if client == "peernexus":
-                run_peernexus(args.jar, args.torrent, args.seconds, args.out, n, args.jfr)
+                run_peernexus(args.jar, args.torrent, args.seconds, args.out, n, args.jfr, args.native or None)
             elif client == "qbittorrent":
                 run_qbit(args.torrent, args.seconds, args.out, n)
             time.sleep(5)

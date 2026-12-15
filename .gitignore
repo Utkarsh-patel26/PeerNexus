@@ -87,3 +87,9 @@ test-integration/test-data/seed-data/incomplete/
 
 # Coverage and reports (CI artifacts only)
 *.exec
+
+# UI
+ui/node_modules/
+ui/dist/
+src-tauri/target/
+src-tauri/gen/

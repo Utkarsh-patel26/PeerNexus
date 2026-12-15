@@ -37,6 +37,17 @@ public final class PlayerFactory {
   private PlayerFactory() {
   }
 
+  private static volatile FallbackPlayer fallback;
+
+  /**
+   * Register the player used when mpv is missing (the window application does; the headless program has none).
+   *
+   * @param player the fallback, or null for none
+   */
+  public static void setFallback(FallbackPlayer player) {
+    fallback = player;
+  }
+
   /**
    * Decide which player to use.
    *
@@ -50,12 +61,12 @@ public final class PlayerFactory {
       return new Decision(Kind.MPV, "");
     }
     String extension = PlayableFiles.extension(fileName).toUpperCase(Locale.ROOT);
-    if (javaFxAvailable && JavaFxMediaBackend.supports(fileName)) {
+    if (javaFxAvailable && PlayableFiles.builtInPlayerSupports(fileName)) {
       return new Decision(Kind.FALLBACK, "mpv was not found, so the built-in player is used. It plays MP4 (H.264/AAC), "
           + "M4V and audio files (MP3, AAC, WAV, M4A, AIFF) with no subtitle files or audio track choice. " + INSTALL);
     }
     String what = extension.isEmpty() ? "This file" : "A " + extension + " file";
-    if (JavaFxMediaBackend.supports(fileName)) {
+    if (PlayableFiles.builtInPlayerSupports(fileName)) {
       return new Decision(Kind.UNAVAILABLE, what + " needs the built-in player, which only runs in the window "
           + "application, and mpv was not found. " + INSTALL);
     }
@@ -73,7 +84,8 @@ public final class PlayerFactory {
    */
   public static Created create(String fileName, long windowId) throws PlayerException {
     Optional<Path> mpv = MpvLauncher.find("");
-    Decision decision = decide(mpv, JavaFxMediaBackend.toolkitRunning(), fileName);
+    FallbackPlayer fallbackPlayer = fallback;
+    Decision decision = decide(mpv, fallbackPlayer != null && fallbackPlayer.running(), fileName);
     switch (decision.kind()) {
       case MPV -> {
         PlayerBackend backend = MpvLauncher.launch(
@@ -82,7 +94,7 @@ public final class PlayerFactory {
         return new Created(backend, "");
       }
       case FALLBACK -> {
-        return new Created(new JavaFxMediaBackend(), decision.message());
+        return new Created(fallbackPlayer.create(), decision.message());
       }
       default -> throw new PlayerException(decision.message());
     }

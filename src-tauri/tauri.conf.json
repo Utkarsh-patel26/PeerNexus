@@ -1,0 +1,22 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "PeerNexus",
+  "version": "0.1.0",
+  "identifier": "dev.peernexus.app",
+  "build": {
+    "frontendDist": "../ui/dist",
+    "devUrl": "http://localhost:5173",
+    "beforeDevCommand": "npm --prefix ui run dev",
+    "beforeBuildCommand": "npm --prefix ui run build"
+  },
+  "app": {
+    "windows": [
+      { "title": "PeerNexus", "width": 1280, "height": 820, "minWidth": 900, "minHeight": 600 }
+    ],
+    "security": { "csp": "default-src 'self'; connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:*; style-src 'self' 'unsafe-inline'; img-src 'self' data:" }
+  },
+  "bundle": {
+    "active": false,
+    "externalBin": ["binaries/peernexus"]
+  }
+}

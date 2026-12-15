@@ -102,7 +102,8 @@ class ReachabilityGuardTest {
         }
         Deque<String> pending = new ArrayDeque<>();
         Set<String> reached = new HashSet<>();
-        for (Class<?> entry : new Class<?>[] {Main.class, JTorrentApplication.class, HeadlessServer.class}) {
+        for (Class<?> entry : new Class<?>[] {Main.class, com.example.jtorrent.DaemonMain.class, JTorrentApplication.class,
+                HeadlessServer.class}) {
             pending.add(entry.getName().replace('.', '/'));
         }
         while (!pending.isEmpty()) {
