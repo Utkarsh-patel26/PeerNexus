@@ -84,6 +84,11 @@ public final class MpvLauncher {
         candidates.add(beside.getParent().resolve("mpv").resolve(program));
         candidates.add(beside.getParent().resolve("Resources").resolve("mpv").resolve(program));
         candidates.add(beside.getParent().resolve("app").resolve("mpv").resolve(program));
+        if (mac) {
+          // the macOS installer ships mpv as its own application bundle inside the PeerNexus one
+          candidates.add(beside.getParent().resolve("mpv").resolve("mpv.app").resolve("Contents").resolve("MacOS")
+              .resolve("mpv"));
+        }
       }
     }
     if (pathVariable != null) {

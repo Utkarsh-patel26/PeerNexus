@@ -41,6 +41,7 @@ public final class FakeMpv implements AutoCloseable {
   private volatile boolean silent;
   private final Map<String, String> failing = new java.util.concurrent.ConcurrentHashMap<>();
   private volatile CountDownLatch holdRestart;
+  private volatile CountDownLatch holdSeekEvent;
   private volatile double duration = 120.0;
 
   /**
@@ -208,6 +209,19 @@ public final class FakeMpv implements AutoCloseable {
    */
   public void holdRestart() {
     this.holdRestart = new CountDownLatch(1);
+  }
+
+  /** Hold back the {@code seek} event of the next seek until {@link #releaseSeekEvent()}. */
+  public void holdSeekEvent() {
+    this.holdSeekEvent = new CountDownLatch(1);
+  }
+
+  /** Let a held {@code seek} event through. */
+  public void releaseSeekEvent() {
+    CountDownLatch latch = holdSeekEvent;
+    if (latch != null) {
+      latch.countDown();
+    }
   }
 
   /** Let a held {@code playback-restart} through. */
@@ -438,11 +452,15 @@ public final class FakeMpv implements AutoCloseable {
     }
 
     private void seek(double seconds) {
-      broadcast(new LinkedHashMap<>(Map.of("event", "seek")));
       properties.put("time-pos", seconds);
       CountDownLatch hold = holdRestart;
+      CountDownLatch holdSeek = holdSeekEvent;
       Thread thread = new Thread(() -> {
         try {
+          if (holdSeek != null) {
+            holdSeek.await();
+          }
+          broadcast(new LinkedHashMap<>(Map.of("event", "seek")));
           if (hold != null) {
             hold.await();
           }

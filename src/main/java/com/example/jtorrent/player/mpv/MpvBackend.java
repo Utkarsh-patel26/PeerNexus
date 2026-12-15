@@ -85,6 +85,8 @@ public final class MpvBackend implements PlayerBackend {
   private volatile CountDownLatch loaded = new CountDownLatch(0);
   private final AtomicReference<String> loadFailure = new AtomicReference<>();
   private final AtomicReference<CountDownLatch> restart = new AtomicReference<>();
+  /** Whether mpv announced the seek we wait for: a {@code playback-restart} from before it is not its end. */
+  private final java.util.concurrent.atomic.AtomicBoolean seekStarted = new java.util.concurrent.atomic.AtomicBoolean();
 
   /**
    * Connect to a running mpv.
@@ -166,13 +168,15 @@ public final class MpvBackend implements PlayerBackend {
     switch (String.valueOf(event)) {
       case "property-change" -> propertyChanged(message);
       case "file-loaded" -> {
-        loaded.countDown();
+        // the state first: load() returns as soon as the latch opens and its caller reads the state
         setState(paused ? PlayerState.PAUSED : PlayerState.PLAYING);
+        loaded.countDown();
         fire(new PlayerEvent.Loaded(durationMillis));
       }
+      case "seek" -> seekStarted.set(true);
       case "playback-restart" -> {
         CountDownLatch waiting = restart.get();
-        if (waiting != null) {
+        if (waiting != null && seekStarted.get()) {
           waiting.countDown();
         }
       }
@@ -189,13 +193,14 @@ public final class MpvBackend implements PlayerBackend {
       Object detail = message.get("file_error");
       String text = "mpv could not play this file" + (detail == null ? "" : ": " + detail);
       loadFailure.set(text);
+      // announce first: the load that is waiting returns the moment a latch opens, and its caller then looks at the state
+      fire(new PlayerEvent.Failed(text));
+      setState(PlayerState.IDLE); // this file failed; the player can open another
       loaded.countDown();
       CountDownLatch waiting = restart.get();
       if (waiting != null) {
         waiting.countDown();
       }
-      fire(new PlayerEvent.Failed(text));
-      setState(PlayerState.IDLE); // this file failed; the player can open another
     }
   }
 
@@ -429,6 +434,7 @@ public final class MpvBackend implements PlayerBackend {
 
   private void seekAndWait(long positionMillis) throws PlayerException {
     CountDownLatch done = new CountDownLatch(1);
+    seekStarted.set(false);
     restart.set(done);
     command("seek", seconds(positionMillis), "absolute+exact");
     try {

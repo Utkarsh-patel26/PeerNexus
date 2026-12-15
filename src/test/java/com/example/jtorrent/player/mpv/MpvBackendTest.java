@@ -45,6 +45,60 @@ class MpvBackendTest {
     }
 
     @Test
+    void aPlaybackRestartFromBeforeTheSeekDoesNotEndTheWaitForTheSeek() throws Exception {
+        backend.load("http://x/1", 0);
+        mpv.holdSeekEvent();
+        mpv.holdRestart();
+
+        CompletableFuture<Void> seeking = CompletableFuture.runAsync(() -> {
+            try {
+                backend.seekAndPlay(5_000);
+            } catch (PlayerException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        await().atMost(Duration.ofSeconds(5)).until(() -> mpv.count("seek") == 1);
+        mpv.broadcast(new java.util.LinkedHashMap<>(java.util.Map.of("event", "playback-restart")));
+
+        await().during(Duration.ofMillis(300)).atMost(Duration.ofSeconds(5)).until(() -> !seeking.isDone());
+        mpv.releaseSeekEvent();
+        mpv.releaseRestart();
+        seeking.get(10, TimeUnit.SECONDS);
+        assertThat(backend.positionMillis()).isEqualTo(5_000);
+    }
+
+    @Test
+    void loadDoesNotReturnBeforeTheStateIsPausedForEveryoneWhoListens() throws Exception {
+        java.util.concurrent.CountDownLatch inListener = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        backend.subscribe(event -> {
+            if (event instanceof PlayerEvent.StateChanged changed && changed.state() == PlayerState.PAUSED) {
+                inListener.countDown();
+                try {
+                    release.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        });
+
+        CompletableFuture<Void> loading = CompletableFuture.runAsync(() -> {
+            try {
+                backend.load("http://x/1", 0);
+            } catch (PlayerException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        assertThat(inListener.await(10, TimeUnit.SECONDS)).isTrue();
+
+        // the state is being announced: load must still be waiting for that, or its caller reads LOADING
+        await().during(Duration.ofMillis(300)).atMost(Duration.ofSeconds(5)).until(() -> !loading.isDone());
+        release.countDown();
+        loading.get(10, TimeUnit.SECONDS);
+        assertThat(backend.state()).isEqualTo(PlayerState.PAUSED);
+    }
+
+    @Test
     void loadingOpensTheFilePausedAndReportsItsLengthAndTracks() throws Exception {
         backend.load("http://127.0.0.1:1/stream/abc/0", 0);
 
@@ -186,6 +240,37 @@ class MpvBackendTest {
 
         backend.load("http://x/fine.mkv", 0);
         assertThat(backend.state()).isEqualTo(PlayerState.PAUSED);
+    }
+
+    @Test
+    void aFailedLoadDoesNotReturnBeforeTheFailureIsAnnouncedAndTheStateIsIdle() throws Exception {
+        mpv.failLoadsOf("broken", "unrecognized file format");
+        java.util.concurrent.CountDownLatch inListener = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        backend.subscribe(event -> {
+            if (event instanceof PlayerEvent.Failed) {
+                inListener.countDown();
+                try {
+                    release.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        });
+
+        CompletableFuture<Void> loading = CompletableFuture.runAsync(() -> {
+            try {
+                backend.load("http://x/broken.mkv", 0);
+            } catch (PlayerException expected) {
+                // the failure is what is asserted below
+            }
+        });
+        assertThat(inListener.await(10, TimeUnit.SECONDS)).isTrue();
+
+        await().during(Duration.ofMillis(300)).atMost(Duration.ofSeconds(5)).until(() -> !loading.isDone());
+        release.countDown();
+        loading.get(10, TimeUnit.SECONDS);
+        assertThat(backend.state()).isEqualTo(PlayerState.IDLE);
     }
 
     @Test

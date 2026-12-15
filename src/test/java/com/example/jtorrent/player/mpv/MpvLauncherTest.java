@@ -49,6 +49,16 @@ class MpvLauncherTest {
     }
 
     @Test
+    void theMacBundleOfMpvInsideTheApplicationIsFound() {
+        Path bundled = Path.of("/Applications/PeerNexus.app/Contents/mpv/mpv.app/Contents/MacOS/mpv");
+
+        assertThat(find("", Map.of(), "Mac OS X", Path.of("/Applications/PeerNexus.app/Contents/MacOS/PeerNexus"), "",
+                Set.of(bundled))).contains(bundled);
+        assertThat(find("", Map.of(), "Linux", Path.of("/Applications/PeerNexus.app/Contents/MacOS/PeerNexus"), "",
+                Set.of(bundled))).as("only on macOS").isEmpty();
+    }
+
+    @Test
     void whenThereIsNoMpvNothingIsFound() {
         assertThat(find("", Map.of(), "Linux", null, "/usr/bin", Set.of())).isEmpty();
     }
