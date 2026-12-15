@@ -2,10 +2,9 @@ package com.example.jtorrent.storage;
 
 import java.net.InetSocketAddress;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * Tracks outstanding block requests for pipelining across multiple peers.
@@ -14,12 +13,22 @@ import java.util.concurrent.CopyOnWriteArrayList;
 public class BlockRequestTracker {
 
     private static final long REQUEST_TIMEOUT_MS = 15000; // 15 seconds (reduced from 30s for faster recovery)
-    private static final int MAX_REQUESTS_PER_PEER = 25; // Increased from 10 for better pipelining
-    private static final int MAX_TOTAL_REQUESTS = 200; // Increased from 50 for modern throughput
+    private static final int MAX_REQUESTS_PER_PEER = 25;
+    private static final int MAX_TOTAL_REQUESTS = 200;
 
-    /**
-     * Create a tracker with the default 15 s request timeout.
-     */
+    private final java.util.function.LongSupplier requestTimeoutMs;
+    private volatile int maxPerPeer = MAX_REQUESTS_PER_PEER;
+    private volatile int maxTotal = MAX_TOTAL_REQUESTS;
+
+    // Everything below is guarded by "this". The requests are indexed three ways so that "is this block asked for",
+    // "how many does this peer have" and "drop this peer's requests" cost the size of the answer, not of the whole
+    // pipeline. Requests are compared by identity: two peers asked for the same block are two requests.
+    private final Map<Long, List<BlockRequest>> byBlock = new HashMap<>();
+    private final Map<InetSocketAddress, List<BlockRequest>> byPeer = new HashMap<>();
+    private final Map<Integer, List<BlockRequest>> byPiece = new HashMap<>();
+    private int total;
+
+    /** Create a tracker with the default 15 s request timeout. */
     public BlockRequestTracker() {
         this(REQUEST_TIMEOUT_MS);
     }
@@ -42,30 +51,42 @@ public class BlockRequestTracker {
         this.requestTimeoutMs = requestTimeoutMs;
     }
 
-    private final java.util.function.LongSupplier requestTimeoutMs;
-    private final List<BlockRequest> outstandingRequests = new CopyOnWriteArrayList<>();
-    private final Map<InetSocketAddress, Integer> requestCountPerPeer = new ConcurrentHashMap<>();
+    /**
+     * Change how many requests may be outstanding (defaults 25 per peer and 200 in all).
+     *
+     * @param perPeer most outstanding requests to one peer
+     * @param all most outstanding requests in all
+     */
+    public void setLimits(int perPeer, int all) {
+        this.maxPerPeer = Math.max(1, perPeer);
+        this.maxTotal = Math.max(1, all);
+    }
+
+    private static long key(int pieceIndex, int offset) {
+        return ((long) pieceIndex << 32) | (offset & 0xFFFFFFFFL);
+    }
 
     /**
      * Add a block request.
      *
      * @param request the request
-     * @return true if added, false if limit reached
+     * @return true if added, false if a limit is reached (the caller must not send it then)
      */
-    public boolean addRequest(BlockRequest request) {
-        // Check total limit
-        if (outstandingRequests.size() >= MAX_TOTAL_REQUESTS) {
+    public synchronized boolean addRequest(BlockRequest request) {
+        if (total >= maxTotal) {
             return false;
         }
-
-        // Check per-peer limit
-        int peerCount = requestCountPerPeer.getOrDefault(request.getPeer(), 0);
-        if (peerCount >= MAX_REQUESTS_PER_PEER) {
+        List<BlockRequest> mine = byPeer.computeIfAbsent(request.getPeer(), p -> new ArrayList<>());
+        if (mine.size() >= maxPerPeer) {
+            if (mine.isEmpty()) {
+                byPeer.remove(request.getPeer());
+            }
             return false;
         }
-
-        outstandingRequests.add(request);
-        requestCountPerPeer.put(request.getPeer(), peerCount + 1);
+        mine.add(request);
+        byBlock.computeIfAbsent(key(request.getPieceIndex(), request.getOffset()), k -> new ArrayList<>(1)).add(request);
+        byPiece.computeIfAbsent(request.getPieceIndex(), k -> new ArrayList<>()).add(request);
+        total++;
         return true;
     }
 
@@ -76,39 +97,61 @@ public class BlockRequestTracker {
      * @param offset     block offset
      * @return true if request was found and fulfilled
      */
-    public boolean fulfillRequest(int pieceIndex, int offset) {
-        for (BlockRequest request : outstandingRequests) {
-            if (request.getPieceIndex() == pieceIndex && request.getOffset() == offset) {
-                request.markFulfilled();
-                return removeRequest(request);
-            }
+    public synchronized boolean fulfillRequest(int pieceIndex, int offset) {
+        List<BlockRequest> asked = byBlock.get(key(pieceIndex, offset));
+        if (asked == null || asked.isEmpty()) {
+            return false;
         }
-        return false;
+        BlockRequest request = asked.get(0);
+        request.markFulfilled();
+        return removeRequest(request);
     }
 
-    /**
-     * Remove a request.
-     *
-     * @param request the request to remove
-     * @return true if removed
-     */
     /**
      * Forget a request that was never sent (sending it failed), so the block can be asked for again.
      *
      * @param request the request recorded before sending
      * @return true if it was outstanding
      */
-    public boolean cancelRequest(BlockRequest request) {
+    public synchronized boolean cancelRequest(BlockRequest request) {
         return removeRequest(request);
     }
 
-    private boolean removeRequest(BlockRequest request) {
-        if (outstandingRequests.remove(request)) {
-            InetSocketAddress peer = request.getPeer();
-            requestCountPerPeer.computeIfPresent(peer, (k, v) -> v > 1 ? v - 1 : null);
-            return true;
+    private static boolean removeIdentity(List<BlockRequest> list, BlockRequest request) {
+        for (int i = 0; i < list.size(); i++) {
+            if (list.get(i) == request) {
+                list.remove(i);
+                return true;
+            }
         }
         return false;
+    }
+
+    private boolean removeRequest(BlockRequest request) {
+        long key = key(request.getPieceIndex(), request.getOffset());
+        List<BlockRequest> asked = byBlock.get(key);
+        if (asked == null || !removeIdentity(asked, request)) {
+            return false;
+        }
+        if (asked.isEmpty()) {
+            byBlock.remove(key);
+        }
+        List<BlockRequest> mine = byPeer.get(request.getPeer());
+        if (mine != null) {
+            removeIdentity(mine, request);
+            if (mine.isEmpty()) {
+                byPeer.remove(request.getPeer());
+            }
+        }
+        List<BlockRequest> piece = byPiece.get(request.getPieceIndex());
+        if (piece != null) {
+            removeIdentity(piece, request);
+            if (piece.isEmpty()) {
+                byPiece.remove(request.getPieceIndex());
+            }
+        }
+        total--;
+        return true;
     }
 
     /**
@@ -116,11 +159,14 @@ public class BlockRequestTracker {
      *
      * @return list of stale requests
      */
-    public List<BlockRequest> getStaleRequests() {
+    public synchronized List<BlockRequest> getStaleRequests() {
+        long timeout = requestTimeoutMs.getAsLong();
         List<BlockRequest> stale = new ArrayList<>();
-        for (BlockRequest request : outstandingRequests) {
-            if (request.isStale(requestTimeoutMs.getAsLong())) {
-                stale.add(request);
+        for (List<BlockRequest> mine : byPeer.values()) {
+            for (BlockRequest request : mine) {
+                if (request.isStale(timeout)) {
+                    stale.add(request);
+                }
             }
         }
         return stale;
@@ -132,17 +178,17 @@ public class BlockRequestTracker {
      * @param peer the peer address
      * @return number of requests cancelled
      */
-    public int cancelPeerRequests(InetSocketAddress peer) {
-        // Count requests before removal
-        int cancelled = (int) outstandingRequests.stream()
-                .filter(request -> request.getPeer().equals(peer))
-                .count();
-
-        // Remove all requests for this peer using removeIf (supported by
-        // CopyOnWriteArrayList)
-        outstandingRequests.removeIf(request -> request.getPeer().equals(peer));
-
-        requestCountPerPeer.remove(peer);
+    public synchronized int cancelPeerRequests(InetSocketAddress peer) {
+        List<BlockRequest> mine = byPeer.get(peer);
+        if (mine == null) {
+            return 0;
+        }
+        int cancelled = 0;
+        for (BlockRequest request : new ArrayList<>(mine)) {
+            if (removeRequest(request)) {
+                cancelled++;
+            }
+        }
         return cancelled;
     }
 
@@ -152,21 +198,18 @@ public class BlockRequestTracker {
      * @param pieceIndex the piece index
      * @return number of requests cancelled
      */
-    public int cancelPieceRequests(int pieceIndex) {
-        // Collect requests to remove and update peer counts
-        List<BlockRequest> toRemove = new ArrayList<>();
-        for (BlockRequest request : outstandingRequests) {
-            if (request.getPieceIndex() == pieceIndex) {
-                toRemove.add(request);
-                InetSocketAddress peer = request.getPeer();
-                requestCountPerPeer.computeIfPresent(peer, (k, v) -> v > 1 ? v - 1 : null);
+    public synchronized int cancelPieceRequests(int pieceIndex) {
+        List<BlockRequest> asked = byPiece.get(pieceIndex);
+        if (asked == null) {
+            return 0;
+        }
+        int cancelled = 0;
+        for (BlockRequest request : new ArrayList<>(asked)) {
+            if (removeRequest(request)) {
+                cancelled++;
             }
         }
-
-        // Remove all at once using removeAll (supported by CopyOnWriteArrayList)
-        outstandingRequests.removeAll(toRemove);
-
-        return toRemove.size();
+        return cancelled;
     }
 
     /**
@@ -176,9 +219,13 @@ public class BlockRequestTracker {
      * @param offset     block offset
      * @return true if already requested
      */
-    public boolean isRequested(int pieceIndex, int offset) {
-        for (BlockRequest request : outstandingRequests) {
-            if (request.getPieceIndex() == pieceIndex && request.getOffset() == offset && !request.isFulfilled()) {
+    public synchronized boolean isRequested(int pieceIndex, int offset) {
+        List<BlockRequest> asked = byBlock.get(key(pieceIndex, offset));
+        if (asked == null) {
+            return false;
+        }
+        for (BlockRequest request : asked) {
+            if (!request.isFulfilled()) {
                 return true;
             }
         }
@@ -191,8 +238,9 @@ public class BlockRequestTracker {
      * @param peer peer address
      * @return request count
      */
-    public int getRequestCount(InetSocketAddress peer) {
-        return requestCountPerPeer.getOrDefault(peer, 0);
+    public synchronized int getRequestCount(InetSocketAddress peer) {
+        List<BlockRequest> mine = byPeer.get(peer);
+        return mine == null ? 0 : mine.size();
     }
 
     /**
@@ -200,16 +248,16 @@ public class BlockRequestTracker {
      *
      * @return total count
      */
-    public int getTotalRequestCount() {
-        return outstandingRequests.size();
+    public synchronized int getTotalRequestCount() {
+        return total;
     }
 
-    /**
-     * Clear all requests.
-     */
-    public void clear() {
-        outstandingRequests.clear();
-        requestCountPerPeer.clear();
+    /** Clear all requests. */
+    public synchronized void clear() {
+        byBlock.clear();
+        byPeer.clear();
+        byPiece.clear();
+        total = 0;
     }
 
     /**
@@ -217,8 +265,13 @@ public class BlockRequestTracker {
      *
      * @return list of requests
      */
-    public List<BlockRequest> getAllRequests() {
-        return new ArrayList<>(outstandingRequests);
+    public synchronized List<BlockRequest> getAllRequests() {
+        List<BlockRequest> all = new ArrayList<>(total);
+        for (List<BlockRequest> mine : byPeer.values()) {
+            all.addAll(mine);
+        }
+        all.sort(java.util.Comparator.comparingLong(BlockRequest::getRequestTime));
+        return all;
     }
 
     /**
@@ -228,11 +281,14 @@ public class BlockRequestTracker {
      * @param offset block offset
      * @return the peers, in request order
      */
-    public List<InetSocketAddress> requestersOf(int pieceIndex, int offset) {
+    public synchronized List<InetSocketAddress> requestersOf(int pieceIndex, int offset) {
         List<InetSocketAddress> peers = new ArrayList<>();
-        for (BlockRequest request : outstandingRequests) {
-            if (request.getPieceIndex() == pieceIndex && request.getOffset() == offset && !request.isFulfilled()) {
-                peers.add(request.getPeer());
+        List<BlockRequest> asked = byBlock.get(key(pieceIndex, offset));
+        if (asked != null) {
+            for (BlockRequest request : asked) {
+                if (!request.isFulfilled()) {
+                    peers.add(request.getPeer());
+                }
             }
         }
         return peers;
@@ -246,15 +302,17 @@ public class BlockRequestTracker {
      * @param from the peer that sent it
      * @return the other peers the block was requested from (they should be sent CANCEL)
      */
-    public List<InetSocketAddress> fulfillBlock(int pieceIndex, int offset, InetSocketAddress from) {
+    public synchronized List<InetSocketAddress> fulfillBlock(int pieceIndex, int offset, InetSocketAddress from) {
         List<InetSocketAddress> others = new ArrayList<>();
-        for (BlockRequest request : outstandingRequests) {
-            if (request.getPieceIndex() == pieceIndex && request.getOffset() == offset) {
-                request.markFulfilled();
-                removeRequest(request);
-                if (!request.getPeer().equals(from) && !others.contains(request.getPeer())) {
-                    others.add(request.getPeer());
-                }
+        List<BlockRequest> asked = byBlock.get(key(pieceIndex, offset));
+        if (asked == null) {
+            return others;
+        }
+        for (BlockRequest request : new ArrayList<>(asked)) {
+            request.markFulfilled();
+            removeRequest(request);
+            if (!request.getPeer().equals(from) && !others.contains(request.getPeer())) {
+                others.add(request.getPeer());
             }
         }
         return others;

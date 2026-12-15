@@ -23,6 +23,12 @@ public class PieceManager {
       new ConcurrentHashMap<>();
   private volatile BitSet priorityPieces = new BitSet();
   private volatile int[] pieceLevels;
+  /** The pieces of each wanted level, highest level first, so that the level to choose from is found without a scan. */
+  private volatile BitSet[] levelSets = new BitSet[0];
+  /** Pieces that are not complete: kept up to date by {@link #setPieceState}. */
+  private final BitSet incomplete;
+  private int completedCount;
+  private int downloadingCount;
 
   private final int pieceCount;
   private final int pieceLength;
@@ -41,6 +47,8 @@ public class PieceManager {
     this.pieceBlockMaps = new BitSet[pieceCount];
     this.pieceAvailability = new int[pieceCount];
     this.peerBitfields = new ConcurrentHashMap<>();
+    this.incomplete = new BitSet(pieceCount);
+    this.incomplete.set(0, pieceCount);
 
     // Initialize all pieces as missing
     for (int i = 0; i < pieceCount; i++) {
@@ -106,6 +114,15 @@ public class PieceManager {
     if (levels != null && levels.length != pieceCount) {
       throw new IllegalArgumentException("Expected " + pieceCount + " levels but got " + levels.length);
     }
+    java.util.TreeMap<Integer, BitSet> byLevel = new java.util.TreeMap<>(java.util.Comparator.reverseOrder());
+    if (levels != null) {
+      for (int i = 0; i < pieceCount; i++) {
+        if (levels[i] > 0) {
+          byLevel.computeIfAbsent(levels[i], level -> new BitSet(pieceCount)).set(i);
+        }
+      }
+    }
+    this.levelSets = byLevel.values().toArray(new BitSet[0]);
     this.pieceLevels = levels == null ? null : levels.clone();
   }
 
@@ -124,29 +141,33 @@ public class PieceManager {
     return levels == null || levels[piece] > 0;
   }
 
-  /** Keep only the pieces of the highest level among those the peer has and that are not complete yet. */
-  private BitSet restrictToWantedLevel(BitSet peerBitfield) {
-    int[] levels = pieceLevels;
-    if (levels == null) {
-      return peerBitfield;
-    }
+  /**
+   * The pieces to choose a new one from: those the peer has that are not complete, of the highest level that has any
+   * (a level 0 piece is never chosen), without the ones in {@code exclude}. Built with word-wide set operations, so the
+   * cost does not depend on how many pieces the torrent has.
+   */
+  private BitSet candidates(BitSet peerBitfield, BitSet exclude) {
     lock.readLock().lock();
     try {
-      int best = 0;
-      for (int i = peerBitfield.nextSetBit(0); i >= 0 && i < pieceCount; i = peerBitfield.nextSetBit(i + 1)) {
-        if (pieceStates[i] != PieceState.COMPLETE) {
-          best = Math.max(best, levels[i]);
+      BitSet base = (BitSet) peerBitfield.clone();
+      base.and(incomplete);
+      if (pieceLevels == null) {
+        if (exclude != null) {
+          base.andNot(exclude);
         }
+        return base;
       }
-      BitSet restricted = new BitSet(pieceCount);
-      if (best > 0) {
-        for (int i = peerBitfield.nextSetBit(0); i >= 0 && i < pieceCount; i = peerBitfield.nextSetBit(i + 1)) {
-          if (levels[i] == best) {
-            restricted.set(i);
+      for (BitSet level : levelSets) { // highest level first; a lower level waits until the higher ones are complete
+        BitSet chosen = (BitSet) level.clone();
+        chosen.and(base);
+        if (!chosen.isEmpty()) {
+          if (exclude != null) {
+            chosen.andNot(exclude);
           }
+          return chosen;
         }
       }
-      return restricted;
+      return new BitSet();
     } finally {
       lock.readLock().unlock();
     }
@@ -194,7 +215,22 @@ public class PieceManager {
     java.util.concurrent.CompletableFuture<Void> waiting = null;
     lock.writeLock().lock();
     try {
+      PieceState before = pieceStates[pieceIndex];
       pieceStates[pieceIndex] = state;
+      if (before == PieceState.COMPLETE) {
+        completedCount--;
+      } else if (before == PieceState.DOWNLOADING) {
+        downloadingCount--;
+      }
+      if (state == PieceState.COMPLETE) {
+        completedCount++;
+        incomplete.clear(pieceIndex);
+      } else {
+        incomplete.set(pieceIndex);
+        if (state == PieceState.DOWNLOADING) {
+          downloadingCount++;
+        }
+      }
       if (state == PieceState.COMPLETE) {
         // Mark all blocks as received
         pieceBlockMaps[pieceIndex].set(0, getBlockCount(pieceIndex));
@@ -345,22 +381,34 @@ public class PieceManager {
 
   /** Selects piece using the given strategy; returns -1 if none suitable. */
   public int selectPiece(BitSet peerBitfield, PieceSelectionStrategy strategy) {
+    return selectPiece(peerBitfield, strategy, null);
+  }
+
+  /**
+   * Select a piece to start or go on with.
+   *
+   * @param peerBitfield the pieces the peer has
+   * @param strategy how to choose among them
+   * @param exclude pieces not to choose (the ones already being downloaded, whose blocks are all asked for), or null
+   * @return the piece, or -1 if there is none suitable
+   */
+  public int selectPiece(BitSet peerBitfield, PieceSelectionStrategy strategy, BitSet exclude) {
     if (peerBitfield == null) {
       return -1;
     }
-    peerBitfield = restrictToWantedLevel(peerBitfield);
-
+    BitSet candidates = candidates(peerBitfield, exclude);
+    if (candidates.isEmpty()) {
+      return -1;
+    }
     switch (strategy) {
       case RANDOM_FIRST:
-        return selectRandomPiece(peerBitfield);
-      case RAREST_FIRST:
-        return selectRarestPiece(peerBitfield);
+        return selectRandomPiece(candidates);
       case SEQUENTIAL:
-        return selectSequentialPiece(peerBitfield);
       case ENDGAME:
-        return selectEndgamePiece(peerBitfield);
+        return candidates.nextSetBit(0);
+      case RAREST_FIRST:
       default:
-        return selectRarestPiece(peerBitfield);
+        return rarestOf(candidates);
     }
   }
 
@@ -393,105 +441,23 @@ public class PieceManager {
   }
 
   /**
-   * Select a random piece (for startup phase).
-   *
-   * @param peerBitfield the peer's bitfield
-   * @return piece index or -1
+   * Pick a piece at random (for the start, when a first piece should complete soon whichever it is): from a random place
+   * in the candidates on, the first one nobody has made progress on, or else the first candidate.
    */
-  private int selectRandomPiece(BitSet peerBitfield) {
-    lock.writeLock().lock();
+  private int selectRandomPiece(BitSet candidates) {
+    lock.readLock().lock();
     try {
-      List<Integer> candidates = new ArrayList<>();
-      int downloadingCount = 0;
-      int downloadingWithBlocksCount = 0;
-
-      // First pass: collect MISSING pieces and count DOWNLOADING pieces
-      for (int i = 0; i < pieceCount; i++) {
-        if (peerBitfield.get(i)) {
-          if (pieceStates[i] == PieceState.MISSING) {
-            candidates.add(i);
-          } else if (pieceStates[i] == PieceState.DOWNLOADING) {
-            downloadingCount++;
-            int blockCount = pieceBlockMaps[i].cardinality();
-            if (blockCount > 0) {
-              downloadingWithBlocksCount++;
-            } else {
-              // Reset pieces with 0 blocks immediately
-              setPieceState(i, PieceState.MISSING);
-              candidates.add(i);
-            }
+      int start = random.nextInt(pieceCount);
+      for (int pass = 0; pass < 2; pass++) {
+        int from = pass == 0 ? start : 0;
+        int to = pass == 0 ? pieceCount : start;
+        for (int i = candidates.nextSetBit(from); i >= 0 && i < to; i = candidates.nextSetBit(i + 1)) {
+          if (pieceStates[i] == PieceState.MISSING || pieceBlockMaps[i].isEmpty()) {
+            return i;
           }
         }
       }
-
-      // If no MISSING pieces found and we have DOWNLOADING pieces, reset them ALL
-      if (candidates.isEmpty() && downloadingCount > 0) {
-        System.err.println(String.format(
-            "[PIECE_MANAGER] EMERGENCY RESET: No candidates found but %d pieces DOWNLOADING (%d with blocks). Resetting ALL to MISSING.",
-            downloadingCount, downloadingWithBlocksCount));
-
-        for (int i = 0; i < pieceCount; i++) {
-          if (peerBitfield.get(i) && pieceStates[i] == PieceState.DOWNLOADING) {
-            int blockCount = pieceBlockMaps[i].cardinality();
-            System.err.println(String.format(
-                "[PIECE_MANAGER] Resetting piece %d (had %d/%d blocks)",
-                i, blockCount, getBlockCount(i)));
-
-            // Clear block tracking and reset state
-            pieceBlockMaps[i].clear();
-            setPieceState(i, PieceState.MISSING);
-            candidates.add(i);
-          }
-        }
-      }
-
-      if (candidates.isEmpty()) {
-        return -1;
-      }
-
-      return candidates.get(random.nextInt(candidates.size()));
-    } finally {
-      lock.writeLock().unlock();
-    }
-  }
-
-  /**
-   * Select any piece with incomplete blocks (for endgame).
-   *
-   * @param peerBitfield the peer's bitfield
-   * @return piece index or -1
-   */
-  private int selectEndgamePiece(BitSet peerBitfield) {
-    lock.readLock().lock();
-    try {
-      for (int i = 0; i < pieceCount; i++) {
-        if (peerBitfield.get(i) && pieceStates[i] != PieceState.COMPLETE) {
-          return i;
-        }
-      }
-      return -1;
-    } finally {
-      lock.readLock().unlock();
-    }
-  }
-
-  /**
-   * Select pieces in sequential order from first to last.
-   * Useful for streaming/previewing media files.
-   *
-   * @param peerBitfield the peer's bitfield
-   * @return piece index or -1
-   */
-  private int selectSequentialPiece(BitSet peerBitfield) {
-    lock.readLock().lock();
-    try {
-      // Find first missing or downloading piece that peer has
-      for (int i = 0; i < pieceCount; i++) {
-        if (peerBitfield.get(i) && pieceStates[i] != PieceState.COMPLETE) {
-          return i;
-        }
-      }
-      return -1;
+      return candidates.nextSetBit(0);
     } finally {
       lock.readLock().unlock();
     }
@@ -506,20 +472,27 @@ public class PieceManager {
   public int selectRarestPiece(BitSet peerBitfield) {
     lock.readLock().lock();
     try {
+      BitSet candidates = (BitSet) peerBitfield.clone();
+      candidates.and(incomplete);
+      return rarestOf(candidates);
+    } finally {
+      lock.readLock().unlock();
+    }
+  }
+
+  /** The candidate that the fewest peers have (the lowest index among equals), or -1. */
+  private int rarestOf(BitSet candidates) {
+    lock.readLock().lock();
+    try {
       int rarestPiece = -1;
       int lowestAvailability = Integer.MAX_VALUE;
-
-      for (int i = 0; i < pieceCount; i++) {
-        // Check if peer has piece and we need it
-        if (peerBitfield.get(i) && pieceStates[i] != PieceState.COMPLETE) {
-          int availability = pieceAvailability[i];
-          if (availability < lowestAvailability) {
-            lowestAvailability = availability;
-            rarestPiece = i;
-          }
+      for (int i = candidates.nextSetBit(0); i >= 0 && i < pieceCount; i = candidates.nextSetBit(i + 1)) {
+        int availability = pieceAvailability[i];
+        if (availability < lowestAvailability) {
+          lowestAvailability = availability;
+          rarestPiece = i;
         }
       }
-
       return rarestPiece;
     } finally {
       lock.readLock().unlock();
@@ -549,13 +522,7 @@ public class PieceManager {
   public int getCompletedCount() {
     lock.readLock().lock();
     try {
-      int count = 0;
-      for (PieceState state : pieceStates) {
-        if (state == PieceState.COMPLETE) {
-          count++;
-        }
-      }
-      return count;
+      return completedCount;
     } finally {
       lock.readLock().unlock();
     }
@@ -569,13 +536,7 @@ public class PieceManager {
   public int getDownloadingCount() {
     lock.readLock().lock();
     try {
-      int count = 0;
-      for (PieceState state : pieceStates) {
-        if (state == PieceState.DOWNLOADING) {
-          count++;
-        }
-      }
-      return count;
+      return downloadingCount;
     } finally {
       lock.readLock().unlock();
     }

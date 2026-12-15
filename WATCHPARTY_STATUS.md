@@ -20,7 +20,7 @@ Written from the code and the tests. Legend: ✅ implemented and tested, ⚠️ 
 | W2 drift correction | ✅ | `DriftControllerTest`; speed 0.95 to 1.05 for gaps up to 1 s, hard seek over 1 s |
 | W2 buffering policy (pause the room, or the laggard catches up) | ✅ | `WatchPartySimTest` (both policies) |
 | Only the host steers | ✅ | `onlyTheHostSteersAndAMemberCannotSpeakForTheHost`; mutant killed |
-| Real mpv member | ✅ locally, ⚠️ CI not yet seen | `WatchPartyRealMpvIT`; the `player-real-mpv` job runs `**/*RealMpv*IT.java` |
+| Real mpv member | ✅ locally and in CI | `WatchPartyRealMpvIT`; the `player-real-mpv` job runs `**/*RealMpv*IT.java` and passed on PR #10 (run 49475936521) |
 | Wiring: REST `/api/rooms/{id}/watch…`, `SessionBackend`, `WatchPartyService` | ⚠️ | REST routes and README rows are tested for existence; the path from a REST call to a real download streaming in a real room is not covered by one test |
 
 ## Measured sync spread (target: within 150 ms of the host)
@@ -31,7 +31,8 @@ Written from the code and the tests. Legend: ✅ implemented and tested, ⚠️ 
 | Same, one minute, players 1.5% fast and 1.2% slow | worst 79 ms | | | | |
 | Loopback through a real relay and real clocks (`WatchPartyRoomTest`, 3 members, clocks 4 s and 2.5 s off, players 1.0, 1.5, 1.2% off, 50 to 200 ms jitter, seed fixed) | 59 to 108 ms | 72 to 73 ms | 0 | 0 | 107 to 113 ms |
 | After the host left (new host takes over) | | 53 ms | 0 | | |
-| Real mpv 0.42 as the member (`WatchPartyRealMpvIT`, member clock 3 s off, 50 to 200 ms jitter) | 40 ms | | 0 | 0 | 0 (play again) |
+| Real mpv 0.42 as the member, local Windows run (`WatchPartyRealMpvIT`, member clock 3 s off, 50 to 200 ms jitter) | 40 ms | | 0 | 0 | 0 (play again) |
+| Same test in CI, Ubuntu with apt's mpv (PR #10) | 0 ms (host 4000 ms, member 4000 ms) | | 0 | 0 | 0 (play again) |
 
 The ranges are from two runs of the loopback test. The 0 ms values after a pause or a seek are real: both players stand still at the same position. mpv reports its position in 40 ms frame steps, which is why the real-mpv numbers are multiples of 40.
 
@@ -58,4 +59,4 @@ The ranges are from two runs of the loopback test. The 0 ms values after a pause
 - If two groups of members lose each other at the same moment, each can elect its own host (split brain). No merge is done.
 - The host is the creator; a crashed host is replaced by the longest-present member after a short retry window.
 - No window for rooms (the GUI is being replaced); no voice or video.
-- Real mpv in CI: the job was extended; its first run is still to be seen.
+- Real mpv in CI: the first run is the one above (spread 0 ms at every check; mpv reports positions in 40 ms steps, so 0 means both stood on the same frame).

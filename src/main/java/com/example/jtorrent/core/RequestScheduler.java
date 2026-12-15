@@ -209,7 +209,9 @@ public class RequestScheduler {
                 return false;
             }
             request = new BlockRequest(block.pieceIndex(), block.offset(), block.length(), peerAddress);
-            requestTracker.addRequest(request);
+            if (!requestTracker.addRequest(request)) {
+                return false; // a limit is reached: asking anyway would send the same block again and again
+            }
         }
 
         // Create and send REQUEST message
@@ -266,8 +268,14 @@ public class RequestScheduler {
         PieceSelectionStrategy strategy = pieceManager.getRecommendedStrategy();
         // The strategy may pick a piece whose blocks were all asked for already (a random pick, or a piece another
         // peer is on): ask again, a bounded number of times, instead of giving the peer nothing this tick.
+        // The pieces already started were tried above and have nothing left to ask for: they are not candidates, so a
+        // pick is a piece nobody has been asked for, and one pick is nearly always enough.
+        java.util.BitSet skip = new java.util.BitSet();
+        for (Integer started : startedPieces) {
+            skip.set(started);
+        }
         for (int attempt = 0; attempt < MAX_PIECE_PICKS; attempt++) {
-            int pieceIndex = pieceManager.selectPiece(peerBitfield, strategy);
+            int pieceIndex = pieceManager.selectPiece(peerBitfield, strategy, skip);
             if (pieceIndex < 0) {
                 logger.debug("[ISSUE_REQUEST] No suitable piece for peer %s (strategy: %s)", peerAddress, strategy);
                 return null;
@@ -277,6 +285,7 @@ public class RequestScheduler {
                 startedPieces.add(pieceIndex);
                 return block;
             }
+            skip.set(pieceIndex);
         }
         return null;
     }

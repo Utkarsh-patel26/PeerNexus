@@ -2153,6 +2153,8 @@ public class TorrentSession implements PeerControl, TransferView {
 
     // Block request tracker for pipelining
     requestTracker = new BlockRequestTracker(() -> config.getPieceTimeout());
+    // the queue of each peer is what limits requests (RequestScheduler); the tracker only guards against runaway
+    requestTracker.setLimits(1024, 16384);
 
     // Transfer statistics aggregator
     transferStats = new TransferStats(logger, "Download");
