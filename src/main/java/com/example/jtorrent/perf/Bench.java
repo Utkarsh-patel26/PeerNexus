@@ -165,6 +165,8 @@ public final class Bench {
     out.printf(Locale.ROOT, "connect attempts        : %d tried, %d connected, %d timed out, %d failed%n",
         timeline.count("connect-try"), timeline.count("connect-ok"), timeline.count("connect-timeout"),
         timeline.count("connect-fail"));
+    out.printf(Locale.ROOT, "unchoked by peers      : %d times by %d peers (of %d connected)%n",
+        timeline.count("unchoked-us"), timeline.distinctDetails("unchoked-us"), timeline.count("handshake-ok"));
     out.printf(Locale.ROOT, "trackers                : %d asked, %d answered (first at %s), %d failed%n",
         timeline.count("tracker-ask"), timeline.count("tracker-reply"), ms(timeline.firstAt("tracker-reply")),
         timeline.count("tracker-fail"));

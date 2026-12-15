@@ -90,4 +90,40 @@ class PieceManagerSelectionTest {
         assertThat(pieces.getDownloadingCount()).isEqualTo(1);
         assertThat(pieces.selectPiece(of(2, 3), PieceSelectionStrategy.SEQUENTIAL, null)).isEqualTo(3);
     }
+
+    @Test
+    void aPeerIsWorthAskingOnlyWhileItHasAPieceWeStillNeed() {
+        PieceManager pieces = manager(10);
+
+        assertThat(pieces.needsAnyOf(of(2, 3))).isTrue();
+        assertThat(pieces.needsAnyOf(new BitSet())).isFalse();
+        assertThat(pieces.needsAnyOf(null)).isFalse();
+        pieces.setPieceState(2, PieceState.COMPLETE);
+        assertThat(pieces.needsAnyOf(of(2))).isFalse();
+        assertThat(pieces.needsAnyOf(of(2, 3))).isTrue();
+    }
+
+    @Test
+    void theNextIncompletePieceSkipsCompleteOnes() {
+        PieceManager pieces = manager(5);
+        pieces.setPieceState(0, PieceState.COMPLETE);
+        pieces.setPieceState(1, PieceState.COMPLETE);
+
+        assertThat(pieces.nextIncompletePiece(0)).isEqualTo(2);
+        assertThat(pieces.nextIncompletePiece(3)).isEqualTo(3);
+        pieces.setPieceState(3, PieceState.COMPLETE);
+        pieces.setPieceState(4, PieceState.COMPLETE);
+        assertThat(pieces.nextIncompletePiece(3)).isEqualTo(-1);
+    }
+
+    @Test
+    void theNextMissingBlockPassesOverBlocksTheFilterSkipsAndTheShortLastBlock() {
+        PieceManager pieces = new PieceManager(2, 40_000, 80_000); // 3 blocks per piece: 16384, 16384, 7232
+        pieces.markBlockReceived(0, 0);
+
+        assertThat(pieces.nextMissingBlock(0, (piece, offset) -> false).offset()).isEqualTo(16384);
+        assertThat(pieces.nextMissingBlock(0, (piece, offset) -> offset == 16384).offset()).isEqualTo(32768);
+        assertThat(pieces.nextMissingBlock(0, (piece, offset) -> offset == 16384).length()).isEqualTo(7232);
+        assertThat(pieces.nextMissingBlock(0, (piece, offset) -> true)).isNull();
+    }
 }

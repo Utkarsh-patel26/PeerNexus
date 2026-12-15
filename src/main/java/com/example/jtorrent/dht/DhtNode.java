@@ -278,6 +278,7 @@ public class DhtNode implements AutoCloseable {
    * @return true if at least one node responded
    */
   public boolean bootstrap(List<InetSocketAddress> bootstrapNodes) {
+    // (a lookup started before this returns finds its way through the nodes that answered: see awaitFirstContact)
     List<InetSocketAddress> primary = bootstrapNodes != null ? bootstrapNodes : List.of();
     List<InetSocketAddress> fallback = settings.fallbackBootstrap();
     if (primary.isEmpty() && fallback.isEmpty()) {
@@ -310,6 +311,7 @@ public class DhtNode implements AutoCloseable {
       }
       if (answered > 0) {
         LOGGER.info("Bootstrap successful, %d node(s) responded", answered);
+        firstContact.countDown();
         // Join: look up our own id so nodes near us learn about us and we learn about them
         lookup(nodeId, false);
         return true;
@@ -320,6 +322,27 @@ public class DhtNode implements AutoCloseable {
     LOGGER.warn("Possible causes: network connectivity, firewall blocking UDP port %d", getPort());
     LOGGER.warn("You can manually add working DHT nodes via the GUI");
     return false;
+  }
+
+  private final java.util.concurrent.CountDownLatch firstContact = new java.util.concurrent.CountDownLatch(1);
+
+  /**
+   * Wait until some node has answered, so that a lookup has somewhere to start. {@link #bootstrap} goes on with a long
+   * lookup of this node's own id after the first answer; a caller that wants peers need not wait for that.
+   *
+   * @param millis the longest to wait
+   * @return true if a node has answered (now or earlier, or its address was loaded from the saved table)
+   */
+  public boolean awaitFirstContact(long millis) {
+    if (firstContact.getCount() == 0 || !routingTable.all().isEmpty()) {
+      return true;
+    }
+    try {
+      return firstContact.await(millis, TimeUnit.MILLISECONDS) || !routingTable.all().isEmpty();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return false;
+    }
   }
 
   private int pingAll(List<InetSocketAddress> nodes) {
@@ -340,12 +363,27 @@ public class DhtNode implements AutoCloseable {
    * @return list of peer addresses
    */
   public List<InetSocketAddress> getPeers(byte[] infoHash) {
+    return getPeers(infoHash, found -> {
+    });
+  }
+
+  /**
+   * Like {@link #getPeers(byte[])}, passing peers on as the lookup finds them instead of only at its end.
+   *
+   * @param infoHash 20-byte info hash
+   * @param onPeers receives each batch of newly found peers while the lookup is still running
+   * @return every peer found
+   */
+  public List<InetSocketAddress> getPeers(byte[] infoHash,
+      java.util.function.Consumer<java.util.Collection<InetSocketAddress>> onPeers) {
     java.util.Set<InetSocketAddress> peers = new java.util.LinkedHashSet<>();
     List<InetSocketAddress> local = peerStorage.get(bytesToHex(infoHash));
     if (local != null) {
       peers.addAll(local);
+      onPeers.accept(List.copyOf(local));
     }
-    peers.addAll(lookup(infoHash, true).peers());
+    peers.addAll(IterativeLookup.run(nodeId, infoHash, true, routingTable.closest(infoHash, K), this::query, onPeers)
+        .peers());
     return new ArrayList<>(peers);
   }
 

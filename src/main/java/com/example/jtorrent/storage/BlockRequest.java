@@ -23,11 +23,24 @@ public class BlockRequest {
      * @param peer       peer address
      */
     public BlockRequest(int pieceIndex, int offset, int length, InetSocketAddress peer) {
+        this(pieceIndex, offset, length, peer, System.currentTimeMillis());
+    }
+
+    /**
+     * Create a block request made at a given time.
+     *
+     * @param pieceIndex piece index
+     * @param offset     byte offset in piece
+     * @param length     block length
+     * @param peer       peer address
+     * @param requestTime when it was made, in epoch milliseconds
+     */
+    public BlockRequest(int pieceIndex, int offset, int length, InetSocketAddress peer, long requestTime) {
         this.pieceIndex = pieceIndex;
         this.offset = offset;
         this.length = length;
         this.peer = peer;
-        this.requestTime = System.currentTimeMillis();
+        this.requestTime = requestTime;
         this.fulfilled = false;
     }
 
@@ -65,6 +78,17 @@ public class BlockRequest {
 
     public boolean isStale(long timeoutMs) {
         return getAge() > timeoutMs && !fulfilled;
+    }
+
+    /**
+     * Whether the request has gone unanswered for longer than the limit.
+     *
+     * @param timeoutMs the limit
+     * @param nowMillis the time to measure against, on the same clock as the request time
+     * @return true if it is stale
+     */
+    public boolean isStale(long timeoutMs, long nowMillis) {
+        return nowMillis - requestTime > timeoutMs && !fulfilled;
     }
 
     @Override

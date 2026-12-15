@@ -96,6 +96,44 @@ class TransportRaceTest {
     }
 
     @Test
+    void theFirstTransportWinsWhenItConnectsWithinTheHeadStart() throws Exception {
+        try (ServerSocket server = new ServerSocket(0, 5, InetAddress.getLoopbackAddress())) {
+            InetSocketAddress address = new InetSocketAddress(InetAddress.getLoopbackAddress(), server.getLocalPort());
+            Slow tcp = new Slow(100, true); // slower than the second path, but inside its head start
+            Socket other = new Socket();
+            java.util.concurrent.atomic.AtomicBoolean otherTried = new java.util.concurrent.atomic.AtomicBoolean();
+            PeerConnection c = connection(List.of(() -> tcp, () -> {
+                otherTried.set(true);
+                return other;
+            }));
+
+            c.connect(address, 20_000);
+
+            assertThat(tcp.isConnected()).as("the first transport carries the connection").isTrue();
+            assertThat(otherTried).as("the second was never started").isFalse();
+            c.close();
+        }
+    }
+
+    @Test
+    void theSecondTransportTakesOverWhenTheFirstDoesNotConnectInTime() throws Exception {
+        try (ServerSocket server = new ServerSocket(0, 5, InetAddress.getLoopbackAddress())) {
+            InetSocketAddress address = new InetSocketAddress(InetAddress.getLoopbackAddress(), server.getLocalPort());
+            Slow blocked = new Slow(5_000, false);
+            Socket other = new Socket();
+            PeerConnection c = connection(List.of(() -> blocked, () -> other));
+
+            long started = System.nanoTime();
+            c.connect(address, 20_000);
+
+            assertThat(other.isConnected()).isTrue();
+            assertThat(Duration.ofNanos(System.nanoTime() - started)).as("after the head start, not after the timeout")
+                    .isLessThan(Duration.ofSeconds(3));
+            c.close();
+        }
+    }
+
+    @Test
     void whenEveryTransportFailsTheConnectFailsWithAConnectException() throws Exception {
         InetSocketAddress nowhere = new InetSocketAddress(InetAddress.getLoopbackAddress(), 9);
         PeerConnection c = connection(List.of(() -> new Slow(50, false), () -> new Slow(100, false)));

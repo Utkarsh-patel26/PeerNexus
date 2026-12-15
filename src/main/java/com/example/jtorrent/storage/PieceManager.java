@@ -337,6 +337,72 @@ public class PieceManager {
     }
   }
 
+  /** Decides whether a block is left out of {@link #nextMissingBlock}. */
+  @FunctionalInterface
+  public interface BlockFilter {
+    boolean skip(int pieceIndex, int offset);
+  }
+
+  /**
+   * The first missing block of a piece that the filter does not skip, found without building a list.
+   *
+   * @param pieceIndex piece
+   * @param skip blocks to pass over (for example those already requested)
+   * @return the block, or null if every missing block is skipped or none is missing
+   */
+  public BlockInfo nextMissingBlock(int pieceIndex, BlockFilter skip) {
+    lock.readLock().lock();
+    try {
+      BitSet blockMap = pieceBlockMaps[pieceIndex];
+      int totalBlocks = getBlockCount(pieceIndex);
+      for (int i = blockMap.nextClearBit(0); i < totalBlocks; i = blockMap.nextClearBit(i + 1)) {
+        int offset = i * BLOCK_SIZE;
+        if (skip.skip(pieceIndex, offset)) {
+          continue;
+        }
+        int length = BLOCK_SIZE;
+        if (i == totalBlocks - 1) {
+          length = Math.min(BLOCK_SIZE, getPieceLength(pieceIndex) - offset);
+        }
+        return new BlockInfo(pieceIndex, offset, length);
+      }
+      return null;
+    } finally {
+      lock.readLock().unlock();
+    }
+  }
+
+  /**
+   * Whether a peer has any piece that is not complete yet.
+   *
+   * @param peerBitfield the pieces the peer has
+   * @return true if at least one of them is still needed
+   */
+  public boolean needsAnyOf(BitSet peerBitfield) {
+    lock.readLock().lock();
+    try {
+      return peerBitfield != null && incomplete.intersects(peerBitfield);
+    } finally {
+      lock.readLock().unlock();
+    }
+  }
+
+  /**
+   * The next piece that is not complete, from a given index on.
+   *
+   * @param from first index to look at
+   * @return the piece, or -1 if every piece from there on is complete
+   */
+  public int nextIncompletePiece(int from) {
+    lock.readLock().lock();
+    try {
+      int next = incomplete.nextSetBit(from);
+      return next >= 0 && next < pieceCount ? next : -1;
+    } finally {
+      lock.readLock().unlock();
+    }
+  }
+
   /** Updates peer bitfield for rarest-first calculation. */
   public void updatePeerBitfield(String peerId, BitSet bitfield) {
     lock.writeLock().lock();

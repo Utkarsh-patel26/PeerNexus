@@ -82,6 +82,12 @@ def link_speed(url):
         return -1
 
 
+def log_free(text):
+    """What the bench command summarised at its end, without the session's own log and screen output (megabytes)."""
+    marker = text.find("== PeerNexus bench ==")
+    return text[marker:] if marker >= 0 else "(the bench command printed no summary)\n"
+
+
 def run_peernexus(jar, torrent, seconds, out_dir, n, jfr):
     work = tempfile.mkdtemp(prefix="pn-bench-")
     for sub in ("dl", "cfg", "out"):
@@ -111,7 +117,7 @@ def run_peernexus(jar, torrent, seconds, out_dir, n, jfr):
     if jfr and os.path.exists(f"{work}/out/pn-{n}.jfr"):
         shutil.copy(f"{work}/out/pn-{n}.jfr", f"{out_dir}/peernexus-{n}.jfr")
     with open(f"{out_dir}/peernexus-{n}-summary.txt", "w", encoding="utf-8") as f:
-        f.write(output)
+        f.write(log_free(output))
     with open(f"{out_dir}/peernexus-{n}-docker.csv", "w", newline="", encoding="utf-8") as f:
         csv.writer(f).writerows([("t_s", "cpu_pct", "mem_mb")] + stats)
     shutil.rmtree(work, ignore_errors=True)

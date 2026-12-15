@@ -119,6 +119,10 @@ public final class Timeline {
    * @param kind the kind
    * @return milliseconds, or -1 if there was none
    */
+  public int distinctDetails(String kind) {
+    return (int) marks().stream().filter(mark -> mark.kind().equals(kind)).map(Mark::detail).distinct().count();
+  }
+
   public long firstAt(String kind) {
     return marks().stream().filter(mark -> mark.kind().equals(kind)).mapToLong(Mark::millis).findFirst().orElse(-1);
   }

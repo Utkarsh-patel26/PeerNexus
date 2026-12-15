@@ -28,6 +28,7 @@ public final class FakeHttpTracker implements AutoCloseable {
     private volatile List<InetSocketAddress> peers = List.of();
     private volatile long intervalSeconds = 1800;
     private volatile Long minIntervalSeconds;
+    private volatile java.util.concurrent.CountDownLatch hold;
 
     public FakeHttpTracker() throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -40,6 +41,14 @@ public final class FakeHttpTracker implements AutoCloseable {
                     Long.parseLong(query.getOrDefault("left", "-1")),
                     query.getOrDefault("peer_id", "").getBytes(StandardCharsets.ISO_8859_1),
                     Integer.parseInt(query.getOrDefault("port", "-1"))));
+            java.util.concurrent.CountDownLatch held = hold;
+            if (held != null) {
+                try {
+                    held.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
             byte[] body = body();
             exchange.sendResponseHeaders(200, body.length);
             exchange.getResponseBody().write(body);
@@ -100,6 +109,17 @@ public final class FakeHttpTracker implements AutoCloseable {
 
     public FakeHttpTracker withInterval(long seconds) {
         this.intervalSeconds = seconds;
+        return this;
+    }
+
+    /**
+     * Record each announce as usual but answer only once the latch is released: a tracker that hangs.
+     *
+     * @param release opened by the test to let the answers go
+     * @return this
+     */
+    public FakeHttpTracker answeringOnlyAfter(java.util.concurrent.CountDownLatch release) {
+        this.hold = release;
         return this;
     }
 

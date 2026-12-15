@@ -16,6 +16,7 @@ import com.example.jtorrent.scheduler.Choker;
 import com.example.jtorrent.scheduler.PeerConnectionManager;
 import com.example.jtorrent.scheduler.PeerStats;
 import com.example.jtorrent.storage.BlockRequestTracker;
+import com.example.jtorrent.storage.BlockWriter;
 import com.example.jtorrent.storage.DiskManager;
 import com.example.jtorrent.storage.PieceManager;
 import com.example.jtorrent.storage.PieceState;
@@ -123,7 +124,9 @@ public class TorrentSession implements PeerControl, TransferView {
   private final ConcurrentHashMap<InetSocketAddress, ActivePeer> inboundPeers =
       new ConcurrentHashMap<>();
   private static final int MAX_PEERS_GLOBAL = 80; // Increased from 50 for better throughput
-  private static final int MAX_CONCURRENT_WORKERS = 80; // Limit concurrent download workers
+  /** Bytes of received blocks that may wait for the disk before the network threads are made to wait. */
+  private static final int WRITE_BEHIND_BYTES = 32 * 1024 * 1024;
+  private static final int MAX_CONCURRENT_WORKERS = 200; // Limit concurrent download workers
 
   // Mapping from choker peer ID (address string) to PeerConnection for sending
   // CHOKE/UNCHOKE
@@ -305,9 +308,14 @@ public class TorrentSession implements PeerControl, TransferView {
       // Start DHT if enabled
       if (config.isDhtEnabled() && dhtNode != null) {
         logger.info("Starting DHT node on port %d", config.getDhtPort());
-        bootstrapDht(dhtNode);
+        // The join takes many seconds (pings, then a lookup of our own id); nothing waits for it: the peer lookups
+        // start from the first node that answers (DhtNode.awaitFirstContact), and the announce follows the join.
+        DhtNode joining = dhtNode;
+        Thread.ofVirtual().name("dht-bootstrap").start(() -> {
+          bootstrapDht(joining);
+          announceToDht();
+        });
         cancelDhtAnnounceTimer = chokeTimer.schedule(DHT_ANNOUNCE_MILLIS, this::announceToDht);
-        Thread.ofVirtual().name("dht-announce").start(this::announceToDht);
       }
 
       // Start TUI
@@ -380,6 +388,26 @@ public class TorrentSession implements PeerControl, TransferView {
     return node == null ? List.of() : node.getWorkingNodes();
   }
 
+  private final java.util.concurrent.atomic.AtomicLong unchokesReceived = new java.util.concurrent.atomic.AtomicLong();
+  private final java.util.concurrent.atomic.AtomicLong peersAskedToUnchoke = new java.util.concurrent.atomic.AtomicLong();
+  private volatile double peakUploadRate;
+  private volatile PeerWindows peerWindows;
+
+  private void recordUnchokedByPeer(InetSocketAddress peer) {
+    unchokesReceived.incrementAndGet();
+    com.example.jtorrent.perf.Timeline.shared().mark("unchoked-us", peer.toString(), 0);
+  }
+
+  /**
+   * How many times a peer has unchoked us (the peer chose to send us data).
+   *
+   * @return count since the session started
+   */
+  public long getUnchokesReceived() {
+    return unchokesReceived.get();
+  }
+  private volatile BlockWriter blockWriter;
+  private volatile ExecutorService hashPool;
   private volatile List<String> dhtBootstrapUsed = List.of();
   private final java.util.concurrent.atomic.AtomicLong duplicateBlocks = new java.util.concurrent.atomic.AtomicLong();
 
@@ -525,6 +553,21 @@ public class TorrentSession implements PeerControl, TransferView {
           dhtNode.close();
         } catch (Exception e) {
           logger.error("Failed to close DHT node", e);
+        }
+      }
+
+      // Write what is still queued and let the pieces being hashed finish, before the files close
+      BlockWriter writer = blockWriter;
+      if (writer != null) {
+        writer.close();
+      }
+      ExecutorService hashers = hashPool;
+      if (hashers != null) {
+        hashers.shutdown();
+        try {
+          hashers.awaitTermination(10, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
         }
       }
 
@@ -1210,6 +1253,9 @@ public class TorrentSession implements PeerControl, TransferView {
         if (handshake.get("m") instanceof java.util.Map<?, ?> m
             && m.get(com.example.jtorrent.holepunch.HolepunchMessage.NAME) instanceof Long id && id > 0 && id < 256) {
           state.remoteHolepunchId = id.intValue();
+        }
+        if (handshake.get("reqq") instanceof Long reqq && peerWindows != null) {
+          peerWindows.setPeerQueueLimit(remote, (int) Math.min(reqq, Integer.MAX_VALUE));
         }
         if (state.listenAddress == null && handshake.get("p") instanceof Long port && port > 0 && port < 65536
             && remote.getAddress() != null) {
@@ -2133,6 +2179,15 @@ public class TorrentSession implements PeerControl, TransferView {
         pieceManager,
         piecesConcat);
 
+    // Blocks are written, and finished pieces hashed, off the threads that read from the network
+    blockWriter = new BlockWriter(diskManager::writeBlock, WRITE_BEHIND_BYTES);
+    hashPool = Executors.newFixedThreadPool(Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() / 2)),
+        runnable -> {
+          Thread hasher = new Thread(runnable, "piece-hasher");
+          hasher.setDaemon(true);
+          return hasher;
+        });
+
     // Choker
     choker = new Choker(config.getUploadSlots(), logger);
 
@@ -2155,6 +2210,9 @@ public class TorrentSession implements PeerControl, TransferView {
     requestTracker = new BlockRequestTracker(() -> config.getPieceTimeout());
     // the queue of each peer is what limits requests (RequestScheduler); the tracker only guards against runaway
     requestTracker.setLimits(1024, 16384);
+    PeerWindows windows = new PeerWindows(config::getRequestQueueSize, System::nanoTime, config::getPieceTimeout);
+    peerWindows = windows;
+    requestTracker.setPeerTimeout(windows::timeoutMillisFor);
 
     // Transfer statistics aggregator
     transferStats = new TransferStats(logger, "Download");
@@ -2164,7 +2222,8 @@ public class TorrentSession implements PeerControl, TransferView {
 
     // Request scheduler for pipeline management
     requestScheduler = new RequestScheduler(requestTracker, pieceManager, transferStats, logger,
-        config::getRequestQueueSize);
+        config::getRequestQueueSize, windows, System::currentTimeMillis);
+    requestScheduler.setPendingWrites(blockWriter::isPending);
 
     // Upload handler for sending pieces
     uploadHandler = new UploadHandler(diskManager, pieceManager, transferStats, logger);
@@ -2264,22 +2323,12 @@ public class TorrentSession implements PeerControl, TransferView {
       }
 
       // Check if peer has pieces we need
-      boolean hasPiecesWeNeed = false;
-      for (int i = 0; i < pieceManager.getPieceCount(); i++) {
-        if (pieceManager.getPieceState(i) != PieceState.COMPLETE && peer.hasPiece(i)) {
-          hasPiecesWeNeed = true;
-          break;
-        }
-      }
-      if (!hasPiecesWeNeed) {
+      if (!pieceManager.needsAnyOf(peer.getBitfield())) {
         continue;
       }
 
-      // Check request capacity
-      int requestCount = requestTracker.getRequestCount(peer.getAddress());
-      if (requestCount < 5) {
-        result.add(peer);
-      }
+      // how many requests the peer may have is the scheduler's decision (the window of each peer)
+      result.add(peer);
     }
 
     return result;
@@ -2324,62 +2373,179 @@ public class TorrentSession implements PeerControl, TransferView {
    * Discover peers from trackers and DHT.
    */
   private Set<InetSocketAddress> discoverPeers() {
-    Set<InetSocketAddress> peers = new HashSet<>();
+    return discoverPeers(batch -> {
+    });
+  }
 
-    logger.info("Starting peer discovery (trackers + DHT)...");
+  /** How long one discovery round waits for its slowest source before it reports what it has. */
+  private static final long DISCOVERY_WAIT_MS = 20_000;
+  /** How long a DHT lookup waits for the first node to answer before it tries with what it knows. */
+  private static final long DHT_CONTACT_WAIT_MS = 5_000;
 
-    // Check if this is a private torrent
+  /**
+   * Ask every tracker and the DHT at the same time. {@code onPeers} gets the peers of each source the moment it
+   * answers (the link's own addresses and local peers first), so connecting starts with the first answer.
+   *
+   * @param onPeers receives each batch of new candidate addresses, banned ones removed
+   * @return every address found, in dial order
+   */
+  private Set<InetSocketAddress> discoverPeers(java.util.function.Consumer<java.util.Collection<InetSocketAddress>> onPeers) {
+    logger.info("Starting peer discovery (trackers + DHT, all at once)...");
+
     boolean isPrivateTorrent = privateDiscovery();
     if (isPrivateTorrent) {
       logger.info("Private torrent detected - DHT and PEX disabled");
     }
 
-    // Determine which trackers to use
     List<String> trackersToQuery = trackerUrls();
     if (trackersToQuery.size() > 0 && torrentFile.primaryAnnounce() == null
         && torrentFile.announceList().isEmpty()) {
       logger.warn("No trackers in torrent file, using fallback public trackers");
     }
 
-    // Query all available trackers
+    List<PeerDiscovery.Source> sources = new ArrayList<>();
     for (String trackerUrl : trackersToQuery) {
-      try {
-        logger.info("Querying tracker: %s", trackerUrl);
-        com.example.jtorrent.perf.Timeline.shared().mark("tracker-ask", trackerUrl, 0);
-        List<PeerEndpoint> trackerPeers = queryTracker(trackerUrl);
-        for (PeerEndpoint peer : trackerPeers) {
-          peers.add(peer.address());
+      sources.add(new PeerDiscovery.Source() {
+        @Override
+        public String name() {
+          return trackerUrl;
         }
-        com.example.jtorrent.perf.Timeline.shared().mark("tracker-reply", trackerUrl, trackerPeers.size());
-        logger.info("Tracker %s returned %d peer(s)", trackerUrl, trackerPeers.size());
-      } catch (Exception e) {
-        com.example.jtorrent.perf.Timeline.shared().mark("tracker-fail", trackerUrl, 0);
-        logger.warn("Tracker query failed (%s): %s", trackerUrl, e.getMessage());
-      }
-    }
 
-    // Query DHT (only for non-private torrents)
-    if (!isPrivateTorrent && config.isDhtEnabled() && dhtNode != null) {
-      try {
-        logger.info("Querying DHT...");
-        com.example.jtorrent.perf.Timeline.shared().mark("dht-ask", "get_peers", 0);
-        List<InetSocketAddress> dhtPeers = dhtNode.getPeers(torrentFile.infoHash());
-        com.example.jtorrent.perf.Timeline.shared().mark("dht-reply", "get_peers", dhtPeers.size());
-        peers.addAll(dhtPeers);
-        logger.info("DHT returned %d peer(s)", dhtPeers.size());
-      } catch (Exception e) {
-        logger.warn("DHT query failed: %s", e.getMessage());
-      }
+        @Override
+        public java.util.Collection<InetSocketAddress> find() throws Exception {
+          List<InetSocketAddress> found = new ArrayList<>();
+          for (PeerEndpoint peer : queryTracker(trackerUrl)) {
+            found.add(peer.address());
+          }
+          return found;
+        }
+      });
+    }
+    DhtNode node = dhtNode;
+    if (!isPrivateTorrent && config.isDhtEnabled() && node != null) {
+      sources.add(new PeerDiscovery.Source() {
+        @Override
+        public String name() {
+          return "dht";
+        }
+
+        @Override
+        public java.util.Collection<InetSocketAddress> find() {
+          return find(found -> {
+          });
+        }
+
+        @Override
+        public java.util.Collection<InetSocketAddress> find(
+            java.util.function.Consumer<java.util.Collection<InetSocketAddress>> early) {
+          node.awaitFirstContact(DHT_CONTACT_WAIT_MS);
+          return node.getPeers(torrentFile.infoHash(), early);
+        }
+      });
     } else if (isPrivateTorrent) {
       logger.debug("Skipping DHT for private torrent");
     } else {
       logger.info("DHT disabled or not initialized");
     }
 
-    Set<InetSocketAddress> allowed = withoutBanned(dialOrder(initialPeers, localPeers, peers));
+    // what the link and the local network named needs no asking
+    Set<InetSocketAddress> known = withoutBanned(dialOrder(initialPeers, localPeers, List.of()));
+    if (!known.isEmpty()) {
+      onPeers.accept(known);
+    }
+
+    PeerDiscovery.Observer observer = new PeerDiscovery.Observer() {
+      @Override
+      public void asked(String source) {
+        logger.info("Asking %s", source);
+        com.example.jtorrent.perf.Timeline.shared().mark(source.equals("dht") ? "dht-ask" : "tracker-ask", source, 0);
+      }
+
+      @Override
+      public void answered(String source, int count) {
+        logger.info("%s returned %d peer(s)", source, count);
+        com.example.jtorrent.perf.Timeline.shared().mark(source.equals("dht") ? "dht-reply" : "tracker-reply", source,
+            count);
+      }
+
+      @Override
+      public void streamed(String source, int count) {
+        com.example.jtorrent.perf.Timeline.shared().mark(source.equals("dht") ? "dht-first" : "tracker-first", source,
+            count);
+      }
+
+      @Override
+      public void failed(String source, Exception reason) {
+        logger.warn("Asking %s failed: %s", source, reason.getMessage());
+        if (!source.equals("dht")) {
+          com.example.jtorrent.perf.Timeline.shared().mark("tracker-fail", source, 0);
+        }
+      }
+    };
+    Set<InetSocketAddress> found = PeerDiscovery.run(sources,
+        batch -> onPeers.accept(withoutBanned(new LinkedHashSet<>(batch))), observer, DISCOVERY_WAIT_MS);
+
+    Set<InetSocketAddress> allowed = withoutBanned(dialOrder(initialPeers, localPeers, found));
     logger.info("Peer discovery complete: found %d total peer(s), %d after removing banned addresses (%d from the link)",
-        peers.size(), allowed.size(), initialPeers.size());
+        found.size(), allowed.size(), initialPeers.size());
     return allowed;
+  }
+
+  private final java.util.concurrent.atomic.AtomicBoolean discovering = new java.util.concurrent.atomic.AtomicBoolean();
+  private final java.util.concurrent.atomic.AtomicBoolean firstDiscoveryDone = new java.util.concurrent.atomic.AtomicBoolean();
+  private final java.util.concurrent.atomic.AtomicBoolean peersEverFound = new java.util.concurrent.atomic.AtomicBoolean();
+  private final java.util.concurrent.atomic.AtomicInteger activeWorkers = new java.util.concurrent.atomic.AtomicInteger();
+
+  /** Run one discovery round in the background (never two at once); peers go to {@code onPeers} as they come. */
+  private void startDiscoveryRound(java.util.function.Consumer<java.util.Collection<InetSocketAddress>> onPeers) {
+    if (!discovering.compareAndSet(false, true)) {
+      return;
+    }
+    Thread.ofVirtual().name("peer-discovery").start(() -> {
+      try {
+        discoverPeers(onPeers);
+      } catch (RuntimeException e) {
+        logger.warn("Peer discovery failed: %s", e.getMessage());
+      } finally {
+        firstDiscoveryDone.set(true);
+        discovering.set(false);
+      }
+    });
+  }
+
+  /** Candidate addresses kept for later dialling (turned away at a limit, or found while all workers were busy). */
+  private static final int MAX_CANDIDATES = 2000;
+
+  /** Give an address a worker if one is free, else keep it as a candidate. Returns true if it was new. */
+  private boolean takePeer(InetSocketAddress peer, Set<InetSocketAddress> peers, ExecutorService executor,
+      List<Future<?>> workers) {
+    synchronized (peers) {
+      if (!peers.add(peer)) {
+        return false;
+      }
+    }
+    peersEverFound.set(true);
+    if (activeWorkers.get() < MAX_CONCURRENT_WORKERS) {
+      submitWorker(executor, workers, peer);
+    } else if (deferredPeers.size() < MAX_CANDIDATES) {
+      deferPeer(peer);
+    }
+    return true;
+  }
+
+  private void submitWorker(ExecutorService executor, List<Future<?>> workers, InetSocketAddress peer) {
+    activeWorkers.incrementAndGet();
+    try {
+      workers.add(executor.submit(() -> {
+        try {
+          downloadFromPeer(peer);
+        } finally {
+          activeWorkers.decrementAndGet();
+        }
+      }));
+    } catch (java.util.concurrent.RejectedExecutionException e) {
+      activeWorkers.decrementAndGet(); // the session is stopping
+    }
   }
 
   /**
@@ -2575,7 +2741,7 @@ public class TorrentSession implements PeerControl, TransferView {
    * slots still wait for the round, which stays in charge of who keeps a slot.
    */
   private void unchokeAtOnceIfSlotFree(String peerId, PeerConnection connection) {
-    if (!running.get() || currentlyUnchokedPeers.size() >= config.getUploadSlots()
+    if (!running.get() || currentlyUnchokedPeers.size() >= choker.getUploadSlots()
         || !currentlyUnchokedPeers.add(peerId)) {
       return;
     }
@@ -2599,6 +2765,9 @@ public class TorrentSession implements PeerControl, TransferView {
             // One round of the BEP 3 algorithm: the choker decides, this method sends the messages
             choker.updateAllRates(CHOKE_ROUND_MILLIS);
             boolean seeding = pieceManager != null && pieceManager.isComplete();
+            // slots follow what this computer has been seen to upload: the configured number is the least
+            peakUploadRate = Math.max(peakUploadRate * 0.98, choker.getTotalUploadRate());
+            choker.setUploadSlots(Choker.slotsForRate(peakUploadRate, config.getUploadSlots()));
             Set<String> newUnchokedPeers = choker.runChokingAlgorithm(seeding);
             List<PeerStats> allPeers = new ArrayList<>(choker.getAllPeerStats().values());
 
@@ -2887,67 +3056,35 @@ public class TorrentSession implements PeerControl, TransferView {
   private void waitForCompletion() {
     logger.info("Starting download with peer workers...");
 
-    // Discover initial peers
+    // Peers are handed to workers as the trackers and the DHT answer; nothing waits for the slowest source.
     Set<InetSocketAddress> peers = new LinkedHashSet<>();
-    try {
-      Set<InetSocketAddress> discovered = discoverPeers();
-      peers.addAll(discovered);
-      logger.info("Discovered %d peer(s) from trackers/DHT", discovered.size());
-    } catch (Exception e) {
-      logger.warn("Peer discovery failed: %s", e.getMessage());
-    }
-
-    // If no peers found, log and wait a bit for user-added peers
-    if (peers.isEmpty()) {
-      logger.warn("No peers discovered! Waiting for external peer sources...");
-      logger.info("Try adding a well-known torrent with active seeders");
-      // Give up after 30 seconds without peers
-      long startTime = System.currentTimeMillis();
-      while (running.get() && peers.isEmpty() && System.currentTimeMillis() - startTime < 30000) {
-        try {
-          awaitLocalPeer(5000);
-          localPeersArrived.set(false);
-          Set<InetSocketAddress> retry = discoverPeers();
-          if (!retry.isEmpty()) {
-            peers.addAll(retry);
-            logger.info("Rediscovered %d peer(s)", retry.size());
-          }
-        } catch (Exception e) {
-          logger.debug("Retry peer discovery failed: %s", e.getMessage());
+    ExecutorService executor = Executors.newFixedThreadPool(MAX_CONCURRENT_WORKERS);
+    List<Future<?>> workers = new java.util.concurrent.CopyOnWriteArrayList<>();
+    java.util.function.Consumer<java.util.Collection<InetSocketAddress>> take = batch -> {
+      int fresh = 0;
+      for (InetSocketAddress candidate : batch) {
+        if (takePeer(candidate, peers, executor, workers)) {
+          fresh++;
         }
       }
-    }
-
-    if (peers.isEmpty()) {
-      logger.error("No peers available - cannot download without peers!");
-      if (downloadState != null) {
-        changeStatus(DownloadState.DownloadStatus.PAUSED);
+      if (fresh > 0) {
+        logger.info("%d new candidate peer(s) (workers: %d/%d, waiting: %d)", fresh, activeWorkers.get(),
+            MAX_CONCURRENT_WORKERS, deferredPeers.size());
       }
-      return;
-    }
-
-    // Limit initial peers to MAX_CONCURRENT_WORKERS
-    int initialPeerCount = Math.min(peers.size(), MAX_CONCURRENT_WORKERS);
-    logger.info("Starting %d peer download worker(s) (limit: %d)", initialPeerCount, MAX_CONCURRENT_WORKERS);
-
-    // Create executor for peer workers with controlled pool size
-    // Sized to the limit, not to the first batch: peers found later (peer exchange, deferred) need free threads
-    int poolSize = MAX_CONCURRENT_WORKERS;
-    ExecutorService executor = Executors.newFixedThreadPool(poolSize);
-    List<Future<?>> workers = new ArrayList<>();
-
-    // Start download workers only up to the limit
-    int workersStarted = 0;
-    for (InetSocketAddress peer : peers) {
-      if (workersStarted >= MAX_CONCURRENT_WORKERS) {
-        logger.debug("Reached max concurrent workers (%d), skipping remaining peers", MAX_CONCURRENT_WORKERS);
-        break;
+    };
+    startDiscoveryRound(take); // also when complete: the tracker is told this is a seed
+    // dial the candidates that were turned away at a limit as soon as a slot frees, not once a second
+    Thread dialer = Thread.ofVirtual().name("peer-dialer").start(() -> {
+      while (running.get() && !Thread.currentThread().isInterrupted()) {
+        try {
+          startDeferredPeers(executor, workers);
+          Thread.sleep(200);
+        } catch (InterruptedException e) {
+          return;
+        }
       }
-      Future<?> worker = executor.submit(() -> downloadFromPeer(peer));
-      workers.add(worker);
-      workersStarted++;
-      logger.debug("Started worker for peer %s", peer);
-    }
+    });
+    long noPeersSince = 0;
 
     // Monitor download progress
     long lastStateUpdate = System.currentTimeMillis();
@@ -2970,43 +3107,29 @@ public class TorrentSession implements PeerControl, TransferView {
           lastStateUpdate = now;
         }
 
-        // Periodic peer discovery every 30 seconds
-        if (now - lastPeerDiscovery > 30000 || localPeersArrived.getAndSet(false)) {
-          logger.info("Periodic peer discovery...");
-          try {
-            // Count active (non-completed) workers
-            long activeWorkerCount = workers.stream().filter(w -> !w.isDone()).count();
-
-            // Only add new peers if we're below the limit
-            if (activeWorkerCount >= MAX_CONCURRENT_WORKERS) {
-              logger.debug("Already at max workers (%d), skipping peer discovery", MAX_CONCURRENT_WORKERS);
-              lastPeerDiscovery = now;
-              continue;
+        // No peer at all after the first round: wait a while for the local network, then pause
+        if (firstDiscoveryDone.get() && !discovering.get() && !peersEverFound.get()) {
+          if (noPeersSince == 0) {
+            noPeersSince = now;
+            logger.warn("No peers discovered! Waiting for external peer sources...");
+          } else if (now - noPeersSince > 30000) {
+            logger.error("No peers available - cannot download without peers!");
+            if (downloadState != null) {
+              changeStatus(DownloadState.DownloadStatus.PAUSED);
             }
-
-            Set<InetSocketAddress> newPeers = discoverPeers();
-            int newPeerCount = 0;
-            int slotsAvailable = (int) (MAX_CONCURRENT_WORKERS - activeWorkerCount);
-
-            for (InetSocketAddress peer : newPeers) {
-              if (newPeerCount >= slotsAvailable) {
-                logger.debug("Reached available slots limit (%d), skipping remaining peers", slotsAvailable);
-                break;
-              }
-              if (!peers.contains(peer)) {
-                peers.add(peer);
-                Future<?> worker = executor.submit(() -> downloadFromPeer(peer));
-                workers.add(worker);
-                newPeerCount++;
-              }
-            }
-            if (newPeerCount > 0) {
-              logger.info("Added %d new peer(s) (active workers: %d/%d)", newPeerCount,
-                  activeWorkerCount + newPeerCount, MAX_CONCURRENT_WORKERS);
-            }
-          } catch (Exception e) {
-            logger.debug("Periodic peer discovery failed: %s", e.getMessage());
+            dialer.interrupt();
+            executor.shutdownNow();
+            return;
           }
+        } else {
+          noPeersSince = 0;
+        }
+
+        // Periodic peer discovery: every 30 seconds, every 10 while few peers are connected
+        long discoveryInterval = getConnectedPeerCount() < THIN_SWARM_PEERS ? 10000 : 30000;
+        if (now - lastPeerDiscovery > discoveryInterval || localPeersArrived.getAndSet(false)) {
+          logger.info("Periodic peer discovery...");
+          startDiscoveryRound(take);
           lastPeerDiscovery = now;
         }
 
@@ -3044,30 +3167,16 @@ public class TorrentSession implements PeerControl, TransferView {
           }
         }
 
-        // Check if all workers are done
-        boolean allDone = true;
-        for (Future<?> worker : workers) {
-          if (!worker.isDone()) {
-            allDone = false;
-            break;
-          }
-        }
-
-        if (allDone && !pieceManager.isComplete()) {
+        // Every worker is done and nobody is waiting to be dialled: forget who was tried and ask again
+        workers.removeIf(Future::isDone);
+        if (workers.isEmpty() && deferredPeers.isEmpty() && firstDiscoveryDone.get() && !discovering.get()
+            && !pieceManager.isComplete() && now - lastPeerDiscovery > 5000) {
           logger.info("All workers finished, rediscovering peers...");
-          try {
+          synchronized (peers) {
             peers.clear();
-            peers.addAll(discoverPeers());
-            if (!peers.isEmpty()) {
-              for (InetSocketAddress peer : peers) {
-                Future<?> worker = executor.submit(() -> downloadFromPeer(peer));
-                workers.add(worker);
-              }
-              logger.info("Started %d new download workers", peers.size());
-            }
-          } catch (Exception e) {
-            logger.warn("Peer rediscovery failed: %s", e.getMessage());
           }
+          startDiscoveryRound(take);
+          lastPeerDiscovery = now;
         }
 
       } catch (InterruptedException e) {
@@ -3096,6 +3205,7 @@ public class TorrentSession implements PeerControl, TransferView {
     }
 
     // Cleanup
+    dialer.interrupt();
     executor.shutdownNow();
     try {
       executor.awaitTermination(5, TimeUnit.SECONDS);
@@ -3113,14 +3223,21 @@ public class TorrentSession implements PeerControl, TransferView {
   /** Give peers that were turned away at a connection limit another try now that slots may have freed up. */
   private void startDeferredPeers(ExecutorService executor, List<Future<?>> workers) {
     String torrentId = bytesToHex(torrentFile.infoHash());
-    while (!deferredPeers.isEmpty() && connectionManager.canAcceptMorePeers(torrentId)) {
+    // dial only as many as there is room to connect at once: a candidate turned away at the half-open limit would
+    // just come back a moment later
+    while (!deferredPeers.isEmpty() && activeWorkers.get() < MAX_CONCURRENT_WORKERS
+        && activeWorkers.get() - getConnectedPeerCount() < connectionManager.getMaxHalfOpen()
+        && connectionManager.canAcceptMorePeers(torrentId)) {
       InetSocketAddress next = deferredPeers.poll();
       if (next == null) {
         break;
       }
-      workers.add(executor.submit(() -> downloadFromPeer(next)));
+      submitWorker(executor, workers, next);
     }
   }
+
+  /** Fewer connected peers than this and discovery runs every 10 s instead of every 30. */
+  private static final int THIN_SWARM_PEERS = 30;
 
   /**
    * Download pieces from a single peer.
@@ -3293,6 +3410,7 @@ public class TorrentSession implements PeerControl, TransferView {
                 }
               } else if (msg.type() == Message.UNCHOKE) {
                 logger.info("Peer %s unchoked us", peerAddress);
+                recordUnchokedByPeer(peerAddress);
               } else if (msg.type() == Message.CHOKE) {
                 logger.debug("Peer %s is choking us", peerAddress);
               }
@@ -3353,6 +3471,7 @@ public class TorrentSession implements PeerControl, TransferView {
 
           if (msg.type() == Message.UNCHOKE) {
             logger.info("Peer %s unchoked us", peerAddress);
+            recordUnchokedByPeer(peerAddress);
             break;
           }
 
@@ -3494,7 +3613,8 @@ public class TorrentSession implements PeerControl, TransferView {
                     blocksDownloaded++;
                     lastSuccessTime = System.currentTimeMillis();
 
-                    // Mark request fulfilled in tracker
+                    // Learn how long the peer takes, then mark the request fulfilled in the tracker
+                    requestScheduler.blockReceived(peerAddress, pieceIndex, offset, blockSize);
                     cancelDuplicateRequests(requestTracker.fulfillBlock(pieceIndex, offset, peerAddress), pieceIndex,
                         offset, blockSize);
 
@@ -3521,8 +3641,8 @@ public class TorrentSession implements PeerControl, TransferView {
                     // Update transfer stats (aggregated logging)
                     transferStats.recordDownload(blockSize);
 
-                    // Trigger scheduler to issue more requests immediately
-                    requestScheduler.issueMoreRequests(getActivePeerList());
+                    // A block arrived, so this peer has room: top its queue up now rather than at the next tick
+                    requestScheduler.refill(activePeer);
 
                   } catch (Exception e) {
                     logger.warn("Failed to handle PIECE data: %s", e.getMessage());
@@ -3535,6 +3655,7 @@ public class TorrentSession implements PeerControl, TransferView {
 
               } else if (incomingMsg.type() == Message.UNCHOKE) {
                 logger.debug("Peer %s unchoked us (during download)", peerAddress);
+                recordUnchokedByPeer(peerAddress);
 
               } else if (incomingMsg.type() == Message.CHOKE) {
                 logger.debug("Peer %s choked us during download", peerAddress);
@@ -3649,6 +3770,7 @@ public class TorrentSession implements PeerControl, TransferView {
 
       logger.info("Finished with peer %s (downloaded %d blocks in %dms)", peerAddress,
           blocksDownloaded, System.currentTimeMillis() - startTime);
+      requestScheduler.peerGone(peerAddress);
 
       try {
         peer.close();
@@ -3729,17 +3851,6 @@ public class TorrentSession implements PeerControl, TransferView {
    * and announced once.
    */
   private void handlePieceData(Message msg, int pieceIndex, InetSocketAddress from) throws Exception {
-    java.util.concurrent.locks.ReentrantLock lock = pieceLocks.computeIfAbsent(pieceIndex,
-        k -> new java.util.concurrent.locks.ReentrantLock());
-    lock.lock();
-    try {
-      handlePieceDataLocked(msg, pieceIndex, from);
-    } finally {
-      lock.unlock();
-    }
-  }
-
-  private void handlePieceDataLocked(Message msg, int pieceIndex, InetSocketAddress from) throws Exception {
     byte[] payload = msg.payloadArray(); // the bytes as they were read: the block is not copied
     int start = msg.payloadOffset();
     int size = payload.length - start;
@@ -3753,23 +3864,73 @@ public class TorrentSession implements PeerControl, TransferView {
     if (index != pieceIndex)
       return;
 
-    // A duplicate block of a piece that is already verified must not be verified and announced again
-    if (pieceManager.getPieceState(pieceIndex) == PieceState.COMPLETE || pieceManager.hasBlock(pieceIndex, begin)) {
-      duplicateBlocks.incrementAndGet();
+    java.util.concurrent.locks.ReentrantLock lock = pieceLocks.computeIfAbsent(pieceIndex,
+        k -> new java.util.concurrent.locks.ReentrantLock());
+    BlockWriter writer = blockWriter;
+    lock.lock();
+    try {
+      // A duplicate block of a piece that is already verified must not be verified and announced again
+      if (pieceManager.getPieceState(pieceIndex) == PieceState.COMPLETE || pieceManager.hasBlock(pieceIndex, begin)
+          || (writer != null && writer.isPending(pieceIndex, begin))) {
+        duplicateBlocks.incrementAndGet();
+        return;
+      }
+      pieceContributors.computeIfAbsent(pieceIndex, k -> ConcurrentHashMap.newKeySet()).add(from);
+    } finally {
+      lock.unlock();
+    }
+
+    // Written behind this thread: it goes back to reading from the network. It waits here only when the disk is so far
+    // behind that the queue is full. (Not under the piece lock: the writer's completion takes that lock.)
+    if (writer != null && writer.submit(pieceIndex, begin, payload, start + 8, size - 8,
+        failure -> blockWritten(pieceIndex, begin, failure))) {
       return;
     }
-
-    pieceContributors.computeIfAbsent(pieceIndex, k -> ConcurrentHashMap.newKeySet()).add(from);
-
-    // Write to disk
     if (diskManager != null) {
-      diskManager.writeBlock(pieceIndex, begin, payload, start + 8, size - 8); // the block, straight from the message
+      diskManager.writeBlock(pieceIndex, begin, payload, start + 8, size - 8);
     }
+    blockWritten(pieceIndex, begin, null);
+  }
 
-    // Mark block as received and check if piece is complete
-    boolean pieceComplete = pieceManager.markBlockReceived(pieceIndex, begin);
-
+  /** A block is on disk (or could not be written): mark it, and give a finished piece to the hash workers. */
+  private void blockWritten(int pieceIndex, int begin, IOException failure) {
+    if (failure != null) {
+      // not marked, so it is asked for again
+      logger.warn("Could not write block %d:%d: %s", pieceIndex, begin, failure.getMessage());
+      return;
+    }
+    java.util.concurrent.locks.ReentrantLock lock = pieceLocks.computeIfAbsent(pieceIndex,
+        k -> new java.util.concurrent.locks.ReentrantLock());
+    boolean pieceComplete;
+    lock.lock();
+    try {
+      pieceComplete = pieceManager.markBlockReceived(pieceIndex, begin);
+    } finally {
+      lock.unlock();
+    }
     if (pieceComplete) {
+      ExecutorService hashers = hashPool;
+      if (hashers == null) {
+        completePiece(pieceIndex);
+      } else {
+        try {
+          hashers.execute(() -> completePiece(pieceIndex));
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+          completePiece(pieceIndex); // stopping: do it here rather than lose the piece
+        }
+      }
+    }
+  }
+
+  /** Verify a piece whose blocks are all on disk, then mark it complete and tell the peers; or reset it if it is wrong. */
+  private void completePiece(int pieceIndex) {
+    java.util.concurrent.locks.ReentrantLock lock = pieceLocks.computeIfAbsent(pieceIndex,
+        k -> new java.util.concurrent.locks.ReentrantLock());
+    lock.lock();
+    try {
+      if (pieceManager.getPieceState(pieceIndex) == PieceState.COMPLETE) {
+        return; // two copies of the last block were written: the first verification did it
+      }
       logger.info("All blocks received for piece %d, verifying...", pieceIndex);
 
       // Verify the piece
@@ -3794,6 +3955,7 @@ public class TorrentSession implements PeerControl, TransferView {
             logger.warn("✗ Piece %d verification FAILED (failure #%d) - will re-download", pieceIndex,
                 verificationFailures.incrementAndGet());
             pieceManager.setPieceState(pieceIndex, PieceState.MISSING);
+            requestScheduler.pieceReset(pieceIndex);
             PerformanceMetrics.shared().incrementCounter(PerformanceMetrics.PIECES_FAILED);
             blamePieceContributors(pieceIndex, false);
             announcePiece(pieceIndex, false);
@@ -3801,6 +3963,7 @@ public class TorrentSession implements PeerControl, TransferView {
         } catch (Exception e) {
           logger.error("Error verifying piece %d: %s", pieceIndex, e.getMessage());
           pieceManager.setPieceState(pieceIndex, PieceState.MISSING);
+          requestScheduler.pieceReset(pieceIndex);
         }
       } else {
         // No verifier available, mark as complete without verification
@@ -3814,6 +3977,8 @@ public class TorrentSession implements PeerControl, TransferView {
         // CRITICAL: Broadcast HAVE message to ALL connected peers
         broadcastHaveMessage(pieceIndex);
       }
+    } finally {
+      lock.unlock();
     }
   }
 
@@ -4124,7 +4289,7 @@ public class TorrentSession implements PeerControl, TransferView {
     logger.info("Starting force recheck of all pieces...");
     diskManager.reopen(); // the session is stopped, which closed the files for good; this check is asked for
     if (requestScheduler != null) {
-      requestScheduler.endgame().reset();
+      requestScheduler.resetAll();
     }
 
     try {

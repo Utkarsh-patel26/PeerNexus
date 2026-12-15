@@ -12,17 +12,18 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * Iterative Kademlia lookup (get_peers or find_node) with ALPHA parallel queries.
+ * Iterative Kademlia lookup (get_peers or find_node) with ALPHA queries in flight at once.
  *
- * <p>Each round queries up to ALPHA of the K closest candidates not asked yet, merges the nodes
- * they return, and the lookup ends when all of the K closest live candidates have been asked,
- * i.e. when a round brought nothing closer.
+ * <p>Whenever fewer than ALPHA queries are outstanding, the K closest candidates not asked yet are asked; the lookup
+ * reacts to whichever answer arrives first (a node that never answers does not hold up the others), merges the nodes it
+ * returns, and ends when all of the K closest live candidates have been asked and nothing is outstanding. Peers are
+ * passed on the moment an answer carries them.
  */
 final class IterativeLookup {
 
     static final int K = RoutingTable.K;
-    static final int ALPHA = 3;
-    private static final int MAX_ROUNDS = 200;
+    static final int ALPHA = 6;
+    private static final int MAX_QUERIES = 2000;
 
     /** Sends one KRPC query. */
     @FunctionalInterface
@@ -62,42 +63,69 @@ final class IterativeLookup {
      */
     static Result run(byte[] ownId, byte[] target, boolean forPeers, List<Contact> seeds,
             Querier querier) {
+        return run(ownId, target, forPeers, seeds, querier, found -> {
+        });
+    }
+
+    /**
+     * Run a lookup and pass on peers as answers arrive.
+     *
+     * @param onPeers receives the peers newly found by each answer, while the lookup is still going
+     */
+    static Result run(byte[] ownId, byte[] target, boolean forPeers, List<Contact> seeds,
+            Querier querier, java.util.function.Consumer<java.util.Collection<InetSocketAddress>> onPeers) {
         Map<String, Candidate> candidates = new LinkedHashMap<>();
         for (Contact seed : seeds) {
             add(candidates, ownId, seed);
         }
         Set<InetSocketAddress> peers = new HashSet<>();
         Map<InetSocketAddress, byte[]> tokens = new HashMap<>();
+        Map<String, Object> args = new HashMap<>();
+        args.put(forPeers ? "info_hash" : "target", target);
+        Map<Candidate, CompletableFuture<Map<String, Object>>> inFlight = new LinkedHashMap<>();
 
-        for (int round = 0; round < MAX_ROUNDS; round++) {
+        for (int asked = 0; asked < MAX_QUERIES;) {
             List<Candidate> closest = sorted(candidates, target).stream()
                     .filter(c -> c.state != State.FAILED).limit(K).toList();
-            List<Candidate> batch = closest.stream().filter(c -> c.state == State.NEW).limit(ALPHA).toList();
-            if (batch.isEmpty()) {
+            for (Candidate candidate : closest) {
+                if (inFlight.size() >= ALPHA) {
+                    break;
+                }
+                if (candidate.state == State.NEW) {
+                    candidate.state = State.ASKED;
+                    asked++;
+                    inFlight.put(candidate, querier.query(candidate.contact.address,
+                            forPeers ? "get_peers" : "find_node", args));
+                }
+            }
+            if (inFlight.isEmpty()) {
                 break;
             }
-
-            Map<String, Object> args = new HashMap<>();
-            args.put(forPeers ? "info_hash" : "target", target);
-            List<CompletableFuture<Map<String, Object>>> pending = new ArrayList<>();
-            for (Candidate candidate : batch) {
-                candidate.state = State.ASKED;
-                pending.add(querier.query(candidate.contact.address,
-                        forPeers ? "get_peers" : "find_node", args));
-            }
             // each future carries its own timeout, so this cannot wait forever
-            CompletableFuture.allOf(pending.toArray(new CompletableFuture[0]))
+            CompletableFuture.anyOf(inFlight.values().toArray(new CompletableFuture[0]))
                     .handle((v, t) -> null).join();
 
-            for (int i = 0; i < batch.size(); i++) {
-                Candidate candidate = batch.get(i);
-                CompletableFuture<Map<String, Object>> future = pending.get(i);
+            var done = inFlight.entrySet().iterator();
+            while (done.hasNext()) {
+                var entry = done.next();
+                CompletableFuture<Map<String, Object>> future = entry.getValue();
+                if (!future.isDone()) {
+                    continue;
+                }
+                done.remove();
+                Candidate candidate = entry.getKey();
                 if (future.isCompletedExceptionally()) {
                     candidate.state = State.FAILED;
                     continue;
                 }
                 candidate.state = State.ANSWERED;
+                int before = peers.size();
+                Set<InetSocketAddress> seen = new HashSet<>(peers);
                 absorb(future.join(), candidate, candidates, ownId, peers, tokens);
+                if (peers.size() > before) {
+                    List<InetSocketAddress> fresh = peers.stream().filter(p -> !seen.contains(p)).toList();
+                    onPeers.accept(fresh);
+                }
             }
         }
 

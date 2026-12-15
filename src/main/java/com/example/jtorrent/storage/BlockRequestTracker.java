@@ -19,6 +19,10 @@ public class BlockRequestTracker {
     private final java.util.function.LongSupplier requestTimeoutMs;
     private volatile int maxPerPeer = MAX_REQUESTS_PER_PEER;
     private volatile int maxTotal = MAX_TOTAL_REQUESTS;
+    private volatile java.util.function.ToLongFunction<InetSocketAddress> peerTimeout;
+    private volatile java.util.function.LongSupplier clock = System::currentTimeMillis;
+    private volatile java.util.function.IntConsumer releaseListener = piece -> {
+    };
 
     // Everything below is guarded by "this". The requests are indexed three ways so that "is this block asked for",
     // "how many does this peer have" and "drop this peer's requests" cost the size of the answer, not of the whole
@@ -62,8 +66,58 @@ public class BlockRequestTracker {
         this.maxTotal = Math.max(1, all);
     }
 
+    /**
+     * Use another clock for the age of requests (tests).
+     *
+     * @param epochMillis the clock, on the scale of {@link BlockRequest#getRequestTime()}
+     */
+    public void setClock(java.util.function.LongSupplier epochMillis) {
+        this.clock = epochMillis;
+    }
+
+    /**
+     * Let each peer have its own time limit for a request (never longer than the general one).
+     *
+     * @param timeoutFor milliseconds a request to the given peer may stay unanswered
+     */
+    public void setPeerTimeout(java.util.function.ToLongFunction<InetSocketAddress> timeoutFor) {
+        this.peerTimeout = timeoutFor;
+    }
+
+    /**
+     * The outstanding request for a block made to a particular peer.
+     *
+     * @param pieceIndex piece
+     * @param offset block offset
+     * @param peer who was asked
+     * @return the request, or null if there is none
+     */
+    public synchronized BlockRequest findRequest(int pieceIndex, int offset, InetSocketAddress peer) {
+        List<BlockRequest> asked = byBlock.get(key(pieceIndex, offset));
+        if (asked != null) {
+            for (BlockRequest request : asked) {
+                if (request.getPeer().equals(peer)) {
+                    return request;
+                }
+            }
+        }
+        return null;
+    }
+
+    /** Unique per (piece, offset) and well spread: the plain pair hashes as piece XOR offset, which collides a lot. */
     private static long key(int pieceIndex, int offset) {
-        return ((long) pieceIndex << 32) | (offset & 0xFFFFFFFFL);
+        return (((long) pieceIndex << 32) | (offset & 0xFFFFFFFFL)) * 0x9E3779B97F4A7C15L;
+    }
+
+    /**
+     * Be told when a request is dropped without its block having arrived (cancelled, timed out, or its peer left):
+     * the block can be asked for again. Called with the piece index while the tracker's lock is held, so it must not
+     * take locks of its own.
+     *
+     * @param listener receives the piece index
+     */
+    public void setReleaseListener(java.util.function.IntConsumer listener) {
+        this.releaseListener = listener;
     }
 
     /**
@@ -151,6 +205,9 @@ public class BlockRequestTracker {
             }
         }
         total--;
+        if (!request.isFulfilled()) {
+            releaseListener.accept(request.getPieceIndex());
+        }
         return true;
     }
 
@@ -161,10 +218,14 @@ public class BlockRequestTracker {
      */
     public synchronized List<BlockRequest> getStaleRequests() {
         long timeout = requestTimeoutMs.getAsLong();
+        long now = clock.getAsLong();
+        java.util.function.ToLongFunction<InetSocketAddress> perPeer = peerTimeout;
         List<BlockRequest> stale = new ArrayList<>();
         for (List<BlockRequest> mine : byPeer.values()) {
+            long limit = mine.isEmpty() || perPeer == null ? timeout
+                    : Math.min(timeout, perPeer.applyAsLong(mine.get(0).getPeer()));
             for (BlockRequest request : mine) {
-                if (request.isStale(timeout)) {
+                if (request.isStale(limit, now)) {
                     stale.add(request);
                 }
             }

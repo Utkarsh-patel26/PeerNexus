@@ -1024,7 +1024,7 @@ cp config.example.json config.json
   // Network
   "port": 6881,                      // TCP+UDP BitTorrent port
   "listenAddress": "0.0.0.0",        // Bind address (use 0.0.0.0 for all interfaces)
-  "maxPeers": 50,                    // Maximum simultaneous peer connections
+  "maxPeers": 200,                   // Maximum simultaneous peer connections per torrent (500 in all)
 
   // Bandwidth (0 = unlimited)
   "uploadSlots": 4,                  // Concurrent upload slots per torrent

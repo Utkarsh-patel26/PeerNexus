@@ -196,6 +196,35 @@ class IterativeLookupTest {
     }
 
     @Test
+    void peersAreHandedOnWhileANodeThatDoesNotAnswerIsStillBeingWaitedFor() throws Exception {
+        buildRing(12);
+        byte[] target = new byte[20];
+        random.nextBytes(target);
+        List<Contact> closest = trueClosest(target, 2);
+        Contact holder = closest.get(0);
+        Contact silent = closest.get(1);
+        InetSocketAddress peer = new InetSocketAddress(InetAddress.getLoopbackAddress(), 6881);
+        stored.put(holder.address, List.of(peer));
+        CompletableFuture<Map<String, Object>> neverAnswers = new CompletableFuture<>();
+        IterativeLookup.Querier base = querier();
+        IterativeLookup.Querier querier = (to, method, args) ->
+                to.equals(silent.address) ? neverAnswers : base.query(to, method, args);
+        java.util.concurrent.CountDownLatch handedOn = new java.util.concurrent.CountDownLatch(1);
+
+        Thread lookup = Thread.ofVirtual().start(() -> IterativeLookup.run(own, target, true,
+                List.of(network.get(5)), querier, found -> {
+                    if (found.contains(peer)) {
+                        handedOn.countDown();
+                    }
+                }));
+
+        assertThat(handedOn.await(10, java.util.concurrent.TimeUnit.SECONDS))
+                .as("the peer arrives although one node has not answered").isTrue();
+        neverAnswers.completeExceptionally(new IllegalStateException("timed out"));
+        lookup.join();
+    }
+
+    @Test
     void noSeedsMeansNothingFound() {
         IterativeLookup.Result result = IterativeLookup.run(own, new byte[20], true, List.of(), querier());
 
