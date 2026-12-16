@@ -78,14 +78,19 @@ def wait_port(port, timeout=20):
 
 
 def serve_once(binary, work):
-    """Start `serve`, wait for its port, return (startup ms, idle rss MB)."""
+    """Start `serve`, wait for its port, return (startup ms, idle rss MB).
+
+    The WebSocket and stream ports are given too: `serve` otherwise takes 8081 and 8082, and a runner that has
+    something on either (or a previous `serve` not yet gone) made it exit at once, which showed as "did not open its port".
+    """
     api = free_port()
     cfg = os.path.join(work, f"serve-{api}.json")
     write_config(cfg, free_port(), os.path.join(work, f"state-{api}"))
     begin = time.time()
     log_path = os.path.join(work, f"serve-{api}.log")
     with open(log_path, "wb") as log:
-        proc = subprocess.Popen([binary, "serve", "-c", cfg, "--port", str(api), "--password", "native-check-pw"],
+        proc = subprocess.Popen([binary, "serve", "-c", cfg, "--port", str(api), "--ws-port", str(free_port()),
+                                 "--stream-port", str(free_port()), "--password", "native-check-pw"],
                                 cwd=work, stdout=log, stderr=subprocess.STDOUT)
     try:
         if not wait_port(api):
