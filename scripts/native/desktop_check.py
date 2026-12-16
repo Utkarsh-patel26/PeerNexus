@@ -19,6 +19,7 @@ import base64
 import hashlib
 import json
 import os
+import socket
 import statistics
 import subprocess
 import sys
@@ -57,20 +58,22 @@ def call(method, path, body=None, timeout=10):
         return json.loads(answer.read() or b"null")
 
 
+_known = {}  # pid -> Process: psutil measures CPU between two calls on the same object
+
+
 def family(root, started_at):
     """The app's process and everything it started, plus the macOS web view services that started after it."""
     found = {}
     try:
-        found[root.pid] = root
-        for child in root.children(recursive=True):
-            found[child.pid] = child
+        for process in [root] + root.children(recursive=True):
+            found[process.pid] = _known.setdefault(process.pid, process)
     except psutil.Error:
         pass
     if sys.platform == "darwin":
         for process in psutil.process_iter(["name", "create_time"]):
             try:
                 if process.info["name"].startswith("com.apple.WebKit.") and process.info["create_time"] >= started_at - 1:
-                    found[process.pid] = process
+                    found[process.pid] = _known.setdefault(process.pid, process)
             except (psutil.Error, AttributeError):
                 pass
     return list(found.values())
@@ -111,6 +114,7 @@ def main():
     ap.add_argument("--os", required=True, choices=["linux", "macos", "windows"])
     ap.add_argument("--peers", type=int, default=100)
     ap.add_argument("--size-mb", type=int, default=256)
+    ap.add_argument("--timeout", type=int, default=240)
     ap.add_argument("--settle", type=int, default=20, help="seconds the app runs before its idle figures are taken")
     ap.add_argument("--out", default="desktop-result.json")
     args = ap.parse_args()
@@ -135,6 +139,7 @@ def main():
 
     def run_loop():
         asyncio.set_event_loop(loop)
+        loop.set_exception_handler(lambda _loop, _context: None)  # Windows reports every reset by the engine here
         loop.run_until_complete(seeders.start())
         ready.set()
         loop.run_forever()
@@ -143,7 +148,11 @@ def main():
     ready.wait(30)
     loadtest.serve_tracker(seeders.ports, tracker_port)
 
-    env = dict(os.environ, PEERNEXUS_PASSWORD=PASSWORD, PEERNEXUS_DATA_DIR=data_dir)
+    with socket.socket() as probe:  # something else on the port would answer for the app, and the numbers would be its
+        if probe.connect_ex(("127.0.0.1", PORT)) == 0:
+            raise SystemExit(f"port {PORT} is in use: stop whatever listens on it (an engine from an earlier run?)")
+    env = dict(os.environ, PEERNEXUS_PASSWORD=PASSWORD, PEERNEXUS_DATA_DIR=data_dir,
+               WEBVIEW2_USER_DATA_FOLDER=os.path.join(work, "webview"))  # a profile of its own: a leftover web view of an earlier run held the user's
     log = open(os.path.join(work, "app.log"), "wb")
     started_at = time.time()
     app = subprocess.Popen([os.path.abspath(args.app)], env=env, stdout=log, stderr=subprocess.STDOUT, cwd=work)
@@ -168,13 +177,24 @@ def main():
         result["idle_rss_mb"] = round(statistics.median(rss_readings), 1)
         result["idle_cpu_pct"] = round(statistics.mean(cpu_readings), 1)
         result["idle_processes"] = sorted(set(names))
+        parts = {}
+        for process in family(root, started_at):
+            try:
+                parts[process.name()] = parts.get(process.name(), 0) + process.memory_info().rss / 1048576
+            except psutil.Error:
+                pass
+        result["idle_breakdown_mb"] = {k: round(v, 1) for k, v in sorted(parts.items(), key=lambda kv: -kv[1])}
         if len(names) < 2:
             problems.append(f"only {names} ran: the web view did not start")
 
-        call("POST", "/api/torrents", {"input": torrent, "outputDir": os.path.join(work, "out")})
+        added = call("POST", "/api/torrents", {"input": torrent, "outputDir": os.path.join(work, "out")})
+        if not added.get("success"):
+            problems.append(f"adding the download was refused: {added}")
+        else:  # an added torrent waits until it is started
+            call("POST", f"/api/torrents/{added['data']['hash']}/start")
         peak, cpu_load, finished_at = 0.0, [], None
         begin = time.time()
-        while time.time() - begin < 240:
+        while time.time() - begin < args.timeout:
             rss, cpu, _ = sample(family(root, started_at), primed)
             peak = max(peak, rss)
             cpu_load.append(cpu)
@@ -183,6 +203,8 @@ def main():
                 finished_at = time.time()
                 break
             time.sleep(0.25)
+        if finished_at is None:
+            result["torrents_at_the_end"] = call("GET", "/api/torrents").get("data")
         result["load_rss_mb"] = round(peak, 1)
         result["load_cpu_pct"] = round(statistics.mean(cpu_load), 1) if cpu_load else None
         result["load_seconds"] = round((finished_at or time.time()) - begin, 1)

@@ -99,3 +99,4 @@ ui/scripts/_*.mjs
 src-tauri/binaries/
 src-tauri/dev-sidecar/target/
 docs/bench/runs/**/*.jfr
+__pycache__/
