@@ -60,3 +60,22 @@ The ranges are from two runs of the loopback test. The 0 ms values after a pause
 - The host is the creator; a crashed host is replaced by the longest-present member after a short retry window.
 - No window for rooms (the GUI is being replaced); no voice or video.
 - Real mpv in CI: the first run is the one above (spread 0 ms at every check; mpv reports positions in 40 ms steps, so 0 means both stood on the same frame).
+
+## Calls (W3): video and voice between 2 to 4 members, in the web UI
+
+Browser WebRTC, one connection between each pair (a mesh). The signalling (descriptions, ICE candidates, hello, mute and camera state) goes over the existing end-to-end encrypted room channel, so the relay and the TURN server never see who is calling whom. Branch `feat/next-w`.
+
+| Item | Status | What proves it |
+|---|---|---|
+| Signalling over the room channel (message type 100, split into 1400-character pieces, up to 60 000 characters, per sender reassembly) | ✅ | `CallSignalTest` (8), `RoomServiceSignalTest` (4, three nodes through a real loopback relay); `POST /api/rooms/{id}/signal`, WebSocket `{"type":"room","event":"signal"}` |
+| Signals do not use up what chat may send | ✅ | `aBurstOfSignalsDoesNotUseUpWhatChatMaySend` (failed before the fix: "You are sending too fast" right after a call started) |
+| TURN credentials minted by the relay per room (HMAC-SHA1 of `<expiry>:<room>` under a secret shared with coturn, 1 h) | ✅ | `TurnCredentialsTest` (8): the exact HMAC, expiry, bad room ids, 404 without TURN, the secret never in `/metrics`, also on the WebSocket port; `RoomServiceIceTest`; a real coturn (Docker) accepted the credential and allocated a relay candidate |
+| `GET /api/rooms/{id}/ice` (what the page passes to WebRTC) | ✅ | `RestRouterTest`, `ReadmeEndpointsTest`; the e2e checks the page gets the room relay's TURN server |
+| Perfect negotiation, the impolite side always offers first, candidates batched (about 80 ms) | ✅ | `ui/tests/calls.test.ts` (14, fake peer connections: joins at the same moment, four members in a full mesh, late joiner learns names, candidates before the description, message count bounded) |
+| Camera and microphone on and off (the tracks are really switched off), device picker, speaking highlight, per-person quality (round trip and loss), layouts grid, speaker (pin) and beside the movie | ✅ for the controls, ⚠️ layouts only exercised by hand | `ui/scripts/e2e-calls.mjs` |
+| Real browsers: 3 and 4 headless Chromium with fake cameras, each with its own engine, one loopback relay | ✅ | `npm run e2e:calls` (PARTICIPANTS=3 or 4): everyone sees everyone's live video (a playing `<video>` of non-zero size), mute and camera-off are seen by the others, chat arrives during the call, leaving removes the tile. Runs in `ci.yml` |
+| Media only through TURN (`iceTransportPolicy: relay`) | ✅ for 3 people over TCP, ⚠️ not for 4 | `TURN_ONLY=1` with coturn in Docker: 3 people pass and the page reports every route as `relay`. 4 people through a single TCP TURN on Docker Desktop failed to connect all pairs (see `docs/FAILURES.md`) |
+| coturn in `deploy/relay/` | ✅ written, ⚠️ only run on the loopback | `docker-compose.turn.yml` (host network, per-room shared-secret credentials, private ranges denied, quotas, TLS), `docker-compose.turn-test.yml`, Caddy routes `/turn/*` |
+| Linux webview | ⚠️ | The page says calls need the system browser when the engine's window is WebKitGTK (no tested way to check it from here) |
+
+Real findings from the browser runs: (1) two members who offered at the same moment left some connections with no candidates (the rollback in the browser), fixed by making only the side with the smaller node id offer first; (2) call signals drained the chat rate limit, so chat said "sending too fast" during calls; fixed in `Room.broadcast` and covered by a test that failed before.

@@ -10,7 +10,7 @@
   const showVideo = $derived(!!stream && stream.getVideoTracks?.().length !== 0 && !cameraOff);
 </script>
 
-<div class="call-tile" class:speaking class:big data-testid="call-tile" data-name={name} data-detail={view?.detail ?? ''} data-muted={muted} data-camera-off={cameraOff}>
+<div class="call-tile" class:speaking class:big data-testid="call-tile" data-name={name} data-detail={view?.detail ?? ''} data-route={view?.route ?? ''} data-muted={muted} data-camera-off={cameraOff}>
   <!-- svelte-ignore a11y_media_has_caption -->
   <video bind:this={video} autoplay playsinline muted={me} class:hidden={!showVideo}></video>
   {#if !showVideo}<div class="avatar" aria-hidden="true">{initials(name)}</div>{/if}

@@ -62,6 +62,21 @@ final class WebSocketSocket extends Socket {
    * @throws IOException if the request is not a valid upgrade; a short HTTP error has been sent
    */
   static WebSocketSocket server(Socket raw, boolean trustForwardedFor) throws IOException {
+    return server(raw, trustForwardedFor, path -> null);
+  }
+
+  /**
+   * Like {@link #server(Socket, boolean)}, but a plain GET that is not an upgrade gets the whole HTTP response that
+   * {@code plain} makes for its path, when it makes one.
+   *
+   * @param raw the accepted socket (TLS already established for wss)
+   * @param trustForwardedFor believe X-Forwarded-For
+   * @param plain maps a request path to a complete HTTP response, or null for none
+   * @return the WebSocket socket
+   * @throws IOException if the request is not an upgrade (a plain answer may have been sent)
+   */
+  static WebSocketSocket server(Socket raw, boolean trustForwardedFor, java.util.function.Function<String, String> plain)
+      throws IOException {
     DataInputStream in = new DataInputStream(new BufferedInputStream(raw.getInputStream()));
     Map<String, String> headers;
     try {
@@ -75,6 +90,16 @@ final class WebSocketSocket extends Socket {
         && headers.getOrDefault("connection", "").toLowerCase(Locale.ROOT).contains("upgrade")
         && "13".equals(headers.get("sec-websocket-version")) && key != null && keyIsValid(key);
     if (!valid) {
+      String answer = key == null ? plain.apply(headers.get(":request")) : null;
+      if (answer != null) {
+        try {
+          raw.getOutputStream().write(answer.getBytes(StandardCharsets.UTF_8));
+          raw.getOutputStream().flush();
+        } catch (IOException ignored) {
+          // the peer is gone
+        }
+        throw new IOException("Answered a plain request");
+      }
       reject(raw);
       throw new IOException("Not a WebSocket upgrade");
     }

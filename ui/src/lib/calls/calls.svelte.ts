@@ -93,7 +93,7 @@ class Calls {
     const local = await this.media();
     this.local = local;
     await this.listDevices();
-    this.mesh = new CallMesh(myNodeId, this.signaller(), { iceServers, onChange: () => this.refresh() });
+    this.mesh = new CallMesh(myNodeId, this.signaller(), { iceServers, iceTransportPolicy: localStorage.getItem('peernexus.callRelayOnly') === '1' ? 'relay' : 'all', onChange: () => this.refresh() });
     this.off?.();
     this.off = app.client.onEvent((e) => {
       if (e.type !== 'room' || e.room !== this.roomId) return;

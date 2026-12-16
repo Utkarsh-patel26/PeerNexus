@@ -9,10 +9,14 @@ export interface PeerView {
   quality: Quality; speaking: boolean; rttMs: number | null;
   /** For the tooltip: where the negotiation stands */
   detail: string;
+  /** 'relay' when the media goes through a TURN server, 'direct' when it goes straight, '' until known */
+  route: 'relay' | 'direct' | '';
 }
 
 export interface MeshOptions {
   iceServers?: RTCIceServer[];
+  /** 'relay': use only paths through the TURN server (hides this computer's address from the others) */
+  iceTransportPolicy?: RTCIceTransportPolicy;
   /** For tests: make something that behaves like an RTCPeerConnection. */
   createPeer?: (config: RTCConfiguration) => RTCPeerConnection;
   onChange?: () => void;
@@ -120,9 +124,9 @@ export class CallMesh {
   private link(id: string): Link {
     const known = this.links.get(id);
     if (known) return known;
-    const config: RTCConfiguration = { iceServers: this.options.iceServers ?? [] };
+    const config: RTCConfiguration = { iceServers: this.options.iceServers ?? [], iceTransportPolicy: this.options.iceTransportPolicy ?? 'all' };
     const pc = this.options.createPeer ? this.options.createPeer(config) : new RTCPeerConnection(config);
-    const view: PeerView = { id, name: id.slice(0, 6), stream: null, muted: false, cameraOff: false, connection: 'new', quality: 'unknown', speaking: false, rttMs: null, detail: '' };
+    const view: PeerView = { id, name: id.slice(0, 6), stream: null, muted: false, cameraOff: false, connection: 'new', quality: 'unknown', speaking: false, rttMs: null, detail: '', route: '' };
     const link: Link = {
       pc, polite: isPolite(this.me, id), makingOffer: false, ignoreOffer: false, early: [], view, senders: [], attached: false,
       batcher: new CandidateBatcher((candidates) => this.signaller.send(id, { k: 'cand', candidates }), this.options.batchMs ?? 80)
@@ -130,6 +134,7 @@ export class CallMesh {
     this.links.set(id, link);
     this.peers.set(id, view);
     pc.onicecandidate = ({ candidate }) => { if (candidate) link.batcher.add({ candidate: candidate.candidate, sdpMid: candidate.sdpMid, sdpMLineIndex: candidate.sdpMLineIndex, usernameFragment: candidate.usernameFragment }); else link.batcher.now(); };
+    pc.onicecandidateerror = (e) => { const x = e as RTCPeerConnectionIceErrorEvent; if (x.errorCode >= 300) console.warn(`call: the server ${x.url} said ${x.errorCode} ${x.errorText}`); };
     pc.onnegotiationneeded = async () => {
       try {
         link.makingOffer = true;
@@ -204,12 +209,18 @@ export class CallMesh {
     for (const link of this.links.values()) {
       try {
         const report = await link.pc.getStats();
-        let rtt: number | null = null; let lost = 0; let received = 0;
+        let rtt: number | null = null; let lost = 0; let received = 0; let route: PeerView['route'] = '';
         report.forEach((s: Record<string, unknown>) => {
-          if (s.type === 'candidate-pair' && (s.nominated || s.state === 'succeeded') && typeof s.currentRoundTripTime === 'number') rtt = (s.currentRoundTripTime as number) * 1000;
+          if (s.type === 'candidate-pair' && (s.nominated || s.state === 'succeeded') && typeof s.currentRoundTripTime === 'number') {
+            rtt = (s.currentRoundTripTime as number) * 1000;
+            const local = report.get(String(s.localCandidateId)) as Record<string, unknown> | undefined;
+            const remote = report.get(String(s.remoteCandidateId)) as Record<string, unknown> | undefined;
+            route = local?.candidateType === 'relay' || remote?.candidateType === 'relay' ? 'relay' : 'direct';
+          }
           if (s.type === 'inbound-rtp') { lost += Number(s.packetsLost ?? 0); received += Number(s.packetsReceived ?? 0); }
         });
         link.view.rttMs = rtt;
+        link.view.route = route;
         link.view.quality = qualityOf(rtt, received + lost > 0 ? Math.max(0, lost) / (received + lost) : null);
       } catch { /* the link ended while it was measured */ }
     }

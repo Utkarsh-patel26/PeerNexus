@@ -183,18 +183,52 @@ public final class RelayServer implements AutoCloseable {
 
   /** {@code GET /turn/<room>}: ICE servers with a credential for that room, when this relay has a TURN server. */
   private void handleTurn(com.sun.net.httpserver.HttpExchange exchange) throws IOException {
+    int status = turnStatus(exchange.getRequestURI().getPath());
+    if (status != 200) {
+      respond(exchange, status, status == 404 ? "this relay has no TURN server\n" : "not a room id\n");
+      return;
+    }
+    byte[] bytes = turnBody(exchange.getRequestURI().getPath()).getBytes(StandardCharsets.UTF_8);
+    exchange.getResponseHeaders().set("Content-Type", "application/json");
+    exchange.getResponseHeaders().set("Cache-Control", "no-store");
+    exchange.sendResponseHeaders(200, bytes.length);
+    try (OutputStream out = exchange.getResponseBody()) {
+      out.write(bytes);
+    }
+  }
+
+  private int turnStatus(String path) {
     if (config.turnSecret.isEmpty() || config.turnUrls.isEmpty()) {
-      respond(exchange, 404, "this relay has no TURN server\n");
-      return;
+      return 404;
     }
-    String room = exchange.getRequestURI().getPath().substring("/turn/".length());
-    TurnCredentials.Minted minted;
     try {
-      minted = TurnCredentials.mint(config.turnSecret, room, System.currentTimeMillis() / 1000, config.turnTtlSeconds);
+      TurnCredentials.mint(config.turnSecret, path.substring("/turn/".length()), 0, 1);
+      return 200;
     } catch (IllegalArgumentException e) {
-      respond(exchange, 400, "not a room id\n");
-      return;
+      return 400;
     }
+  }
+
+  /**
+   * What a plain {@code GET /turn/<room>} gets on the WebSocket port, as a whole HTTP response, or null when the path
+   * is not one the relay answers there. The engine asks the same address it connects to, whatever the relay's HTTP
+   * port is, so both ports answer.
+   */
+  String plainHttpAnswer(String path) {
+    if (path == null || !path.startsWith("/turn/")) {
+      return null;
+    }
+    int status = turnStatus(path);
+    String body = status == 200 ? turnBody(path) : status == 404 ? "this relay has no TURN server\n" : "not a room id\n";
+    return "HTTP/1.1 " + status + (status == 200 ? " OK" : status == 404 ? " Not Found" : " Bad Request")
+        + "\r\nContent-Type: " + (status == 200 ? "application/json" : "text/plain") + "\r\nCache-Control: no-store"
+        + "\r\nContent-Length: " + body.getBytes(StandardCharsets.UTF_8).length + "\r\nConnection: close\r\n\r\n" + body;
+  }
+
+  private String turnBody(String path) {
+    String room = path.substring("/turn/".length());
+    TurnCredentials.Minted minted = TurnCredentials.mint(config.turnSecret, room, System.currentTimeMillis() / 1000,
+        config.turnTtlSeconds);
     java.util.Map<String, Object> server = new java.util.LinkedHashMap<>();
     server.put("urls", config.turnUrls);
     server.put("username", minted.username());
@@ -202,13 +236,7 @@ public final class RelayServer implements AutoCloseable {
     java.util.Map<String, Object> body = new java.util.LinkedHashMap<>();
     body.put("iceServers", java.util.List.of(server));
     body.put("ttl", config.turnTtlSeconds);
-    byte[] bytes = com.example.jtorrent.util.Json.write(body).getBytes(StandardCharsets.UTF_8);
-    exchange.getResponseHeaders().set("Content-Type", "application/json");
-    exchange.getResponseHeaders().set("Cache-Control", "no-store");
-    exchange.sendResponseHeaders(200, bytes.length);
-    try (OutputStream out = exchange.getResponseBody()) {
-      out.write(bytes);
-    }
+    return com.example.jtorrent.util.Json.write(body);
   }
 
   private static void respond(com.sun.net.httpserver.HttpExchange exchange, int status, String body)
@@ -295,7 +323,7 @@ public final class RelayServer implements AutoCloseable {
       if (raw instanceof javax.net.ssl.SSLSocket tls) {
         tls.startHandshake();
       }
-      upgraded = WebSocketSocket.server(raw, config.trustForwardedFor);
+      upgraded = WebSocketSocket.server(raw, config.trustForwardedFor, this::plainHttpAnswer);
     } catch (IOException e) {
       closeQuietly(raw);
       return;

@@ -62,8 +62,11 @@ try {
   for (let i = 0; i < 40; i++) { const r = await api(daemons[0], 'GET', '/api/rooms'); if (r[0]?.members.filter((m) => m.present).length === N) break; await sleep(500); }
   check((await api(daemons[0], 'GET', '/api/rooms'))[0].members.filter((m) => m.present).length === N, `all ${N} are in the room`);
 
+  if (TURN_ONLY) {
+    const ice = await api(daemons[1], 'GET', `/api/rooms/${room.id}/ice`);
+    check(ice.iceServers.length === 1 && ice.iceServers[0].urls.includes(process.env.E2E_TURN_URL), 'the engine hands the page the TURN server of the room\'s relay');
+  }
   const args = ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required'];
-  if (TURN_ONLY) args.push('--force-webrtc-ip-handling-policy=disable_non_proxied_udp');
   browser = await chromium.launch({ channel: process.env.E2E_CHANNEL ?? 'msedge', headless: true, args }).catch(() => chromium.launch({ channel: 'chrome', headless: true, args }));
   const pages = [];
   for (const d of daemons) {
@@ -71,7 +74,7 @@ try {
     const page = await ctx.newPage();
     page.on('console', (m) => { if (['error', 'warning'].includes(m.type()) || (process.env.DEBUG_CALLS && m.type() === 'debug')) console.log(`  [${d.name}] console ${m.type()}: ${m.text()}`); });
     page.on('pageerror', (e) => console.log(`  [${d.name}] page error: ${e.message}`));
-    await page.addInitScript((pw) => { localStorage.setItem('peernexus.setup', '1'); sessionStorage.setItem('peernexus.pw', pw); }, PASSWORD);
+    await page.addInitScript(([pw, relayOnly]) => { localStorage.setItem('peernexus.setup', '1'); if (relayOnly) localStorage.setItem('peernexus.callRelayOnly', '1'); sessionStorage.setItem('peernexus.pw', pw); }, [PASSWORD, TURN_ONLY]);
     await page.goto(`http://127.0.0.1:${d.port}/?ws=${d.ws}#/party`);
     await page.getByLabel('Engine password').fill(PASSWORD).then(() => page.getByRole('button', { name: 'Unlock' }).click()).catch(() => {});
     await page.getByTestId('join-call').waitFor({ timeout: 30000 });
@@ -95,6 +98,17 @@ try {
     return false;
   }
   check(await allSeeAll('video'), `everyone sees everyone's live video (${N} people)`);
+
+  if (TURN_ONLY) {
+    // every connection must be using the TURN server, and the page must say so once it has measured it
+    let allRelayed = false;
+    for (let i = 0; i < 40 && !allRelayed; i++) {
+      const routes = await Promise.all(pages.map((p) => p.evaluate(() => [...document.querySelectorAll('[data-testid=call-tile]')].map((t) => t.dataset.route).filter((r) => r !== undefined && r !== ''))));
+      allRelayed = routes.every((r) => r.length === N - 1 && r.every((x) => x === 'relay'));
+      if (!allRelayed) await sleep(1000);
+    }
+    check(allRelayed, 'every connection goes through the TURN server (relay candidates only)');
+  }
 
   // mute and camera off are seen by the others
   await pages[0].getByTestId('toggle-mic').click();

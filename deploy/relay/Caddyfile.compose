@@ -2,4 +2,6 @@
 # Replace relay.example.org with your DNS name (an A/AAAA record that points at this machine).
 relay.example.org {
     reverse_proxy /relay relay:8443
+    # call credentials: the relay makes a TURN credential for a room when asked (only this path, not /metrics)
+    reverse_proxy /turn/* relay:7701
 }

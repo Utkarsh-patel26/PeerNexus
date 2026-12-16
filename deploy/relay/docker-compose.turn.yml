@@ -1,0 +1,62 @@
+# Adds a TURN server (coturn) to the relay, so that calls and watch parties work between people whose networks do not
+# let them reach each other directly. Use it on top of docker-compose.yml:
+#
+#   TURN_SECRET=$(openssl rand -hex 32) TURN_HOST=turn.example.org docker compose -f docker-compose.yml -f docker-compose.turn.yml up -d
+#
+# The relay and coturn share TURN_SECRET. The relay never hands out a password: it hands each room a credential that
+# works for an hour (HMAC of an expiry time and the room), and coturn checks it with the same secret. Nothing is
+# stored, and a credential leaked from one room says nothing about another.
+#
+# Open these in the firewall: 3478/udp+tcp (TURN), 5349/tcp (TURN over TLS, if you give it a certificate) and the relay
+# range 49152-49252/udp. TURN uses the host network, because it must see the real addresses of the people it relays for.
+services:
+  relay:
+    environment:
+      PEERNEXUS_RELAY_TURN_SECRET: ${TURN_SECRET:?set TURN_SECRET to a long random value}
+      PEERNEXUS_RELAY_TURN_URLS: turn:${TURN_HOST:?set TURN_HOST to the DNS name of this machine}:3478?transport=udp,turn:${TURN_HOST}:3478?transport=tcp,turns:${TURN_HOST}:5349?transport=tcp
+      PEERNEXUS_RELAY_TURN_TTL_SECONDS: "3600"
+
+  coturn:
+    image: coturn/coturn:4.6.2
+    restart: unless-stopped
+    network_mode: host
+    command:
+      - --no-cli
+      - --log-file=stdout
+      - --simple-log
+      - --realm=${TURN_HOST}
+      - --use-auth-secret
+      - --static-auth-secret=${TURN_SECRET}
+      - --listening-port=3478
+      - --min-port=49152
+      - --max-port=49252
+      - --fingerprint
+      - --no-multicast-peers
+      # never relay into the machine's own network: a TURN server that does is a way into it
+      - --denied-peer-ip=0.0.0.0-0.255.255.255
+      - --denied-peer-ip=10.0.0.0-10.255.255.255
+      - --denied-peer-ip=100.64.0.0-100.127.255.255
+      - --denied-peer-ip=127.0.0.0-127.255.255.255
+      - --denied-peer-ip=169.254.0.0-169.254.255.255
+      - --denied-peer-ip=172.16.0.0-172.31.255.255
+      - --denied-peer-ip=192.168.0.0-192.168.255.255
+      # one room's credential cannot take the whole machine
+      - --user-quota=12
+      - --total-quota=300
+      - --max-bps=4000000
+      - --stale-nonce=600
+      - --no-tlsv1
+      - --no-tlsv1_1
+      # TLS (turns:): coturn reads the certificate Caddy got for the same name
+      - --cert=/certs/fullchain.pem
+      - --pkey=/certs/privkey.pem
+      - --tls-listening-port=5349
+    volumes:
+      - ${TURN_CERT_DIR:-./no-certs}:/certs:ro
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          memory: 256m

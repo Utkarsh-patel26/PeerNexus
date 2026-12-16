@@ -83,6 +83,25 @@ class TurnCredentialsTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void theWebSocketPortAnswersTheSameRequestForPeopleWhoOnlyKnowThatAddress() throws Exception {
+        RelayConfig config = RelayConfig.defaults().bindAddress("127.0.0.1").ports(0, 0, 0).webSocket(0, null, null)
+                .turn("shared secret", List.of("turn:turn.example.org:3478"), 600);
+        try (RelayServer relay = new RelayServer(config)) {
+            relay.start();
+
+            HttpResponse<String> response = get(relay.webSocketPort(), "/turn/ROOM1");
+
+            assertThat(response.statusCode()).isEqualTo(200);
+            Map<String, Object> body = (Map<String, Object>) Json.parse(response.body());
+            assertThat(((List<Map<String, Object>>) body.get("iceServers")).get(0).get("username").toString())
+                    .endsWith(":ROOM1");
+            assertThat(get(relay.webSocketPort(), "/turn/bad%3Aid").statusCode()).isEqualTo(400);
+            assertThat(get(relay.webSocketPort(), "/other").statusCode()).isEqualTo(400);
+        }
+    }
+
+    @Test
     void aRelayWithoutATurnServerSaysSoAndNeverInventsOne() throws Exception {
         RelayConfig config = RelayConfig.defaults().bindAddress("127.0.0.1").ports(0, 0, 0);
         try (RelayServer relay = new RelayServer(config)) {
