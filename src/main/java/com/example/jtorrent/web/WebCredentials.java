@@ -84,6 +84,20 @@ public final class WebCredentials {
     }
 
     /**
+     * Take the password from {@code PEERNEXUS_PASSWORD} when none was given on the command line: a program that starts
+     * the server (the desktop shell) can pass one without it showing in the list of processes.
+     *
+     * @param config the settings, after the command line was applied
+     * @param environment looks up an environment variable
+     */
+    public static void applyEnvironment(Config config, java.util.function.Function<String, String> environment) {
+        String given = environment.apply("PEERNEXUS_PASSWORD");
+        if (config.getWebPassword() == null && given != null && !given.isEmpty()) {
+            config.setWebPassword(given);
+        }
+    }
+
+    /**
      * Whether a listen address lets other computers connect.
      *
      * @param bind the address given to {@code --bind}, null for every address

@@ -4,7 +4,7 @@
 // (Not compiled on the machine this was written on: no Rust there.)
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use tauri::Manager;
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_shell::ShellExt;
 
 fn main() {
@@ -17,17 +17,39 @@ fn main() {
                 .resource_dir()
                 .expect("the resource folder exists")
                 .join("ui");
+            // the daemon keeps its settings in the app's own data folder, not in whatever folder the shell was started in
+            let data = app.path().app_data_dir().expect("the app data folder exists");
+            std::fs::create_dir_all(&data).expect("the app data folder can be made");
+            let config = data.join("config.json");
+            // a password for this run only, given to the daemon through its environment (not the command line, which
+            // other programs can read) and to the page through the window, so nobody has to type or see it
+            let mut bytes = [0u8; 24];
+            getrandom::fill(&mut bytes).expect("the system has random numbers");
+            let password: String = bytes.iter().map(|b| format!("{:02x}", b)).collect();
             let sidecar = app
                 .shell()
                 .sidecar("peernexus")
                 .expect("the peernexus sidecar is declared in tauri.conf.json")
-                .args(["serve", "--bind", "127.0.0.1", "--ui-dir", ui.to_string_lossy().as_ref()]);
+                .env("PEERNEXUS_PASSWORD", &password)
+                .args([
+                    "serve",
+                    "--bind",
+                    "127.0.0.1",
+                    "--ui-dir",
+                    ui.to_string_lossy().as_ref(),
+                    "--config",
+                    config.to_string_lossy().as_ref(),
+                ]);
             let (_events, child) = sidecar.spawn().expect("the daemon starts");
             app.manage(std::sync::Mutex::new(Some(child)));
-            // the page the daemon serves; it shows "reconnecting" until the daemon is up
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.navigate("http://127.0.0.1:8080/".parse().expect("a valid address"));
-            }
+            // the page the daemon serves, so that the page and the API share one origin; it shows "reconnecting"
+            // until the daemon is up. The page keeps its password in sessionStorage: put it there before the page runs.
+            WebviewWindowBuilder::new(app, "main", WebviewUrl::External("http://127.0.0.1:8080/".parse().expect("a valid address")))
+                .title("PeerNexus")
+                .inner_size(1280.0, 820.0)
+                .min_inner_size(900.0, 600.0)
+                .initialization_script(format!("try {{ sessionStorage.setItem('peernexus.pw', '{}'); }} catch (e) {{}}", password))
+                .build()?;
             Ok(())
         })
         .on_window_event(|window, event| {

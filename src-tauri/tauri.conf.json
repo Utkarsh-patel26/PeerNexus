@@ -10,9 +10,7 @@
     "beforeBuildCommand": "npm --prefix ui run build"
   },
   "app": {
-    "windows": [
-      { "title": "PeerNexus", "width": 1280, "height": 820, "minWidth": 900, "minHeight": 600 }
-    ],
+    "windows": [],
     "security": { "csp": "default-src 'self'; connect-src 'self' http://127.0.0.1:8080 ws://127.0.0.1:8081; style-src 'self' 'unsafe-inline'; img-src 'self' data:" }
   },
   "bundle": {

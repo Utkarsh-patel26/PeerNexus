@@ -96,3 +96,5 @@ src-tauri/gen/
 
 # scratch scripts for measuring and debugging the UI
 ui/scripts/_*.mjs
+src-tauri/binaries/
+src-tauri/dev-sidecar/target/

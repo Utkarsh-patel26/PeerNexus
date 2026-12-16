@@ -140,6 +140,28 @@ class WebCredentialsTest {
     }
 
     @Test
+    void aProgramThatStartsTheServerCanGiveThePasswordInTheEnvironmentInsteadOfTheCommandLine() {
+        Config config = new Config();
+
+        WebCredentials.applyEnvironment(config, name -> name.equals("PEERNEXUS_PASSWORD") ? "from the shell" : null);
+
+        assertThat(config.getWebPassword()).isEqualTo("from the shell");
+        assertThat(config.isWebPasswordFromFile()).isFalse();
+    }
+
+    @Test
+    void theCommandLineWinsOverTheEnvironmentAndAnEmptyVariableIsIgnored() {
+        Config given = new Config();
+        given.setWebPassword("typed");
+        WebCredentials.applyEnvironment(given, name -> "from the environment");
+        Config empty = new Config();
+        WebCredentials.applyEnvironment(empty, name -> "");
+
+        assertThat(given.getWebPassword()).isEqualTo("typed");
+        assertThat(empty.getWebPassword()).isNull();
+    }
+
+    @Test
     void onlyTheLoopbackAddressesAreOnlyThisComputer() {
         assertThat(WebCredentials.reachableFromElsewhere(null)).isTrue();
         assertThat(WebCredentials.reachableFromElsewhere("0.0.0.0")).isTrue();

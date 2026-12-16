@@ -237,6 +237,7 @@ public class HeadlessServer {
         if (ui == null) {
             logger.info("No browser interface found (--ui-dir, or a ui folder next to the program): only the API is served");
         }
+        WebCredentials.applyEnvironment(config, System::getenv);
         String bind = LaunchOptionsValue.of(options, "--bind");
         WebCredentials.Outcome credentials = WebCredentials.prepare(config, store, WebCredentials.reachableFromElsewhere(bind));
         if (credentials.generated() != null) {

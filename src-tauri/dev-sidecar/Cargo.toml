@@ -1,0 +1,8 @@
+[package]
+name = "peernexus-dev-sidecar"
+version = "0.1.0"
+description = "Stands in for the native daemon while the shell is tried on a machine with no native build: runs the jar with java"
+edition = "2021"
+publish = false
+
+[workspace]
