@@ -18,7 +18,7 @@ function canvas(w: number, h: number) {
  * A rain tile that repeats seamlessly when shifted by (-W, +H): streaks lean by W/H, so moving a layer by that vector
  * once per cycle is an exact loop. Each streak is drawn again one tile away on every side so none is cut at an edge.
  */
-export const RAIN = { w: 240, h: 1200 };
+const RAIN = { w: 240, h: 1200 };
 export function rainTile(seed: number, level: number, color: string, alpha: number, long: number): string {
   const { w, h } = RAIN;
   const { c, g } = canvas(w, h);
@@ -46,7 +46,7 @@ export function rainTile(seed: number, level: number, color: string, alpha: numb
 }
 
 /** Petals on a square tile, wrapped so it repeats. */
-export const PETALS = 640;
+const PETALS = 640;
 export function petalTile(seed: number, level: number, colors: [string, string]): string {
   const { c, g } = canvas(PETALS, PETALS);
   const rand = rng(seed);
@@ -76,7 +76,7 @@ export function petalTile(seed: number, level: number, colors: [string, string])
 }
 
 /** A horizontal strip of soft clouds that repeats seamlessly sideways. */
-export const CLOUD = { w: 1600, h: 300 };
+const CLOUD = { w: 1600, h: 300 };
 export function cloudStrip(seed: number, level: number, scale: number): string {
   const { w, h } = CLOUD;
   const { c, g } = canvas(w, h);

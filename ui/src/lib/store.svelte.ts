@@ -4,8 +4,8 @@ import type { Connection, Detail, EngineEvent, NetworkReport, PeerRow, PlayerSta
 import { parseLink, type Incoming } from './link';
 import { fx } from './fx.svelte';
 
-export type ToastKind = 'done' | 'info' | 'error';
-export interface Toast { id: number; kind: ToastKind; text: string; sticky: boolean }
+type ToastKind = 'done' | 'info' | 'error';
+interface Toast { id: number; kind: ToastKind; text: string; sticky: boolean }
 
 /** Where the engine is: the same origin that served this page, `?engine=` / the saved address, or the in-page demo (`?demo=1`). */
 function pick() {

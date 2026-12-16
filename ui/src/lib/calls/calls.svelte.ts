@@ -5,14 +5,14 @@ import { watchSpeaking } from './levels';
 import { SfuCall } from './sfu';
 
 /** More members than this and the call moves to the server; at or below SHRINK it comes back to direct connections. */
-export const MESH_MAX = 4;
+const MESH_MAX = 4;
 const SHRINK_TO = 3;
-export const PAGE_SIZE = 6;
+const PAGE_SIZE = 6;
 /** How many tiles a page holds; the test setting makes paging show up with few people */
 const pageSize = () => Number(localStorage.getItem('peernexus.callPageSize')) || PAGE_SIZE;
 
-export type Layout = 'grid' | 'speaker' | 'beside';
-export interface Devices { audio: MediaDeviceInfo[]; video: MediaDeviceInfo[] }
+type Layout = 'grid' | 'speaker' | 'beside';
+interface Devices { audio: MediaDeviceInfo[]; video: MediaDeviceInfo[] }
 
 /** The call of the room on this screen: the media, the mesh and what the panel shows. */
 class Calls {

@@ -19,3 +19,4 @@ One line per commit, push or decision (IST).
 - 20:11 W6: moderation UI + e2e green (mute request, lock, remove)
 - 02:03 W6 done: subtitles (host sends the line on screen), ducking, ICE restart test; e2e-movie and e2e-calls green. Docker stopped.
 - 20:34 Part W: full mvn verify started in the verify copy (log C:/Users/utkar/AppData/Local/Temp/verify-w.log)
+- 20:45 Part W: first full run had 2 failures (stub sleep, FreePorts flake), fixed, logged in FAILURES.md; second full run started

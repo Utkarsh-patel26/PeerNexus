@@ -11,7 +11,7 @@ export interface Transport {
   socket: (url: string, on: { open: () => void; message: (e: EngineEvent) => void; close: () => void }, protocols?: string[]) => () => void;
 }
 
-export const browserTransport: Transport = {
+const browserTransport: Transport = {
   fetch: (url, init) => fetch(url, init),
   socket(url, on, protocols) {
     const ws = protocols?.length ? new WebSocket(url, protocols) : new WebSocket(url);
