@@ -1,10 +1,10 @@
 # Queue (overnight run, 2026-12-16 from 14:46 IST until about 09:00 IST)
 [ ] not started, [~] in progress, [x] done, [!] blocked
 
-- [~] Item 0: branches in one line (done: nothing to merge, see STATE.md)
+- [x] Item 0: branches in one line (done: nothing to merge, see STATE.md)
   - [x] STATE.md, QUEUE.md, NIGHT_LOG.md, prompts committed
-  - [ ] password check at construction/start, not only in main
-  - [ ] `peernexus password reset`
+  - [x] password check at construction/start, not only in main
+  - [x] `peernexus password reset`
 - [ ] Part W: watch party
   - [ ] W3 calls 2-4 (WebRTC in the web UI, signalling over the room channel, coturn)
   - [ ] W4 calls many (LiveKit SFU, simulcast, paging)
