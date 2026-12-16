@@ -124,6 +124,77 @@ public class RoomController {
   }
 
   /**
+   * Share a video with the room (host only): the page plays it and sends it to the others through the call server.
+   *
+   * @param id the room's id
+   * @param body {@code {"path": "/downloads/Film.mkv"}}
+   * @return JSON envelope with {@code movie}: name, the link of the file, the link of the FFmpeg version, whether FFmpeg is there
+   */
+  public String shareMovie(String id, String body) {
+    String path = text(JsonResponse.parse(body), "path");
+    if (path == null) {
+      throw new HttpStatusException(400, "\"path\" is required");
+    }
+    RoomService rooms = services.rooms();
+    return guarded(() -> {
+      hostOf(rooms, id);
+      try {
+        return JsonResponse.success(Map.of("movie", describe(services.movies().share(id, path))));
+      } catch (IllegalArgumentException e) {
+        throw new HttpStatusException(400, e.getMessage());
+      }
+    });
+  }
+
+  /**
+   * The movie this node shares with the room (the host's browser asks, to play it).
+   *
+   * @param id the room's id
+   * @return JSON envelope with {@code movie}, null when there is none or this node is not the host
+   */
+  public String movie(String id) {
+    RoomService rooms = services.rooms();
+    Room room = find(rooms, id);
+    java.util.Optional<com.example.jtorrent.watchparty.MovieService.Shared> shared =
+        room.isHost() ? services.movies().byRoom(id) : java.util.Optional.empty();
+    Map<String, Object> out = new java.util.LinkedHashMap<>();
+    out.put("movie", shared.map(this::describe).orElse(null));
+    return JsonResponse.success(out);
+  }
+
+  /**
+   * Stop sharing the movie (host only).
+   *
+   * @param id the room's id
+   * @return JSON envelope
+   */
+  public String stopMovie(String id) {
+    RoomService rooms = services.rooms();
+    return guarded(() -> {
+      hostOf(rooms, id);
+      services.movies().stop(id);
+      return JsonResponse.success(Map.of("stopped", true));
+    });
+  }
+
+  private Room hostOf(RoomService rooms, String id) {
+    Room room = find(rooms, id);
+    if (!room.isHost()) {
+      throw new HttpStatusException(403, "Only the host can share a movie");
+    }
+    return room;
+  }
+
+  private Map<String, Object> describe(com.example.jtorrent.watchparty.MovieService.Shared shared) {
+    Map<String, Object> movie = new java.util.LinkedHashMap<>();
+    movie.put("name", shared.name());
+    movie.put("url", "/movie/" + shared.token());
+    movie.put("mp4", "/movie/" + shared.token() + "/mp4");
+    movie.put("ffmpeg", services.movies().canTranscode());
+    return movie;
+  }
+
+  /**
    * Send a call signal (a WebRTC session description or candidates) to one member or to all.
    *
    * @param id the room's id

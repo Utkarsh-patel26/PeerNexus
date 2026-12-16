@@ -87,6 +87,7 @@ public class HeadlessServer {
 
         this.webServer = new WebServer(config, router, authManager, sessionManager::getAllSessions);
         this.webServer.setHealth(this::subsystems);
+        this.webServer.setMovies(services.movies());
         if (bindAddress != null) {
             this.webServer.setBindAddress(bindAddress);
         }

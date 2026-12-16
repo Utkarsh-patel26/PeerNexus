@@ -384,6 +384,9 @@ curl http://localhost:8080/api/stats
 | `POST` | `/api/rooms/{id}/say` | Say something: `{"text": "hello"}` (up to 1000 bytes, five messages a second) |
 | `POST` | `/api/rooms/{id}/react` | React: `{"emoji": "🎉"}` |
 | `GET` | `/api/rooms/{id}/ice` | The ICE servers for a call: TURN credentials that the room's relay mints for this room (an hour or so), or an empty list when its relay has no TURN server. No public STUN server is ever assumed |
+| `POST` | `/api/rooms/{id}/movie` | Share a video with the room (host only): `{"path": "/downloads/Film.mkv"}`, a video inside your downloads or shared folders. The page plays it and sends it to the others through the call server in three sizes. Answers `{"movie": {"name", "url", "mp4", "ffmpeg"}}` |
+| `GET` | `/api/rooms/{id}/movie` | The movie this node shares with the room (host only), or `{"movie": null}` |
+| `DELETE` | `/api/rooms/{id}/movie` | Stop sharing the movie (host only) |
 | `GET` | `/api/rooms/{id}/sfu` | How to join the room's LiveKit server (calls with more than four people): `{"sfu": {"url", "token"}}` with a token the room's relay mints for this node and room, or `{"sfu": {}}` when the relay has none |
 | `POST` | `/api/rooms/{id}/signal` | Send a call signal (WebRTC description or candidates, end to end encrypted like chat) to one member or all: `{"to": "<member id or *>", "data": "<text up to 60000 characters>"}`; members send it back as `{"type":"room","event":"signal","from":…,"data":…}` on the WebSocket |
 | `GET` | `/api/rooms/{id}/watch` | What the room watches together: playing or not, the position, the speed, whether this node's clock is in step with the host's, and the policy |
@@ -397,6 +400,8 @@ curl http://localhost:8080/api/stats
 | `POST` | `/api/network/check` | Run that check again now |
 | `GET` | `/api/metrics` | Counters, gauges and histograms; Prometheus text with `Accept: text/plain` |
 | `GET` | `/api/diagnostics` | Text dump for bug reports (never contains the web password) |
+
+A shared movie is played from `GET /movie/<link>` (the file, with Range requests) or `GET /movie/<link>/mp4?start=<seconds>` (what FFmpeg makes of it, for files a browser cannot play). These two need no password: the link is long and random, belongs to one room, works for 12 hours and ends when the host stops sharing. FFmpeg is found through the variable `PEERNEXUS_FFMPEG`, then next to the program, then the PATH.
 
 The separate media stream server (`--stream-port`) serves `GET /stream/{infoHash}/{fileIndex}` for players. Port 8081 streams the WebSocket frames described above.
 

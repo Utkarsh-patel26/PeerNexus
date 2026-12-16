@@ -71,6 +71,17 @@ public class WebServer {
         }
     }
 
+    private com.example.jtorrent.watchparty.MovieService movies;
+
+    /**
+     * Serve the shared movies at {@code /movie/<link>}, without a password: the link is the key. Call before {@link #start()}.
+     *
+     * @param service the shared movies
+     */
+    public void setMovies(com.example.jtorrent.watchparty.MovieService service) {
+        this.movies = service;
+    }
+
     public void start() throws IOException {
         requirePasswordIfReachable();
         if (running.getAndSet(true)) {
@@ -92,6 +103,9 @@ public class WebServer {
         server.createContext("/api/shares", new AuthenticatedHandler(this::handleRouted));
         server.createContext("/api/player", new AuthenticatedHandler(this::handleRouted));
         server.createContext("/api/rooms", new AuthenticatedHandler(this::handleRouted));
+        if (movies != null) {
+            server.createContext("/movie/", new MovieHandler(movies));
+        }
         if (uiDirectory != null) {
             server.createContext("/", new StaticSite(uiDirectory));
             logger.info("Serving the interface from %s: open http://localhost:%d/", uiDirectory, port);
