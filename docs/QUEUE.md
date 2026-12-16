@@ -5,13 +5,13 @@
   - [x] STATE.md, QUEUE.md, NIGHT_LOG.md, prompts committed
   - [x] password check at construction/start, not only in main
   - [x] `peernexus password reset`
-- [~] Part W: watch party
+- [x] Part W: watch party
   - [x] W3 calls 2-4 (WebRTC in the web UI, signalling over the room channel, coturn)
   - [x] W4 calls many (LiveKit SFU, simulcast, paging)
   - [x] W5 per-person movie quality (browser captureStream to LiveKit with simulcast; FFmpeg only for files the browser cannot play; hybrid mode; design differs from the brief, see WATCHPARTY_STATUS)
   - [x] W6 polish (moderation, subtitles, ducking, reconnect restart; hand-off was already there; per-person playback permission NOT done, see WATCHPARTY_STATUS)
-  - [ ] cycle: full suite, FAILURES.md, fix, push
-- [ ] Part S: speed (native qBittorrent comparison, profile, fixes, HOW-TO-COMPARE)
+  - [x] cycle: full suite (2338 tests green on the second run), FAILURES.md, fixes, pushed as feat/next-w, PR #16
+- [~] Part S: speed (native qBittorrent comparison, profile, fixes, HOW-TO-COMPARE)
 - [ ] Part L: lightweight (native budgets, desktop-app measurement in CI)
 - [ ] Part R: dead code (reachability, dependency:analyze, frontend exports, report)
 - [ ] Part I: installable app (Tauri bundles with sidecar, mpv, FFmpeg, deep links, single instance, tray)
