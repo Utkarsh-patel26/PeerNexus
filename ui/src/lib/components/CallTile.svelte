@@ -5,12 +5,22 @@
     view?: PeerView; name: string; me?: boolean; stream: MediaStream | null; muted: boolean; cameraOff: boolean; speaking?: boolean; big?: boolean;
   } = $props();
   let video: HTMLVideoElement | undefined = $state();
-  $effect(() => { if (video && video.srcObject !== stream) video.srcObject = stream; });
+  $effect(() => {
+    if (!video) return;
+    if (view?.attach) {
+      // through the server: the SDK picks the video layer by the size shown. A picture left from a direct connection
+      // (its tracks ended) must go first, or the SDK adds its track to that dead stream
+      const old = video.srcObject as MediaStream | null;
+      if (old && old.getVideoTracks().every((t) => t.readyState === 'ended')) video.srcObject = null;
+      return view.attach(video);
+    }
+    if (video.srcObject !== stream) video.srcObject = stream;
+  });
   const initials = (n: string) => n.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
-  const showVideo = $derived(!!stream && stream.getVideoTracks?.().length !== 0 && !cameraOff);
+  const showVideo = $derived(!cameraOff && (!!view?.attach || (!!stream && stream.getVideoTracks?.().length !== 0)));
 </script>
 
-<div class="call-tile" class:speaking class:big data-testid="call-tile" data-name={name} data-detail={view?.detail ?? ''} data-route={view?.route ?? ''} data-muted={muted} data-camera-off={cameraOff}>
+<div class="call-tile" class:speaking class:big data-testid="call-tile" data-name={name} data-detail={view?.detail ?? ''} data-route={view?.route ?? ''} data-muted={muted} data-speaking={speaking} data-camera-off={cameraOff}>
   <!-- svelte-ignore a11y_media_has_caption -->
   <video bind:this={video} autoplay playsinline muted={me} class:hidden={!showVideo}></video>
   {#if !showVideo}<div class="avatar" aria-hidden="true">{initials(name)}</div>{/if}

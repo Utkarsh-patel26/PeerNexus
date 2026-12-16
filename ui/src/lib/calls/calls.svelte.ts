@@ -2,6 +2,14 @@ import { app } from '../store.svelte';
 import { CallMesh, type PeerView, type Signaller } from './mesh';
 import { encodeSignal } from './signals';
 import { watchSpeaking } from './levels';
+import { SfuCall } from './sfu';
+
+/** More members than this and the call moves to the server; at or below SHRINK it comes back to direct connections. */
+export const MESH_MAX = 4;
+const SHRINK_TO = 3;
+export const PAGE_SIZE = 6;
+/** How many tiles a page holds; the test setting makes paging show up with few people */
+const pageSize = () => Number(localStorage.getItem('peernexus.callPageSize')) || PAGE_SIZE;
 
 export type Layout = 'grid' | 'speaker' | 'beside';
 export interface Devices { audio: MediaDeviceInfo[]; video: MediaDeviceInfo[] }
@@ -21,16 +29,25 @@ class Calls {
   audioId = $state('');
   videoId = $state('');
   pinned = $state<string | null>(null);
+  /** 'mesh': direct connections; 'sfu': through the room's LiveKit server */
+  mode = $state<'mesh' | 'sfu'>('mesh');
+  page = $state(0);
+  count = $state(1);
+  /** Said once when the call outgrows the mesh and the relay has no server to move to */
+  sfuMissing = $state(false);
   /** The browser cannot make calls (no camera API), or it is the Linux webview, which has no WebRTC worth using */
   unsupported = $state<string | null>(null);
 
   private mesh: CallMesh | null = null;
+  private sfu: SfuCall | null = null;
+  private switching = false;
   private roomId = '';
   private stops = new Map<string, () => void>();
   private stopLocal: (() => void) | null = null;
   private off: (() => void) | null = null;
   private measuring: ReturnType<typeof setInterval> | null = null;
   private chain: Promise<unknown> = Promise.resolve();
+  private ice: RTCIceServer[] = [];
 
   /** Why calls cannot work here, or null. */
   check(): string | null {
@@ -56,14 +73,17 @@ class Calls {
   private refresh() {
     const mesh = this.mesh;
     if (!mesh) return;
-    this.peers = [...mesh.peers.values()].map((p) => ({ ...p }));
+    this.count = mesh.size;
+    this.peers = [...(this.mode === 'sfu' && this.sfu ? this.sfu.peers : mesh.peers).values()].map((p) => ({ ...p }));
+    if (this.mode === 'sfu') this.applyPage();
+    void this.rethink();
     this.inCall = mesh.inCall;
     this.muted = mesh.muted;
     this.cameraOff = mesh.cameraOff;
     for (const p of this.peers) {
-      if (p.stream && !this.stops.has(p.id)) this.stops.set(p.id, watchSpeaking(p.stream, (s) => { this.speaking = { ...this.speaking, [p.id]: s }; }));
+      if (this.mode === 'mesh' && p.stream && !this.stops.has(p.id)) this.stops.set(p.id, watchSpeaking(p.stream, (s) => { this.speaking = { ...this.speaking, [p.id]: s }; }));
     }
-    for (const [id, stop] of [...this.stops]) if (!mesh.peers.has(id)) { stop(); this.stops.delete(id); const { [id]: _gone, ...rest } = this.speaking; this.speaking = rest; }
+    for (const [id, stop] of [...this.stops]) if (!mesh.peers.has(id) || this.mode === 'sfu') { stop(); this.stops.delete(id); const { [id]: _gone, ...rest } = this.speaking; this.speaking = rest; }
   }
 
   async listDevices() {
@@ -93,6 +113,7 @@ class Calls {
     const local = await this.media();
     this.local = local;
     await this.listDevices();
+    this.ice = iceServers;
     this.mesh = new CallMesh(myNodeId, this.signaller(), { iceServers, iceTransportPolicy: localStorage.getItem('peernexus.callRelayOnly') === '1' ? 'relay' : 'all', onChange: () => this.refresh() });
     this.off?.();
     this.off = app.client.onEvent((e) => {
@@ -107,6 +128,7 @@ class Calls {
   }
 
   leave() {
+    this.sfu?.disconnect(); this.sfu = null; this.mode = 'mesh'; this.page = 0; this.sfuMissing = false;
     this.mesh?.leave();
     this.off?.(); this.off = null;
     this.stopLocal?.(); this.stopLocal = null;
@@ -118,8 +140,8 @@ class Calls {
     this.mesh = null;
   }
 
-  toggleMute() { this.mesh?.setMuted(!this.muted); }
-  toggleCamera() { this.mesh?.setCameraOff(!this.cameraOff); }
+  toggleMute() { const next = !this.muted; this.mesh?.setMuted(next); void this.sfu?.setMuted(next); }
+  toggleCamera() { const next = !this.cameraOff; this.mesh?.setCameraOff(next); void this.sfu?.setCameraOff(next); }
 
   async pick(kind: 'audio' | 'video', deviceId: string) {
     if (kind === 'audio') this.audioId = deviceId; else this.videoId = deviceId;
@@ -129,12 +151,70 @@ class Calls {
     } catch (e) { this.error = `That device could not be used (${(e as Error).name}).`; }
   }
 
+  /** Move to the server when the call has outgrown the mesh, and back when it has shrunk. Connect first, then let go (no gap). */
+  private async rethink() {
+    if (this.switching || !this.mesh || !this.inCall) return;
+    const size = this.mesh.size;
+    if (this.mode === 'mesh' && size > MESH_MAX && !this.sfuMissing) {
+      this.switching = true;
+      try {
+        const info = (await app.client.get<{ sfu: { url?: string; token?: string } }>(`/api/rooms/${this.roomId}/sfu`)).sfu;
+        if (!info?.url || !info.token) { this.sfuMissing = true; return; }
+        const mesh = this.mesh;
+        const sfu = new SfuCall(() => this.refresh(), (id) => mesh.present.get(id)?.name ?? id.slice(0, 6));
+        await sfu.connect(info.url, info.token, this.local);
+        if (this.muted) await sfu.setMuted(true);
+        if (this.cameraOff) await sfu.setCameraOff(true);
+        this.sfu = sfu;
+        this.mode = 'sfu';
+        this.applyPage();
+        mesh.setLinks(false);
+      } catch (e) {
+        this.error = `Could not move the call to the server (${(e as Error).message}); staying with direct connections.`;
+        this.sfu?.disconnect(); this.sfu = null;
+      } finally { this.switching = false; this.refresh(); }
+    } else if (this.mode === 'sfu' && size <= SHRINK_TO) {
+      this.switching = true;
+      try {
+        this.mesh.setLinks(true);
+        await new Promise((r) => setTimeout(r, 1500)); // let the direct connections come up before the server is let go
+        this.sfu?.disconnect(); this.sfu = null;
+        this.mode = 'mesh';
+        this.page = 0;
+      } finally { this.switching = false; this.refresh(); }
+    }
+  }
+
+  /** What the call looks like from here, for diagnosis */
+  report() {
+    const room = this.sfu?.serverRoom;
+    return {
+      mode: this.mode, count: this.count, page: this.page,
+      peers: this.peers.map((p) => ({ id: p.id.slice(0, 4), name: p.name, attach: !!p.attach, cameraOff: p.cameraOff })),
+      server: room ? [...room.remoteParticipants.values()].map((p) => ({ id: p.identity.slice(0, 4), tracks: [...p.trackPublications.values()].map((t) => `${t.kind}:${t.isSubscribed ? 'sub' : 'unsub'}:${t.isMuted ? 'muted' : 'on'}:${(t as { videoTrack?: unknown }).videoTrack ? 'track' : 'none'}`) })) : []
+    };
+  }
+
+  get pages(): number { return Math.max(1, Math.ceil(this.peers.length / pageSize())); }
+  /** The members on the page shown (everyone, when the call is small) */
+  get shown(): PeerView[] {
+    if (this.peers.length <= pageSize()) return this.peers;
+    // the ones speaking come first, so that whoever talks is always on the first page
+    const sorted = [...this.peers].sort((a, b) => Number(b.speaking || !!this.speaking[b.id]) - Number(a.speaking || !!this.speaking[a.id]));
+    return sorted.slice(this.page * pageSize(), (this.page + 1) * pageSize());
+  }
+  setPage(page: number) { this.page = Math.min(Math.max(0, page), this.pages - 1); this.applyPage(); }
+  /** Fetch video only for the page shown. */
+  applyPage() { this.sfu?.setVisible(this.peers.length <= pageSize() ? null : new Set(this.shown.map((p) => p.id))); }
+
   /** Who is shown large in the speaker layout: the one pinned, else the one speaking, else the first. */
   get featured(): string | null {
     if (this.pinned && this.peers.some((p) => p.id === this.pinned)) return this.pinned;
-    const talking = this.peers.find((p) => this.speaking[p.id]);
+    const talking = this.peers.find((p) => p.speaking || this.speaking[p.id]);
     return talking?.id ?? this.peers[0]?.id ?? null;
   }
 }
 
 export const calls = new Calls();
+// for looking at a call from the browser's console (and from the tests): window.__calls.report()
+if (typeof window !== 'undefined') (window as unknown as { __calls: Calls }).__calls = calls;

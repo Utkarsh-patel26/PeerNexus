@@ -11,6 +11,8 @@ export interface PeerView {
   detail: string;
   /** 'relay' when the media goes through a TURN server, 'direct' when it goes straight, '' until known */
   route: 'relay' | 'direct' | '';
+  /** With a SFU: show the video through the SDK, which picks the layer to fetch by the size it is shown at */
+  attach?: (el: HTMLVideoElement) => () => void;
 }
 
 export interface MeshOptions {
@@ -38,6 +40,9 @@ interface Link {
  */
 export class CallMesh {
   readonly peers = new Map<string, PeerView>();
+  /** Everyone who has said hello and not left, whether or not there is a media link to them (with a SFU there is none) */
+  readonly present = new Map<string, { name: string; muted: boolean; cameraOff: boolean }>();
+  private linksOn = true;
   private readonly links = new Map<string, Link>();
   private local: MediaStream | null = null;
   private joined = false;
@@ -48,6 +53,21 @@ export class CallMesh {
   constructor(readonly me: string, private readonly signaller: Signaller, private readonly options: MeshOptions = {}) {}
 
   get inCall() { return this.joined; }
+  /** How many are in the call, this member included */
+  get size() { return this.present.size + (this.joined ? 1 : 0); }
+
+  /** With a SFU the media goes through the server: close every link and make no new ones, but keep track of who is in the call. */
+  setLinks(on: boolean) {
+    this.linksOn = on;
+    if (!on) for (const id of [...this.links.keys()]) this.drop(id);
+    else {
+      for (const id of this.present.keys()) { const link = this.link(id); link.view.name = this.present.get(id)!.name; }
+      // an offer that came while our links were off was dropped: say again who we are, so that the offering side offers again
+      if (this.joined) this.signaller.send('*', { k: 'hello', name: this.name, muted: this.muted, cameraOff: this.cameraOff, reply: true });
+    }
+    this.changed();
+  }
+  get linksEnabled() { return this.linksOn; }
   private changed() { this.options.onChange?.(); }
 
   /** Join the call with the given media (null: listen only) and tell everyone. */
@@ -64,6 +84,7 @@ export class CallMesh {
     if (!this.joined) return;
     this.signaller.send('*', { k: 'bye' });
     for (const id of [...this.links.keys()]) this.drop(id);
+    this.present.clear();
     this.local?.getTracks().forEach((t) => t.stop());
     this.local = null;
     this.joined = false;
@@ -77,21 +98,30 @@ export class CallMesh {
   }
 
   async handle(from: string, message: SignalMessage) {
-    if (message.k === 'bye') { this.drop(from); this.changed(); return; }
+    if (message.k === 'bye') { this.drop(from); this.present.delete(from); this.changed(); return; }
     if (!this.joined) return; // not in the call: signals are not for us
     if (message.k === 'hello') {
-      this.link(from).view.name = message.name;
-      this.link(from).view.muted = message.muted; this.link(from).view.cameraOff = message.cameraOff;
+      this.present.set(from, { name: message.name, muted: message.muted, cameraOff: message.cameraOff });
+      if (this.linksOn) {
+        const link = this.link(from);
+        link.view.name = message.name; link.view.muted = message.muted; link.view.cameraOff = message.cameraOff;
+        // the link exists but nothing has come of it (our offer, or theirs, was lost while one side had links off): offer again
+        if (!link.polite && !link.pc.remoteDescription && link.attached && !link.makingOffer) void this.offer(link);
+      }
       // someone who joined after us does not know us yet: tell them who we are (once)
       if (!message.reply) this.signaller.send(from, { k: 'hello', name: this.name, muted: this.muted, cameraOff: this.cameraOff, reply: true });
       this.changed();
       return;
     }
     if (message.k === 'state') {
+      const known = this.present.get(from);
+      if (known) { known.muted = message.muted; known.cameraOff = message.cameraOff; }
       const view = this.peers.get(from);
-      if (view) { view.muted = message.muted; view.cameraOff = message.cameraOff; this.changed(); }
+      if (view) { view.muted = message.muted; view.cameraOff = message.cameraOff; }
+      this.changed();
       return;
     }
+    if (!this.linksOn) return; // the media goes through the server: descriptions and candidates are not for us
     const link = this.link(from);
     if (message.k === 'desc') await this.onDescription(link, message.description);
     else await this.onCandidates(link, message.candidates);
@@ -135,13 +165,7 @@ export class CallMesh {
     this.peers.set(id, view);
     pc.onicecandidate = ({ candidate }) => { if (candidate) link.batcher.add({ candidate: candidate.candidate, sdpMid: candidate.sdpMid, sdpMLineIndex: candidate.sdpMLineIndex, usernameFragment: candidate.usernameFragment }); else link.batcher.now(); };
     pc.onicecandidateerror = (e) => { const x = e as RTCPeerConnectionIceErrorEvent; if (x.errorCode >= 300) console.warn(`call: the server ${x.url} said ${x.errorCode} ${x.errorText}`); };
-    pc.onnegotiationneeded = async () => {
-      try {
-        link.makingOffer = true;
-        await pc.setLocalDescription();
-        this.signaller.send(id, { k: 'desc', description: { type: pc.localDescription!.type, sdp: pc.localDescription!.sdp } });
-      } catch (e) { console.warn(`call: could not offer to ${id.slice(0, 6)}: ${(e as Error).message}`); } finally { link.makingOffer = false; }
-    };
+    pc.onnegotiationneeded = () => { void this.offer(link); };
     pc.ontrack = ({ streams, track }) => {
       view.stream = streams[0] ?? view.stream ?? new MediaStream([track]);
       this.changed();
@@ -156,6 +180,15 @@ export class CallMesh {
     // own tracks when that offer arrives, onto the connections the offer made.
     if (!link.polite) this.attachTracks(link);
     return link;
+  }
+
+  private async offer(link: Link) {
+    const { pc } = link; const id = link.view.id;
+    try {
+      link.makingOffer = true;
+      await pc.setLocalDescription();
+      this.signaller.send(id, { k: 'desc', description: { type: pc.localDescription!.type, sdp: pc.localDescription!.sdp } });
+    } catch (e) { console.warn(`call: could not offer to ${id.slice(0, 6)}: ${(e as Error).message}`); } finally { link.makingOffer = false; }
   }
 
   private attachTracks(link: Link) {
@@ -238,7 +271,7 @@ export class CallMesh {
   }
 
   /** A member left the room altogether. */
-  forget(id: string) { this.drop(id); this.changed(); }
+  forget(id: string) { this.drop(id); this.present.delete(id); this.changed(); }
 
   encode = encodeSignal;
 }

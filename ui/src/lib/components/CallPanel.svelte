@@ -42,18 +42,27 @@
       </div>
     {/if}
     {#if calls.error}<p class="notice" role="alert">{calls.error}</p>{/if}
+    {#if calls.sfuMissing}<p class="notice" role="status" data-testid="sfu-missing">This room's relay has no call server, so with {calls.count} people some connections may be poor.</p>{/if}
+    <div class="muted" data-testid="call-mode" data-mode={calls.mode} data-count={calls.count}>{calls.count} in the call · {calls.mode === 'sfu' ? 'through the call server' : 'direct connections'}</div>
     <div class="call-grid {calls.layout}" data-testid="call-grid">
       {#if calls.layout === 'speaker' && featured}
         {@const p = calls.peers.find((x) => x.id === featured)}
-        {#if p}<CallTile view={p} name={p.name} stream={p.stream} muted={p.muted} cameraOff={p.cameraOff} speaking={calls.speaking[p.id]} big />{/if}
+        {#if p}<CallTile view={p} name={p.name} stream={p.stream} muted={p.muted} cameraOff={p.cameraOff} speaking={p.speaking || calls.speaking[p.id]} big />{/if}
       {/if}
       <CallTile name={me?.name ?? 'You'} me stream={calls.local} muted={calls.muted} cameraOff={calls.cameraOff || !calls.local} speaking={calls.localSpeaking} />
-      {#each calls.peers.filter((p) => !(calls.layout === 'speaker' && p.id === featured)) as p (p.id)}
+      {#each calls.shown.filter((p) => !(calls.layout === 'speaker' && p.id === featured)) as p (p.id)}
         <button class="pin" onclick={() => (calls.pinned = calls.pinned === p.id ? null : p.id)} aria-label={`Pin ${p.name}`}>
-          <CallTile view={p} name={p.name} stream={p.stream} muted={p.muted} cameraOff={p.cameraOff} speaking={calls.speaking[p.id]} />
+          <CallTile view={p} name={p.name} stream={p.stream} muted={p.muted} cameraOff={p.cameraOff} speaking={p.speaking || calls.speaking[p.id]} />
         </button>
       {/each}
     </div>
+    {#if calls.pages > 1}
+      <div class="row" role="navigation" aria-label="Pages of the call">
+        <button class="btn" data-testid="page-prev" disabled={calls.page === 0} onclick={() => calls.setPage(calls.page - 1)}>Previous</button>
+        <span class="muted" data-testid="page-label">Page {calls.page + 1} of {calls.pages}</span>
+        <button class="btn" data-testid="page-next" disabled={calls.page >= calls.pages - 1} onclick={() => calls.setPage(calls.page + 1)}>Next</button>
+      </div>
+    {/if}
   {/if}
 </Panel>
 

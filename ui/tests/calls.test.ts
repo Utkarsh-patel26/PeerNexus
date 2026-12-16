@@ -152,3 +152,54 @@ describe('a call between members', () => {
     expect(log.length).toBeLessThan(40);
   });
 });
+
+describe('calls that outgrow the mesh', () => {
+  it('counts who is in the call, links or not', async () => {
+    const ids = ['a', 'b', 'c', 'd', 'e']; const { meshes, settle } = room(ids);
+    for (const id of ids) { meshes.get(id)!.join(media(), id.toUpperCase()); await settle(); }
+    for (const id of ids) expect(meshes.get(id)!.size, id).toBe(5);
+    meshes.get('e')!.leave(); await settle();
+    for (const id of ['a', 'b', 'c', 'd']) expect(meshes.get(id)!.size, id).toBe(4);
+  });
+
+  it('closes every link when the media moves to a server, and still follows who joins and leaves', async () => {
+    const ids = ['a', 'b', 'c']; const { meshes, pcs, settle } = room(ids);
+    for (const id of ids) { meshes.get(id)!.join(media(), id.toUpperCase()); await settle(); }
+    expect(meshes.get('a')!.peers.size).toBe(2);
+    meshes.get('a')!.setLinks(false);
+    expect(meshes.get('a')!.peers.size).toBe(0); expect(pcs.get('a')!.every((pc) => pc.closed)).toBe(true);
+    expect(meshes.get('a')!.size).toBe(3);
+    meshes.get('c')!.leave(); await settle();
+    expect(meshes.get('a')!.size).toBe(2); expect(meshes.get('a')!.peers.size).toBe(0);
+    // a signal for a link that was closed is not answered with a new link
+    await meshes.get('a')!.handle('b', { k: 'desc', description: { type: 'offer', sdp: '[]' } });
+    expect(meshes.get('a')!.peers.size).toBe(0);
+  });
+
+  it('brings the links back when the call shrinks again', async () => {
+    const ids = ['a', 'b', 'c']; const { meshes, settle } = room(ids);
+    for (const id of ids) { meshes.get(id)!.join(media(), id.toUpperCase()); await settle(); }
+    for (const id of ids) meshes.get(id)!.setLinks(false);
+    for (const id of ids) meshes.get(id)!.setLinks(true);
+    await settle();
+    for (const id of ids) for (const view of meshes.get(id)!.peers.values()) expect(view.stream, `${id} sees ${view.id}`).not.toBeNull();
+  });
+
+  it('connects again when the members bring their links back at different moments', async () => {
+    const ids = ['a', 'b', 'c']; const { meshes, settle } = room(ids);
+    for (const id of ids) { meshes.get(id)!.join(media(), id.toUpperCase()); await settle(); }
+    for (const id of ids) meshes.get(id)!.setLinks(false);
+    // the first brings its links back, and its offers reach members who have not yet: those are dropped
+    meshes.get('a')!.setLinks(true); await settle();
+    meshes.get('b')!.setLinks(true); await settle();
+    meshes.get('c')!.setLinks(true); await settle();
+    for (const id of ids) for (const view of meshes.get(id)!.peers.values()) expect(view.stream, `${id} sees ${view.id}`).not.toBeNull();
+  });
+
+  it('carries mute and camera state of members that have no link', async () => {
+    const { meshes, settle } = room(['a', 'b']);
+    meshes.get('a')!.join(media(), 'Ada'); meshes.get('b')!.join(media(), 'Bea'); await settle();
+    meshes.get('a')!.setLinks(false); meshes.get('b')!.setMuted(true); await settle();
+    expect(meshes.get('a')!.present.get('b')!.muted).toBe(true);
+  });
+});

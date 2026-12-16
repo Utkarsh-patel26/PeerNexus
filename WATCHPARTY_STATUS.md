@@ -79,3 +79,21 @@ Browser WebRTC, one connection between each pair (a mesh). The signalling (descr
 | Linux webview | ⚠️ | The page says calls need the system browser when the engine's window is WebKitGTK (no tested way to check it from here) |
 
 Real findings from the browser runs: (1) two members who offered at the same moment left some connections with no candidates (the rollback in the browser), fixed by making only the side with the smaller node id offer first; (2) call signals drained the chat rate limit, so chat said "sending too fast" during calls; fixed in `Room.broadcast` and covered by a test that failed before.
+
+## Calls for many people (W4): a LiveKit server (SFU)
+
+Above four people a mesh needs n-1 uploads per person, so the call moves to a self-hosted LiveKit server. Every member decides the same way from the same list of who said hello (more than 4 move; 3 or fewer come back), connects to the server first and lets go of the direct links afterwards.
+
+| Item | Status | What proves it |
+|---|---|---|
+| Relay mints LiveKit join tokens (HS256 JWT, one room, one identity, no admin rights, 10 min) | ✅ | `LiveKitTokensTest` (5): signature recomputed in the test, claims, refusals, 404 without LiveKit, secret not in `/metrics`, same answer on the WebSocket port; `RelaySettingsTest` (sets must come together) |
+| Engine `GET /api/rooms/{id}/sfu` (address and token of the room's relay) | ✅ | `RoomServiceIceTest` (4), `RestRouterTest`, `ReadmeEndpointsTest` |
+| Server in `deploy/relay/` (`docker-compose.livekit.yml`, `livekit.yaml`, `Caddyfile.livekit`) | ✅ written and run on the loopback, ⚠️ not on a public machine | `docker-compose.livekit-test.yml` runs `livekit/livekit-server:v1.14.1` (an older 1.8 server did not speak the protocol of the current browser SDK) |
+| Simulcast, adaptive stream, dynacast | ✅ | `ui/scripts/e2e-sfu.mjs`: each browser sends the camera in 2 sizes (rids q and h, 320 and 640 wide; the fake camera is 640 wide, a 720p camera adds a third); a receiver with a small tile gets the 320 wide layer |
+| Mesh to server and back | ✅ | same script, 6 headless Chromium with 6 engines: four on direct connections, the fifth makes all move (3.4 to 3.9 s for all five to be on the server), and when three are left they are direct again and see each other live. Longest time any browser had no live video of the others during the moves: 94 to 500 ms |
+| Active speaker, paging | ✅ | the page shows who the server says is speaking; with a page size of 3 the first page shows 3 live tiles, the next page fetches the other two (video is only subscribed for the page shown), back again is live |
+| Mute, chat during a server call | ✅ | same script |
+| Throttled participant | ❌ not testable this way | Chrome's network emulation does not touch WebRTC media, so the test checks the layer follows the size of the tile instead; no test with a real slow link |
+| Public deployment (DNS, TLS, firewall) | ❌ needs a decision | see `docs/MORNING.md` questions |
+
+Bugs this found: a LiveKit track attached to a video that still held the dead stream of a direct connection showed nothing; leaving the server stopped the camera for the direct connections that came next (`disconnect(false)`); a toggle of the microphone read the state after it had changed (so muted calls through the server unmuted); offers that came while links were off were lost, so the way back to direct connections hung until members said hello again.

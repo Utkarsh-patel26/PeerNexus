@@ -7,7 +7,7 @@
   - [x] `peernexus password reset`
 - [~] Part W: watch party
   - [x] W3 calls 2-4 (WebRTC in the web UI, signalling over the room channel, coturn)
-  - [ ] W4 calls many (LiveKit SFU, simulcast, paging)
+  - [x] W4 calls many (LiveKit SFU, simulcast, paging)
   - [ ] W5 per-person movie quality (FFmpeg publisher, hybrid mode)
   - [ ] W6 polish (host hand-off, moderation, subtitles, reconnect, ducking)
   - [ ] cycle: full suite, FAILURES.md, fix, push

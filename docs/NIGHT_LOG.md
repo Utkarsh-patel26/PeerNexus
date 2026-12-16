@@ -11,3 +11,5 @@ One line per commit, push or decision (IST).
 - 16:14 found+fixed: glare left some browser connections without candidates; the impolite side now always offers first
 - 16:14 e2e-calls.mjs: 3 and 4 headless Chromium (fake devices) each with own engine + loopback relay: video, mute/camera flags, chat, leave all pass; added to ci.yml
 - 16:41 W3 done except 4-person TURN-only (FAILURES.md); Docker stopped
+- 16:45 W4 started: relay LiveKit tokens + engine /sfu route committed
+- 17:52 W4 done: LiveKit tokens, /sfu, SFU client, mesh<->SFU switch, paging, e2e-sfu (6 browsers) green x3; Docker stopped

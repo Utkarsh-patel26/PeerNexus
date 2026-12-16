@@ -11,6 +11,7 @@
     "screenshots": "node scripts/screenshots.mjs",
     "e2e": "node scripts/e2e.mjs",
     "e2e:calls": "node scripts/e2e-calls.mjs",
+    "e2e:sfu": "node scripts/e2e-sfu.mjs",
     "screenshots:review": "node scripts/review-shots.mjs",
     "verify": "node scripts/verify-layout.mjs",
     "clips": "node scripts/clips.mjs",
@@ -42,6 +43,7 @@
     "@fontsource/source-sans-3": "^5.3.2",
     "@fontsource/vt323": "^5.3.1",
     "@fontsource/zen-maru-gothic": "^5.3.2",
+    "livekit-client": "^2.26.3",
     "qrcode-generator": "^2.0.4"
   }
 }
