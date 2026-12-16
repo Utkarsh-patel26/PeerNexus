@@ -95,7 +95,8 @@ def serve_once(binary, work):
     try:
         if not wait_port(api):
             with open(log_path, "rb") as log:
-                said = log.read().decode("utf-8", "replace")[-3000:]
+                whole = log.read().decode("utf-8", "replace")
+            said = whole if len(whole) < 6000 else whole[:3500] + "\n[...]\n" + whole[-2000:]
             raise SystemExit(f"serve did not open its port (exit status {proc.poll()}); it said:\n{said}")
         startup = (time.time() - begin) * 1000
         time.sleep(3)
