@@ -42,16 +42,19 @@ def sampler(proc, stop, rows):
     """Every second: CPU % (100 = one core) and resident memory (MB) of the process and its children."""
     start = time.time()
     seen = {}
+    rows_started = False
     while not stop.is_set():
         cpu = rss = 0.0
         for p in tree(proc):
             try:
-                seen.setdefault(p.pid, p).cpu_percent(None)
-                cpu += seen[p.pid].cpu_percent(None)
+                known = seen.setdefault(p.pid, p)
+                cpu += known.cpu_percent(None)  # since the last look; the very first look of a process says 0
                 rss += p.memory_info().rss
             except psutil.Error:
                 continue
-        rows.append((round(time.time() - start, 1), round(cpu, 1), round(rss / 1048576, 1)))
+        if rows_started:
+            rows.append((round(time.time() - start, 1), round(cpu, 1), round(rss / 1048576, 1)))
+        rows_started = True
         stop.wait(1.0)
 
 
@@ -89,9 +92,41 @@ def run_peernexus(jar, torrent, seconds, out_dir, n, jfr):
     shutil.rmtree(work, ignore_errors=True)
 
 
+_opener = None
+
+
 def qbit(path, data=None, files=None):
-    bench.QBIT_PORT = QBIT_PORT
-    return bench.qbit_call(path, data, files)
+    """A call to qBittorrent's Web API, logged in with the bench-only password (the cookie is kept between calls)."""
+    import http.cookiejar
+    global _opener
+    if _opener is None:
+        _opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    url = f"http://127.0.0.1:{QBIT_PORT}{path}"
+    if files:
+        boundary = os.urandom(8).hex()
+        body = b""
+        for key, value in (data or {}).items():
+            body += f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'.encode()
+        for key, (filename, content) in files.items():
+            body += (f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"; filename="{filename}"\r\n'
+                     f'Content-Type: application/x-bittorrent\r\n\r\n').encode() + content + b"\r\n"
+        body += f"--{boundary}--\r\n".encode()
+        req = urllib.request.Request(url, data=body, headers={"Content-Type": f"multipart/form-data; boundary={boundary}",
+                                                              "Referer": f"http://127.0.0.1:{QBIT_PORT}"})
+    else:
+        req = urllib.request.Request(url, data=urllib.parse.urlencode(data).encode() if data else None,
+                                     headers={"Referer": f"http://127.0.0.1:{QBIT_PORT}"})
+    with _opener.open(req, timeout=10) as response:
+        return response.read()
+
+
+def credentials():
+    """A password for the Web UI (recent qBittorrent will not start it without one); requests from this computer need none."""
+    import base64
+    import hashlib
+    salt = os.urandom(16)
+    digest = hashlib.pbkdf2_hmac("sha512", b"bench-only", salt, 100000, dklen=64)
+    return base64.b64encode(salt).decode() + ":" + base64.b64encode(digest).decode()
 
 
 def run_qbit(exe, torrent, seconds, out_dir, n):
@@ -100,18 +135,21 @@ def run_qbit(exe, torrent, seconds, out_dir, n):
     os.makedirs(config_dir)
     dl = os.path.join(work, "dl").replace("\\", "/")
     os.makedirs(dl)
-    with open(os.path.join(config_dir, "qBittorrent.conf"), "w", encoding="utf-8") as f:
+    with open(os.path.join(config_dir, ("qBittorrent.ini" if os.name == "nt" else "qBittorrent.conf")), "w", encoding="utf-8") as f:
         f.write("[LegalNotice]\nAccepted=true\n[BitTorrent]\n"
                 f"Session\\DefaultSavePath={dl}\nSession\\Port=6881\n[Preferences]\nWebUI\\Address=127.0.0.1\n"
-                f"WebUI\\Port={QBIT_PORT}\nWebUI\\LocalHostAuthEnabled=false\nWebUI\\CSRFProtection=false\n"
+                f"WebUI\\Enabled=true\nWebUI\\Username=bench\nWebUI\\Password_PBKDF2=\"@ByteArray({credentials()})\"\nWebUI\\Port={QBIT_PORT}\nWebUI\\LocalHostAuthEnabled=false\nWebUI\\CSRFProtection=false\n"
                 f"WebUI\\HostHeaderValidation=false\nDownloads\\SavePath={dl}\nGeneral\\CloseToTray=false\n")
     proc = subprocess.Popen([exe, f"--profile={os.path.join(work, 'profile')}", "--confirm-legal-notice",
-                             "--no-splash"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                             "--no-splash", f"--webui-port={QBIT_PORT}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     stats, stop = [], threading.Event()
     rows, first_piece = [], None
     try:
+        global _opener
+        _opener = None
         for _ in range(120):
             try:
+                qbit("/api/v2/auth/login", {"username": "bench", "password": "bench-only"})
                 qbit("/api/v2/app/version")
                 break
             except OSError:
