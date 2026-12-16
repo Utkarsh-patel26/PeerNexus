@@ -28,13 +28,13 @@
 [data-style='scan'] .bar > i { height: 14px; background: repeating-linear-gradient(90deg, var(--accent) 0 7px, transparent 7px 9px); } [data-style='scan'] .bar.done > i { background: repeating-linear-gradient(90deg, var(--success) 0 7px, transparent 7px 9px); }
 [data-style='scan'] .bar.paused > i { background: repeating-linear-gradient(90deg, var(--muted) 0 7px, transparent 7px 9px); }
 [data-style='scan'] .bar { background: repeating-linear-gradient(90deg, rgba(60, 255, 122, 0.14) 0 7px, transparent 7px 9px) 0 0 / 100% 14px no-repeat; background-clip: content-box; }
-[data-style='scan'] .pieces { gap: 0; grid-template-columns: repeat(45, 1fr); }
-[data-style='scan'] .pieces i { aspect-ratio: auto; background: none; border: 0; height: 15px; line-height: 15px; text-align: center; color: var(--line-strong); font-family: var(--font-mono); font-size: 14px; }
+[data-style='scan'] .pieces { gap: 0; grid-template-columns: repeat(45, minmax(0, 1fr)); }
+[data-style='scan'] .pieces i { aspect-ratio: auto; background: none; border: 0; height: 15px; line-height: 15px; text-align: center; color: var(--line-strong); font-family: var(--font-mono); font-size: min(14px, 2.4vw); overflow: hidden; }
 [data-style='scan'] .pieces i::before { content: '░'; } [data-style='scan'] .pieces i.c { color: var(--accent); } [data-style='scan'] .pieces i.c::before { content: '█'; } [data-style='scan'] .pieces i.d { color: var(--accent2); } [data-style='scan'] .pieces i.d::before { content: '▒'; }
 [data-style='scan'] .spark.bars .seg { fill: var(--accent); } [data-style='scan'] .spark.bars .upseg { fill: var(--accent2); }
 [data-style='scan'] .spark .grid-line { stroke-dasharray: 1 5; }
 [data-style='scan'] th { color: var(--accent); } [data-style='scan'] td { border-top: 1px dashed var(--line); } [data-style='scan'] tr.sel td, [data-style='scan'] tr.link:hover td { background: rgba(60, 255, 122, 0.08); }
-[data-style='scan'] .tabs button[aria-selected='true']::before { content: '> '; color: var(--accent); }
+[data-style='scan'] .tabs :is(button, a)[aria-selected='true']::before { content: '> '; color: var(--accent); }
 [data-style='scan'] .input, [data-style='scan'] .search, [data-style='scan'] select.theme-pick, [data-style='scan'] select.compact { border-radius: 0; }
 [data-style='scan'] .switch, [data-style='scan'] .switch::after { border-radius: 0; }
 [data-style='scan'] .sheet { border-radius: 0; } [data-style='scan'] .tile { border-radius: 0; } [data-style='scan'] .tile .avatar { border-radius: 0; font-family: var(--font-display); font-weight: 400; font-size: 34px; }

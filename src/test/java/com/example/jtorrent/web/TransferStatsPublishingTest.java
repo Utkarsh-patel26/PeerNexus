@@ -104,7 +104,7 @@ class TransferStatsPublishingTest {
         Config config = new Config();
         config.setWebPort(0);
         config.setWebSocketPort(0);
-        WebServer server = new WebServer(config, mock(RestRouter.class), mock(AuthManager.class),
+        WebServer server = new WebServer(config, mock(RestRouter.class), new AuthManager(""),
                 TransferStatsPublishingTest::twoSessions);
         server.start();
         try (RawWebSocketClient client = new RawWebSocketClient(server.getWebSocketPort(), 10_000)) {

@@ -152,7 +152,8 @@ public class RestRouter {
     private static final Pattern PATH_PARAMETER = Pattern.compile("[{]([a-z]+)[}]");
 
     /**
-     * Register a route. A path may hold {@code {hash}} (an info hash in hex) and {@code {index}} (a number).
+     * Register a route. A path may hold {@code {hash}} (an info hash in hex), {@code {id}} (letters and digits, a room's id) and
+     * {@code {index}} (a number).
      */
     private void register(String method, String path,
             BiFunction<HttpExchange, Map<String, String>, String> handler) {
@@ -163,7 +164,9 @@ public class RestRouter {
         while (matcher.find()) {
             regex.append(Pattern.quote(path.substring(last, matcher.start())));
             names.add(matcher.group(1));
-            regex.append(matcher.group(1).equals("index") ? "([0-9]+)" : "([a-fA-F0-9]+)");
+            // an index is a number, an id (a room: base32) is letters and digits, a hash is hex
+            regex.append(matcher.group(1).equals("index") ? "([0-9]+)"
+                    : matcher.group(1).equals("id") ? "([a-zA-Z0-9]+)" : "([a-fA-F0-9]+)");
             last = matcher.end();
         }
         regex.append(Pattern.quote(path.substring(last))).append("$");

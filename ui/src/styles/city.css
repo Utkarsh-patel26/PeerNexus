@@ -1,7 +1,6 @@
 /* ===== Neon District: a rainy city at night. Glass, neon tubes, scanlines, flicker. ===== */
 [data-style='glow'] { --panel-a: 84%; }
 [data-style='glow'] .backdrop .art { opacity: calc(0.55 + var(--fx) * 0.45); }
-[data-style='glow'] .backdrop .rain { opacity: calc(0.25 + var(--fx) * 0.75); }
 [data-style='glow'] .backdrop .overlay { background: repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.16) 0 1px, transparent 1px 3px), radial-gradient(ellipse at 50% 120%, rgba(255, 79, 174, 0.18), transparent 60%); }
 [data-style='glow'] body { text-transform: none; }
 [data-style='glow'] h1, [data-style='glow'] h2, [data-style='glow'] .stat .value, [data-style='glow'] .brand { text-transform: uppercase; letter-spacing: 0.1em; font-weight: 800; }

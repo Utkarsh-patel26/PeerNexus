@@ -48,7 +48,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Compile the classes (the daemon needs no JavaFX)
+      - name: Compile the classes
         run: mvn -B -q compile
 
       - name: Build the native executable

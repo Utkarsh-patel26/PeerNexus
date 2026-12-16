@@ -197,4 +197,23 @@ class RestRouterTest {
             assertEquals("[{\"ip\":\"192.168.1.1\"}]", response);
         }
     }
+    @Nested
+    @DisplayName("Room routes")
+    class RoomRoutes {
+
+        @Test
+        @DisplayName("A room id is base32 (letters and the digits 2 to 7), not hex: every room route must accept it")
+        void aRoomIdThatIsNotHexReachesTheController() {
+            RoomController rooms = mock(RoomController.class);
+            router.setRooms(rooms);
+            String id = "gcxsd2bdwwqzrsdr3tss72kyrm";
+            when(rooms.get(id)).thenReturn("got");
+            when(rooms.say(id, "")).thenReturn("said");
+            when(rooms.leave(id)).thenReturn("left");
+
+            assertEquals("got", router.route("GET", "/api/rooms/" + id, exchange));
+            assertEquals("said", router.route("POST", "/api/rooms/" + id + "/say", exchange));
+            assertEquals("left", router.route("DELETE", "/api/rooms/" + id, exchange));
+        }
+    }
 }

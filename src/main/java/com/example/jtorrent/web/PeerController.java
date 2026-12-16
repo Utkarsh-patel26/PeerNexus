@@ -20,7 +20,24 @@ public class PeerController {
             if (session == null) {
                 return JsonResponse.error("Torrent not found");
             }
+            return peersOf(session, hash);
+        } catch (Exception e) {
+            return JsonResponse.error(e.getMessage());
+        }
+    }
 
+    /**
+     * The peers of one session, as the REST API shows them.
+     *
+     * @param session the session
+     * @return JSON envelope with the peers
+     */
+    public String peersOf(com.example.jtorrent.core.TorrentSession session) {
+        return peersOf(session, session.getTorrentFile().infoHashHex());
+    }
+
+    private String peersOf(com.example.jtorrent.core.TorrentSession session, String hash) {
+        try {
             List<ActivePeer> peers = session.getActivePeersSnapshot();
             List<Map<String, Object>> peerList = peers.stream()
                     .map(this::toJson)

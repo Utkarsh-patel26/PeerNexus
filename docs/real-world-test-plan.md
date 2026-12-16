@@ -8,8 +8,8 @@ networks and write the results in. Plan on about 20 minutes per row once the rel
 
 1. A relay that both sides can reach: [docs/first-real-test.md](first-real-test.md) (a VM with TCP/UDP 7700) or
    [deploy/relay/](../deploy/relay/) (compose + Caddy on 443). The relay's health port is not open to the internet on
-   purpose, so check it from the side under test: `java -jar jtorrent-gui.jar doctor` and read the `Relay:` line.
-2. The same build on both computers (`java -jar jtorrent-gui.jar --version` prints the same text).
+   purpose, so check it from the side under test: `java -jar peernexus.jar doctor` and read the `Relay:` line.
+2. The same build on both computers (`java -jar peernexus.jar --version` prints the same text).
 3. In `config.json` of **both** computers: `"relays": ["https://relay.example.org"]` (or `tcp://host:7700`).
 4. A test file you can compare: 200 MB is enough to see the speed and the path change.
    `head -c 200M /dev/urandom > test.bin` and `sha256sum test.bin` (Windows: `certutil -hashfile test.bin SHA256`).
@@ -20,15 +20,15 @@ networks and write the results in. Plan on about 20 minutes per row once the rel
 On the **sender** (`A`):
 
 ```bash
-java -jar jtorrent-gui.jar doctor --report A-doctor.zip   # prints the check and writes a redacted bundle
-java -jar jtorrent-gui.jar share test.bin                 # prints the link; leave it running
+java -jar peernexus.jar doctor --report A-doctor.zip   # prints the check and writes a redacted bundle
+java -jar peernexus.jar share test.bin                 # prints the link; leave it running
 ```
 
 On the **receiver** (`B`), with the link copied whole (it contains `&k=` only for `--private` shares):
 
 ```bash
-java -jar jtorrent-gui.jar doctor --report B-doctor.zip
-java -jar jtorrent-gui.jar get "<link>" -o ./received     # prints "Connected to the sender via <path>" as it changes
+java -jar peernexus.jar doctor --report B-doctor.zip
+java -jar peernexus.jar get "<link>" -o ./received     # prints "Connected to the sender via <path>" as it changes
 ```
 
 Then compare: `sha256sum received/test.bin` must equal the sender's. Note the speed shown at the end and every

@@ -6,7 +6,7 @@ computer behind another, with nothing in between that you do not run yourself. P
 You need:
 
 - two computers on **different networks** (for example one on Jio and one on Airtel, or a laptop on mobile hotspot),
-  each with the same `jtorrent-gui.jar` and Java 21;
+  each with the same `peernexus.jar` and Java 21;
 - one computer on the internet that both can reach, to run the **relay** (see below).
 
 PeerNexus ships no relay address and never uses anybody else's: without a relay it still works on one network and
@@ -24,7 +24,7 @@ carries the first moments; when no direct connection is possible the relay carri
 1. Find the laptop's local address (`ipconfig` / `ip addr`), for example `192.168.1.20`.
 2. In the router's settings forward **TCP 7700** and **UDP 7700** to that address.
 3. Find your public address (search "what is my ip"), or set up a dynamic DNS name. Call it `relay.example.org` below.
-4. On the laptop: `java -jar jtorrent-gui.jar relay --tcp-port 7700 --udp-port 7700 --http-port 7701`.
+4. On the laptop: `java -jar peernexus.jar relay --tcp-port 7700 --udp-port 7700 --http-port 7701`.
 5. From another network, `nc -vz relay.example.org 7700` should connect. If it does not, the forward is wrong, or the
    provider blocks inbound ports (many mobile and some fibre connections do: use option B).
 
@@ -34,8 +34,8 @@ Any small VM with a public address will do (an always-free tier is enough; the r
 bandwidth you give it).
 
 1. Open **TCP 7700**, **UDP 7700** in the VM's firewall / security group. Keep 7701 closed (`/healthz`, `/metrics`).
-2. Install Java 21 (`sudo apt install openjdk-21-jre-headless`), copy `jtorrent-gui.jar`.
-3. `java -jar jtorrent-gui.jar relay --tcp-port 7700 --udp-port 7700 --http-port 7701`
+2. Install Java 21 (`sudo apt install openjdk-21-jre-headless`), copy `peernexus.jar`.
+3. `java -jar peernexus.jar relay --tcp-port 7700 --udp-port 7700 --http-port 7701`
    (or `docker run -d --restart unless-stopped -p 7700:7700 -p 7700:7700/udp peernexus relay`).
 4. Check from your own machine: `curl http://<vm-address>:7701/healthz` should print `ok` if you opened it for the test.
 
@@ -56,7 +56,7 @@ relay with the fact that the two of you talk, though not with what you send (the
 
 ### Check each computer first
 
-On both computers run `java -jar jtorrent-gui.jar doctor` (add `--json` to send the result). It prints something like
+On both computers run `java -jar peernexus.jar doctor` (add `--json` to send the result). It prints something like
 
 ```
 IPv4:            available
@@ -78,7 +78,7 @@ symmetric; it says so.
 ## 3. Share on one side
 
 ```bash
-java -jar jtorrent-gui.jar share ./some-file.zip
+java -jar peernexus.jar share ./some-file.zip
 ```
 
 It prints something like
@@ -94,7 +94,7 @@ Leave it running. Send the whole `Link:` line to the other person (any chat will
 ## 4. Get on the other side
 
 ```bash
-java -jar jtorrent-gui.jar get "peernexus://s/..." ./downloads
+java -jar peernexus.jar get "peernexus://s/..." ./downloads
 ```
 
 You should see, within a few seconds,
@@ -131,9 +131,9 @@ If something failed, run these on both computers right after the failure and sen
 included):
 
 ```bash
-java -jar jtorrent-gui.jar debug dump --output ./dump
-java -jar jtorrent-gui.jar id
-java -jar jtorrent-gui.jar doctor --json
+java -jar peernexus.jar debug dump --output ./dump
+java -jar peernexus.jar id
+java -jar peernexus.jar doctor --json
 ```
 
 and tell us: which provider and connection type each side is (Jio fibre, Airtel mobile hotspot, ...), the exact

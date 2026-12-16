@@ -18,7 +18,7 @@ Written from the measurements, in the style of SHARE_STATUS.md. Legend: ✅ done
 | S6 transport mix | ✅ | TCP first, uTP after 250 ms (`TransportRaceTest`); LEDBAT itself not measured separately |
 | S7 defaults | ✅ | 500 connections in all, 200 per torrent, 50 half-open, 2000 candidates, 200 workers |
 | S8 result | ✅ | `docs/bench/results.md`: target met on peers at 30 s and volume; CPU and memory are Part L |
-| L1 headless entry without JavaFX | ✅ | `DaemonMain`; `PlayerFactory` no longer names the JavaFX player (a `FallbackPlayer` the window application registers); `DaemonIsolationGuardTest` (RED with the old coupling) |
+| L1 headless entry without JavaFX | ✅ | `Main` (then `DaemonMain`); `PlayerFactory` no longer names the JavaFX player (a `FallbackPlayer` the window application registers); `DaemonIsolationGuardTest` (RED with the old coupling) |
 | L2 native image + tracing-agent configs | ✅ | builds in 55 s, 38 MB; configs in `META-INF/native-image/`; idle 23 MB, 14 ms to open port, 200 seeders 99.7 MB, real ISO download 69.7 MB at 9.9 MB/s |
 | L3 CI native builds on Windows, macOS, Linux | ✅ | `native.yml`: CI run 49548386188 is green on Linux, macOS and Windows (budgets met; baselines recorded) |
 | L4 budgets and 20% regression | ✅ | `native_check.py` fails over budget and over baseline +20% (shown failing on tightened limits) |

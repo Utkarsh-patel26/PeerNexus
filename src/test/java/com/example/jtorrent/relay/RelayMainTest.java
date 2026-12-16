@@ -78,7 +78,7 @@ class RelayMainTest {
     @Test
     void thePeernexusCommandKnowsTheRelayCommandAndItsOptions() {
         List<List<String>> launched = new ArrayList<>();
-        Cli cli = new Cli(out, err, a -> { }, a -> { }).withRelay(launched::add);
+        Cli cli = new Cli(out, err, a -> { }).withRelay(launched::add);
 
         assertThat(cli.check(new String[] {"relay", "--bogus"})).isPresent();
         assertThat(cli.check(new String[] {"relay", "--tcp-port", "99999"})).isPresent();

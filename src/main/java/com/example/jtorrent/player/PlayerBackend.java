@@ -12,7 +12,7 @@ import java.util.function.Consumer;
 public interface PlayerBackend extends AutoCloseable {
 
   /**
-   * Which player this is, for messages ("mpv" or "JavaFX MediaPlayer").
+   * Which player this is, for messages ("mpv").
    *
    * @return the name
    */

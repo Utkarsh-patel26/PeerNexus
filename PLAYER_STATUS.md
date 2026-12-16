@@ -23,7 +23,7 @@ Written from the code and the tests. Legend: ✅ implemented and tested, ⚠️ 
 | GUI player window, Play in the file table | ⚠️ | written (`PlayerWindow`, double click or "Play" on a file); the logic (times, keys, ranges, status line) is `PlayerViewPresenterTest` (8); the window itself was not run (no screen here) |
 | TestFX tests of the JavaFX player window | ❌ skipped on request | the JavaFX GUI is being replaced by a new UI, so no work goes into it |
 | Picture embedded in the PeerNexus window (`--wid`) | ❌ skipped on request | an experiment showed mpv does attach to a foreign window on Windows and can be moved and resized by its `geometry` property, but the JavaFX GUI is being replaced, so it was not built. mpv keeps its own window, with its own controls |
-| Bundled mpv in the installers | ⚠️ | Windows: pinned mpv 0.42.0 (7z, sha256 in `packaging/mpv-sources.txt`). macOS: pinned stolendata arm64 build 0.40.0 (tar.gz, sha256 `3170fb70…1260`, the value on the download page and the one measured here), shipped as `mpv.app` next to the application and found by `MpvLauncher` (test `theMacBundleOfMpvInsideTheApplicationIsFound`); it is arm64 only. Linux: `--linux-package-deps mpv`. The installer pipeline (`--app-content` with the macOS bundle) has been run by CI only as far as the dry-run jobs go |
+| Bundled mpv in the installers | ⚠️ | Windows: pinned mpv 0.42.0 (7z, sha256 in `packaging/mpv-sources.txt`). macOS: pinned stolendata arm64 build 0.40.0 (tar.gz, sha256 `3170fb70…1260`, the value on the download page and the one measured here), shipped as `mpv.app` next to the application and found by `MpvLauncher` (test `theMacBundleOfMpvInsideTheApplicationIsFound`). Intel: stolendata's newest Intel build, 0.39.0 (sha256 `35ec81ad…402a`, measured 2026-12-16); there is one installer per architecture (`-arm64.dmg`, `-x86_64.dmg`, the Intel one built on `macos-13`), not a universal binary, because two `.app` bundles cannot be merged without macOS tools. Linux: `--linux-package-deps mpv`. The installer pipeline (`--app-content` with the macOS bundle) has been run by CI only as far as the dry-run jobs go |
 | Real-mpv test in CI | ✅ | job `player-real-mpv` installs mpv with apt and runs `RealMpvPlaybackIT` (and `WatchPartyRealMpvIT`, see WATCHPARTY_STATUS.md); without mpv the test fails, it is not skipped (checked). The first Ubuntu run found a race (below), fixed |
 | `docs/manual-player-test.md` | ✅ | CLI steps, the fallback, REST; the desktop window part says it is being replaced |
 | CI resilience (Maven Central timeout, registry blob) | ⚠️ | `.mvn/maven.config` (5 download retries, longer timeouts), the preview image push has a second try. Not yet seen to hold: both failures were transient |
@@ -62,7 +62,7 @@ Written from the code and the tests. Legend: ✅ implemented and tested, ⚠️ 
 
 - The GUI window and the JavaFX fallback have not been run by anyone: no screen and no JavaFX media stack here. Try them by hand (below).
 - Embedding in the PeerNexus window (`--wid`) is not implemented (skipped on request).
-- The macOS mpv build is arm64 only (no Intel build is pinned). The installers were not built here.
+- macOS has two installers, one per architecture; the Intel mpv is 0.39.0, older than the Apple-silicon 0.40.0 (the site has no newer Intel build). Neither installer was built here (no macOS); the first CI run of the installers workflow is the test.
 - The seek position estimate is linear in the file size (bytes proportional to time); a variable bitrate file may be off by some seconds, so after a seek the first data is the nearest guess and mpv's own reads (which also go through the stream server and are prioritised) correct it.
 - `peernexus play` plays one file at a time and ends when the player closes.
 - Mutants were run on the player core, not on the GUI.
@@ -70,7 +70,7 @@ Written from the code and the tests. Legend: ✅ implemented and tested, ⚠️ 
 ## How to try it on a real movie-sized file
 
 1. Install mpv (`winget install mpv`, `brew install mpv`, `apt install mpv`), or point `PEERNEXUS_MPV` at an mpv program.
-2. `java -jar target/jtorrent-gui.jar play <link>` with a link whose sender has a movie (an MKV and an MP4 with the index at the end are both worth a try). A window of mpv opens after the first pieces arrive.
+2. `java -jar target/peernexus.jar play <link>` with a link whose sender has a movie (an MKV and an MP4 with the index at the end are both worth a try). A window of mpv opens after the first pieces arrive.
 3. Seek far ahead with the mpv window (click on its bar): the console shows "Buffering N%" and the download jumps to that position.
 4. Same from a program: `POST /api/player/play {"hash": "...", "file": 0}`, then `GET /api/player` for the state and the downloaded ranges.
 5. In the desktop application: right click a file in the Files tab (or double click it), Play.

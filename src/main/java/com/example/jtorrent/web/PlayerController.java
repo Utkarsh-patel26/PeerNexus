@@ -4,7 +4,7 @@ import com.example.jtorrent.player.PlayerException;
 import com.example.jtorrent.player.PlayerService;
 import java.util.Map;
 
-/** The built-in player over REST: start playing a file of a download, read what it is doing, and drive it. */
+/** The player over REST: start playing a file of a download, read what it is doing, and drive it. */
 public class PlayerController {
 
   private final PlayerService player;

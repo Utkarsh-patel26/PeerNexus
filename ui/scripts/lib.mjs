@@ -9,10 +9,27 @@ export const root = join(fileURLToPath(new URL('.', import.meta.url)), '..');
 export const review = join(root, '..', 'docs', 'ui', 'review');
 export const themes = ['crimson-ink', 'neon-district', 'sakura-dusk', 'manga-panel', 'blue-hour', 'terminal'];
 /** name -> [hash route, viewport] */
+const H1 = '01a3f9c20b7e41d5586c9a0f3e1b2d4c7a98e5f1'; // the first demo torrent
+const MAGNET = 'magnet:?xt=urn:btih:3a2f9c20b7e41d5586c9a0f3e1b2d4c7a98e5f1a&dn=Big+Buck+Bunny+%282008%29+1080p&xl=926941184&tr=udp%3A%2F%2Ftracker.example.org%3A6969%2Fannounce&tr=https%3A%2F%2Ftracker2.example.org%2Fannounce';
+export const phone = { width: 390, height: 844 };
+/** name -> [hash route (with its own parameters), viewport, a step to take once the page is up] */
 export const screens = {
-  dashboard: ['dashboard'], torrent: ['torrent/a1'], shares: ['shares'], party: ['party'], network: ['network'], settings: ['settings'],
-  add: ['add'], player: ['player'], setup: ['setup'], 'empty-torrents': ['empty-torrents'], 'empty-shares': ['empty-shares'],
-  phone: ['dashboard', { width: 390, height: 844 }], design: ['design']
+  dashboard: ['dashboard'], shares: ['shares'], party: ['party'], network: ['network'], settings: ['settings'],
+  torrent: [`torrent/${H1}/overview`], 'torrent-files': [`torrent/${H1}/files`], 'torrent-peers': [`torrent/${H1}/peers`], 'torrent-trackers': [`torrent/${H1}/trackers`],
+  add: ['add'], 'add-files': [`add?link=${encodeURIComponent(MAGNET)}`], incoming: [`incoming?link=${encodeURIComponent(MAGNET)}`],
+  player: ['player'], setup: ['setup'], 'empty-torrents': ['dashboard', undefined, 'empty'], 'empty-shares': ['shares', undefined, 'empty'],
+  palette: ['dashboard', undefined, 'palette'], toasts: ['dashboard', undefined, 'toast'], offline: ['dashboard', undefined, 'offline'], dropping: ['dashboard', undefined, 'drop'],
+  phone: ['dashboard', phone], 'phone-torrent': [`torrent/${H1}/overview`, phone], 'phone-files': [`torrent/${H1}/files`, phone], 'phone-peers': [`torrent/${H1}/peers`, phone],
+  'phone-add': [`add?link=${encodeURIComponent(MAGNET)}`, phone], 'phone-player': ['player', phone], 'phone-shares': ['shares', phone], 'phone-party': ['party', phone],
+  'phone-network': ['network', phone], 'phone-settings': ['settings', phone], 'phone-palette': ['dashboard', phone, 'palette'], 'phone-offline': ['dashboard', phone, 'offline'],
+  design: ['design']
+};
+
+/** Extra URL parameters or a keystroke a screen needs, by its tag */
+const steps = {
+  empty: { params: { empty: '1' } }, toast: { params: { toast: '1' } }, offline: { params: { offline: '1' } },
+  palette: { after: (page) => page.keyboard.press('Control+k') },
+  drop: { after: (page) => page.evaluate(() => { window.__peernexus.dragging = true; }) }
 };
 export const desktop = { width: 1440, height: 900 };
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff' };
@@ -43,15 +60,19 @@ export async function launch() {
 
 /** Open a route in a theme. `still` draws one frame of the art and stops, so screenshots are the same every time. */
 export async function open(page, base, theme, screen, { still = true, fx } = {}) {
-  const [route] = screens[screen];
-  const params = new URLSearchParams({ theme });
+  const [route, , tag] = screens[screen];
+  const step = steps[tag] ?? {};
+  const params = new URLSearchParams({ theme, demo: '1', ...(step.params ?? {}) });
   if (still) params.set('still', '1');
   if (fx !== undefined) params.set('fx', String(fx));
-  await page.goto(`${base}#/${route}?${params}`);
+  await page.goto(`${base}#/${route}${route.includes('?') ? '&' : '?'}${params}`);
   await page.reload();
   await page.waitForFunction((id) => document.documentElement.dataset.theme === id, theme);
   await page.evaluate(() => document.fonts.ready);
+  // the demo engine answers from memory; give the first poll a moment, then do the step
+  await page.waitForFunction(() => window.__peernexus && (window.__peernexus.loaded || window.__peernexus.connection !== 'online'), null, { timeout: 5000 }).catch(() => {});
   await frames(page);
+  if (step.after) { await step.after(page); await frames(page); }
 }
 
 export const frames = (page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));

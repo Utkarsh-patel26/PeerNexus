@@ -37,7 +37,7 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * The command line: decides whether to start the GUI, the headless server or one of the commands, and runs the commands.
+ * The command line: decides whether to start the server or one of the commands, and runs the commands.
  * Exit codes: 0 success, 1 the command failed, 2 the command line is wrong.
  */
 public final class Cli {
@@ -48,11 +48,10 @@ public final class Cli {
     }
 
     private static final Set<String> SERVE_VALUE_OPTIONS = Set.of("--config", "-c", "--port", "--ws-port",
-            "--stream-port", "--password", "--download-dir", "-o", "--output", "--max-upload", "--max-download");
+            "--stream-port", "--password", "--download-dir", "-o", "--output", "--max-upload", "--max-download", "--ui-dir",
+            "--bind");
     private static final Set<String> RELAY_VALUE_OPTIONS = Set.of("--config", "-c", "--bind", "--tcp-port",
             "--udp-port", "--http-port", "--ws-port", "--tls-keystore");
-    private static final Set<String> GUI_VALUE_OPTIONS = Set.of("--config", "-c", "-o", "--output", "--max-upload",
-            "--max-download", "--stream-port");
     private static final Set<String> TRANSFER_VALUE_OPTIONS = Set.of("--config", "-c", "-o", "--output",
             "--max-upload", "--max-download", "--stream-port");
     private static final Set<String> PLAY_VALUE_OPTIONS = Set.of("--config", "-c", "-o", "--output", "--max-upload",
@@ -63,19 +62,18 @@ public final class Cli {
     private static final Set<String> SHARE_VALUE_OPTIONS = new java.util.HashSet<>(Set.of("--config", "-c"));
     private static final Set<String> BENCH_VALUE_OPTIONS = Set.of("--config", "-c", "-o", "--output", "--seconds",
             "--csv", "--timeline", "--max-upload", "--max-download", "--stream-port");
-    private static final Set<String> ROOM_VALUE_OPTIONS = Set.of("--config", "-c", "--as", "--name");
+    private static final Set<String> ROOM_VALUE_OPTIONS = Set.of("--config", "-c", "--as", "--name", "--port", "--password");
     private static final Set<String> DOCTOR_VALUE_OPTIONS = Set.of("--config", "-c", "--report");
     private static final Set<String> CREATE_VALUE_OPTIONS = Set.of("--add-tracker", "--comment", "--piece-size");
     private static final Set<String> FLAGS = Set.of("--verbose", "-v", "--private", "-f", "--force",
-            "--reset-identity", "--files", "--json");
+            "--reset-identity", "--files", "--json", "--open");
     private static final Set<String> NUMERIC = Set.of("--max-upload", "--max-download", "--stream-port", "--port",
             "--ws-port", "--piece-size", "--tcp-port", "--udp-port", "--http-port", "--file");
 
     private final java.io.InputStream in;
     private final PrintStream out;
     private final PrintStream err;
-    private final Launcher gui;
-    private final Launcher headless;
+    private final Launcher server;
     private Launcher relay;
 
     /**
@@ -83,11 +81,10 @@ public final class Cli {
      *
      * @param out standard output
      * @param err standard error
-     * @param gui starts the desktop application
-     * @param headless starts the headless server
+     * @param server starts the server (what {@code serve} and a start with no command do)
      */
-    public Cli(PrintStream out, PrintStream err, Launcher gui, Launcher headless) {
-        this(out, err, gui, headless, System.in);
+    public Cli(PrintStream out, PrintStream err, Launcher server) {
+        this(out, err, server, System.in);
     }
 
     /**
@@ -95,16 +92,14 @@ public final class Cli {
      *
      * @param out standard output
      * @param err standard error
-     * @param gui starts the desktop application
-     * @param headless starts the headless server
+     * @param server starts the server (what {@code serve} and a start with no command do)
      * @param in standard input
      */
-    public Cli(PrintStream out, PrintStream err, Launcher gui, Launcher headless, java.io.InputStream in) {
+    public Cli(PrintStream out, PrintStream err, Launcher server, java.io.InputStream in) {
         this.in = in;
         this.out = out;
         this.err = err;
-        this.gui = gui;
-        this.headless = headless;
+        this.server = server;
         this.relay = args -> com.example.jtorrent.relay.RelayMain.run(args, System.getenv(), out, err);
     }
 
@@ -140,7 +135,7 @@ public final class Cli {
 
     private int dispatch(String[] args) throws Exception {
         if (args.length == 0) {
-            gui.launch(List.of());
+            server.launch(List.of());
             return 0;
         }
         String first = args[0];
@@ -166,12 +161,11 @@ public final class Cli {
             return 2;
         }
         switch (first) {
-            case "--gui", "gui" -> gui.launch(rest);
-            case "serve", "headless" -> headless.launch(rest);
+            case "serve", "headless" -> server.launch(rest);
             case "relay" -> relay.launch(rest);
             default -> {
                 if (first.startsWith("-")) {
-                    gui.launch(List.of(args));
+                    server.launch(List.of(args));
                 } else {
                     return execute(parse(args));
                 }
@@ -194,7 +188,6 @@ public final class Cli {
         List<String> rest = List.of(args).subList(1, args.length);
         return switch (first) {
             case "--help", "-h", "help", "--version", "version" -> Optional.empty();
-            case "--gui", "gui" -> checkOptions(rest, GUI_VALUE_OPTIONS, 0, 0, "gui");
             case "serve", "headless" -> checkOptions(rest, SERVE_VALUE_OPTIONS, 0, 0, first);
             case "relay" -> checkOptions(rest, RELAY_VALUE_OPTIONS, 0, 0, "relay");
             case "download" -> checkOptions(rest, TRANSFER_VALUE_OPTIONS, 1, 2, "download <torrent-file> [output-dir]");
@@ -212,20 +205,20 @@ public final class Cli {
             case "share" -> checkOptions(rest, SHARE_VALUE_OPTIONS, 1, 1, "share [--private] <file-or-folder>");
             case "doctor" -> checkOptions(rest, DOCTOR_VALUE_OPTIONS, 0, 0, "doctor [--json] [--report <file.zip>]");
             case "shares" -> checkOptions(rest, Set.of("--config", "-c"), 0, 0, "shares [--json]");
-            default -> first.startsWith("-") ? checkOptions(List.of(args), GUI_VALUE_OPTIONS, 0, 0, "gui")
+            default -> first.startsWith("-") ? checkOptions(List.of(args), SERVE_VALUE_OPTIONS, 0, 0, "serve")
                     : Optional.of("Unknown command: " + first);
         };
     }
 
     private Optional<String> checkRoom(List<String> rest) {
         String usage = "room create [--name <room>] [--as <name>] | room join <link> [--as <name>] | "
-                + "room say <link> <text> [--as <name>]";
-        if (rest.isEmpty() || !Set.of("create", "join", "say").contains(rest.get(0))) {
-            return Optional.of("room needs create, join or say: " + usage);
+                + "room say <link> <text> [--as <name>] | room leave <link|id> [--port <n>] [--password <text>]";
+        if (rest.isEmpty() || !Set.of("create", "join", "say", "leave").contains(rest.get(0))) {
+            return Optional.of("room needs create, join, say or leave: " + usage);
         }
         int arguments = switch (rest.get(0)) {
             case "create" -> 1;
-            case "join" -> 2;
+            case "join", "leave" -> 2;
             default -> 3;
         };
         return checkOptions(rest, ROOM_VALUE_OPTIONS, arguments, arguments, usage);
@@ -569,6 +562,9 @@ public final class Cli {
 
     private int room(Invocation invocation) throws Exception {
         String action = invocation.positionals().get(0);
+        if (action.equals("leave")) {
+            return leaveRoom(invocation);
+        }
         AppServices services = AppServices.open(LaunchOptions.configFile(invocation.options()), invocation.options());
         com.example.jtorrent.room.Room room = null;
         try {
@@ -597,6 +593,51 @@ public final class Cli {
                 room.leave();
             }
             services.shutdown();
+        }
+    }
+
+    /** Ask the running program (over its REST API on this computer) to leave a room. */
+    private int leaveRoom(Invocation invocation) throws Exception {
+        String given = invocation.positionals().get(1);
+        String id;
+        try {
+            id = com.example.jtorrent.room.RoomLink.parse(given).idText();
+        } catch (RuntimeException notALink) {
+            id = given.strip();
+        }
+        com.example.jtorrent.config.Config config = new com.example.jtorrent.config.ConfigStore(
+                LaunchOptions.configFile(invocation.options())).load();
+        LaunchOptions.apply(config, invocation.options());
+        String password = config.getWebPassword() != null ? config.getWebPassword() : System.getenv("PEERNEXUS_PASSWORD");
+        if (password == null) {
+            err.println("Error: the program asks for its web password: give --password <text> or set PEERNEXUS_PASSWORD");
+            return 1;
+        }
+        int port = config.getWebPort();
+        java.net.http.HttpRequest request = java.net.http.HttpRequest.newBuilder(java.net.URI.create(
+                        "http://127.0.0.1:" + port + "/api/rooms/" + java.net.URLEncoder.encode(id,
+                                java.nio.charset.StandardCharsets.UTF_8)))
+                .header("Authorization", "Basic " + java.util.Base64.getEncoder().encodeToString(
+                        ("admin:" + password).getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+                .timeout(java.time.Duration.ofSeconds(10)).DELETE().build();
+        try {
+            java.net.http.HttpResponse<String> response = java.net.http.HttpClient.newHttpClient()
+                    .send(request, java.net.http.HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() / 100 == 2) {
+                out.println("Left the room " + id);
+                return 0;
+            }
+            if (response.statusCode() == 401) {
+                err.println("Error: the program refused the web password");
+            } else if (response.statusCode() == 404) {
+                err.println("Error: You are not in that room");
+            } else {
+                err.println("Error: the program answered " + response.statusCode());
+            }
+            return 1;
+        } catch (java.io.IOException e) {
+            err.println("Error: No running PeerNexus answered on port " + port + " (start it with: serve)");
+            return 1;
         }
     }
 
@@ -1119,11 +1160,10 @@ public final class Cli {
      */
     public static String usage() {
         return String.join("\n",
-                "Usage: java -jar jtorrent-gui.jar [command] [options]",
+                "Usage: java -jar peernexus.jar [command] [options]",
                 "",
                 "Commands:",
-                "  (none), gui                      Start the desktop application",
-                "  serve, headless                  Start the headless server (REST, WebSocket, streaming)",
+                "  (none), serve, headless          Start the server: REST API, WebSocket, streaming and the browser interface",
                 "  relay [options]                  Run a relay for other nodes to be reached through (see below)",
                 "  download <torrent> [output-dir]  Download a .torrent file and exit when it is complete",
                 "  magnet <uri> [output-dir]        Download from a magnet link",
@@ -1139,6 +1179,9 @@ public final class Cli {
                 "                                   shows the chat; type to talk, /react <emoji>, /members, /leave",
                 "  room join <link> [--as <name>]   Join a room by its peernexus://room/ or https://<relay>/r/ link",
                 "  room say <link> <text>           Join a room, say one thing and leave",
+                "  room leave <link|id> [--port <n>] [--password <text>]",
+                "                                   Make the running program (serve) leave a room; the password may also",
+                "                                   be in PEERNEXUS_PASSWORD",
                 "  create <source> <out.torrent> [announce-url]",
                 "                                   Create a torrent (--add-tracker, --comment, --piece-size,",
                 "                                   --private, -f to overwrite)",
@@ -1160,7 +1203,7 @@ public final class Cli {
                 "  help, --help, -h                 Show this text",
                 "  --version                        Show the version",
                 "",
-                "Options (gui, serve, download, magnet):",
+                "Options (serve, download, magnet):",
                 "  -c, --config <file>              Config file (default: config.json)",
                 "  -o, --output <dir>               Download directory",
                 "  --max-upload <KB/s>              Upload limit, 0 = unlimited",
@@ -1183,6 +1226,9 @@ public final class Cli {
                 "  --port <port>                    REST API port (default 8080)",
                 "  --ws-port <port>                 WebSocket port (default 8081)",
                 "  --password <text>                Web password",
+                "  --ui-dir <dir>                   Also serve the browser interface from this folder at /",
+                "  --bind <address>                 Listen on this address only (127.0.0.1: this computer only)",
+                "  --open                           Open the interface in the default browser once it is up",
                 "  --download-dir <dir>             Same as --output");
     }
 }

@@ -3,7 +3,6 @@ package com.example.jtorrent.guard;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.example.jtorrent.Main;
-import com.example.jtorrent.gui.JTorrentApplication;
 import com.example.jtorrent.web.HeadlessServer;
 import java.io.DataInputStream;
 import java.io.File;
@@ -102,8 +101,7 @@ class ReachabilityGuardTest {
         }
         Deque<String> pending = new ArrayDeque<>();
         Set<String> reached = new HashSet<>();
-        for (Class<?> entry : new Class<?>[] {Main.class, com.example.jtorrent.DaemonMain.class, JTorrentApplication.class,
-                HeadlessServer.class}) {
+        for (Class<?> entry : new Class<?>[] {Main.class, HeadlessServer.class}) {
             pending.add(entry.getName().replace('.', '/'));
         }
         while (!pending.isEmpty()) {

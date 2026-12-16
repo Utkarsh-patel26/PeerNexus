@@ -16,19 +16,6 @@ public final class PlayableFiles {
   }
 
   /**
-   * Whether the built-in player (the fallback when mpv is missing) plays a file of this name.
-   *
-   * @param fileName the name or path
-   * @return true for MP4, M4V and the audio formats it handles
-   */
-  public static boolean builtInPlayerSupports(String fileName) {
-    return BUILT_IN.contains(extension(fileName));
-  }
-
-  private static final java.util.Set<String> BUILT_IN =
-      java.util.Set.of("mp4", "m4v", "mp3", "wav", "aac", "m4a", "aif", "aiff");
-
-  /**
    * The lower-case extension of a file name.
    *
    * @param name the name or path

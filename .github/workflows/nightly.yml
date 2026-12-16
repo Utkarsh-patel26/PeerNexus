@@ -249,4 +249,4 @@ jobs:
       - name: Run the NAT cases
         run: |
           echo "## Real NAT results" >> "$GITHUB_STEP_SUMMARY"
-          sudo -E env "PATH=$PATH" bash scripts/netns-nat-test.sh --phase nat --jar target/jtorrent-gui.jar
+          sudo -E env "PATH=$PATH" bash scripts/netns-nat-test.sh --phase nat --jar target/peernexus.jar

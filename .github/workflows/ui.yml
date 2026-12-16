@@ -43,6 +43,8 @@ jobs:
         run: npm run build
       - name: Layout checks in a real browser (one-line names, no sideways scroll, fonts, QR)
         run: npm run verify
+      - name: Performance budget (idle CPU at effects 70 must stay at or under 3 % of one core in every theme)
+        run: npm run perf
       - name: Screenshots of every theme and screen
         run: command -v ffmpeg >/dev/null || sudo apt-get install -y ffmpeg; npm run screenshots
       - uses: actions/upload-artifact@v4

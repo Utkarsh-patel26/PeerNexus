@@ -11,7 +11,7 @@ class CliBenchTest {
 
     private int run(ByteArrayOutputStream err, String... args) {
         PrintStream out = new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8);
-        return new Cli(out, new PrintStream(err, true, StandardCharsets.UTF_8), launched -> { }, launched -> { })
+        return new Cli(out, new PrintStream(err, true, StandardCharsets.UTF_8), launched -> { })
                 .run(args);
     }
 

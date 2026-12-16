@@ -276,6 +276,20 @@ class ShareServiceTest {
     }
 
     @Test
+    void aPrivateShareHasLinksButNoMagnetBecauseOtherClientsCannotReadIt() throws Exception {
+        Path file = tempDir.resolve("secret.bin");
+        fillRandom(file, 256 * 1024, 22);
+        Share share = service.createShare(file, ShareOptions.encrypted(), null).result().get(60, TimeUnit.SECONDS);
+        com.example.jtorrent.identity.NodeIdentity identity = new com.example.jtorrent.identity.IdentityStore(
+                Files.createDirectories(tempDir.resolve("id2"))).loadOrCreate();
+
+        ShareService.Links links = service.linksFor(share, identity, List.of(), List.of("203.0.113.5:6881"));
+
+        assertThat(links.peerNexus()).startsWith("peernexus://s/");
+        assertThat(links.magnet()).isNull();
+    }
+
+    @Test
     void theTorrentCanBeExportedButNeverOverwritesAFile() throws Exception {
         Path file = tempDir.resolve("clip.bin");
         fillRandom(file, 1024 * 1024, 21);

@@ -10,7 +10,7 @@ import java.nio.file.Path;
 /**
  * What the desktop app shares between all its windows and downloads: the one {@link Config} (loaded once, from the file
  * the settings dialog saves to), the one {@link TorrentSessionManager} (with the global bandwidth limiter, connection
- * budget and ban list) that owns every session. It holds no JavaFX types so it can be tested without a scene.
+ * budget and ban list) that owns every session. It holds no toolkit types, so it can be tested on its own.
  */
 public final class AppServices {
 
@@ -654,7 +654,7 @@ public final class AppServices {
    * Peer actions for the peer list of one torrent: disconnect acts on that torrent, ban acts on all of them.
    *
    * @param session the torrent whose peers are shown
-   * @return control for {@code PeerActionsPresenter}
+   * @return control to disconnect a peer and to ban an address
    */
   public PeerControl peerControl(TorrentSession session) {
     return sessions.peerControl(session);

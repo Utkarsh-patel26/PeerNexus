@@ -1,7 +1,6 @@
 /* ===== Sakura Dusk: a painted evening. Plum sky, soft bloom, round shapes, petals. ===== */
 [data-style='soft'] { --panel-a: 80%; }
 [data-style='soft'] .backdrop .art { opacity: calc(0.6 + var(--fx) * 0.4); }
-[data-style='soft'] .backdrop .petals { opacity: calc(0.2 + var(--fx) * 0.8); }
 [data-style='soft'] .backdrop .bloom { position: absolute; inset: 0; background: radial-gradient(ellipse at 72% 74%, rgba(255, 200, 180, 0.28), transparent 52%); }
 [data-style='soft'] h1, [data-style='soft'] h2, [data-style='soft'] .stat .value { font-weight: 900; }
 [data-style='soft'] .side, [data-style='soft'] .top { border-color: transparent; background: rgba(28, 18, 36, 0.8); }
@@ -22,9 +21,8 @@
 [data-style='soft'] .btn, [data-style='soft'] .chip { border-radius: 999px; }
 [data-style='soft'] .btn.primary { background: linear-gradient(135deg, var(--accent), #ffbfa8); box-shadow: 0 6px 18px rgba(247, 161, 196, 0.4); }
 [data-style='soft'] .chip { background: color-mix(in srgb, currentColor 14%, transparent); border-color: transparent; padding: 2px 12px; }
-[data-style='soft'] .bar { margin-bottom: 8px; height: 12px; border: 0; border-radius: 999px; background: rgba(255, 255, 255, 0.09); overflow: visible; }
+[data-style='soft'] .bar { height: 12px; border: 0; border-radius: 999px; background: rgba(255, 255, 255, 0.09); overflow: hidden; }
 [data-style='soft'] .bar > i { border-radius: 999px; background: linear-gradient(90deg, #f7a1c4, #ffd9a8); position: relative; box-shadow: 0 0 14px rgba(247, 161, 196, 0.5); }
-[data-style='soft'] .bar > i::after { content: ''; position: absolute; right: -4px; top: 50%; width: 18px; height: 18px; transform: translateY(-50%); border-radius: 50% 50% 50% 4px; background: #fff; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35); rotate: -20deg; }
 [data-style='soft'] .bar.done > i { background: linear-gradient(90deg, #a2e3b8, #d6f5c4); }
 [data-style='soft'] .bar.paused > i { background: #8d7f95; }
 

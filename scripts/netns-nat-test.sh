@@ -6,12 +6,12 @@
 #                    succeeds exactly where the emulator says it does;
 #   phase peernexus  real PeerNexus processes (a relay, a sharing node, a receiving node) transfer a file through
 #                    the same topologies and the receiver reports the path it used.
-# Usage: sudo scripts/netns-nat-test.sh [--phase nat|peernexus|all] [--jar target/jtorrent-gui.jar] [--topology-only]
+# Usage: sudo scripts/netns-nat-test.sh [--phase nat|peernexus|all] [--jar target/peernexus.jar] [--topology-only]
 # Results are printed as "RESULT <case> PASS|FAIL <detail>" lines and, on CI, appended to $GITHUB_STEP_SUMMARY.
 set -euo pipefail
 
 PHASE=all
-JAR=target/jtorrent-gui.jar
+JAR=target/peernexus.jar
 TOPOLOGY_ONLY=0
 while [ $# -gt 0 ]; do
   case "$1" in

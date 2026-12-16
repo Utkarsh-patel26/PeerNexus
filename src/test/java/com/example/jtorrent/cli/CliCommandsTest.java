@@ -30,7 +30,7 @@ class CliCommandsTest {
     private final ByteArrayOutputStream outBytes = new ByteArrayOutputStream();
     private final ByteArrayOutputStream errBytes = new ByteArrayOutputStream();
     private final Cli cli = new Cli(new PrintStream(outBytes, true, StandardCharsets.UTF_8),
-            new PrintStream(errBytes, true, StandardCharsets.UTF_8), args -> { }, args -> { });
+            new PrintStream(errBytes, true, StandardCharsets.UTF_8), args -> { });
 
     private String out() {
         return outBytes.toString(StandardCharsets.UTF_8);

@@ -3,9 +3,10 @@
 
   let { down, up }: { down: number[]; up: number[] } = $props();
   const W = 600;
+  const pad = (a: number[]) => (a.length >= 2 ? a : [0, ...a, ...(a.length ? [] : [0])]);
   const H = 120;
   const top = $derived(Math.max(...down, ...up, 1) * 1.15);
-  const pts = (values: number[]) => values.map((v, i) => [(i / (values.length - 1)) * W, H - (v / top) * H] as const);
+  const pts = (values: number[]) => pad(values).map((v, i) => [(i / (pad(values).length - 1)) * W, H - (v / top) * H] as const);
   const line = (p: readonly (readonly [number, number])[]) => p.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
   const smooth = (p: readonly (readonly [number, number])[]) =>
     p.map(([x, y], i) => {

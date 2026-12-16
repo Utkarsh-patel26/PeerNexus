@@ -17,20 +17,29 @@
         <defs><filter id="heroRough"><feTurbulence type="fractalNoise" baseFrequency="0.04" numOctaves="3" seed="6" /><feDisplacementMap in="SourceGraphic" scale="10" /></filter></defs>
         <g filter="url(#heroRough)"><path d="M-20,158 C150,140 300,172 520,150 S800,142 940,158 L940,188 C760,176 560,194 330,184 S60,190 -20,188Z" fill="var(--accent)" opacity="0.92" /></g>
         <path d={brush} transform="translate(210 20)" stroke="#000" stroke-opacity="0.55" stroke-width="1.4" fill="none" />
-        <g class="seal" transform="translate(640 74) scale(0.72)"><circle r="54" fill="none" stroke="var(--accent)" stroke-width="5" /><circle r="42" fill="var(--accent)" opacity="0.22" /><path d="M-22,-4 H22 M0,-26 V26 M-14,16 L14,-16" stroke="var(--accent)" stroke-width="6" stroke-linecap="round" /></g>
+        <!-- the hanko: a red seal with a hand-cut edge and a brushed capital P, drawn for this app -->
+        <g class="seal" transform="translate(690 82) rotate(-5)">
+          <g filter="url(#heroRough)"><rect x="-50" y="-50" width="100" height="100" rx="7" fill="var(--accent)" /><rect x="-41" y="-41" width="82" height="82" rx="3" fill="none" stroke="#170f10" stroke-opacity="0.55" stroke-width="2.6" /></g>
+          <g filter="url(#heroRough)" fill="none" stroke="#170f10" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M-16,30 C-17,10 -15,-10 -14,-30" stroke-width="12" />
+            <path d="M-12,-30 C6,-34 26,-28 25,-12 C24,4 8,8 -12,4" stroke-width="10" />
+            <path d="M-8,4 L12,34" stroke-width="5" stroke-opacity="0.55" />
+          </g>
+          <path d="M-36,38 H-8 M20,-38 H36" stroke="#170f10" stroke-opacity="0.35" stroke-width="1.6" stroke-linecap="round" />
+        </g>
       </svg>
     {:else if art === 'city'}
       <svg viewBox="0 0 900 200" preserveAspectRatio="xMaxYMid slice">
         <defs><filter id="heroGlow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="4" result="b" /><feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge></filter></defs>
         {#each strip as b}<g transform={`translate(${b.x} ${200 - b.h})`}><rect width={b.w} height={b.h + 4} fill="#05061a" opacity="0.8" />{#each b.windows as w}{#if w.lit}<rect x={w.x} y={w.y} width="4" height="5" fill={litColor[w.lit]} />{/if}{/each}</g>{/each}
       </svg>
-      <svg class="sign-layer a" viewBox="0 0 900 200" preserveAspectRatio="xMaxYMid slice">
+      <svg class="sign-layer a" data-flicker="7" viewBox="0 0 900 200" preserveAspectRatio="xMaxYMid slice">
         <defs><filter id="heroGlow2" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="4" result="b" /><feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge></filter></defs>
         <g filter="url(#heroGlow2)" fill="none" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" transform="translate(770 100) scale(0.8)">
           <path d="M0,-52 L45,-26 L45,26 L0,52 L-45,26 L-45,-26Z" stroke="var(--accent2)" /><path d="M-18,16 L0,-20 L18,16 M-10,6 H10" stroke="var(--accent)" />
         </g>
       </svg>
-      <svg class="sign-layer b" viewBox="0 0 900 200" preserveAspectRatio="xMaxYMid slice">
+      <svg class="sign-layer b" data-flicker="8" viewBox="0 0 900 200" preserveAspectRatio="xMaxYMid slice">
         <g filter="url(#heroGlow2)" fill="none" stroke="var(--accent)" stroke-width="3" stroke-linecap="round"><path d="M560,40 H640 M560,60 H620 M560,80 H650" /></g>
       </svg>
     {:else if art === 'dusk'}
@@ -66,7 +75,7 @@
   </div>
   <div class="hero-copy">
     {#if kicker}<div class="kicker">{kicker}</div>{/if}
-    <h1 class="hero-title"><span>{title}</span></h1>
+    <h1 class="hero-title" data-cursor="on"><span>{title}</span></h1>
     {#if sub}<p class="hero-sub">{sub}</p>{/if}
   </div>
   {#if actions}<div class="hero-actions">{@render actions()}</div>{/if}

@@ -35,7 +35,7 @@ class CliRoomIntegrationTest {
 
     private static Cli cli(ByteArrayOutputStream out, ByteArrayOutputStream err, java.io.InputStream in) {
         return new Cli(new PrintStream(out, true, StandardCharsets.UTF_8),
-                new PrintStream(err, true, StandardCharsets.UTF_8), args -> { }, args -> { }, in);
+                new PrintStream(err, true, StandardCharsets.UTF_8), args -> { }, in);
     }
 
     private static String text(ByteArrayOutputStream out) {
@@ -140,6 +140,6 @@ class CliRoomIntegrationTest {
         assertThat(cli.run(new String[] {"room", "join"})).isEqualTo(2);
         assertThat(cli.run(new String[] {"room", "say", "peernexus://room/x"})).isEqualTo(2);
         assertThat(cli.run(new String[] {"room", "create", "--as"})).isEqualTo(2);
-        assertThat(text(err)).contains("room needs create, join or say");
+        assertThat(text(err)).contains("room needs create, join, say or leave");
     }
 }

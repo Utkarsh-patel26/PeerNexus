@@ -3,7 +3,6 @@
 [data-style='twilight'] .backdrop { background: linear-gradient(180deg, #bcd8f2 0%, #d9eaf8 38%, #f3f1ea 72%, #fbe6d2 100%); }
 [data-style='twilight'] .backdrop .sky { background: radial-gradient(ellipse at 82% 96%, rgba(255, 205, 160, 0.65), transparent 55%), radial-gradient(ellipse at 18% 8%, rgba(255, 255, 255, 0.55), transparent 50%); }
 [data-style='twilight'] .backdrop .sun { position: absolute; right: 12%; bottom: 8%; width: 220px; height: 220px; border-radius: 50%; background: radial-gradient(circle, rgba(255, 244, 220, 0.95), rgba(255, 220, 180, 0) 68%); }
-[data-style='twilight'] .backdrop .clouds { opacity: calc(0.35 + var(--fx) * 0.65); }
 [data-style='twilight'] h1, [data-style='twilight'] h2, [data-style='twilight'] .stat .value { font-weight: 600; letter-spacing: -0.01em; }
 [data-style='twilight'] .stat .value { font-weight: 700; }
 [data-style='twilight'] .side { background: rgba(255, 255, 255, 0.72); border-right: 1px solid rgba(255, 255, 255, 0.8); }

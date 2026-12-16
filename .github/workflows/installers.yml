@@ -31,6 +31,7 @@ jobs:
           - { os: ubuntu-latest, label: linux, pattern: "installers/*.deb\ninstallers/*.rpm" }
           - { os: windows-latest, label: windows, pattern: "installers/*.msi" }
           - { os: macos-latest, label: macos, pattern: "installers/*.dmg" }
+          - { os: macos-13, label: macos-intel, pattern: "installers/*.dmg" }
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -50,9 +51,18 @@ jobs:
         shell: bash
         run: mvn versions:set -DnewVersion=${{ inputs.version }} -B -q
 
-      # The tests run once, on Linux (CI, and the release's build job). The jar is built again here because it holds
-      # JavaFX for the system it is built on; these steps only compile and package it. (Some tests need loopback
-      # addresses such as 127.0.0.2 that macOS does not have, so the suite is not run on every system.)
+      # The tests run once, on Linux (CI, and the release's build job). The jar is built again here; these steps only
+      # compile and package it. (Some tests need loopback addresses such as 127.0.0.2 that macOS does not have, so the
+      # suite is not run on every system.)
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build the interface
+        shell: bash
+        working-directory: ui
+        run: npm ci && npm run build
+
       - name: Build the jar for this system
         shell: bash
         run: mvn -B clean compile jar:jar shade:shade
@@ -65,7 +75,7 @@ jobs:
           if [ -n "$PEERNEXUS_RELAYS" ]; then
             mkdir -p "$RUNNER_TEMP/rc"
             printf '{"relays": %s}\n' "$PEERNEXUS_RELAYS" > "$RUNNER_TEMP/rc/release-config.json"
-            jar uf target/jtorrent-gui.jar -C "$RUNNER_TEMP/rc" release-config.json
+            jar uf target/peernexus.jar -C "$RUNNER_TEMP/rc" release-config.json
           fi
 
       - name: Build the installer
@@ -73,7 +83,7 @@ jobs:
         run: bash packaging/build-installer.sh "${{ inputs.version }}" installers
 
       - name: Check that the macOS app names peernexus:// in its Info.plist
-        if: matrix.label == 'macos'
+        if: startsWith(matrix.label, 'macos')
         shell: bash
         run: |
           dmg="$(ls installers/*.dmg | head -1)"

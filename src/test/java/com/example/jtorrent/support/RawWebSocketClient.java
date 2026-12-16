@@ -22,6 +22,7 @@ public final class RawWebSocketClient implements AutoCloseable {
         in = socket.getInputStream();
         String key = Base64.getEncoder().encodeToString("0123456789abcdef".getBytes(StandardCharsets.UTF_8));
         String request = "GET /ws HTTP/1.1\r\nHost: 127.0.0.1:" + port + "\r\n"
+                + "Authorization: Basic YWRtaW46YWRtaW4=\r\n"
                 + "Upgrade: websocket\r\nConnection: Upgrade\r\n"
                 + "Sec-WebSocket-Key: " + key + "\r\nSec-WebSocket-Version: 13\r\n\r\n";
         socket.getOutputStream().write(request.getBytes(StandardCharsets.UTF_8));

@@ -50,7 +50,7 @@ class CliGetFilesIntegrationTest {
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
                 ByteArrayOutputStream err = new ByteArrayOutputStream();
                 Cli cli = new Cli(new PrintStream(out, true, StandardCharsets.UTF_8),
-                        new PrintStream(err, true, StandardCharsets.UTF_8), args -> { }, args -> { },
+                        new PrintStream(err, true, StandardCharsets.UTF_8), args -> { },
                         new ByteArrayInputStream("1,3\n".getBytes(StandardCharsets.UTF_8)));
                 Path dest = tempDir.resolve("out");
 
@@ -84,7 +84,7 @@ class CliGetFilesIntegrationTest {
                         .toPeerNexusUri();
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
                 Cli cli = new Cli(new PrintStream(out, true, StandardCharsets.UTF_8),
-                        new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8), args -> { },
+                        new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
                         args -> { }, new ByteArrayInputStream("9\n2\n".getBytes(StandardCharsets.UTF_8)));
 
                 int code = cli.run(new String[] {"get", link, tempDir.resolve("out").toString(), "--files",
@@ -98,8 +98,7 @@ class CliGetFilesIntegrationTest {
 
     @Test
     void theFlagBelongsToGetOnly() {
-        Cli cli = new Cli(new PrintStream(new ByteArrayOutputStream()), new PrintStream(new ByteArrayOutputStream()),
-                args -> { }, args -> { });
+        Cli cli = new Cli(new PrintStream(new ByteArrayOutputStream()), new PrintStream(new ByteArrayOutputStream()), args -> { });
 
         assertThat(cli.check(new String[] {"get", "peernexus://s/x", "--files"})).isEmpty();
         assertThat(cli.check(new String[] {"download", "a.torrent", "--files"})).isPresent();

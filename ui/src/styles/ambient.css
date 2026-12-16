@@ -1,0 +1,23 @@
+/* Ambient art: tiles drawn once (tiles.ts) and moved with transform only, in steps of about 24 a second.
+   The browser keeps each layer on the GPU and repaints nothing. Paused whenever [data-motion='off']: slider at 0, reduced motion,
+   hidden or unfocused window, or no input for a minute. */
+.fx-layer { position: absolute; background-repeat: repeat; pointer-events: none; will-change: transform; contain: strict; }
+
+/* Moved by ambient.ts, one timer at 2 updates a second, only while [data-motion='on'] (slider above 0, no reduced-motion request,
+   window visible and focused, input in the last minute). Looping CSS animations are not used: they keep the browser ticking at 60 Hz. */
+/* Neon rain: two layers, near and far. The tile is 240 x 1200 and the streaks lean 0.2, so shifting by (-240, +1200) is an exact loop. */
+.fx-layer.rain { left: 0; top: -1200px; width: calc(100% + 240px); height: calc(100% + 1200px); background-size: 240px 1200px; opacity: calc(0.25 + var(--fx) * 0.75); }
+.fx-layer.rain-0 { opacity: calc(0.18 + var(--fx) * 0.55); background-position: 90px 0; }
+
+/* Sakura petals: two tiles of 640, drifting down and to the right, slowly */
+.fx-layer.petals { left: -640px; top: -640px; width: calc(100% + 640px); height: calc(100% + 640px); background-size: 640px 640px; opacity: calc(0.2 + var(--fx) * 0.8); }
+/* the cycle lengths and shifts are in data attributes, read by ambient.ts */
+.fx-layer.petals-1 { background-position: 200px 120px; }
+.backdrop .burst { position: absolute; inset: 0; overflow: hidden; }
+.backdrop .burst .petal { position: absolute; width: 10px; height: 14px; background: var(--accent); border-radius: 60% 40% 60% 40%; will-change: transform, opacity; }
+.backdrop .burst .petal:nth-child(3n) { background: var(--accent2); }
+
+/* Blue Hour clouds: three strips at three depths and speeds; the wrapper moves with the scroll (parallax), the strip drifts */
+.cloud-par { position: absolute; left: 0; right: 0; will-change: transform; transform: translate3d(0, calc(var(--sy, 0) * var(--par) * -1px), 0); }
+.cloud-par.cp-0 { --par: 0.04; top: 4%; } .cloud-par.cp-1 { --par: 0.09; top: 26%; } .cloud-par.cp-2 { --par: 0.16; top: 50%; }
+.fx-layer.cloud { left: -1600px; top: 0; width: calc(100% + 1600px); height: 300px; background-size: 1600px 300px; background-repeat: repeat-x; opacity: calc(0.35 + var(--fx) * 0.65); }

@@ -21,6 +21,8 @@ public class HeadlessServer {
     private final TorrentSessionManager sessionManager;
     private final WebServer webServer;
     private volatile boolean running = false;
+    private boolean openBrowser;
+    private com.example.jtorrent.cli.InstanceHandoff handoff;
 
     public HeadlessServer(Config config) {
         this(config, new ConfigStore(ConfigStore.DEFAULT_FILE));
@@ -33,6 +35,39 @@ public class HeadlessServer {
      * @param store where changed settings are saved
      */
     public HeadlessServer(Config config, ConfigStore store) {
+        this(config, store, null, null);
+    }
+
+    /**
+     * Create a server that also serves the browser interface and may listen on one address only.
+     *
+     * @param config settings in use
+     * @param store where changed settings are saved
+     * @param uiDirectory folder of the built interface, null to serve the API only
+     * @param bindAddress address to listen on, null for every address
+     */
+    public HeadlessServer(Config config, ConfigStore store, java.nio.file.Path uiDirectory, String bindAddress) {
+        this(config, store, uiDirectory, bindAddress, defaultAuth(config));
+    }
+
+    private static AuthManager defaultAuth(Config config) {
+        if (config.getWebPassword() == null && !config.getWebPasswordHash().isEmpty()) {
+            return AuthManager.withHash(config.getWebPasswordHash());
+        }
+        return new AuthManager(config.getWebPassword());
+    }
+
+    /**
+     * Create a server with the given authenticator.
+     *
+     * @param config settings in use
+     * @param store where changed settings are saved
+     * @param uiDirectory folder of the built interface, null to serve the API only
+     * @param bindAddress address to listen on, null for every address
+     * @param authManager what decides who may use the API
+     */
+    public HeadlessServer(Config config, ConfigStore store, java.nio.file.Path uiDirectory, String bindAddress,
+            AuthManager authManager) {
         this.config = config;
         this.services = AppServices.create(store, config);
         this.sessionManager = services.sessions();
@@ -49,10 +84,15 @@ public class HeadlessServer {
         router.setShares(new ShareController(services));
         router.setPlayer(new PlayerController(services.player()));
         router.setRooms(new RoomController(services));
-        AuthManager authManager = new AuthManager(config.getWebPassword());
 
         this.webServer = new WebServer(config, router, authManager, sessionManager::getAllSessions);
         this.webServer.setHealth(this::subsystems);
+        if (bindAddress != null) {
+            this.webServer.setBindAddress(bindAddress);
+        }
+        if (uiDirectory != null) {
+            this.webServer.setUiDirectory(uiDirectory);
+        }
     }
 
     public void start() throws Exception {
@@ -72,7 +112,11 @@ public class HeadlessServer {
         logger.info("WebSocket: ws://localhost:%d", config.getWebSocketPort());
         logger.info("Media streams: http://127.0.0.1:%d/stream/{infoHash}/{fileIndex}", streaming.getPort());
 
+        listenForLinks();
         Runtime.getRuntime().addShutdownHook(new Thread(this::stop));
+        if (openBrowser) {
+            openInBrowser("http://localhost:" + webServer.getPort() + "/");
+        }
 
         while (running) {
             try {
@@ -84,12 +128,59 @@ public class HeadlessServer {
         }
     }
 
+    /**
+     * Take the links that the system hands over (a clicked {@code peernexus://} or magnet link): to the page when one is
+     * open, otherwise by opening the page on the prompt that shows what the link is.
+     */
+    private void listenForLinks() {
+        java.util.function.Consumer<String> onLink = link -> {
+            if (webServer.getStatsPublisher().clientCount() > 0) {
+                webServer.getStatsPublisher().announceLink(link);
+            } else if (openBrowser) {
+                openInBrowser("http://localhost:" + webServer.getPort() + "/#/incoming?link="
+                        + java.net.URLEncoder.encode(link, java.nio.charset.StandardCharsets.UTF_8));
+            } else {
+                logger.info("A link was opened but no page is open to show it: %s", link.length() > 60 ? link.substring(0, 60) + "..." : link);
+            }
+        };
+        try {
+            handoff = com.example.jtorrent.cli.InstanceHandoff.listen(
+                    java.nio.file.Path.of(config.getStateDirectory()), onLink);
+        } catch (java.io.IOException e) {
+            logger.warn("Links opened while this runs will start a command-line download instead: %s", e.getMessage());
+        }
+        com.example.jtorrent.platform.MacOpenUri.install(onLink);
+        Thread.ofVirtual().name("register-link-scheme").start(() -> {
+            try {
+                com.example.jtorrent.platform.UriSchemeRegistrar.registerThisInstallation();
+            } catch (java.io.IOException e) {
+                logger.debug("The link scheme was not registered: %s", e.getMessage());
+            }
+        });
+    }
+
+    /** Show the page in the default browser with the system's own opener; when that fails the address is in the log. */
+    private static void openInBrowser(String address) {
+        String os = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT);
+        String[] command = os.contains("win") ? new String[] {"rundll32", "url.dll,FileProtocolHandler", address}
+                : os.contains("mac") ? new String[] {"open", address} : new String[] {"xdg-open", address};
+        try {
+            new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
+            logger.info("Opened %s in the browser", address);
+        } catch (java.io.IOException | RuntimeException e) {
+            logger.info("Open %s in a browser", address);
+        }
+    }
+
     public void stop() {
         if (!running) {
             return;
         }
 
         running = false;
+        if (handoff != null) {
+            handoff.close();
+        }
         webServer.stop();
         services.shutdown();
         logger.info("Headless server stopped");
@@ -139,6 +230,29 @@ public class HeadlessServer {
 
         com.example.jtorrent.cli.LaunchOptions.apply(config, java.util.List.of(args));
 
-        new HeadlessServer(config, store).start();
+        java.util.List<String> options = java.util.List.of(args);
+        String named = LaunchOptionsValue.of(options, "--ui-dir");
+        java.nio.file.Path ui = UiLocator.find(named == null ? null : java.nio.file.Paths.get(named), UiLocator.usualPlaces())
+                .orElse(null);
+        if (ui == null) {
+            logger.info("No browser interface found (--ui-dir, or a ui folder next to the program): only the API is served");
+        }
+        WebCredentials.applyEnvironment(config, System::getenv);
+        String bind = LaunchOptionsValue.of(options, "--bind");
+        WebCredentials.Outcome credentials = WebCredentials.prepare(config, store, WebCredentials.reachableFromElsewhere(bind));
+        if (credentials.generated() != null) {
+            System.out.println();
+            System.out.println("  First start: the web password was made for you. It is shown only this once;");
+            System.out.println("  only a hash of it is kept. The user name is admin.");
+            System.out.println();
+            System.out.println("      " + credentials.generated());
+            System.out.println();
+            System.out.println("  To choose another: start once with --password <text> (used for that run only),");
+            System.out.println("  or delete \"webPasswordHash\" from the settings file to get a new random one.");
+            System.out.println();
+        }
+        HeadlessServer server = new HeadlessServer(config, store, ui, bind, credentials.auth());
+        server.openBrowser = options.contains("--open") && ui != null;
+        server.start();
     }
 }

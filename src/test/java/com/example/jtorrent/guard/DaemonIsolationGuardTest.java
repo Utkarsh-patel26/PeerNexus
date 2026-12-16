@@ -2,7 +2,7 @@ package com.example.jtorrent.guard;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.example.jtorrent.DaemonMain;
+import com.example.jtorrent.Main;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Test;
 
 /**
  * The headless daemon is built as a native executable, which includes every class its entry point can reach. Nothing of
- * JavaFX or of the window application may be reachable from {@link DaemonMain}: it would not build without the toolkit,
+ * JavaFX or of the window application may be reachable from {@link Main}: it would not build without the toolkit,
  * and the executable would carry a window system it never uses.
  */
 class DaemonIsolationGuardTest {
@@ -24,10 +24,10 @@ class DaemonIsolationGuardTest {
 
     /** Every class name (internal form) the daemon can reach, own and foreign, by the constant pools. */
     private static Set<String> reachedFromDaemon() throws Exception {
-        Path root = Paths.get(DaemonMain.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        Path root = Paths.get(Main.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         Deque<String> pending = new ArrayDeque<>();
         Set<String> reached = new TreeSet<>();
-        pending.add(DaemonMain.class.getName().replace('.', '/'));
+        pending.add(Main.class.getName().replace('.', '/'));
         Set<String> visited = new HashSet<>();
         while (!pending.isEmpty()) {
             String name = pending.pop();
@@ -54,18 +54,6 @@ class DaemonIsolationGuardTest {
         }
 
         assertThat(javafx).as("JavaFX classes the daemon can reach").isEmpty();
-    }
-
-    @Test
-    void ofTheWindowApplicationOnlyThePresentersAreReachableFromTheDaemon() throws Exception {
-        Set<String> window = new TreeSet<>();
-        for (String name : reachedFromDaemon()) {
-            if (name.startsWith(PACKAGE_PATH + "gui/") && !name.startsWith(PACKAGE_PATH + "gui/presenter/")) {
-                window.add(name);
-            }
-        }
-
-        assertThat(window).as("window application classes the daemon can reach").isEmpty();
     }
 
     @Test

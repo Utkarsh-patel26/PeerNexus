@@ -81,7 +81,6 @@ public class Config {
   private int connectionTimeoutMs = DEFAULT_CONNECTION_TIMEOUT_MS;
   private boolean upnpEnabled = false;
   private boolean autoStart = true;
-  private boolean closeToTray = true;
   private com.example.jtorrent.encryption.EncryptionMode encryption = com.example.jtorrent.encryption.EncryptionMode.DISABLED;
   private List<String> trackerBlacklist = new ArrayList<>();
   private List<String> relays = new ArrayList<>(ReleaseConfig.relays());
@@ -97,7 +96,11 @@ public class Config {
   private int webPort = 8080;
   private int webSocketPort = 8081;
   private int streamPort = 8082;
-  private String webPassword = "admin";
+  /** Given for this run only (the command line, or an old file); never written. Null: none was given. */
+  private String webPassword;
+  /** What the web password is checked against: a salted hash, never the password itself. */
+  private String webPasswordHash = "";
+  private boolean webPasswordFromFile;
 
   public static Config fromFile(Path configPath) throws IOException {
     String content = Files.readString(configPath);
@@ -161,7 +164,6 @@ public class Config {
     config.connectionTimeoutMs = intValue(map, "connectionTimeoutMs", config.connectionTimeoutMs);
     config.upnpEnabled = booleanValue(map, "upnpEnabled", config.upnpEnabled);
     config.autoStart = booleanValue(map, "autoStart", config.autoStart);
-    config.closeToTray = booleanValue(map, "closeToTray", config.closeToTray);
     config.dhtPort = intValue(map, "dhtPort", config.dhtPort);
     config.dhtBootstrapNodes = textListValue(map, "dhtBootstrapNodes", config.dhtBootstrapNodes);
     config.pieceTimeout = intValue(map, "pieceTimeoutMs", config.pieceTimeout);
@@ -173,6 +175,9 @@ public class Config {
     config.maxActiveSeeds = intValue(map, "maxActiveSeeds", config.maxActiveSeeds);
     config.maxActiveTorrents = intValue(map, "maxActiveTorrents", config.maxActiveTorrents);
     config.webPort = intValue(map, "webPort", config.webPort);
+    config.webPasswordHash = textValue(map, "webPasswordHash", config.webPasswordHash);
+    config.webPassword = textValue(map, "webPassword", null);
+    config.webPasswordFromFile = config.webPassword != null;
     config.webSocketPort = intValue(map, "webSocketPort", config.webSocketPort);
     config.streamPort = intValue(map, "streamPort", config.streamPort);
     config.sharedRoots = textListValue(map, "sharedRoots", config.sharedRoots);
@@ -283,7 +288,6 @@ public class Config {
     map.put("connectionTimeoutMs", connectionTimeoutMs);
     map.put("upnpEnabled", upnpEnabled);
     map.put("autoStart", autoStart);
-    map.put("closeToTray", closeToTray);
     map.put("dhtPort", dhtPort);
     map.put("dhtBootstrapNodes", dhtBootstrapNodes);
     map.put("pieceTimeoutMs", pieceTimeout);
@@ -295,6 +299,7 @@ public class Config {
     map.put("maxActiveSeeds", maxActiveSeeds);
     map.put("maxActiveTorrents", maxActiveTorrents);
     map.put("webPort", webPort);
+    map.put("webPasswordHash", webPasswordHash);
     map.put("webSocketPort", webSocketPort);
     map.put("streamPort", streamPort);
     map.put("sharedRoots", new ArrayList<>(sharedRoots));
@@ -650,14 +655,6 @@ public class Config {
    *
    * @return true if downloads start automatically
    */
-  /** Closing the main window hides it in the tray (when there is a tray) instead of quitting. */
-  public boolean isCloseToTray() {
-    return closeToTray;
-  }
-
-  public void setCloseToTray(boolean closeToTray) {
-    this.closeToTray = closeToTray;
-  }
 
   public boolean isAutoStart() {
     return autoStart;
@@ -790,7 +787,21 @@ public class Config {
     return webPassword;
   }
 
+  public String getWebPasswordHash() {
+    return webPasswordHash;
+  }
+
+  public void setWebPasswordHash(String webPasswordHash) {
+    this.webPasswordHash = webPasswordHash == null ? "" : webPasswordHash;
+  }
+
+  /** Whether the plain password in this object was read from a settings file (and so is to be replaced by a hash). */
+  public boolean isWebPasswordFromFile() {
+    return webPasswordFromFile;
+  }
+
   public void setWebPassword(String webPassword) {
+    this.webPasswordFromFile = false;
     this.webPassword = webPassword;
   }
 
@@ -838,13 +849,13 @@ public class Config {
     copy.connectionTimeoutMs = this.connectionTimeoutMs;
     copy.upnpEnabled = this.upnpEnabled;
     copy.autoStart = this.autoStart;
-    copy.closeToTray = this.closeToTray;
     copy.webPort = this.webPort;
     copy.webSocketPort = this.webSocketPort;
     copy.streamPort = this.streamPort;
     copy.relays = new ArrayList<>(this.relays);
     copy.sharedRoots = new ArrayList<>(this.sharedRoots);
     copy.webPassword = this.webPassword;
+    copy.webPasswordHash = this.webPasswordHash;
     return copy;
   }
 
@@ -891,13 +902,13 @@ public class Config {
     this.connectionTimeoutMs = other.connectionTimeoutMs;
     this.upnpEnabled = other.upnpEnabled;
     this.autoStart = other.autoStart;
-    this.closeToTray = other.closeToTray;
     this.webPort = other.webPort;
     this.webSocketPort = other.webSocketPort;
     this.streamPort = other.streamPort;
     this.relays = new ArrayList<>(other.relays);
     this.sharedRoots = new ArrayList<>(other.sharedRoots);
     this.webPassword = other.webPassword;
+    this.webPasswordHash = other.webPasswordHash;
   }
 
   @Override

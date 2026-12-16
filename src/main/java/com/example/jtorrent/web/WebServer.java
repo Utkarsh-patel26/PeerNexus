@@ -31,6 +31,8 @@ public class WebServer {
                 return t;
             });
     private HttpServer server;
+    private volatile java.nio.file.Path uiDirectory;
+    private volatile java.net.InetAddress bindAddress;
     private volatile StreamEndpoint streamEndpoint;
     private final AtomicBoolean running = new AtomicBoolean(false);
 
@@ -52,6 +54,7 @@ public class WebServer {
         this.router = router;
         this.authManager = authManager;
         this.statsPublisher = new WebSocketStatsPublisher(config.getWebSocketPort());
+        this.statsPublisher.setAccess(authManager);
         this.statsTicker = new TransferStatsTicker(sessions, tickScheduler);
         this.executor = Executors.newFixedThreadPool(Runtime.getRuntime().availableProcessors() * 2);
     }
@@ -61,7 +64,7 @@ public class WebServer {
             return;
         }
 
-        server = HttpServer.create(new InetSocketAddress(port), 0);
+        server = HttpServer.create(bindAddress == null ? new InetSocketAddress(port) : new InetSocketAddress(bindAddress, port), 0);
         server.setExecutor(executor);
 
         server.createContext("/health", this::handleHealth);
@@ -76,6 +79,10 @@ public class WebServer {
         server.createContext("/api/shares", new AuthenticatedHandler(this::handleRouted));
         server.createContext("/api/player", new AuthenticatedHandler(this::handleRouted));
         server.createContext("/api/rooms", new AuthenticatedHandler(this::handleRouted));
+        if (uiDirectory != null) {
+            server.createContext("/", new StaticSite(uiDirectory));
+            logger.info("Serving the interface from %s: open http://localhost:%d/", uiDirectory, port);
+        }
 
         server.start();
         statsPublisher.start();
@@ -98,6 +105,31 @@ public class WebServer {
         executor.shutdown();
 
         logger.info("Web server stopped");
+    }
+
+    /**
+     * Serve the built browser interface from this folder at {@code /}, on the same address as the API. Call before
+     * {@link #start()}. Without it the server answers only the API.
+     *
+     * @param directory folder that holds {@code index.html}
+     */
+    public void setUiDirectory(java.nio.file.Path directory) {
+        this.uiDirectory = directory;
+    }
+
+    /**
+     * Listen on one address only, for example {@code 127.0.0.1} so that nothing but this computer can connect. Call
+     * before {@link #start()}. The default is every address.
+     *
+     * @param address a host name or address
+     */
+    public void setBindAddress(String address) {
+        try {
+            this.bindAddress = address == null || address.isBlank() ? null : java.net.InetAddress.getByName(address);
+        } catch (java.net.UnknownHostException e) {
+            throw new IllegalArgumentException("Unknown address: " + address, e);
+        }
+        this.statsPublisher.setBindAddress(this.bindAddress);
     }
 
     /**
@@ -202,6 +234,11 @@ public class WebServer {
         } catch (com.example.jtorrent.util.JsonException e) {
             sendError(exchange, 400, e.getMessage());
             return;
+        } catch (RuntimeException e) {
+            // the caller gets the reason as an error answer, not a connection that closes with no reply
+            logger.warn("%s %s failed: %s", exchange.getRequestMethod(), exchange.getRequestURI().getPath(), e.getMessage());
+            sendError(exchange, 500, e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+            return;
         }
         sendResponse(exchange, response);
     }
@@ -247,6 +284,11 @@ public class WebServer {
 
         @Override
         public void handle(HttpExchange exchange) throws IOException {
+            // a page from another site may not use the API, whatever the password: its browser says where it came from
+            if (!Origins.sameSite(exchange.getRequestHeaders().getFirst("Origin"), exchange.getRequestHeaders().getFirst("Host"))) {
+                sendError(exchange, 403, "This page may not use the API");
+                return;
+            }
             String authHeader = exchange.getRequestHeaders().getFirst("Authorization");
             if (!authManager.authenticate(authHeader)) {
                 exchange.sendResponseHeaders(401, 0);

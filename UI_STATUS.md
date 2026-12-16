@@ -6,22 +6,22 @@ The new interface replaces the JavaFX one: Tauri v2 shell, Svelte 5 + TypeScript
 
 | Step | Status | Notes |
 |---|---|---|
-| U0 project: `ui/` (Vite, Svelte 5, TypeScript), `src-tauri/` (Tauri v2) | ⚠️ | `ui/` type-checks clean and builds (63 KB JS+CSS gzip). `src-tauri/` is a scaffold that has never been compiled: no Rust on this machine |
+| U0 project: `ui/` (Vite, Svelte 5, TypeScript), `src-tauri/` (Tauri v2) | ⚠️ | `ui/` type-checks clean and builds (63 KB JS+CSS gzip). `src-tauri/` compiles (Rust 1.100 stable MSVC, `cargo build`) and was launched on Windows 11 on 2026-12-16: it starts the daemon as a sidecar, opens a window on the daemon's page and shows the first-run screen, signed in (checked through WebView2's debugging port). It is not in CI yet |
 | U1 design system: six themes, tokens, `/design` style guide | ✅ | Six distinct designs (art, hero, shape, fonts, charts, motion). 40 tests: contrast, identity (no two themes alike), fonts and their open licences, the effects rules, the QR |
-| U2 mockups and screenshots of every theme and screen | ✅ round 2 | 13 screens x 6 themes (WebP) and a motion clip per theme in `docs/ui/review/`. **Waiting for your approval before anything else is built** |
-| U2 checks in a real browser (`npm run verify`) | ✅ | 732 checks: names on one line with ellipsis, no sideways scroll, theme fonts loaded, the on-screen QR decodes. A mutant (no-wrap rule removed) fails 404 of them |
-| U2 cost report (`npm run perf`) | ⚠️ | Bundle 63 KB. Idle CPU with full effects: Neon 29 %, Sakura 16 %, Blue Hour 13 %, Manga 7 %, Terminal 5 %, Crimson 1 % of a core while in use; 0.1 to 0.4 % settled or with effects off; 0 frames while hidden. Headless Edge, several points of noise |
-| U3 connect the screens to the daemon (REST, WebSocket) | ⏸ | not started: waits for U2 |
-| U4 add, share, watch party, settings working | ⏸ | |
-| U5 window packaging on Windows, macOS, Linux | ⏸ | |
+| U2 mockups and screenshots of every theme and screen | ✅ approved | Approved with six fixes and six additions; all done (docs/ui/review/README.md). 38 screens per theme; 15 per theme kept in `docs/ui/review/` |
+| U2 checks in a real browser (`npm run verify`) | ✅ | 2409 checks: names on one line, no sideways scroll at phone width on every screen, theme fonts, QR decodes, pills not cut and named, no hero art under a button and no toast over a hero at five widths, sidebar keeps its origin, palette, drop overlay, offline banner, incoming prompt. Mutants (no-wrap rule; art not kept clear of buttons; toasts at the top) each fail it |
+| U2 cost report (`npm run perf`, a CI step) | ✅ | Fails above 3 % of a core at effects 70 in any theme. Idle CPU in use: Crimson 0.3 %, Neon 2.3 %, Sakura 2.3 %, Manga 0.2 %, Blue Hour 1.0 %, Terminal 0.8 %; 0.1 to 0.4 % settled; no ambient animation while hidden. Bundle 78 KB JS+CSS gzip. Headless Edge, a point or two of noise (median of three windows) |
+| U3 connect the screens to the daemon (REST, WebSocket) | ✅ | The daemon serves the built page at `/` (`serve --ui-dir ui/dist --bind 127.0.0.1`), same address as the API, so no CORS; a page from another site gets 403; the WebSocket refuses another site's page and takes the password as a sub-protocol; the page asks for the password and reconnects with back-off. `npm run e2e` (CI step in `ci.yml`) drives the built page against the real jar on the loopback |
+| U4 add, share, watch party, settings working | ✅ | In that same run: a .torrent chosen in the page is added, its files are listed, the choice is confirmed and the torrent shows on the dashboard; a setting saved is still there after a reload and an invalid one is explained next to its field; a file is shared and its real link and QR are shown; the share is paused; a watch-party room is made through a loopback relay and a chat message appears. Not covered by the run: the player (needs mpv) and joining a room from a second node (covered by the Java room tests). The run found four daemon bugs, fixed with tests first: a closed connection instead of an error answer when a route failed, a private share could not be created over REST (it asked for a magnet), room routes did not accept a room id (base32, not hex), and `chooseFiles` was ignored for a plain `input` |
+| U5 window packaging on Windows, macOS, Linux | ⚠️ | The shell gives the daemon a random password for the run through `PEERNEXUS_PASSWORD` and puts it in the page's `sessionStorage` with an initialization script, so nobody types it; settings go to the app data folder. `scripts/tauri-dev-sidecar.sh` builds a stand-in sidecar (runs the jar with java; closing the window leaves its java running, which a native sidecar does not) so the shell builds without GraalVM. Not done: bundling (`tauri build`) with the native daemon, icons are a first mark, no macOS or Linux run, no signing |
 
 ## Part R: removing JavaFX
 
 | Step | Status | Notes |
 |---|---|---|
-| R1 delete the JavaFX application, its tests and dependencies | ⏸ | after the new interface runs |
-| R2 `Main` without JavaFX; one entry point | ⏸ | `DaemonMain` already exists (Part L) |
-| R3 update README, installers, CI | ⏸ | |
+| R1 delete the JavaFX application, its tests and dependencies | ✅ | `gui/` (41 classes), its 24 tests, `JavaFxMediaBackend`, `FallbackPlayer`, the JavaFX and TestFX/Monocle dependencies and the `closeToTray` setting are gone. The presenters that the REST API uses moved to `app/`; the player is mpv only (no mpv: a message that says what to install) |
+| R2 `Main` without JavaFX; one entry point | ✅ | `Main` is the only entry point (`DaemonMain` is gone; the native build and `jlink` use `Main`). No command, or `serve`: the server with the interface; a bare start serves this computer only and opens the browser. A clicked `peernexus://` or magnet link reaches the open page as the incoming-link prompt (or opens the page on it); `DaemonIsolationGuardTest` now guards the whole program against JavaFX |
+| R3 update README, installers, CI | ✅ | README rewritten for one program; the jar is `peernexus.jar`; installers build `ui/` and carry it in a `ui` folder; the CI e2e step runs the page against the jar. The Tauri shell is U5 |
 
 ## Open decisions (U2)
 

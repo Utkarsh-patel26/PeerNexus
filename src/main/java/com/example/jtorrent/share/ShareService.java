@@ -251,13 +251,14 @@ public final class ShareService {
    * @param identity this node (its NodeId is what the recipient checks the sender against)
    * @param relays the relays this node is registered at; the first one serves the https form
    * @param addresses direct address candidates
-   * @return the links; {@code https} is null when there is no relay, {@code magnet} carries only the direct addresses
+   * @return the links; {@code https} is null when there is no relay, {@code magnet} carries only the direct addresses and
+   *     is null for a private share, which other clients cannot read
    */
   public Links linksFor(Share share, com.example.jtorrent.identity.NodeIdentity identity,
       List<java.net.URI> relays, List<String> addresses) {
     ShareLink link = ShareLink.forShare(share, identity, relays, addresses);
     String https = relays.isEmpty() ? null : link.toHttpsUri(relays.get(0));
-    return new Links(link.toPeerNexusUri(), https, link.toMagnetUri());
+    return new Links(link.toPeerNexusUri(), https, link.contentKey() == null ? link.toMagnetUri() : null);
   }
 
   /**
