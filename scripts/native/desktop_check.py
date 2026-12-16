@@ -96,6 +96,7 @@ def sample(processes, primed):
 
 
 def wait_for_engine(app, timeout):
+    root = psutil.Process(app.pid)
     end = time.time() + timeout
     while time.time() < end:
         if app.poll() is not None:
@@ -105,7 +106,15 @@ def wait_for_engine(app, timeout):
                 return
         except (urllib.error.URLError, OSError):
             time.sleep(0.5)
-    raise SystemExit(f"the engine did not answer on port {PORT} within {timeout} s")
+    seen = []
+    try:
+        for process in [root] + root.children(recursive=True):
+            seen.append(f"{process.pid} {process.name()} {process.status()}")
+    except psutil.Error as e:
+        seen.append(f"(the process list could not be read: {e})")
+    listening = sorted({(c.laddr.port, c.pid) for c in psutil.net_connections("inet") if c.status == "LISTEN"})
+    raise SystemExit(f"the engine did not answer on port {PORT} within {timeout} s. The app ended: {app.poll()}. "
+                     f"Its processes: {seen}. Listening (port, pid): {listening[:40]}")
 
 
 def main():
