@@ -101,7 +101,8 @@ def serve_once(binary, work):
         time.sleep(3)
         if proc.poll() is not None:
             with open(log_path, "rb") as log:
-                said = log.read().decode("utf-8", "replace")[-3000:]
+                whole = log.read().decode("utf-8", "replace")
+            said = whole if len(whole) < 6000 else whole[:3500] + "\n[...]\n" + whole[-2000:]
             raise SystemExit(f"serve ended by itself with status {proc.returncode} within 3 s of opening its port:\n{said}")
         idle = rss_mb(proc.pid)
         if idle is None:
