@@ -196,6 +196,25 @@ describe('calls that outgrow the mesh', () => {
     for (const id of ids) for (const view of meshes.get(id)!.peers.values()) expect(view.stream, `${id} sees ${view.id}`).not.toBeNull();
   });
 
+  it('tells everyone about a shared movie, and a member who comes later too', async () => {
+    const { meshes, settle } = room(['a', 'b', 'c']);
+    meshes.get('a')!.join(media(), 'Ada'); meshes.get('b')!.join(media(), 'Bea'); await settle();
+    meshes.get('a')!.announceMovie('Big Film'); await settle();
+    expect(meshes.get('b')!.movie).toEqual({ from: 'a', title: 'Big Film' });
+    meshes.get('c')!.join(media(), 'Cy'); await settle();
+    expect(meshes.get('c')!.movie).toEqual({ from: 'a', title: 'Big Film' });
+    meshes.get('a')!.announceMovie(null); await settle();
+    expect(meshes.get('b')!.movie).toBeNull(); expect(meshes.get('c')!.movie).toBeNull();
+  });
+
+  it('forgets the movie when the host leaves', async () => {
+    const { meshes, settle } = room(['a', 'b']);
+    meshes.get('a')!.join(media(), 'Ada'); meshes.get('b')!.join(media(), 'Bea'); await settle();
+    meshes.get('a')!.announceMovie('Film'); await settle();
+    meshes.get('a')!.leave(); await settle();
+    expect(meshes.get('b')!.movie).toBeNull();
+  });
+
   it('carries mute and camera state of members that have no link', async () => {
     const { meshes, settle } = room(['a', 'b']);
     meshes.get('a')!.join(media(), 'Ada'); meshes.get('b')!.join(media(), 'Bea'); await settle();

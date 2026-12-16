@@ -5,6 +5,8 @@ export type SignalMessage =
   | { k: 'desc'; description: RTCSessionDescriptionInit }
   | { k: 'cand'; candidates: RTCIceCandidateInit[] }
   | { k: 'state'; muted: boolean; cameraOff: boolean }
+  /** The host starts (on) or stops sharing a movie: it then goes through the call server, to everyone */
+  | { k: 'movie'; on: boolean; title?: string }
   | { k: 'bye' };
 
 export const encodeSignal = (message: SignalMessage): string => JSON.stringify(message);
@@ -24,6 +26,7 @@ export function decodeSignal(text: string): SignalMessage | null {
     }
     case 'cand': return Array.isArray(m.candidates) ? { k: 'cand', candidates: m.candidates.filter((c): c is RTCIceCandidateInit => typeof c === 'object' && c !== null) } : null;
     case 'state': return { k: 'state', muted: m.muted === true, cameraOff: m.cameraOff === true };
+    case 'movie': return typeof m.on === 'boolean' ? { k: 'movie', on: m.on, ...(typeof m.title === 'string' ? { title: m.title.slice(0, 120) } : {}) } : null;
     case 'bye': return { k: 'bye' };
     default: return null;
   }

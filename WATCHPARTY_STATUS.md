@@ -97,3 +97,23 @@ Above four people a mesh needs n-1 uploads per person, so the call moves to a se
 | Public deployment (DNS, TLS, firewall) | ❌ needs a decision | see `docs/MORNING.md` questions |
 
 Bugs this found: a LiveKit track attached to a video that still held the dead stream of a direct connection showed nothing; leaving the server stopped the camera for the direct connections that came next (`disconnect(false)`); a toggle of the microphone read the state after it had changed (so muted calls through the server unmuted); offers that came while links were off were lost, so the way back to direct connections hung until members said hello again.
+
+## Movie stream (W5): one movie, a size for each person
+
+**Design, and where it differs from the brief.** The brief said FFmpeg publishes the movie to LiveKit (Ingress). That needs two more servers (redis and the ingress service) and an FFmpeg on every host. Instead the host's browser plays the video and sends what it plays to the LiveKit server with `captureStream()`, as a track in several sizes (simulcast). The engine's FFmpeg is used only for a file the browser cannot play (here: MPEG-4 video with AC-3 sound in Matroska): it makes a streamable MP4 (H.264 up to 1080 lines, AAC) and the page plays that instead. A host with no FFmpeg gets a plain message for such files; MP4 and WebM need nothing. Question for the morning: do you want the FFmpeg-Ingress publisher too, for a host with no browser open (a headless server)? It is a bigger deployment.
+
+| Item | Status | What proves it |
+|---|---|---|
+| Share only videos inside the download and shared folders, one random link per room, 12 hours, ends on stop | ✅ | `MovieServiceTest` (10), `RoomControllerMovieTest` (4) |
+| `GET /movie/<link>` with Range, HEAD, 404, 416; no password (the link is the key) | ✅ | `MovieHandlerTest` (10) |
+| `GET /movie/<link>/mp4?start=` runs FFmpeg, stops it when the viewer goes; 501 with a plain message when there is no FFmpeg | ✅ | `MovieHandlerTest`, `MovieServiceTest` (a stub FFmpeg that is killed on close) |
+| FFmpeg found by `PEERNEXUS_FFMPEG`, next to the program, or on the PATH | ✅ | `FfmpegLocatorTest` (4) |
+| REST: share, show, stop (host only) | ✅ | `RestRouterTest`, `ReadmeEndpointsTest` |
+| Everyone's call moves to the server while a movie is shared (even three people) and back after | ✅ | `ui/scripts/e2e-movie.mjs` (3 headless browsers, 3 engines, LiveKit in Docker); vitest (2 tests for the announcement) |
+| Delay from the host's picture to a viewer's | ✅ **measured 180 ms median** (37 to 261 ms; 48 colour changes) | same script: the film changes colour 4 times a second and shows which colour; both clocks are the same computer's |
+| Different quality for different people at the same moment | ✅ one person on 640x360 and another on 1280x720 | same script, from the receiver statistics |
+| Hybrid: watch the stream, or leave it and play your own copy | ✅ leaving drops the movie subscription (the audio and picture stop coming); coming back resumes | same script. Playing "your own copy" locally uses the existing mpv party mode (W1/W2) |
+| A file the browser cannot play | ✅ made playable by FFmpeg and seen by both viewers | same script (Odd.mkv) |
+| Network-limited viewer | ❌ not testable this way | the same limit as W4 |
+
+Bugs this found: a browser can *play the sound* of a file whose picture it cannot decode, so "play() worked" is no proof; the page now checks that there is a picture. A Chromium renderer crashed on a small viewport while the movie played in all three pages (reproduced several times at 1100x1500, gone at 1280x2200); the script keeps the tall viewport (the same fix as W4).

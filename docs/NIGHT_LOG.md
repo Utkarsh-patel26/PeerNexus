@@ -13,3 +13,5 @@ One line per commit, push or decision (IST).
 - 16:41 W3 done except 4-person TURN-only (FAILURES.md); Docker stopped
 - 16:45 W4 started: relay LiveKit tokens + engine /sfu route committed
 - 17:52 W4 done: LiveKit tokens, /sfu, SFU client, mesh<->SFU switch, paging, e2e-sfu (6 browsers) green x3; Docker stopped
+- 17:58 W5 engine part committed: MovieService, MovieHandler, FfmpegLocator, REST /movie. Design note: the host's browser publishes the movie to LiveKit (3 simulcast layers); FFmpeg makes unplayable files playable (not an ingress/WHIP publisher)
+- 01:10 W5 done: movie panel, host publisher, viewer quality picker, hybrid; e2e-movie passes (180 ms median delay, 640 vs 1280 wide at once, mkv via FFmpeg). Time lost to a renderer crash on a small test viewport.

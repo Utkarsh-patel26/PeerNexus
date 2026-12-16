@@ -43,6 +43,9 @@ export class CallMesh {
   /** Everyone who has said hello and not left, whether or not there is a media link to them (with a SFU there is none) */
   readonly present = new Map<string, { name: string; muted: boolean; cameraOff: boolean }>();
   private linksOn = true;
+  /** What the host shares, if anything (known to everyone through the room channel) */
+  movie: { from: string; title: string } | null = null;
+  private myMovie: string | null = null;
   private readonly links = new Map<string, Link>();
   private local: MediaStream | null = null;
   private joined = false;
@@ -69,6 +72,14 @@ export class CallMesh {
   }
   get linksEnabled() { return this.linksOn; }
   private changed() { this.options.onChange?.(); }
+
+  /** The host says that a movie is (or is no longer) shared. */
+  announceMovie(title: string | null) {
+    this.myMovie = title;
+    this.movie = title === null ? null : { from: this.me, title };
+    if (this.joined) this.signaller.send('*', { k: 'movie', on: title !== null, ...(title !== null ? { title } : {}) });
+    this.changed();
+  }
 
   /** Join the call with the given media (null: listen only) and tell everyone. */
   join(local: MediaStream | null, name: string) {
@@ -98,10 +109,17 @@ export class CallMesh {
   }
 
   async handle(from: string, message: SignalMessage) {
-    if (message.k === 'bye') { this.drop(from); this.present.delete(from); this.changed(); return; }
+    if (message.k === 'bye') {
+      this.drop(from); this.present.delete(from);
+      if (this.movie?.from === from) this.movie = null;
+      this.changed(); return;
+    }
+    if (message.k === 'movie') { this.movie = message.on ? { from, title: message.title ?? 'Movie' } : null; this.changed(); return; }
     if (!this.joined) return; // not in the call: signals are not for us
     if (message.k === 'hello') {
       this.present.set(from, { name: message.name, muted: message.muted, cameraOff: message.cameraOff });
+      // someone who comes in while a movie is shared must hear of it
+      if (this.myMovie !== null && !message.reply) this.signaller.send(from, { k: 'movie', on: true, title: this.myMovie });
       if (this.linksOn) {
         const link = this.link(from);
         link.view.name = message.name; link.view.muted = message.muted; link.view.cameraOff = message.cameraOff;
@@ -129,6 +147,7 @@ export class CallMesh {
 
   private async onDescription(link: Link, description: RTCSessionDescriptionInit) {
     const { pc } = link;
+    if (description.type === 'answer' && pc.signalingState === 'stable') return; // an answer to an offer that is no longer open
     const collision = description.type === 'offer' && (link.makingOffer || pc.signalingState !== 'stable');
     link.ignoreOffer = !link.polite && collision;
     if (link.ignoreOffer) return;
@@ -271,7 +290,7 @@ export class CallMesh {
   }
 
   /** A member left the room altogether. */
-  forget(id: string) { this.drop(id); this.present.delete(id); this.changed(); }
+  forget(id: string) { this.drop(id); this.present.delete(id); if (this.movie?.from === id) this.movie = null; this.changed(); }
 
   encode = encodeSignal;
 }

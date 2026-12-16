@@ -35,6 +35,9 @@ class Calls {
   count = $state(1);
   /** Said once when the call outgrows the mesh and the relay has no server to move to */
   sfuMissing = $state(false);
+  /** The movie the host shares with the room, if any (known whether or not we are in the call) */
+  movie = $state<{ from: string; title: string } | null>(null);
+  watching = $state(true);
   /** The browser cannot make calls (no camera API), or it is the Linux webview, which has no WebRTC worth using */
   unsupported = $state<string | null>(null);
 
@@ -74,6 +77,7 @@ class Calls {
     const mesh = this.mesh;
     if (!mesh) return;
     this.count = mesh.size;
+    this.movie = mesh.movie ? { ...mesh.movie } : null;
     this.peers = [...(this.mode === 'sfu' && this.sfu ? this.sfu.peers : mesh.peers).values()].map((p) => ({ ...p }));
     if (this.mode === 'sfu') this.applyPage();
     void this.rethink();
@@ -155,7 +159,8 @@ class Calls {
   private async rethink() {
     if (this.switching || !this.mesh || !this.inCall) return;
     const size = this.mesh.size;
-    if (this.mode === 'mesh' && size > MESH_MAX && !this.sfuMissing) {
+    const wantServer = size > MESH_MAX || !!this.mesh.movie; // a shared movie always goes through the server
+    if (this.mode === 'mesh' && wantServer && !this.sfuMissing) {
       this.switching = true;
       try {
         const info = (await app.client.get<{ sfu: { url?: string; token?: string } }>(`/api/rooms/${this.roomId}/sfu`)).sfu;
@@ -173,7 +178,7 @@ class Calls {
         this.error = `Could not move the call to the server (${(e as Error).message}); staying with direct connections.`;
         this.sfu?.disconnect(); this.sfu = null;
       } finally { this.switching = false; this.refresh(); }
-    } else if (this.mode === 'sfu' && size <= SHRINK_TO) {
+    } else if (this.mode === 'sfu' && size <= SHRINK_TO && !this.mesh.movie) {
       this.switching = true;
       try {
         this.mesh.setLinks(true);
@@ -194,6 +199,24 @@ class Calls {
       server: room ? [...room.remoteParticipants.values()].map((p) => ({ id: p.identity.slice(0, 4), tracks: [...p.trackPublications.values()].map((t) => `${t.kind}:${t.isSubscribed ? 'sub' : 'unsub'}:${t.isMuted ? 'muted' : 'on'}:${(t as { videoTrack?: unknown }).videoTrack ? 'track' : 'none'}`) })) : []
     };
   }
+
+  /** The host says what it shares (or nothing); everyone's page then moves to the server and back. */
+  announceMovie(title: string | null) { this.mesh?.announceMovie(title); }
+
+  /** Wait until the call runs through the server (a movie needs it). */
+  async whenOnServer(ms = 40000): Promise<boolean> {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      if (this.mode === 'sfu' && this.sfu?.connected) return true;
+      if (this.sfuMissing) return false;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    return false;
+  }
+
+  get server(): SfuCall | null { return this.sfu; }
+
+  setWatching(on: boolean) { this.watching = on; this.sfu?.setWatching(on); }
 
   get pages(): number { return Math.max(1, Math.ceil(this.peers.length / pageSize())); }
   /** The members on the page shown (everyone, when the call is small) */

@@ -8,7 +8,7 @@
 - [~] Part W: watch party
   - [x] W3 calls 2-4 (WebRTC in the web UI, signalling over the room channel, coturn)
   - [x] W4 calls many (LiveKit SFU, simulcast, paging)
-  - [ ] W5 per-person movie quality (FFmpeg publisher, hybrid mode)
+  - [x] W5 per-person movie quality (browser captureStream to LiveKit with simulcast; FFmpeg only for files the browser cannot play; hybrid mode; design differs from the brief, see WATCHPARTY_STATUS)
   - [ ] W6 polish (host hand-off, moderation, subtitles, reconnect, ducking)
   - [ ] cycle: full suite, FAILURES.md, fix, push
 - [ ] Part S: speed (native qBittorrent comparison, profile, fixes, HOW-TO-COMPARE)

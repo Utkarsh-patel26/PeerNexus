@@ -226,6 +226,16 @@ jobs:
           npm run e2e:sfu
           docker compose -f ../deploy/relay/docker-compose.livekit-test.yml down
 
+      - name: A movie sent to a room through the LiveKit server (Docker, FFmpeg), quality per person
+        working-directory: ui
+        env:
+          PEERNEXUS_JAR: ${{ github.workspace }}/target/peernexus.jar
+        run: |
+          sudo apt-get install -y ffmpeg
+          docker compose -f ../deploy/relay/docker-compose.livekit-test.yml up -d
+          npm run e2e:movie
+          docker compose -f ../deploy/relay/docker-compose.livekit-test.yml down
+
       - name: Generate SBOM
         run: mvn cyclonedx:makeAggregateBom -B -q
 
