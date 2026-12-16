@@ -47,6 +47,27 @@ public class HeadlessServer {
      * @param bindAddress address to listen on, null for every address
      */
     public HeadlessServer(Config config, ConfigStore store, java.nio.file.Path uiDirectory, String bindAddress) {
+        this(config, store, uiDirectory, bindAddress, defaultAuth(config));
+    }
+
+    private static AuthManager defaultAuth(Config config) {
+        if (config.getWebPassword() == null && !config.getWebPasswordHash().isEmpty()) {
+            return AuthManager.withHash(config.getWebPasswordHash());
+        }
+        return new AuthManager(config.getWebPassword());
+    }
+
+    /**
+     * Create a server with the given authenticator.
+     *
+     * @param config settings in use
+     * @param store where changed settings are saved
+     * @param uiDirectory folder of the built interface, null to serve the API only
+     * @param bindAddress address to listen on, null for every address
+     * @param authManager what decides who may use the API
+     */
+    public HeadlessServer(Config config, ConfigStore store, java.nio.file.Path uiDirectory, String bindAddress,
+            AuthManager authManager) {
         this.config = config;
         this.services = AppServices.create(store, config);
         this.sessionManager = services.sessions();
@@ -63,7 +84,6 @@ public class HeadlessServer {
         router.setShares(new ShareController(services));
         router.setPlayer(new PlayerController(services.player()));
         router.setRooms(new RoomController(services));
-        AuthManager authManager = new AuthManager(config.getWebPassword());
 
         this.webServer = new WebServer(config, router, authManager, sessionManager::getAllSessions);
         this.webServer.setHealth(this::subsystems);
@@ -217,7 +237,20 @@ public class HeadlessServer {
         if (ui == null) {
             logger.info("No browser interface found (--ui-dir, or a ui folder next to the program): only the API is served");
         }
-        HeadlessServer server = new HeadlessServer(config, store, ui, LaunchOptionsValue.of(options, "--bind"));
+        String bind = LaunchOptionsValue.of(options, "--bind");
+        WebCredentials.Outcome credentials = WebCredentials.prepare(config, store, WebCredentials.reachableFromElsewhere(bind));
+        if (credentials.generated() != null) {
+            System.out.println();
+            System.out.println("  First start: the web password was made for you. It is shown only this once;");
+            System.out.println("  only a hash of it is kept. The user name is admin.");
+            System.out.println();
+            System.out.println("      " + credentials.generated());
+            System.out.println();
+            System.out.println("  To choose another: start once with --password <text> (used for that run only),");
+            System.out.println("  or delete \"webPasswordHash\" from the settings file to get a new random one.");
+            System.out.println();
+        }
+        HeadlessServer server = new HeadlessServer(config, store, ui, bind, credentials.auth());
         server.openBrowser = options.contains("--open") && ui != null;
         server.start();
     }

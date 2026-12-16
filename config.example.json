@@ -40,6 +40,7 @@
   "pieceTimeoutMs": 15000,
   "requestQueueSize": 15,
   "webPort": 8080,
+  "webPasswordHash": "",
   "webSocketPort": 8081,
   "streamPort": 8082,
   "relays": [],

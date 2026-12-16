@@ -19,7 +19,7 @@
 {:else if app.connection === 'locked'}
   <form class="banner warn" onsubmit={unlock}>
     <Icon name="lock" size={18} />
-    <div class="msg"><b>The engine asks for a password.</b> It is the web password from the settings.</div>
+    <div class="msg"><b>The engine asks for a password.</b> It was printed in the terminal the first time the program started.</div>
     <input class="input" type="password" bind:value={password} aria-label="Engine password" autocomplete="current-password" />
     <button class="btn small primary" type="submit">Unlock</button>
   </form>

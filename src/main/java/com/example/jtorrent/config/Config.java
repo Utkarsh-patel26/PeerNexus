@@ -96,7 +96,11 @@ public class Config {
   private int webPort = 8080;
   private int webSocketPort = 8081;
   private int streamPort = 8082;
-  private String webPassword = "admin";
+  /** Given for this run only (the command line, or an old file); never written. Null: none was given. */
+  private String webPassword;
+  /** What the web password is checked against: a salted hash, never the password itself. */
+  private String webPasswordHash = "";
+  private boolean webPasswordFromFile;
 
   public static Config fromFile(Path configPath) throws IOException {
     String content = Files.readString(configPath);
@@ -171,6 +175,9 @@ public class Config {
     config.maxActiveSeeds = intValue(map, "maxActiveSeeds", config.maxActiveSeeds);
     config.maxActiveTorrents = intValue(map, "maxActiveTorrents", config.maxActiveTorrents);
     config.webPort = intValue(map, "webPort", config.webPort);
+    config.webPasswordHash = textValue(map, "webPasswordHash", config.webPasswordHash);
+    config.webPassword = textValue(map, "webPassword", null);
+    config.webPasswordFromFile = config.webPassword != null;
     config.webSocketPort = intValue(map, "webSocketPort", config.webSocketPort);
     config.streamPort = intValue(map, "streamPort", config.streamPort);
     config.sharedRoots = textListValue(map, "sharedRoots", config.sharedRoots);
@@ -292,6 +299,7 @@ public class Config {
     map.put("maxActiveSeeds", maxActiveSeeds);
     map.put("maxActiveTorrents", maxActiveTorrents);
     map.put("webPort", webPort);
+    map.put("webPasswordHash", webPasswordHash);
     map.put("webSocketPort", webSocketPort);
     map.put("streamPort", streamPort);
     map.put("sharedRoots", new ArrayList<>(sharedRoots));
@@ -779,7 +787,21 @@ public class Config {
     return webPassword;
   }
 
+  public String getWebPasswordHash() {
+    return webPasswordHash;
+  }
+
+  public void setWebPasswordHash(String webPasswordHash) {
+    this.webPasswordHash = webPasswordHash == null ? "" : webPasswordHash;
+  }
+
+  /** Whether the plain password in this object was read from a settings file (and so is to be replaced by a hash). */
+  public boolean isWebPasswordFromFile() {
+    return webPasswordFromFile;
+  }
+
   public void setWebPassword(String webPassword) {
+    this.webPasswordFromFile = false;
     this.webPassword = webPassword;
   }
 
@@ -833,6 +855,7 @@ public class Config {
     copy.relays = new ArrayList<>(this.relays);
     copy.sharedRoots = new ArrayList<>(this.sharedRoots);
     copy.webPassword = this.webPassword;
+    copy.webPasswordHash = this.webPasswordHash;
     return copy;
   }
 
@@ -885,6 +908,7 @@ public class Config {
     this.relays = new ArrayList<>(other.relays);
     this.sharedRoots = new ArrayList<>(other.sharedRoots);
     this.webPassword = other.webPassword;
+    this.webPasswordHash = other.webPasswordHash;
   }
 
   @Override

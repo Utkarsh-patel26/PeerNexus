@@ -11,12 +11,32 @@ public class AuthManager {
 
     private final Map<String, TokenInfo> tokens = new ConcurrentHashMap<>();
     private final String masterPassword;
+    private final String passwordHash;
     private final SecureRandom random = new SecureRandom();
     private final long tokenValidityMs;
 
     public AuthManager(String masterPassword, long tokenValidityMs) {
+        this(masterPassword, null, tokenValidityMs);
+    }
+
+    private AuthManager(String masterPassword, String passwordHash, long tokenValidityMs) {
         this.masterPassword = masterPassword;
+        this.passwordHash = passwordHash;
         this.tokenValidityMs = tokenValidityMs;
+    }
+
+    /**
+     * An authenticator that checks against a stored salted hash, so the password itself is never held.
+     *
+     * @param storedHash a value made by {@link WebCredentials#hash}
+     * @return the authenticator
+     */
+    public static AuthManager withHash(String storedHash) {
+        return new AuthManager(null, storedHash, 24 * 60 * 60 * 1000L);
+    }
+
+    private boolean hasNoPassword() {
+        return (masterPassword == null || masterPassword.isEmpty()) && (passwordHash == null || passwordHash.isEmpty());
     }
 
     public AuthManager(String masterPassword) {
@@ -25,7 +45,7 @@ public class AuthManager {
 
     public boolean authenticate(String authHeader) {
         if (authHeader == null || authHeader.isEmpty()) {
-            return masterPassword == null || masterPassword.isEmpty();
+            return hasNoPassword();
         }
 
         if (authHeader.startsWith("Bearer ")) {
@@ -74,8 +94,11 @@ public class AuthManager {
     }
 
     private boolean validatePassword(String password) {
-        if (masterPassword == null || masterPassword.isEmpty()) {
+        if (hasNoPassword()) {
             return true;
+        }
+        if (passwordHash != null && !passwordHash.isEmpty()) {
+            return WebCredentials.verify(password, passwordHash);
         }
         return constantTimeEquals(masterPassword, password);
     }
