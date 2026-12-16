@@ -52,3 +52,20 @@ Where these numbers come from: `docs/bench/runs/native1` and `native2` (the Ubun
 ## Baseline changes
 
 - 2026-12-17 (linux): size 39.2 -> 47.1 MB and load RSS 72.1 -> 79.8 MB, measured by the first CI run on the watch-party branch (movie sharing, moderation, call signalling and the new web UI). Windows (+3.4 MB) and macOS (+3 MB) stayed inside 20 %. The budgets (startup 300 ms, idle 50 MB, load 150 MB) are untouched and met by a wide margin. Why Linux grew more than the other two is an open item for Part R.
+
+## The whole desktop app (Part L)
+
+`scripts/native/desktop_check.py`, run by `.github/workflows/desktop.yml` on Windows, macOS and Linux: it starts the
+Tauri shell with the native engine as its sidecar, lets it settle, takes the resident memory and CPU of the app and
+everything it started (summed, so shared pages count once per process: an upper bound), then adds a 256 MB download from
+100 seeders on loopback and takes the peak. Budgets are in `docs/native/desktop-budgets.json`, baselines (+20 % fails) in
+`docs/native/desktop-baseline.json`, taken from the first green CI run of each system.
+
+| First CI run (2026-12-17) | Idle, whole app | Of which web view | Of which shell | Of which engine | During a download |
+|---|---|---|---|---|---|
+| macOS (WKWebView) | 324 MB | 176 MB | 114 MB | 35 MB | 418 MB |
+| Linux (WebKitGTK under Xvfb, software rendering) | 895 MB | 653 MB | 197 MB | 45 MB | 972 MB |
+| Windows (WebView2) | not yet measured on CI; a local run with the JVM stand-in sidecar showed web view 358 MB, shell 25 MB | | | | |
+
+The engine is small on every system (35 to 45 MB idle); what the user's computer pays for is the operating system's web
+view, which this app does not control. The Linux figure is inflated by the headless display's software rendering.

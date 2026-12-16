@@ -1,1 +1,4 @@
-{}
+{
+  "linux": { "idle_rss_mb": 894.8, "load_rss_mb": 971.7 },
+  "macos": { "idle_rss_mb": 324.0, "load_rss_mb": 418.3 }
+}

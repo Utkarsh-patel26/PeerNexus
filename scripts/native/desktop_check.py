@@ -215,6 +215,11 @@ def main():
             problems.append("the download did not finish with the same bytes")
         if seeders.connections < args.peers * 0.75:
             problems.append(f"only {seeders.connections} of {args.peers} seeders were connected to")
+    except BaseException:
+        log.flush()
+        print("what the app said:", open(os.path.join(work, "app.log"), encoding="utf-8", errors="replace").read()[-4000:],
+              file=sys.stderr)
+        raise
     finally:
         for process in family(psutil.Process(app.pid), started_at) if app.poll() is None else []:
             try:
@@ -223,7 +228,7 @@ def main():
                 pass
         app.wait()
 
-    budgets = json.load(open(BUDGETS)) if os.path.exists(BUDGETS) else {}
+    budgets = json.load(open(BUDGETS)).get(args.os, {}) if os.path.exists(BUDGETS) else {}
     for key, limit in budgets.items():
         value = result.get(key)
         if isinstance(value, (int, float)) and value > limit:
