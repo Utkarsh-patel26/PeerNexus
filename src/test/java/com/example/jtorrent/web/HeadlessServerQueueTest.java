@@ -50,7 +50,7 @@ class HeadlessServerQueueTest {
         config.setDhtEnabled(false);
         config.setMaxActiveDownloads(2);
         config.setStateDirectory(tempDir.resolve("state").toString());
-        server = new HeadlessServer(config, new ConfigStore(tempDir.resolve("config.json")));
+        server = new HeadlessServer(config, new ConfigStore(tempDir.resolve("config.json")), null, "127.0.0.1");
         runner = new Thread(() -> {
             try {
                 server.start();

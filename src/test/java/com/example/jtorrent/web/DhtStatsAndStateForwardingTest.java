@@ -79,6 +79,7 @@ class DhtStatsAndStateForwardingTest {
         config.setWebPort(0);
         config.setWebSocketPort(0);
         WebServer server = new WebServer(config, mock(RestRouter.class), new AuthManager(""), List::of);
+        server.setBindAddress("127.0.0.1");
         server.start();
         try (RawWebSocketClient client = new RawWebSocketClient(server.getWebSocketPort(), 10_000)) {
             byte[] hash = new byte[20];

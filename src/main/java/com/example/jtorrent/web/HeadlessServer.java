@@ -99,6 +99,7 @@ public class HeadlessServer {
         if (running) {
             return;
         }
+        webServer.requirePasswordIfReachable();
 
         running = true;
         LoggingSettings.apply(config);

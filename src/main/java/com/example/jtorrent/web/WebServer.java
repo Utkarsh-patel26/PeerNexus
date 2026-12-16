@@ -59,7 +59,20 @@ public class WebServer {
         this.executor = Executors.newFixedThreadPool(Runtime.getRuntime().availableProcessors() * 2);
     }
 
+    /**
+     * Refuse a setup that lets other computers in with no password.
+     *
+     * @throws IllegalStateException when there is no password and the server would listen beyond this computer
+     */
+    public void requirePasswordIfReachable() {
+        if (authManager.isOpen() && WebCredentials.reachableFromElsewhere(bindAddress == null ? null : bindAddress.getHostAddress())) {
+            throw new IllegalStateException("The server will not start without a password while other computers can reach "
+                    + "it. Set a password, or listen on this computer only with --bind 127.0.0.1.");
+        }
+    }
+
     public void start() throws IOException {
+        requirePasswordIfReachable();
         if (running.getAndSet(true)) {
             return;
         }
