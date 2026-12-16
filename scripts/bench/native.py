@@ -63,11 +63,11 @@ def write_stats(out_dir, name, rows):
         csv.writer(f).writerows([("t_s", "cpu_pct", "mem_mb")] + rows)
 
 
-def run_peernexus(jar, torrent, seconds, out_dir, n, jfr):
+def run_peernexus(jar, torrent, seconds, out_dir, n, jfr, jvm_flags=()):
     work = tempfile.mkdtemp(prefix="pn-native-")
     for sub in ("dl", "cfg", "out"):
         os.makedirs(os.path.join(work, sub))
-    cmd = ["java", "-Xmx512m"]
+    cmd = ["java"] + (list(jvm_flags) if jvm_flags else ["-Xmx512m"])
     if jfr:
         cmd.append(f"-XX:StartFlightRecording=filename={work}/out/pn.jfr,settings=profile,dumponexit=true")
     cmd += ["-jar", os.path.abspath(jar), "bench", os.path.abspath(torrent), "--seconds", str(seconds), "--csv",
@@ -204,6 +204,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--clients", default="peernexus,qbittorrent")
     ap.add_argument("--jfr", action="store_true")
+    ap.add_argument("--jvm-flags", default="", help="flags for the java command of PeerNexus, instead of -Xmx512m")
     ap.add_argument("--reference-url", default="")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
@@ -217,7 +218,7 @@ def main():
         for client in args.clients.split(","):
             print(f"run {n}/{args.runs}: {client}", flush=True)
             if client == "peernexus":
-                run_peernexus(args.jar, args.torrent, args.seconds, args.out, n, args.jfr)
+                run_peernexus(args.jar, args.torrent, args.seconds, args.out, n, args.jfr, args.jvm_flags.split())
             else:
                 run_qbit(args.qbittorrent, args.torrent, args.seconds, args.out, n)
             time.sleep(10)

@@ -28,6 +28,7 @@ public class DhtNode implements AutoCloseable {
   private static final int ALPHA = 3; // Parallel lookup count
   private static final int MAX_PACKET_SIZE = 8192;
   private static final long REFRESH_CHECK_MILLIS = 60_000;
+  private static final long BOOTSTRAP_GRACE_MILLIS = 500;
 
   // Fallback bootstrap nodes (public DHT routers)
   private static final List<String> FALLBACK_BOOTSTRAP_NODES = List.of(
@@ -366,6 +367,7 @@ public class DhtNode implements AutoCloseable {
     java.util.concurrent.atomic.AtomicInteger answered = new java.util.concurrent.atomic.AtomicInteger();
     java.util.concurrent.atomic.AtomicInteger left = new java.util.concurrent.atomic.AtomicInteger(nodes.size());
     CompletableFuture<Void> done = new CompletableFuture<>();
+    CompletableFuture<Void> allAnswered = new CompletableFuture<>();
     for (InetSocketAddress node : nodes) {
       Thread.ofVirtual().name("dht-bootstrap-ping").start(() -> {
         if (ping(node)) {
@@ -375,10 +377,22 @@ public class DhtNode implements AutoCloseable {
         }
         if (left.decrementAndGet() == 0) {
           done.complete(null);
+          allAnswered.complete(null);
         }
       });
     }
     done.join();
+    if (answered.get() > 0 && left.get() > 0) {
+      // the routers that are alive answer within a few hundred milliseconds: the lookup that follows starts with all of
+      // them in the table instead of the one that was quickest (a table of one gave lookups that found next to nothing)
+      try {
+        allAnswered.get(BOOTSTRAP_GRACE_MILLIS, TimeUnit.MILLISECONDS);
+      } catch (java.util.concurrent.TimeoutException | java.util.concurrent.ExecutionException e) {
+        // the rest were slow or dead: go on with the ones that answered
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+    }
     return answered.get();
   }
 
