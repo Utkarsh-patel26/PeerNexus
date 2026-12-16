@@ -724,12 +724,13 @@ through a relay, so nobody needs an open port.
 java -jar target/peernexus.jar room create --name "Movie night" --as Ada
 java -jar target/peernexus.jar room join <link> --as Bea
 java -jar target/peernexus.jar room say <link> "running ten minutes late"
+java -jar target/peernexus.jar room leave <link> --password <text>
 ```
 
 `room create` prints two links for the same room: `peernexus://room/<id>?n=...&r=...&k=...` and
 `https://<relay>/r/<id>#n=...&r=...&k=...`. In the https form everything after `#` stays in the browser and is never
 sent to the relay that serves the page. Then it shows the chat: type a line to say it, `/react <emoji>`, `/members`,
-`/link` and `/leave` (or Ctrl+D). `room say` joins, says one thing and leaves, for scripts. A node with no relay of its
+`/link` and `/leave` (or Ctrl+D). `room say` joins, says one thing and leaves, for scripts. `room leave` asks the program that is running (`serve`, on this computer, at `--port` or the `webPort` setting) to leave a room, by its link or id; it needs the web password (`--password`, or the `PEERNEXUS_PASSWORD` variable). A node with no relay of its
 own joins through the relay named in the link. Making a room needs a relay with a web address (`ws://` or `wss://`)
 under `relays` in the settings, because a raw TCP relay cannot be named in a link.
 
@@ -965,6 +966,9 @@ Commands:
                                    shows the chat; type to talk, /react <emoji>, /members, /leave
   room join <link> [--as <name>]   Join a room by its peernexus://room/ or https://<relay>/r/ link
   room say <link> <text>           Join a room, say one thing and leave
+  room leave <link|id> [--port <n>] [--password <text>]
+                                   Make the running program (serve) leave a room; the password may also
+                                   be in PEERNEXUS_PASSWORD
   create <source> <out.torrent> [announce-url]
                                    Create a torrent (--add-tracker, --comment, --piece-size,
                                    --private, -f to overwrite)

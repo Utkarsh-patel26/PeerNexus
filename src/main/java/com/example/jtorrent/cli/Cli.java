@@ -62,7 +62,7 @@ public final class Cli {
     private static final Set<String> SHARE_VALUE_OPTIONS = new java.util.HashSet<>(Set.of("--config", "-c"));
     private static final Set<String> BENCH_VALUE_OPTIONS = Set.of("--config", "-c", "-o", "--output", "--seconds",
             "--csv", "--timeline", "--max-upload", "--max-download", "--stream-port");
-    private static final Set<String> ROOM_VALUE_OPTIONS = Set.of("--config", "-c", "--as", "--name");
+    private static final Set<String> ROOM_VALUE_OPTIONS = Set.of("--config", "-c", "--as", "--name", "--port", "--password");
     private static final Set<String> DOCTOR_VALUE_OPTIONS = Set.of("--config", "-c", "--report");
     private static final Set<String> CREATE_VALUE_OPTIONS = Set.of("--add-tracker", "--comment", "--piece-size");
     private static final Set<String> FLAGS = Set.of("--verbose", "-v", "--private", "-f", "--force",
@@ -212,13 +212,13 @@ public final class Cli {
 
     private Optional<String> checkRoom(List<String> rest) {
         String usage = "room create [--name <room>] [--as <name>] | room join <link> [--as <name>] | "
-                + "room say <link> <text> [--as <name>]";
-        if (rest.isEmpty() || !Set.of("create", "join", "say").contains(rest.get(0))) {
-            return Optional.of("room needs create, join or say: " + usage);
+                + "room say <link> <text> [--as <name>] | room leave <link|id> [--port <n>] [--password <text>]";
+        if (rest.isEmpty() || !Set.of("create", "join", "say", "leave").contains(rest.get(0))) {
+            return Optional.of("room needs create, join, say or leave: " + usage);
         }
         int arguments = switch (rest.get(0)) {
             case "create" -> 1;
-            case "join" -> 2;
+            case "join", "leave" -> 2;
             default -> 3;
         };
         return checkOptions(rest, ROOM_VALUE_OPTIONS, arguments, arguments, usage);
@@ -562,6 +562,9 @@ public final class Cli {
 
     private int room(Invocation invocation) throws Exception {
         String action = invocation.positionals().get(0);
+        if (action.equals("leave")) {
+            return leaveRoom(invocation);
+        }
         AppServices services = AppServices.open(LaunchOptions.configFile(invocation.options()), invocation.options());
         com.example.jtorrent.room.Room room = null;
         try {
@@ -590,6 +593,51 @@ public final class Cli {
                 room.leave();
             }
             services.shutdown();
+        }
+    }
+
+    /** Ask the running program (over its REST API on this computer) to leave a room. */
+    private int leaveRoom(Invocation invocation) throws Exception {
+        String given = invocation.positionals().get(1);
+        String id;
+        try {
+            id = com.example.jtorrent.room.RoomLink.parse(given).idText();
+        } catch (RuntimeException notALink) {
+            id = given.strip();
+        }
+        com.example.jtorrent.config.Config config = new com.example.jtorrent.config.ConfigStore(
+                LaunchOptions.configFile(invocation.options())).load();
+        LaunchOptions.apply(config, invocation.options());
+        String password = config.getWebPassword() != null ? config.getWebPassword() : System.getenv("PEERNEXUS_PASSWORD");
+        if (password == null) {
+            err.println("Error: the program asks for its web password: give --password <text> or set PEERNEXUS_PASSWORD");
+            return 1;
+        }
+        int port = config.getWebPort();
+        java.net.http.HttpRequest request = java.net.http.HttpRequest.newBuilder(java.net.URI.create(
+                        "http://127.0.0.1:" + port + "/api/rooms/" + java.net.URLEncoder.encode(id,
+                                java.nio.charset.StandardCharsets.UTF_8)))
+                .header("Authorization", "Basic " + java.util.Base64.getEncoder().encodeToString(
+                        ("admin:" + password).getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+                .timeout(java.time.Duration.ofSeconds(10)).DELETE().build();
+        try {
+            java.net.http.HttpResponse<String> response = java.net.http.HttpClient.newHttpClient()
+                    .send(request, java.net.http.HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() / 100 == 2) {
+                out.println("Left the room " + id);
+                return 0;
+            }
+            if (response.statusCode() == 401) {
+                err.println("Error: the program refused the web password");
+            } else if (response.statusCode() == 404) {
+                err.println("Error: You are not in that room");
+            } else {
+                err.println("Error: the program answered " + response.statusCode());
+            }
+            return 1;
+        } catch (java.io.IOException e) {
+            err.println("Error: No running PeerNexus answered on port " + port + " (start it with: serve)");
+            return 1;
         }
     }
 
@@ -1131,6 +1179,9 @@ public final class Cli {
                 "                                   shows the chat; type to talk, /react <emoji>, /members, /leave",
                 "  room join <link> [--as <name>]   Join a room by its peernexus://room/ or https://<relay>/r/ link",
                 "  room say <link> <text>           Join a room, say one thing and leave",
+                "  room leave <link|id> [--port <n>] [--password <text>]",
+                "                                   Make the running program (serve) leave a room; the password may also",
+                "                                   be in PEERNEXUS_PASSWORD",
                 "  create <source> <out.torrent> [announce-url]",
                 "                                   Create a torrent (--add-tracker, --comment, --piece-size,",
                 "                                   --private, -f to overwrite)",
