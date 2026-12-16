@@ -228,6 +228,10 @@ def main():
         log.flush()
         print("what the app said:", open(os.path.join(work, "app.log"), encoding="utf-8", errors="replace").read()[-4000:],
               file=sys.stderr)
+        engine_log = os.path.join(data_dir, "engine.log")  # what the shell kept of the engine's output
+        print("what the engine said:", open(engine_log, encoding="utf-8", errors="replace").read()[-6000:]
+              if os.path.exists(engine_log) else "(nothing: the engine never started, or the shell did not keep its output)",
+              file=sys.stderr)
         raise
     finally:
         for process in family(psutil.Process(app.pid), started_at) if app.poll() is None else []:

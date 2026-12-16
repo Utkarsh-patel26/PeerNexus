@@ -14,7 +14,7 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_deep_link::DeepLinkExt;
-use tauri_plugin_shell::process::CommandChild;
+use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
 
 /// The running daemon and the folder its settings are in (the folder links are handed over from).
@@ -130,7 +130,29 @@ fn main() {
                 "--config",
                 config.to_string_lossy().as_ref(),
             ]);
-            let (_events, child) = sidecar.spawn().expect("the daemon starts");
+            let (mut events, child) = sidecar.spawn().expect("the daemon starts");
+            // what the daemon says goes to a file in the data folder (the window has no console to show it on), and how it
+            // ended: the first thing to read when the page does not come up
+            let log_path = data.join("engine.log");
+            tauri::async_runtime::spawn(async move {
+                use std::io::Write;
+                let Ok(mut log) = std::fs::OpenOptions::new().create(true).append(true).open(&log_path) else { return };
+                while let Some(event) = events.recv().await {
+                    match event {
+                        CommandEvent::Stdout(line) | CommandEvent::Stderr(line) => {
+                            let _ = log.write_all(&line);
+                            let _ = log.write_all(b"\n");
+                        }
+                        CommandEvent::Terminated(payload) => {
+                            let _ = writeln!(log, "the daemon ended: code {:?}, signal {:?}", payload.code, payload.signal);
+                        }
+                        CommandEvent::Error(message) => {
+                            let _ = writeln!(log, "the daemon could not be read: {message}");
+                        }
+                        _ => {}
+                    }
+                }
+            });
             app.manage(Daemon { child: Mutex::new(Some(child)), data });
 
             // the page the daemon serves, so that the page and the API share one origin; it shows "reconnecting"
