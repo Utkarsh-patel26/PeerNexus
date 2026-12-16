@@ -6,16 +6,35 @@ import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
+/** The system's "open this link" event is asked for on macOS only: elsewhere the window toolkit must not even be named. */
 class MacOpenUriTest {
 
-    @Test
-    void whereTheSystemHasNoOpenLinkEventItSaysSoInsteadOfFailing() {
-        List<String> links = new ArrayList<>();
+  private static MacOpenUri.Classes recording(List<String> asked) {
+    return name -> {
+      asked.add(name);
+      throw new ClassNotFoundException(name);
+    };
+  }
 
-        boolean installed = MacOpenUri.install(links::add);
+  @Test
+  void linuxAndWindowsNeverLoadTheWindowToolkit() {
+    List<String> asked = new ArrayList<>();
 
-        boolean mac = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("mac");
-        assertThat(installed && !mac).as("only macOS has the event").isFalse();
-        assertThat(links).isEmpty();
-    }
+    boolean linux = MacOpenUri.install(link -> { }, "Linux", recording(asked));
+    boolean windows = MacOpenUri.install(link -> { }, "Windows 11", recording(asked));
+
+    assertThat(linux).isFalse();
+    assertThat(windows).isFalse();
+    assertThat(asked).as("a class of java.awt was looked up, which kills the native executable on Linux").isEmpty();
+  }
+
+  @Test
+  void macOsAsksForTheDesktopClassAndAnswersFalseWhenItIsMissing() {
+    List<String> asked = new ArrayList<>();
+
+    boolean installed = MacOpenUri.install(link -> { }, "Mac OS X", recording(asked));
+
+    assertThat(installed).isFalse();
+    assertThat(asked).containsExactly("java.awt.Desktop");
+  }
 }
