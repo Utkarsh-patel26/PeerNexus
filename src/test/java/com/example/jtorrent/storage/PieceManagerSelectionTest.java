@@ -126,4 +126,38 @@ class PieceManagerSelectionTest {
         assertThat(pieces.nextMissingBlock(0, (piece, offset) -> offset == 16384).length()).isEqualTo(7232);
         assertThat(pieces.nextMissingBlock(0, (piece, offset) -> true)).isNull();
     }
+
+    @Test
+    void rarestFirstLooksAtTheNextFewThousandPiecesNotAllOfThem() {
+        PieceManager pieces = manager(10_000);
+        BitSet everyone = new BitSet();
+        everyone.set(0, 10_000);
+        BitSet most = new BitSet();
+        most.set(0, 10_000);
+        most.clear(5000);
+        pieces.updatePeerBitfield("a", most);
+        pieces.updatePeerBitfield("b", most);
+        BitSet rare = new BitSet(); // only "c" has piece 5000, far beyond the window: piece 0 is chosen
+        rare.set(5000);
+        pieces.updatePeerBitfield("c", rare);
+
+        assertThat(pieces.selectPiece(everyone, PieceSelectionStrategy.RAREST_FIRST, null)).isEqualTo(0);
+    }
+
+    @Test
+    void rarestFirstPrefersTheRarerPieceWithinTheWindow() {
+        PieceManager pieces = manager(10_000);
+        BitSet everyone = new BitSet();
+        everyone.set(0, 10_000);
+        BitSet most = new BitSet();
+        most.set(0, 10_000);
+        most.clear(700);
+        pieces.updatePeerBitfield("a", most);
+        pieces.updatePeerBitfield("b", most);
+        BitSet one = new BitSet();
+        one.set(700);
+        pieces.updatePeerBitfield("c", one);
+
+        assertThat(pieces.selectPiece(everyone, PieceSelectionStrategy.RAREST_FIRST, null)).isEqualTo(700);
+    }
 }
