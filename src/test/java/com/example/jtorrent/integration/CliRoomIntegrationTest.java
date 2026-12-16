@@ -140,6 +140,6 @@ class CliRoomIntegrationTest {
         assertThat(cli.run(new String[] {"room", "join"})).isEqualTo(2);
         assertThat(cli.run(new String[] {"room", "say", "peernexus://room/x"})).isEqualTo(2);
         assertThat(cli.run(new String[] {"room", "create", "--as"})).isEqualTo(2);
-        assertThat(text(err)).contains("room needs create, join or say");
+        assertThat(text(err)).contains("room needs create, join, say or leave");
     }
 }
