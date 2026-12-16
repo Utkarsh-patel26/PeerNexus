@@ -14,7 +14,7 @@
 - [x] Part S: speed (native qBittorrent comparison, profile, fixes, HOW-TO-COMPARE)
 - [~] Part L: lightweight (native budgets, desktop-app measurement in CI)
 - [x] Part R: dead code (reachability, dependency:analyze, frontend exports, report)
-- [ ] Part I: installable app (Tauri bundles with sidecar, mpv, FFmpeg, deep links, single instance, tray)
+- [~] Part I: installable app (Tauri bundles with sidecar, mpv, FFmpeg, deep links, single instance, tray)
 - [ ] Part U: UI polish
 - [ ] Backlog 1-6
 - [ ] docs/MORNING.md
