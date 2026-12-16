@@ -33,7 +33,7 @@ jobs:
           - { os: ubuntu-latest, label: linux, triple: x86_64-unknown-linux-gnu, exe: peernexus, bundles: "deb,rpm,appimage", pattern: "installers/*.deb\ninstallers/*.rpm\ninstallers/*.AppImage" }
           - { os: windows-latest, label: windows, triple: x86_64-pc-windows-msvc, exe: peernexus.exe, bundles: "nsis,msi", pattern: "installers/*.exe\ninstallers/*.msi" }
           - { os: macos-latest, label: macos, triple: aarch64-apple-darwin, exe: peernexus, bundles: "dmg", pattern: "installers/*.dmg" }
-          - { os: macos-13, label: macos-intel, triple: x86_64-apple-darwin, exe: peernexus, bundles: "dmg", pattern: "installers/*.dmg" }
+          - { os: macos-15-intel, label: macos-intel, triple: x86_64-apple-darwin, exe: peernexus, bundles: "dmg", pattern: "installers/*.dmg" }
     steps:
       - name: Checkout
         uses: actions/checkout@v4

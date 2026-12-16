@@ -62,10 +62,17 @@ fn stop_daemon(app: &AppHandle) {
     }
 }
 
+/// A path as a program that is not Windows-aware wants it: Tauri gives folders as `\\?\C:\...` on Windows, which the native
+/// engine reads as a network path ("UNC path is missing sharename"), so the prefix is taken off.
+fn plain(path: &std::path::Path) -> String {
+    let text = path.to_string_lossy().into_owned();
+    text.strip_prefix(r"\\?\").map(str::to_owned).unwrap_or(text)
+}
+
 /// A program shipped beside the app (src-tauri/tools, filled by the installer build), if it is there.
 fn bundled(app: &AppHandle, relative: &str) -> Option<String> {
     let path = app.path().resource_dir().ok()?.join(relative);
-    path.exists().then(|| path.to_string_lossy().into_owned())
+    path.exists().then(|| plain(&path))
 }
 
 fn main() {
@@ -126,9 +133,9 @@ fn main() {
                 "--bind",
                 "127.0.0.1",
                 "--ui-dir",
-                ui.to_string_lossy().as_ref(),
+                plain(&ui).as_str(),
                 "--config",
-                config.to_string_lossy().as_ref(),
+                plain(&config).as_str(),
             ]);
             let (mut events, child) = sidecar.spawn().expect("the daemon starts");
             // what the daemon says goes to a file in the data folder (the window has no console to show it on), and how it
