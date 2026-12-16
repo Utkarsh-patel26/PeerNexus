@@ -31,46 +31,49 @@ class UriSchemeRegistrationTest {
                 .containsPattern("Exec=.*peernexus.* get %u");
     }
 
-    private static org.w3c.dom.Document plist() throws Exception {
-        javax.xml.parsers.DocumentBuilderFactory factory = javax.xml.parsers.DocumentBuilderFactory.newInstance();
-        factory.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
-        return factory.newDocumentBuilder().parse(Path.of("packaging", "macos/Info.plist").toFile());
+    @SuppressWarnings("unchecked")
+    private static java.util.Map<String, Object> tauriConfig() throws Exception {
+        return (java.util.Map<String, Object>) com.example.jtorrent.util.Json.parse(
+                Files.readString(Path.of("src-tauri", "tauri.conf.json")));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static java.util.Map<String, Object> map(Object value) {
+        return (java.util.Map<String, Object>) value;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static java.util.List<Object> list(Object value) {
+        return (java.util.List<Object>) value;
     }
 
     @Test
-    void macosDeclaresTheSchemeInTheBundleInfoAsAWellFormedPlist() throws Exception {
-        org.w3c.dom.Document document = plist();
-        org.w3c.dom.NodeList keys = document.getElementsByTagName("key");
-        int urlTypes = -1;
-        for (int i = 0; i < keys.getLength(); i++) {
-            if (keys.item(i).getTextContent().equals("CFBundleURLTypes")) {
-                urlTypes = i;
-            }
-        }
-        assertThat(urlTypes).as("CFBundleURLTypes is in the plist").isGreaterThanOrEqualTo(0);
-        org.w3c.dom.Node array = keys.item(urlTypes).getNextSibling();
-        while (array != null && !(array instanceof org.w3c.dom.Element)) {
-            array = array.getNextSibling();
-        }
-        assertThat(array.getNodeName()).isEqualTo("array");
-        assertThat(array.getTextContent()).contains("CFBundleURLSchemes").contains("peernexus")
-                .contains("PeerNexus share link");
-        assertThat(document.getDocumentElement().getNodeName()).isEqualTo("plist");
+    void theDesktopAppDeclaresThePeernexusAndMagnetSchemesAndTorrentFilesForEverySystem() throws Exception {
+        java.util.Map<String, Object> config = tauriConfig();
+
+        Object schemes = map(map(map(config.get("plugins")).get("deep-link")).get("desktop")).get("schemes");
+        assertThat(list(schemes)).containsExactlyInAnyOrder("peernexus", "magnet");
+        java.util.Map<String, Object> association = map(list(map(config.get("bundle")).get("fileAssociations")).get(0));
+        assertThat(list(association.get("ext"))).containsExactly("torrent");
+        assertThat(association.get("mimeType")).isEqualTo("application/x-bittorrent");
     }
 
     @Test
-    void theMacosPlistKeepsEveryWordJpackageReplacesAndTheBuildUsesIt() throws Exception {
-        String plist = read("macos/Info.plist");
+    void theInstallersCarryTheEngineTheInterfaceAndTheToolsAndBuildEveryFormat() throws Exception {
+        java.util.Map<String, Object> bundle = map(tauriConfig().get("bundle"));
 
-        assertThat(plist).contains("DEPLOY_LAUNCHER_NAME", "DEPLOY_BUNDLE_IDENTIFIER", "DEPLOY_BUNDLE_NAME",
-                "DEPLOY_BUNDLE_SHORT_VERSION", "DEPLOY_BUNDLE_CFBUNDLE_VERSION", "DEPLOY_ICON_FILE");
-        assertThat(read("build-installer.sh")).contains("macos/Info.plist").contains("--resource-dir");
+        assertThat(bundle.get("active")).isEqualTo(Boolean.TRUE);
+        assertThat(list(bundle.get("targets"))).contains("nsis", "msi", "dmg", "deb", "rpm", "appimage");
+        assertThat(list(bundle.get("externalBin"))).containsExactly("binaries/peernexus");
+        assertThat(map(bundle.get("resources"))).containsKeys("tools", "../ui/dist");
+        assertThat(Files.readString(Path.of(".github", "workflows", "installers.yml")))
+                .contains("fetch-tools.sh", "tauri", "installer-");
     }
 
     @Test
     void theReadmeInPackagingSaysHowEachOneIsInstalled() throws Exception {
         String readme = read("README.md");
 
-        assertThat(readme).contains("reg import").contains("update-desktop-database").contains("jpackage");
+        assertThat(readme).contains("reg import").contains("update-desktop-database").contains("Tauri");
     }
 }

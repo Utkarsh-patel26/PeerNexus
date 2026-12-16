@@ -1,7 +1,11 @@
 # =============================================================================
-# Installers for every system, plus the check that the .deb installs in a clean Ubuntu. Called by the release
-# (release.yml, on a version tag) and by the dry run (installers-dry-run.yml), so that the same jobs are tried on every
-# change to the packaging before a release depends on them.
+# Installers for every system, built with Tauri around the native engine (the sidecar), plus the check that the .deb
+# installs in a clean Ubuntu. Called by the release (release.yml, on a version tag) and by the dry run
+# (installers-dry-run.yml), so that the same jobs are tried on every change to the packaging before a release depends
+# on them.
+#   Windows: .exe (NSIS, per user) and .msi   macOS: .dmg for Apple silicon and for Intel   Linux: .deb, .rpm, .AppImage
+# Each carries: the native engine, the interface, mpv (Windows, macOS) and FFmpeg (where one is pinned in
+# packaging/ffmpeg-sources.txt), the peernexus:// and magnet: link schemes and .torrent files, one running copy, a tray.
 # =============================================================================
 
 name: Installers
@@ -17,98 +21,148 @@ on:
 permissions:
   contents: read
 
-env:
-  JAVA_VERSION: "21"
-
 jobs:
   installers:
     name: Installer (${{ matrix.label }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, label: linux, pattern: "installers/*.deb\ninstallers/*.rpm" }
-          - { os: windows-latest, label: windows, pattern: "installers/*.msi" }
-          - { os: macos-latest, label: macos, pattern: "installers/*.dmg" }
-          - { os: macos-13, label: macos-intel, pattern: "installers/*.dmg" }
+          - { os: ubuntu-latest, label: linux, triple: x86_64-unknown-linux-gnu, exe: peernexus, bundles: "deb,rpm,appimage", pattern: "installers/*.deb\ninstallers/*.rpm\ninstallers/*.AppImage" }
+          - { os: windows-latest, label: windows, triple: x86_64-pc-windows-msvc, exe: peernexus.exe, bundles: "nsis,msi", pattern: "installers/*.exe\ninstallers/*.msi" }
+          - { os: macos-latest, label: macos, triple: aarch64-apple-darwin, exe: peernexus, bundles: "dmg", pattern: "installers/*.dmg" }
+          - { os: macos-13, label: macos-intel, triple: x86_64-apple-darwin, exe: peernexus, bundles: "dmg", pattern: "installers/*.dmg" }
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up JDK ${{ env.JAVA_VERSION }}
-        uses: actions/setup-java@v4
+      - name: Set up GraalVM
+        uses: graalvm/setup-graalvm@v1
         with:
-          distribution: temurin
-          java-version: ${{ env.JAVA_VERSION }}
+          java-version: "21"
+          distribution: graalvm-community
+          github-token: ${{ secrets.GITHUB_TOKEN }}
           cache: maven
 
-      - name: Install rpm tools
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: The libraries the Linux packages are built with
         if: matrix.label == 'linux'
-        run: sudo apt-get update && sudo apt-get install -y rpm fakeroot
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libsoup-3.0-dev libayatana-appindicator3-dev patchelf rpm fakeroot libfuse2 xdg-utils
 
       - name: Set Maven version
         shell: bash
         run: mvn versions:set -DnewVersion=${{ inputs.version }} -B -q
-
-      # The tests run once, on Linux (CI, and the release's build job). The jar is built again here; these steps only
-      # compile and package it. (Some tests need loopback addresses such as 127.0.0.2 that macOS does not have, so the
-      # suite is not run on every system.)
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
 
       - name: Build the interface
         shell: bash
         working-directory: ui
         run: npm ci && npm run build
 
-      - name: Build the jar for this system
+      # The tests run once, on Linux (CI, and the release's build job). Here the classes are compiled and turned into the
+      # native engine that goes in the installer as the sidecar.
+      - name: Compile the classes
         shell: bash
-        run: mvn -B clean compile jar:jar shade:shade
+        run: mvn -B -q compile
 
-      - name: Put the release relays into the jar
+      - name: Put the release relays into the engine
         shell: bash
         env:
           PEERNEXUS_RELAYS: ${{ vars.PEERNEXUS_RELAYS }}
         run: |
           if [ -n "$PEERNEXUS_RELAYS" ]; then
-            mkdir -p "$RUNNER_TEMP/rc"
-            printf '{"relays": %s}\n' "$PEERNEXUS_RELAYS" > "$RUNNER_TEMP/rc/release-config.json"
-            jar uf target/peernexus.jar -C "$RUNNER_TEMP/rc" release-config.json
+            printf '{"relays": %s}\n' "$PEERNEXUS_RELAYS" > target/classes/release-config.json
           fi
 
-      - name: Build the installer
+      - name: Build the native engine
         shell: bash
-        run: bash packaging/build-installer.sh "${{ inputs.version }}" installers
+        run: |
+          mvn -B -q dependency:build-classpath -Dmdep.outputFile=native-cp.txt -Dmdep.includeScope=runtime
+          CP=$(python - <<'PY'
+          import os
+          jars = [p for p in open("native-cp.txt").read().strip().split(os.pathsep) if "javafx" not in p.lower()]
+          print(os.pathsep.join(["target/classes"] + jars))
+          PY
+          )
+          sh scripts/native/build.sh "$CP" native-out
+          mkdir -p src-tauri/binaries
+          cp "native-out/${{ matrix.exe }}" "src-tauri/binaries/peernexus-${{ matrix.triple }}${{ matrix.label == 'windows' && '.exe' || '' }}"
 
-      - name: Check that the macOS app names peernexus:// in its Info.plist
+      - name: Fetch mpv and FFmpeg (pinned, checked against their sha256)
+        shell: bash
+        run: bash packaging/fetch-tools.sh src-tauri/tools
+
+      - name: Build the installers
+        shell: bash
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+          NO_STRIP: "true"
+        run: |
+          version="${{ inputs.version }}"
+          numeric="${version%%-*}"   # the .msi and macOS want numbers only
+          npx --yes @tauri-apps/cli@2 build --bundles ${{ matrix.bundles }} --config "{\"version\":\"$numeric\"}"
+          mkdir -p installers
+          find src-tauri/target/release/bundle -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.dmg' -o -name '*.msi' -o -name '*-setup.exe' \) -exec cp -v {} installers/ \;
+          ls -la installers
+
+      - name: Check the macOS app (link schemes, .torrent, the engine and the tools inside)
         if: startsWith(matrix.label, 'macos')
         shell: bash
         run: |
           dmg="$(ls installers/*.dmg | head -1)"
           mount_point="$(mktemp -d)"
           hdiutil attach "$dmg" -mountpoint "$mount_point" -nobrowse -quiet
-          plist="$mount_point/PeerNexus.app/Contents/Info.plist"
-          plutil -lint "$plist"
-          plutil -p "$plist" | tee "$RUNNER_TEMP/plist.txt"
+          app="$(ls -d "$mount_point"/*.app | head -1)"
+          plutil -p "$app/Contents/Info.plist" | tee "$RUNNER_TEMP/plist.txt"
           grep -q 'CFBundleURLTypes' "$RUNNER_TEMP/plist.txt"
           grep -q 'peernexus' "$RUNNER_TEMP/plist.txt"
-          if grep -q 'DEPLOY_' "$RUNNER_TEMP/plist.txt"; then echo "jpackage left a DEPLOY_ word in the plist" >&2; exit 1; fi
+          grep -q 'magnet' "$RUNNER_TEMP/plist.txt"
+          grep -qi 'torrent' "$RUNNER_TEMP/plist.txt"
+          "$app/Contents/MacOS/peernexus" --version | tee "$RUNNER_TEMP/version.txt"
+          grep -q '^PeerNexus' "$RUNNER_TEMP/version.txt"
+          test -f "$app/Contents/Resources/ui/index.html"
+          test -x "$app/Contents/Resources/tools/mpv/mpv.app/Contents/MacOS/mpv"
           hdiutil detach "$mount_point" -quiet
 
-      - name: Install the .msi and run the program
+      - name: Install the Windows setup and check what it put there
         if: matrix.label == 'windows'
         shell: pwsh
         run: |
-          $msi = Get-ChildItem installers/*.msi | Select-Object -First 1
-          $install = Start-Process msiexec.exe -ArgumentList "/i `"$($msi.FullName)`" /qn /norestart" -Wait -PassThru
-          if ($install.ExitCode -ne 0) { throw "msiexec exited with $($install.ExitCode)" }
-          $exe = Get-ChildItem "$env:LOCALAPPDATA\PeerNexus", "$env:ProgramFiles\PeerNexus" -Filter PeerNexus.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $exe) { throw "PeerNexus.exe was not installed" }
-          Start-Process $exe.FullName -ArgumentList "--version" -Wait -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP\version.txt"
-          Get-Content "$env:RUNNER_TEMP\version.txt"
-          if (-not (Select-String -Path "$env:RUNNER_TEMP\version.txt" -Pattern "PeerNexus|jtorrent|[0-9]+\.[0-9]+")) { throw "no version printed" }
+          $setup = Get-ChildItem installers/*-setup.exe | Select-Object -First 1
+          $install = Start-Process $setup.FullName -ArgumentList "/S" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "the setup exited with $($install.ExitCode)" }
+          $dir = Get-ChildItem "$env:LOCALAPPDATA\PeerNexus", "$env:ProgramFiles\PeerNexus" -Directory -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $dir) { $dir = Get-Item "$env:LOCALAPPDATA\PeerNexus" }
+          Get-ChildItem $dir.FullName -Recurse -File | Select-Object -First 40 -ExpandProperty FullName
+          $engine = Get-ChildItem $dir.FullName -Filter peernexus.exe -Recurse | Select-Object -First 1
+          if (-not $engine) { throw "the engine (peernexus.exe) was not installed" }
+          $out = & $engine.FullName --version
+          Write-Host $out
+          if ($out -notmatch "^PeerNexus") { throw "the engine printed no version" }
+          if (-not (Get-ChildItem $dir.FullName -Filter index.html -Recurse | Select-Object -First 1)) { throw "the interface was not installed" }
+          if (-not (Get-ChildItem $dir.FullName -Filter ffmpeg.exe -Recurse | Select-Object -First 1)) { throw "FFmpeg was not installed" }
+          if (-not (Get-ChildItem $dir.FullName -Filter mpv.exe -Recurse | Select-Object -First 1)) { throw "mpv was not installed" }
+          $key = "HKCU:\Software\Classes\peernexus"
+          if (-not (Test-Path $key)) { throw "the peernexus:// scheme was not registered by the setup" }
+          reg query HKCU\Software\Classes\peernexus\shell\open\command /ve
 
       - name: Upload the installer
         uses: actions/upload-artifact@v4

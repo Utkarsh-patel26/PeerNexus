@@ -1,33 +1,47 @@
-# Installers and opening peernexus:// links
+# Installers and opening links
 
-A release tag (`v*`) builds, on each system, an installer that carries its own Java runtime:
+A release tag (`v*`) builds, on each system, an installer made with Tauri: a window (the system's web view) around the
+interface, with the native engine (`peernexus`, GraalVM) beside it as a sidecar. No Java is installed or needed.
 
-| System | File | Link and file registration |
+| System | Files | What they register |
 |---|---|---|
-| Linux | `.deb`, `.rpm` | the desktop entry names `peernexus://`, `magnet:` links and `.torrent` files (`linux/jpackage.desktop`); the CI job installs the `.deb` in a clean Ubuntu container and checks `--version` and that the system's desktop database maps `peernexus://` to the entry (`verify-deb.sh`) |
-| Windows | `.msi` (per user, no admin rights) | the application writes the keys under `HKEY_CURRENT_USER\Software\Classes\peernexus` each time it starts (`UriSchemeRegistrar`; no administrator rights), so a link works after the first start; `windows/peernexus-uri-scheme.reg` does the same by hand |
-| macOS (Apple silicon: `-arm64.dmg`, Intel: `-x86_64.dmg`; each bundles an mpv of its architecture) | `.dmg` (unsigned) | the app bundle's `Info.plist` names the scheme (`CFBundleURLTypes`, from `macos/Info.plist` through jpackage's resource dir), and the running application takes the link from the system's open-URL event |
+| Windows | `PeerNexus_<version>_x64-setup.exe` (NSIS, per user, no admin rights) and `.msi` | `peernexus://` and `magnet:` links and `.torrent` files |
+| macOS (Apple silicon and Intel, one `.dmg` each) | `.dmg` (unsigned) | the same, in the app's `Info.plist` (`CFBundleURLTypes`, document types) |
+| Linux | `.deb`, `.rpm`, `.AppImage` | the same, in the desktop entry (`x-scheme-handler/peernexus`, `x-scheme-handler/magnet`, `application/x-bittorrent`) |
 
-`packaging/build-installer.sh <version>` builds the installer for the system it runs on from `target/peernexus.jar`
-(the installer carries the built interface in a `ui` folder next to the program). The installers are **not code-signed**: Windows SmartScreen and
-macOS Gatekeeper will warn on first start until you sign them with your own certificates.
+What each carries (and what the build checks, `.github/workflows/installers.yml`):
+
+* the engine (sidecar) and the interface (`ui` folder);
+* mpv: Windows and macOS (pinned in `mpv-sources.txt`, checked against its sha256); the Linux packages depend on the
+  system's `mpv` instead (no pinned build for Linux);
+* FFmpeg: where one is pinned in `ffmpeg-sources.txt` (Windows, Linux, macOS Intel). **Apple silicon has none bundled yet**:
+  the app then finds an FFmpeg on the PATH (Homebrew) or in `PEERNEXUS_FFMPEG`; it is only needed to share a film that the
+  browser cannot play itself;
+* one running copy: starting the app again (or clicking a link) hands the link to the open one and brings its window forward;
+* a tray icon: closing the window leaves the app running (downloads and seeding go on), the tray menu has Open and Quit.
+
+`packaging/fetch-tools.sh src-tauri/tools` fetches mpv and FFmpeg for the system it runs on; `extract_member.py` takes the
+program out of the archive. mpv and FFmpeg stay separate programs in their own folders (GPL): PeerNexus never links them.
+The installers are **not code-signed**: Windows SmartScreen and macOS Gatekeeper warn on first start until you sign them
+with your own certificates.
 
 ## One running application
 
 Opening a link while PeerNexus is already running does not start a second copy: the new start finds the running one
-through `instance.lock` in the state folder (a loopback port and a random token only the current user can read) and
-hands it the link, which then opens in the existing window. With nothing running the link is downloaded by the command
-line (`peernexus get <link>`).
+(the shell's single-instance check, and the engine's `instance.lock` in the state folder: a loopback port and a random
+token only the current user can read) and hands it the link, which then shows in the open window. With nothing running
+the link is downloaded by the command line (`peernexus get <link>`).
 
-## Registering the link scheme by hand
+## Registering the link scheme by hand (a jar, or a build folder)
 
 | System | File | Install |
 |---|---|---|
 | Windows | `windows/peernexus-uri-scheme.reg` | Edit the path to `PeerNexus.exe`, then `reg import peernexus-uri-scheme.reg` (current user, no admin rights) |
-| Linux (jar only, no installer) | `linux/peernexus.desktop` | Copy to `~/.local/share/applications/`, then `update-desktop-database ~/.local/share/applications` |
-| macOS | `macos/Info.plist` | Already in the `.dmg`'s app. For another build, put this file in jpackage's `--resource-dir`; its `DEPLOY_` words are filled in by jpackage |
+| Linux (no installer) | `linux/peernexus.desktop` | Copy to `~/.local/share/applications/`, then `update-desktop-database ~/.local/share/applications` |
+| macOS | | Drag the app from the `.dmg`; Launch Services reads the schemes from the bundle |
 
-A link can always be pasted into the application (Open Link) or given to `peernexus get`.
+A link can always be pasted into the application (Open Link) or given to `peernexus get`. (The Tauri bundles are the way to
+install; the by-hand files are for running the jar.)
 
 ## Checking by hand that a click opens PeerNexus
 

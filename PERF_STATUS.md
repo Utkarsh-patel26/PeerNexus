@@ -97,7 +97,7 @@ What the profile (JFR, `docs/bench/runs/native-1`, `native-2`) showed and what w
 * **The JIT compiler was the largest user of CPU** (the C2 threads together used more than all piece hashing, block
   writing and the network). The native image has no JIT; for `java -jar` and the installer the lean flags
   `-XX:TieredStopAtLevel=1 -XX:+UseSerialGC -Xss512k -Xmx256m` (the removed jlink fallback used them too) cut CPU from 31 to 23 % and the
-  peak memory from 362 to 169 MB at the same rate. `packaging/build-installer.sh` now passes them.
+  peak memory from 362 to 169 MB at the same rate. (the jpackage installer that passed them is replaced by the Tauri bundles; the native engine has no JIT, so nothing needs them there.)
 * **Finding peers**: the DHT routers were asked one after the other, so a dead router at the front of the list cost its
   whole 2 s timeout, and the names were resolved one after the other too. Both are now parallel; the bootstrap waits up to
   500 ms after the first answer for the others (without that grace, a routing table of one node gave lookups that found
