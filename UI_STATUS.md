@@ -22,6 +22,17 @@ The new interface replaces the JavaFX one: Tauri v2 shell, Svelte 5 + TypeScript
 | R1 delete the JavaFX application, its tests and dependencies | ✅ | `gui/` (41 classes), its 24 tests, `JavaFxMediaBackend`, `FallbackPlayer`, the JavaFX and TestFX/Monocle dependencies and the `closeToTray` setting are gone. The presenters that the REST API uses moved to `app/`; the player is mpv only (no mpv: a message that says what to install) |
 | R2 `Main` without JavaFX; one entry point | ✅ | `Main` is the only entry point (`DaemonMain` is gone; the native build uses `Main`). No command, or `serve`: the server with the interface; a bare start serves this computer only and opens the browser. A clicked `peernexus://` or magnet link reaches the open page as the incoming-link prompt (or opens the page on it); `DaemonIsolationGuardTest` now guards the whole program against JavaFX |
 | R3 update README, installers, CI | ✅ | README rewritten for one program; the jar is `peernexus.jar`; installers build `ui/` and carry it in a `ui` folder; the CI e2e step runs the page against the jar. The Tauri shell is U5 |
+| R4 check and report | ✅ | `mvn dependency:analyze`: no unused or undeclared dependency except the two JUnit aggregator artifacts (declared `junit-jupiter`, used through `-api` and `-params`; the usual warning). `ReachabilityGuardTest` green (every production class reachable from `Main`). Frontend: knip clean (unused exports removed). The jpackage pipeline goes with Part I (Tauri bundles replace it) |
+
+### Before and after (Part R, from `e744c7e`, the commit before the JavaFX removal, to this branch)
+
+| | Before | After |
+|---|---|---|
+| Production classes / lines | 316 / 60,581 | 286 / 55,249 (-30 classes, -5,332 lines) |
+| Direct Maven dependencies | 12 | 6 |
+| Test classes / lines | 388 / 49,961 | 387 / 50,562 (the GUI tests went, the watch-party, speed and room tests came) |
+| Fat jar | 12.6 MB (`jtorrent-gui.jar`) | 1.85 MB (`peernexus.jar`) |
+| Native executable | none | 38 to 47 MB (`docs/native/baseline.json`) |
 
 ## Open decisions (U2)
 

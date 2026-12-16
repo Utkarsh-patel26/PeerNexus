@@ -12,8 +12,8 @@
   - [x] W6 polish (moderation, subtitles, ducking, reconnect restart; hand-off was already there; per-person playback permission NOT done, see WATCHPARTY_STATUS)
   - [x] cycle: full suite (2338 tests green on the second run), FAILURES.md, fixes, pushed as feat/next-w, PR #16
 - [x] Part S: speed (native qBittorrent comparison, profile, fixes, HOW-TO-COMPARE)
-- [ ] Part L: lightweight (native budgets, desktop-app measurement in CI)
-- [ ] Part R: dead code (reachability, dependency:analyze, frontend exports, report)
+- [~] Part L: lightweight (native budgets, desktop-app measurement in CI)
+- [x] Part R: dead code (reachability, dependency:analyze, frontend exports, report)
 - [ ] Part I: installable app (Tauri bundles with sidecar, mpv, FFmpeg, deep links, single instance, tray)
 - [ ] Part U: UI polish
 - [ ] Backlog 1-6
