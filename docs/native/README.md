@@ -35,17 +35,16 @@ build time in `build.sh`.
 
 ## Measured (Linux, build in the GraalVM 21 container, run in a plain Linux container, 16 cores)
 
-| | Native executable | jlink + tuned JVM (fallback) | JVM (`java -jar`, 512 MB heap) | Budget |
+| | Native executable | JVM (`java -jar`, 512 MB heap) | JVM, lean flags (`-Xmx256m -XX:TieredStopAtLevel=1 -XX:+UseSerialGC`) | Budget |
 |---|---|---|---|---|
-| Start to open port | 14 ms | 697 ms | about 1.5 s | 300 ms |
-| Idle resident memory | 23 MB | 53.9 MB | about 150 MB | 50 MB |
-| One download from 200 seeders, peak | 99.7 MB | 149.9 MB | not measured | 150 MB |
-| Real download (Ubuntu ISO, 90 s), peak | 69.7 MB at 9.9 MB/s | not measured | 275 to 380 MB at 9.6 MB/s | |
-| File size | 38 MB | 99 MB runtime + 2 MB | 90 MB jar + JRE | |
+| Start to open port | 14 ms | about 1.5 s | about 1.5 s | 300 ms |
+| Idle resident memory | 23 MB | about 150 MB | not measured | 50 MB |
+| One download from 200 seeders, peak | 99.7 MB | not measured | not measured | 150 MB |
+| Real download (Ubuntu ISO, 90 s), peak | 69.7 MB at 9.9 MB/s | 362 MB at 9.2 MB/s, CPU 31 % | 169 MB at 9.2 MB/s, CPU 23 % | |
+| File size | 38 MB | 90 MB jar + JRE | same | |
 
-The jlink fallback (`scripts/native/jlink.sh`) is for a platform where the native build does not work: it misses the start
-and idle budgets, and only just keeps under the 200-seeder one. The JVM figures are from the earlier benchmark runs
-(`docs/bench/results.md`), not from this check.
+There is no jlink fallback any more: the native build works on all three systems in CI, so it was removed (Part L). The JVM figures are from `docs/bench/runs/native-2` and `native-4-c1` (120 s, same
+link), not from this check.
 
 Where these numbers come from: `docs/bench/runs/native1` and `native2` (the Ubuntu ISO, 90 s each) and the output of
 `native_check.py` of the day. Run on one machine, one link, one day.

@@ -22,7 +22,7 @@ Written from the measurements, in the style of SHARE_STATUS.md. Legend: ✅ done
 | L2 native image + tracing-agent configs | ✅ | builds in 55 s, 38 MB; configs in `META-INF/native-image/`; idle 23 MB, 14 ms to open port, 200 seeders 99.7 MB, real ISO download 69.7 MB at 9.9 MB/s |
 | L3 CI native builds on Windows, macOS, Linux | ✅ | `native.yml`: CI run 49548386188 is green on Linux, macOS and Windows (budgets met; baselines recorded) |
 | L4 budgets and 20% regression | ✅ | `native_check.py` fails over budget and over baseline +20% (shown failing on tightened limits) |
-| L5 jlink fallback | ✅ | `jlink.sh`: 697 ms, 53.9 MB idle, 149.9 MB with 200 seeders: documented, not on budget |
+| L5 jlink fallback | removed | the native build is green on Linux, macOS and Windows in CI (`native.yml`), so there is no platform left that needs it; it missed the start and idle budgets (697 ms, 53.9 MB) and was never run in CI. Removed in Part L, with `scripts/native/jlink.sh` |
 
 ## Baseline (3 runs of 120 s, same torrent and link; the link's ceiling is about 9 to 10 MB/s)
 
@@ -96,7 +96,7 @@ What the profile (JFR, `docs/bench/runs/native-1`, `native-2`) showed and what w
   (`PieceManagerSelectionTest`). `isComplete` then showed up in the profile, but the Java samples are only a small part of the process:
 * **The JIT compiler was the largest user of CPU** (the C2 threads together used more than all piece hashing, block
   writing and the network). The native image has no JIT; for `java -jar` and the installer the lean flags
-  `-XX:TieredStopAtLevel=1 -XX:+UseSerialGC -Xss512k -Xmx256m` (the jlink fallback already used them) cut CPU from 31 to 23 % and the
+  `-XX:TieredStopAtLevel=1 -XX:+UseSerialGC -Xss512k -Xmx256m` (the removed jlink fallback used them too) cut CPU from 31 to 23 % and the
   peak memory from 362 to 169 MB at the same rate. `packaging/build-installer.sh` now passes them.
 * **Finding peers**: the DHT routers were asked one after the other, so a dead router at the front of the list cost its
   whole 2 s timeout, and the names were resolved one after the other too. Both are now parallel; the bootstrap waits up to
