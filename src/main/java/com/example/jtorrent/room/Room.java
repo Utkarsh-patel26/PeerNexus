@@ -873,7 +873,8 @@ public final class Room implements AutoCloseable {
     if (closed || leaving) {
       throw new RoomException("The room has been left");
     }
-    if (sendBucket.take(1) > 0 && type < FIRST_EXTENSION_TYPE) {
+    // only chat and reactions count against the limit; a call's signalling must not use up what chat may send
+    if (type < FIRST_EXTENSION_TYPE && sendBucket.take(1) > 0) {
       throw new RoomException("You are sending too fast; wait a moment");
     }
     if (host) {

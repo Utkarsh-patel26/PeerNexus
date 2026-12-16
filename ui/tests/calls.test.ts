@@ -13,9 +13,12 @@ class FakePC {
   onicecandidate: ((e: { candidate: unknown }) => void) | null = null; onnegotiationneeded: (() => void) | null = null;
   ontrack: ((e: { streams: FakeStream[]; track: FakeTrack }) => void) | null = null; onconnectionstatechange: (() => void) | null = null; oniceconnectionstatechange: (() => void) | null = null;
   added: FakeTrack[] = []; candidates: unknown[] = []; closed = false; offersMade = 0;
-  addTrack(track: FakeTrack) { this.added.push(track); queueMicrotask(() => { if (this.signalingState === 'stable') this.onnegotiationneeded?.(); }); return { track } as unknown as RTCRtpSender; }
+  /** Tracks that the last description already covers: a browser only asks to negotiate again for what it does not */
+  covered = new Set<string>();
+  addTrack(track: FakeTrack) { this.added.push(track); queueMicrotask(() => { if (this.signalingState === 'stable' && this.added.some((t) => !this.covered.has(t.id))) this.onnegotiationneeded?.(); }); return { track } as unknown as RTCRtpSender; }
   getSenders() { return []; } getTransceivers() { return []; }
   async setLocalDescription() {
+    for (const t of this.added) this.covered.add(t.id);
     if (this.signalingState === 'have-remote-offer') { this.localDescription = { type: 'answer', sdp: JSON.stringify(this.added.map((t) => t.id)) }; this.signalingState = 'stable'; this.connectionState = 'connected'; this.onconnectionstatechange?.(); }
     else { this.offersMade++; this.localDescription = { type: 'offer', sdp: JSON.stringify(this.added.map((t) => t.id)) }; this.signalingState = 'have-local-offer'; }
   }

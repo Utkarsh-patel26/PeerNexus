@@ -5,7 +5,7 @@
   - [x] STATE.md, QUEUE.md, NIGHT_LOG.md, prompts committed
   - [x] password check at construction/start, not only in main
   - [x] `peernexus password reset`
-- [ ] Part W: watch party
+- [~] Part W: watch party
   - [ ] W3 calls 2-4 (WebRTC in the web UI, signalling over the room channel, coturn)
   - [ ] W4 calls many (LiveKit SFU, simulcast, paging)
   - [ ] W5 per-person movie quality (FFmpeg publisher, hybrid mode)

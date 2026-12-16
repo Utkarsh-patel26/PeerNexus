@@ -211,6 +211,12 @@ jobs:
           PEERNEXUS_JAR: ${{ github.workspace }}/target/peernexus.jar
         run: npm ci && npm run build && npm run e2e
 
+      - name: A call between 3 and 4 browsers (fake cameras, real engines, a relay on the loopback)
+        working-directory: ui
+        env:
+          PEERNEXUS_JAR: ${{ github.workspace }}/target/peernexus.jar
+        run: PARTICIPANTS=3 npm run e2e:calls && PARTICIPANTS=4 npm run e2e:calls
+
       - name: Generate SBOM
         run: mvn cyclonedx:makeAggregateBom -B -q
 

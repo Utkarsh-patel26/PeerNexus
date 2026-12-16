@@ -1,0 +1,134 @@
+// A call between 3 or 4 people, each with their own daemon and their own headless Chromium with a fake camera and
+// microphone, meeting through a relay on the loopback. Checks that everyone sees everyone, that mute and camera-off are
+// seen by the others, that chat arrives, and that someone leaving disappears from the others' screens.
+// Needs PEERNEXUS_JAR and a built dist/. PARTICIPANTS (3 or 4, default 3). With TURN_ONLY=1 every browser is limited to
+// relayed candidates and the room's relay is given a TURN server (E2E_TURN_URL, E2E_TURN_SECRET): see docs/bench.
+import { spawn } from 'node:child_process';
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { chromium } from 'playwright-core';
+import { root } from './lib.mjs';
+
+const jar = process.env.PEERNEXUS_JAR;
+if (!jar || !existsSync(jar)) { console.error('PEERNEXUS_JAR must name the daemon jar'); process.exit(2); }
+const N = Number(process.env.PARTICIPANTS ?? 3);
+const BASE = Number(process.env.E2E_PORT ?? 19100);
+const TURN_ONLY = process.env.TURN_ONLY === '1';
+const NAMES = ['Ada', 'Bea', 'Cy', 'Dee'].slice(0, N);
+const PASSWORD = 'calls e2e pw';
+const work = mkdtempSync(join(tmpdir(), 'peernexus-calls-'));
+const procs = [];
+let failed = 0;
+const check = (ok, what) => { if (!ok) failed++; console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const relayArgs = ['-cp', jar, 'com.example.jtorrent.relay.RelayMain', '--bind', '127.0.0.1', '--tcp-port', String(BASE + 90), '--udp-port', String(BASE + 90), '--http-port', String(BASE + 91), '--ws-port', String(BASE + 92)];
+const relayEnv = { ...process.env, PEERNEXUS_RELAY_REGISTRATIONS_PER_IP_PER_MINUTE: '0', PEERNEXUS_RELAY_CONNECTS_PER_IP_PER_MINUTE: '0', PEERNEXUS_RELAY_MAX_SESSIONS_PER_NODE: '64' };
+if (TURN_ONLY) { relayEnv.PEERNEXUS_RELAY_TURN_URLS = process.env.E2E_TURN_URL; relayEnv.PEERNEXUS_RELAY_TURN_SECRET = process.env.E2E_TURN_SECRET; }
+procs.push(spawn('java', relayArgs, { stdio: 'ignore', env: relayEnv }));
+
+const daemons = NAMES.map((name, i) => {
+  const port = BASE + i * 10, dir = join(work, name);
+  mkdirSync(join(dir, 'state'), { recursive: true }); mkdirSync(join(dir, 'dl'));
+  const config = join(dir, 'config.json');
+  writeFileSync(config, JSON.stringify({ port: port + 5, listenAddress: '127.0.0.1', stateDirectory: join(dir, 'state'), downloadDirectory: join(dir, 'dl'), dhtEnabled: false, upnpEnabled: false, autoStart: false, streamPort: port + 2, sharedRoots: [dir], relays: [`ws://127.0.0.1:${BASE + 92}`] }));
+  const p = spawn('java', ['-jar', jar, 'serve', '--config', config, '--port', String(port), '--ws-port', String(port + 1), '--bind', '127.0.0.1', '--password', PASSWORD, '--ui-dir', join(root, 'dist')], { stdio: 'ignore' });
+  procs.push(p);
+  return { name, port, ws: port + 1, auth: 'Basic ' + Buffer.from(`admin:${PASSWORD}`).toString('base64') };
+});
+
+async function api(d, method, path, body) {
+  const res = await fetch(`http://127.0.0.1:${d.port}${path}`, { method, headers: { Authorization: d.auth, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  const json = await res.json();
+  if (!json.success) throw new Error(`${path}: ${json.error ?? res.status}`);
+  return json.data ?? json;
+}
+async function waitRelay() { for (let i = 0; i < 120; i++) { try { if ((await fetch(`http://127.0.0.1:${BASE + 91}/healthz`)).status === 200) return true; } catch { /* not yet */ } await sleep(500); } return false; }
+async function waitUp(d) { for (let i = 0; i < 120; i++) { try { if ((await fetch(`http://127.0.0.1:${d.port}/health`)).status === 200) return true; } catch { /* not yet */ } await sleep(500); } return false; }
+
+let browser;
+try {
+  check(await waitRelay(), 'the relay is up');
+  for (const d of daemons) check(await waitUp(d), `${d.name}'s daemon is up`);
+  const room = await api(daemons[0], 'POST', '/api/rooms', { name: 'Call night', displayName: NAMES[0] });
+  for (let i = 1; i < N; i++) {
+    // the relay link of a daemon that has only just started can take a moment; joining is retried like a person would
+    for (let attempt = 0; ; attempt++) {
+      try { await api(daemons[i], 'POST', '/api/rooms/join', { link: room.link, displayName: NAMES[i] }); break; }
+      catch (e) { if (attempt >= 10) throw e; console.log(`  ${NAMES[i]} could not join yet (${e.message}); trying again`); await sleep(1500); }
+    }
+  }
+  for (let i = 0; i < 40; i++) { const r = await api(daemons[0], 'GET', '/api/rooms'); if (r[0]?.members.filter((m) => m.present).length === N) break; await sleep(500); }
+  check((await api(daemons[0], 'GET', '/api/rooms'))[0].members.filter((m) => m.present).length === N, `all ${N} are in the room`);
+
+  const args = ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required'];
+  if (TURN_ONLY) args.push('--force-webrtc-ip-handling-policy=disable_non_proxied_udp');
+  browser = await chromium.launch({ channel: process.env.E2E_CHANNEL ?? 'msedge', headless: true, args }).catch(() => chromium.launch({ channel: 'chrome', headless: true, args }));
+  const pages = [];
+  for (const d of daemons) {
+    const ctx = await browser.newContext({ permissions: ['camera', 'microphone'], viewport: { width: 1280, height: 900 } });
+    const page = await ctx.newPage();
+    page.on('console', (m) => { if (['error', 'warning'].includes(m.type()) || (process.env.DEBUG_CALLS && m.type() === 'debug')) console.log(`  [${d.name}] console ${m.type()}: ${m.text()}`); });
+    page.on('pageerror', (e) => console.log(`  [${d.name}] page error: ${e.message}`));
+    await page.addInitScript((pw) => { localStorage.setItem('peernexus.setup', '1'); sessionStorage.setItem('peernexus.pw', pw); }, PASSWORD);
+    await page.goto(`http://127.0.0.1:${d.port}/?ws=${d.ws}#/party`);
+    await page.getByLabel('Engine password').fill(PASSWORD).then(() => page.getByRole('button', { name: 'Unlock' }).click()).catch(() => {});
+    await page.getByTestId('join-call').waitFor({ timeout: 30000 });
+    pages.push(page);
+  }
+  check(true, 'every browser shows the room with a Join the call button');
+  for (const page of pages) await page.getByTestId('join-call').click();
+
+  // everyone sees N-1 other tiles with live video (a video element with a playing stream of non-zero size)
+  async function allSeeAll(label) {
+    const deadline = Date.now() + 60000; let last = '';
+    while (Date.now() < deadline) {
+      const states = await Promise.all(pages.map((p) => p.evaluate(() => [...document.querySelectorAll('[data-testid=call-tile]')].map((t) => { const v = t.querySelector('video'); return { name: t.dataset.name, playing: !!v && v.videoWidth > 0 && !v.paused }; }))));
+      last = JSON.stringify(states.map((s) => s.map((t) => `${t.name}:${t.playing}`)));
+      if (states.every((s) => s.length === N && s.filter((t) => t.playing).length >= N)) return true;
+      await sleep(500);
+    }
+    console.log('  last state', last);
+    for (const [i, pg] of pages.entries()) console.log(`  ${NAMES[i]} tiles:`, JSON.stringify(await pg.evaluate(() => [...document.querySelectorAll('[data-testid=call-tile]')].map((t) => t.innerText.replace(/\s+/g, ' ') + ' | ' + t.dataset.detail))));
+    console.log('  panel:', (await pages[0].locator('[data-testid=join-call]').count()) ? await pages[0].locator('.panel, section').first().innerText().catch(() => '') : 'joined');
+    return false;
+  }
+  check(await allSeeAll('video'), `everyone sees everyone's live video (${N} people)`);
+
+  // mute and camera off are seen by the others
+  await pages[0].getByTestId('toggle-mic').click();
+  await pages[0].getByTestId('toggle-camera').click();
+  let seen = true;
+  for (let i = 1; i < N; i++) {
+    const tile = pages[i].locator(`[data-testid=call-tile][data-name="${NAMES[0]}"]`);
+    seen = seen && await tile.locator('[data-testid=flag-muted]').waitFor({ timeout: 15000 }).then(() => true, () => false);
+    seen = seen && await tile.locator('[data-testid=flag-camera-off]').waitFor({ timeout: 15000 }).then(() => true, () => false);
+  }
+  check(seen, `${NAMES[0]}'s mute and camera-off show on everyone else's screen`);
+
+  // chat still arrives while the call runs
+  await pages[1].getByRole('textbox', { name: 'Message' }).fill('hello from ' + NAMES[1]);
+  await pages[1].getByRole('textbox', { name: 'Message' }).press('Enter');
+  await sleep(2000);
+  let chatOk = true;
+  for (let i = 0; i < N; i++) {
+    const got = await pages[i].getByText('hello from ' + NAMES[1]).first().waitFor({ timeout: 15000 }).then(() => true, () => false);
+    if (!got) console.log(`  ${NAMES[i]} never saw the message; the chat list says:`, JSON.stringify(await pages[i].locator('ul.chat').innerText().catch(() => '(no list)')));
+    chatOk = chatOk && got;
+  }
+  check(chatOk, 'chat reaches everyone during the call');
+
+  // the last one leaves the call: the others lose that tile, the rest stay
+  await pages[N - 1].getByTestId('leave-call').click();
+  let gone = true;
+  for (let i = 0; i < N - 1; i++) gone = gone && await pages[i].waitForFunction((n) => ![...document.querySelectorAll('[data-testid=call-tile]')].some((t) => t.dataset.name === n), NAMES[N - 1], { timeout: 15000 }).then(() => true, () => false);
+  check(gone, `${NAMES[N - 1]} disappears from the others after leaving the call`);
+} catch (e) {
+  failed++; console.log('FAIL ' + (e.stack ?? e));
+} finally {
+  await browser?.close().catch(() => {});
+  for (const p of procs) p.kill();
+}
+console.log(failed ? `${failed} check(s) failed` : 'all checks passed');
+process.exit(failed ? 1 : 0);

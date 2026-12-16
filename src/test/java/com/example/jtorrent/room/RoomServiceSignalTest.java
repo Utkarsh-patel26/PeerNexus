@@ -104,6 +104,23 @@ class RoomServiceSignalTest {
     }
 
     @Test
+    void aBurstOfSignalsDoesNotUseUpWhatChatMaySend() throws Exception {
+        RoomHarness.Node a = harness.node("Ada");
+        RoomHarness.Node b = harness.node("Bea");
+        RoomService sa = service(a);
+        RoomService sb = service(b);
+        Room room = sa.create("Party", "Ada");
+        sb.join(room.link().https(), "Bea");
+        Awaitility.await().atMost(RoomHarness.WAIT).until(() -> room.members().size() == 2);
+
+        for (int i = 0; i < 60; i++) {
+            sb.signal(room.id(), nodeId(a), "burst " + i);
+        }
+
+        sb.room(room.id()).orElseThrow().say("still able to talk");
+    }
+
+    @Test
     void aSignalForARoomThatIsNotJoinedIsAnError() throws Exception {
         RoomService sa = service(harness.node("Ada"));
 

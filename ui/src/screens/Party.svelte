@@ -3,6 +3,7 @@
   import Chip from '../lib/components/Chip.svelte';
   import Hero from '../lib/components/Hero.svelte';
   import Icon from '../lib/components/Icon.svelte';
+  import CallPanel from '../lib/components/CallPanel.svelte';
   import { app } from '../lib/store.svelte';
   import { clock } from '../lib/fmt';
   import type { Room } from '../lib/engine/types';
@@ -75,6 +76,7 @@
           </div>
         {/each}
       </div>
+      <CallPanel {room} />
       <Panel title="Now playing">
         {#if watch}
           <div class="row spread wrap"><span class="tname grow">{String(watch.title ?? watch.file ?? 'Attached video')}</span><span class="mono">{clock(watch.positionMs)}</span></div>

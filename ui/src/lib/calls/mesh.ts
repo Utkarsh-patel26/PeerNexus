@@ -7,6 +7,8 @@ export interface PeerView {
   id: string; name: string; stream: MediaStream | null;
   muted: boolean; cameraOff: boolean; connection: RTCPeerConnectionState | 'new';
   quality: Quality; speaking: boolean; rttMs: number | null;
+  /** For the tooltip: where the negotiation stands */
+  detail: string;
 }
 
 export interface MeshOptions {
@@ -22,6 +24,8 @@ interface Link {
   batcher: CandidateBatcher; early: RTCIceCandidateInit[]; view: PeerView;
   /** The tracks added for the peer, so that they can be swapped when a device changes. */
   senders: RTCRtpSender[];
+  /** Whether our tracks are on this connection yet */
+  attached: boolean;
 }
 
 /**
@@ -96,12 +100,13 @@ export class CallMesh {
     if (link.ignoreOffer) return;
     try {
       await pc.setRemoteDescription(description);
+      if (description.type === 'offer' && !link.attached) this.attachTracks(link);
       for (const c of link.early.splice(0)) await pc.addIceCandidate(c).catch(() => {});
       if (description.type === 'offer') {
         await pc.setLocalDescription();
         this.signaller.send(link.view.id, { k: 'desc', description: { type: pc.localDescription!.type, sdp: pc.localDescription!.sdp } });
       }
-    } catch { /* a description that cannot be applied ends this attempt; the next negotiation starts afresh */ }
+    } catch (e) { console.warn(`call: could not apply ${description.type} from ${link.view.id.slice(0, 6)}: ${(e as Error).message}`); }
   }
 
   private async onCandidates(link: Link, candidates: RTCIceCandidateInit[]) {
@@ -117,9 +122,9 @@ export class CallMesh {
     if (known) return known;
     const config: RTCConfiguration = { iceServers: this.options.iceServers ?? [] };
     const pc = this.options.createPeer ? this.options.createPeer(config) : new RTCPeerConnection(config);
-    const view: PeerView = { id, name: id.slice(0, 6), stream: null, muted: false, cameraOff: false, connection: 'new', quality: 'unknown', speaking: false, rttMs: null };
+    const view: PeerView = { id, name: id.slice(0, 6), stream: null, muted: false, cameraOff: false, connection: 'new', quality: 'unknown', speaking: false, rttMs: null, detail: '' };
     const link: Link = {
-      pc, polite: isPolite(this.me, id), makingOffer: false, ignoreOffer: false, early: [], view, senders: [],
+      pc, polite: isPolite(this.me, id), makingOffer: false, ignoreOffer: false, early: [], view, senders: [], attached: false,
       batcher: new CandidateBatcher((candidates) => this.signaller.send(id, { k: 'cand', candidates }), this.options.batchMs ?? 80)
     };
     this.links.set(id, link);
@@ -130,19 +135,26 @@ export class CallMesh {
         link.makingOffer = true;
         await pc.setLocalDescription();
         this.signaller.send(id, { k: 'desc', description: { type: pc.localDescription!.type, sdp: pc.localDescription!.sdp } });
-      } catch { /* the next change of tracks tries again */ } finally { link.makingOffer = false; }
+      } catch (e) { console.warn(`call: could not offer to ${id.slice(0, 6)}: ${(e as Error).message}`); } finally { link.makingOffer = false; }
     };
     pc.ontrack = ({ streams, track }) => {
       view.stream = streams[0] ?? view.stream ?? new MediaStream([track]);
       this.changed();
     };
-    pc.onconnectionstatechange = () => { view.connection = pc.connectionState; this.changed(); };
-    pc.oniceconnectionstatechange = () => { if (pc.iceConnectionState === 'failed') pc.restartIce?.(); };
-    this.attachTracks(link);
+    const detail = () => { view.detail = `signaling ${pc.signalingState}, ice ${pc.iceConnectionState}, gathering ${pc.iceGatheringState}`; this.changed(); };
+    pc.onconnectionstatechange = () => { view.connection = pc.connectionState; detail(); };
+    pc.onsignalingstatechange = detail;
+    pc.onicegatheringstatechange = detail;
+    pc.oniceconnectionstatechange = () => { if (pc.iceConnectionState === 'failed') pc.restartIce?.(); detail(); };
+    // The first offer always comes from the impolite side, so that two members who meet never offer at once (which
+    // browsers resolve by rolling back, and which left some connections without candidates). The polite side adds its
+    // own tracks when that offer arrives, onto the connections the offer made.
+    if (!link.polite) this.attachTracks(link);
     return link;
   }
 
   private attachTracks(link: Link) {
+    link.attached = true;
     if (!this.local) {
       // listen only: still ask for what the other sends
       if (!link.pc.getTransceivers?.().length) { link.pc.addTransceiver?.('audio', { direction: 'recvonly' }); link.pc.addTransceiver?.('video', { direction: 'recvonly' }); }
@@ -153,7 +165,7 @@ export class CallMesh {
 
   /** Make links to everyone already known (used after joining with a hello from them). */
   private apply() {
-    for (const link of this.links.values()) this.attachTracks(link);
+    for (const link of this.links.values()) if (!link.polite) this.attachTracks(link);
   }
 
   setMuted(muted: boolean) {
@@ -208,7 +220,7 @@ export class CallMesh {
     const link = this.links.get(id);
     if (!link) return;
     link.batcher.stop();
-    link.pc.onicecandidate = link.pc.onnegotiationneeded = link.pc.ontrack = link.pc.onconnectionstatechange = null;
+    link.pc.onicecandidate = link.pc.onnegotiationneeded = link.pc.ontrack = link.pc.onconnectionstatechange = link.pc.onsignalingstatechange = link.pc.onicegatheringstatechange = link.pc.oniceconnectionstatechange = null;
     link.pc.close();
     this.links.delete(id);
     this.peers.delete(id);
