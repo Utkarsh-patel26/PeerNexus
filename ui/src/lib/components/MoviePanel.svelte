@@ -3,6 +3,7 @@
   import Icon from './Icon.svelte';
   import { calls } from '../calls/calls.svelte';
   import { hostMovie } from '../calls/movie.svelte';
+  import { easeVolume, othersSpeaking, targetVolume } from '../calls/duck';
   import type { Room } from '../engine/types';
 
   let { room }: { room: Room } = $props();
@@ -12,6 +13,22 @@
   let viewer: HTMLVideoElement | undefined = $state();
   let hostSlot: HTMLDivElement | undefined = $state();
   let stats = $state('');
+  let subsOn = $state(true);
+  let subsPath = $state('');
+  let volume = $state(1);
+  let ducking = $state(true);
+  let playing = $state(1);
+  const talking = $derived(othersSpeaking(calls.speaking, calls.localSpeaking, calls.server?.movieFrom ?? null));
+  // the movie slides down while somebody talks and back up after
+  $effect(() => {
+    const want = targetVolume(volume, talking, ducking);
+    const timer = setInterval(() => {
+      playing = easeVolume(playing, want);
+      if (viewer) viewer.volume = playing;
+      if (playing === want) clearInterval(timer);
+    }, 50);
+    return () => clearInterval(timer);
+  });
   const sharedByMe = $derived(hostMovie.sharing || hostMovie.busy);
   const theirs = $derived(calls.movie && !sharedByMe ? calls.movie : null);
 
@@ -53,9 +70,10 @@
         {#if !calls.inCall}<p class="muted" style="margin:0">Join the call first.</p>{/if}
       {:else}
         <div class="row spread wrap"><span class="tname grow" data-testid="movie-title">{hostMovie.title}</span>{#if hostMovie.transcoded}<span class="muted">made playable by FFmpeg</span>{/if}</div>
-        <div bind:this={hostSlot}></div>
+        <div class="stage"><div bind:this={hostSlot}></div>{#if hostMovie.cue}<div class="cue" data-testid="host-cue">{hostMovie.cue}</div>{/if}</div>
         <div class="row wrap">
           {#if hostMovie.transcoded}<input class="input" aria-label="Jump to" placeholder="m:ss" bind:value={jump} /><button class="btn" onclick={() => { const s = seconds(jump); if (!Number.isNaN(s)) void hostMovie.jump(s); }}>Jump</button>{/if}
+          <input class="input" aria-label="Subtitle file" data-testid="subs-path" placeholder="a .srt or .vtt file in your folders" bind:value={subsPath} /><button class="btn" data-testid="subs-use" disabled={!subsPath.trim()} onclick={() => hostMovie.setSubtitles(subsPath.trim())}>Use subtitles</button>
           <button class="btn" data-testid="movie-stop" onclick={() => hostMovie.stop()}>Stop sending</button>
         </div>
       {/if}
@@ -68,7 +86,12 @@
         <label class="row"><input type="checkbox" data-testid="movie-watch" checked={calls.watching} onchange={(e) => calls.setWatching(e.currentTarget.checked)} /> Watch the stream (leave off to play your own copy)</label>
         {#if calls.watching}
           <!-- svelte-ignore a11y_media_has_caption -->
-          <video bind:this={viewer} data-testid="movie-view" autoplay playsinline class="movie-view"></video>
+          <div class="stage">
+          <video bind:this={viewer} data-testid="movie-view" data-volume={playing.toFixed(2)} autoplay playsinline class="movie-view"></video>
+          {#if subsOn && calls.cue}<div class="cue" data-testid="movie-cue">{calls.cue}</div>{/if}
+          </div>
+          <div class="row wrap"><label for="mv" class="muted">Volume</label><input id="mv" type="range" min="0" max="1" step="0.05" data-testid="movie-volume" bind:value={volume} /><label class="row"><input type="checkbox" data-testid="movie-ducking" bind:checked={ducking} /> Lower it while someone talks</label></div>
+          <label class="row"><input type="checkbox" data-testid="subs-toggle" bind:checked={subsOn} /> Show the host's subtitles</label>
           <div class="row wrap"><label for="mq" class="muted">Quality</label>
             <select id="mq" class="input" data-testid="movie-quality" bind:value={quality}><option value="auto">Automatic</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></div>
         {/if}
@@ -79,5 +102,7 @@
 
 <style>
   .movie-view { width: 100%; max-height: 360px; background: #000; border-radius: var(--radius, 8px); }
+  .stage { position: relative; }
+  .cue { position: absolute; left: 8%; right: 8%; bottom: 8%; text-align: center; color: #fff; background: rgba(0,0,0,.6); padding: 4px 8px; border-radius: 6px; white-space: pre-line; pointer-events: none; }
   .notice { color: var(--warning); margin: 8px 0; }
 </style>

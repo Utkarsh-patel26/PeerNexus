@@ -44,6 +44,16 @@ public final class MovieHandler implements HttpHandler {
       String rest = exchange.getRequestURI().getPath().substring("/movie/".length());
       String[] parts = rest.split("/", -1);
       Optional<MovieService.Shared> shared = parts.length >= 1 ? movies.byToken(parts[0]) : Optional.empty();
+      if (shared.isPresent() && parts.length == 2 && parts[1].equals("subs.vtt")) {
+        exchange.getResponseHeaders().set("Cache-Control", "no-store");
+        Optional<String> vtt = movies.subtitles(parts[0]);
+        if (vtt.isEmpty()) {
+          send(exchange, 404, "text/plain", "no subtitles were chosen\n");
+        } else {
+          send(exchange, 200, "text/vtt; charset=utf-8", vtt.get());
+        }
+        return;
+      }
       if (shared.isEmpty() || parts.length > 2 || (parts.length == 2 && !parts[1].equals("mp4"))) {
         send(exchange, 404, "text/plain", "no such movie\n");
         return;

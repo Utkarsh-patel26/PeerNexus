@@ -16,3 +16,5 @@ One line per commit, push or decision (IST).
 - 17:58 W5 engine part committed: MovieService, MovieHandler, FfmpegLocator, REST /movie. Design note: the host's browser publishes the movie to LiveKit (3 simulcast layers); FFmpeg makes unplayable files playable (not an ingress/WHIP publisher)
 - 01:10 W5 done: movie panel, host publisher, viewer quality picker, hybrid; e2e-movie passes (180 ms median delay, 640 vs 1280 wide at once, mkv via FFmpeg). Time lost to a renderer crash on a small test viewport.
 - 20:06 W6: moderation engine+REST committed (remove, lock, ask to mute); next UI, subtitles, ducking
+- 20:11 W6: moderation UI + e2e green (mute request, lock, remove)
+- 02:03 W6 done: subtitles (host sends the line on screen), ducking, ICE restart test; e2e-movie and e2e-calls green. Docker stopped.

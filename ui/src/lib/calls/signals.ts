@@ -7,6 +7,8 @@ export type SignalMessage =
   | { k: 'state'; muted: boolean; cameraOff: boolean }
   /** The host starts (on) or stops sharing a movie: it then goes through the call server, to everyone */
   | { k: 'movie'; on: boolean; title?: string }
+  /** The subtitle line on screen in the shared movie, or none */
+  | { k: 'cue'; text: string | null }
   | { k: 'bye' };
 
 export const encodeSignal = (message: SignalMessage): string => JSON.stringify(message);
@@ -27,6 +29,7 @@ export function decodeSignal(text: string): SignalMessage | null {
     case 'cand': return Array.isArray(m.candidates) ? { k: 'cand', candidates: m.candidates.filter((c): c is RTCIceCandidateInit => typeof c === 'object' && c !== null) } : null;
     case 'state': return { k: 'state', muted: m.muted === true, cameraOff: m.cameraOff === true };
     case 'movie': return typeof m.on === 'boolean' ? { k: 'movie', on: m.on, ...(typeof m.title === 'string' ? { title: m.title.slice(0, 120) } : {}) } : null;
+    case 'cue': return m.text === null ? { k: 'cue', text: null } : typeof m.text === 'string' ? { k: 'cue', text: m.text.slice(0, 500) } : null;
     case 'bye': return { k: 'bye' };
     default: return null;
   }

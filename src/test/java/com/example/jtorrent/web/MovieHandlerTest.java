@@ -161,4 +161,18 @@ class MovieHandlerTest {
             other.stop(0);
         }
     }
+
+    @Test
+    void theChosenSubtitlesAreServedAsWebVttAndWithoutThemItIsNotFound() throws Exception {
+        assertThat(get("/movie/" + shared.token() + "/subs.vtt").statusCode()).isEqualTo(404);
+        Path srt = Files.writeString(tempDir.resolve("Film.srt"), "1\n00:00:01,000 --> 00:00:02,000\nHi\n");
+        movies.shareSubtitles("room", srt.toString());
+
+        HttpResponse<String> response = get("/movie/" + shared.token() + "/subs.vtt");
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.headers().firstValue("Content-Type").orElse("")).startsWith("text/vtt");
+        assertThat(response.body()).startsWith("WEBVTT").contains("00:00:01.000 --> 00:00:02.000");
+        assertThat(get("/movie/nope/subs.vtt").statusCode()).isEqualTo(404);
+    }
 }

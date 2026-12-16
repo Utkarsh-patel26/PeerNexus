@@ -40,6 +40,8 @@ class Calls {
   /** The movie the host shares with the room, if any (known whether or not we are in the call) */
   movie = $state<{ from: string; title: string } | null>(null);
   watching = $state(true);
+  /** The subtitle line on screen in the shared movie, when the host chose subtitles */
+  cue = $state<string | null>(null);
   /** The browser cannot make calls (no camera API), or it is the Linux webview, which has no WebRTC worth using */
   unsupported = $state<string | null>(null);
 
@@ -80,6 +82,7 @@ class Calls {
     if (!mesh) return;
     this.count = mesh.size;
     this.movie = mesh.movie ? { ...mesh.movie } : null;
+    this.cue = mesh.cue;
     this.peers = [...(this.mode === 'sfu' && this.sfu ? this.sfu.peers : mesh.peers).values()].map((p) => ({ ...p }));
     if (this.mode === 'sfu') this.applyPage();
     void this.rethink();
@@ -206,6 +209,9 @@ class Calls {
 
   /** The host says what it shares (or nothing); everyone's page then moves to the server and back. */
   announceMovie(title: string | null) { this.mesh?.announceMovie(title); }
+
+  /** The host says which subtitle line is on screen. */
+  announceCue(text: string | null) { this.mesh?.announceCue(text); }
 
   /** Wait until the call runs through the server (a movie needs it). */
   async whenOnServer(ms = 40000): Promise<boolean> {

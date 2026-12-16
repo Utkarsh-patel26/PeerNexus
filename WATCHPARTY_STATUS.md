@@ -117,3 +117,20 @@ Bugs this found: a LiveKit track attached to a video that still held the dead st
 | Network-limited viewer | ❌ not testable this way | the same limit as W4 |
 
 Bugs this found: a browser can *play the sound* of a file whose picture it cannot decode, so "play() worked" is no proof; the page now checks that there is a picture. A Chromium renderer crashed on a small viewport while the movie played in all three pages (reproduced several times at 1100x1500, gone at 1280x2200); the script keeps the tall viewport (the same fix as W4).
+
+## Polish (W6)
+
+| Item | Status | What proves it |
+|---|---|---|
+| Host hand-off when the host leaves or vanishes | ✅ already built in W0 | `RoomTest` (hand-off to the longest present member, a vanished host, the next in line gone too) |
+| Host removes someone (told, cannot return while this node hosts, does not take the room over) | ✅ | `RoomTest` (3 new), `RoomServiceModerationTest`, `RoomControllerModerationTest`, `e2e-calls` (the removed browser is back on the start page) |
+| Host locks the room (nobody new; people who were in can come back) | ✅ | `RoomTest`, `e2e-calls` |
+| Host asks someone to mute (a request; only from the host; a guest's fake is ignored) | ✅ mutant: dropping the host check fails `aGuestCannotAskForAMuteAndAFakedMuteFromAGuestIsIgnored` | `RoomServiceModerationTest`, `e2e-calls` |
+| Shared subtitles: the host picks a `.srt`/`.vtt`, each person can switch them off | ✅ | `SubtitleConverterTest` (4), `MovieServiceTest`, `MovieHandlerTest`, vitest `cues` (3) and mesh, `e2e-movie` (both viewers see the line the host sees; one switches off, the other keeps them) |
+| Auto-ducking: the movie drops to 30 % while someone else talks and slides back | ✅ logic and wiring, ❌ not in a browser test | vitest `duck` (3). The fake microphone cannot give a steady voice that the call server reports as speech in this test, so the browser test of the slide is missing |
+| Reconnects | ✅ the room reconnects (`Reconnecting`/`Reconnected` events, tested in `RoomTest`); a failed direct connection restarts ICE (new vitest test); LiveKit reconnects by itself | ❌ no test that pulls the network of a running call |
+| Who may control playback | ❌ not done | the party still has the host's controls and the `policy` for waiting; a per-person permission is left for the backlog |
+
+Not kept across a host hand-off: the lock and the list of removed people live in the host's memory only.
+
+Bug the tests found: a Chromium renderer crashed in all viewer pages while the movie played when the test viewport was small (1100x1500). The script uses 1280x2200.

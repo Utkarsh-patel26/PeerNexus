@@ -1,5 +1,6 @@
 import { app } from '../store.svelte';
 import { calls } from './calls.svelte';
+import { cueAt, parseVtt, type Cue } from './cues';
 
 interface Shared { name: string; url: string; mp4: string; ffmpeg: boolean }
 
@@ -10,6 +11,12 @@ class HostMovie {
   title = $state('');
   transcoded = $state(false);
   error = $state<string | null>(null);
+  /** The line on screen now (shown over the host's own video, and sent to the room) */
+  cue = $state<string | null>(null);
+  private cues: Cue[] = [];
+  private cueTimer: ReturnType<typeof setInterval> | null = null;
+  /** Where the played file starts in the film: not 0 after a jump in a made stream */
+  private offset = 0;
   video: HTMLVideoElement | null = null;
   private info: Shared | null = null;
   private roomId = '';
@@ -89,9 +96,29 @@ class HostMovie {
   }
 
   /** Jump to a place: a file the browser plays itself seeks; a made stream starts again from there. */
+  /** Choose subtitles from a file on this computer: the engine makes WebVTT, which goes to the room packed. */
+  async setSubtitles(path: string) {
+    this.error = null;
+    try {
+      const reply = await app.client.post<{ url: string }>(`/api/rooms/${this.roomId}/movie/subtitles`, { path });
+      this.cues = parseVtt(await (await fetch(reply.url)).text());
+      if (!this.cues.length) throw new Error('No subtitle lines were found in that file');
+      this.cueTimer ??= setInterval(() => this.tick(), 150);
+      this.tick();
+    } catch (e) { this.error = (e as Error).message; }
+  }
+
+  private tick() {
+    const el = this.video;
+    if (!el || !this.cues.length) return;
+    const line = el.paused && el.currentTime === 0 ? null : cueAt(this.cues, el.currentTime + this.offset);
+    if (line !== this.cue) { this.cue = line; calls.announceCue(line); }
+  }
+
   async jump(seconds: number) {
     const el = this.element();
     if (!this.transcoded) { el.currentTime = seconds; return; }
+    this.offset = Math.max(0, seconds);
     if (this.info) { el.src = `${this.info.mp4}?start=${Math.max(0, seconds)}`; await el.play().catch(() => {}); }
   }
 
@@ -101,6 +128,8 @@ class HostMovie {
     this.captured = null;
     calls.announceMovie(null);
     if (this.roomId) await app.client.del(`/api/rooms/${this.roomId}/movie`).catch(() => {});
+    if (this.cueTimer) { clearInterval(this.cueTimer); this.cueTimer = null; }
+    this.cues = []; this.cue = null; this.offset = 0;
     this.sharing = false; this.title = ''; this.transcoded = false; this.info = null;
   }
 }

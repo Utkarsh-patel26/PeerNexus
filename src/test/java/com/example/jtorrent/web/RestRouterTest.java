@@ -214,6 +214,7 @@ class RestRouterTest {
             when(rooms.ice(id)).thenReturn("ice");
             when(rooms.sfu(id)).thenReturn("sfu");
             when(rooms.shareMovie(id, "")).thenReturn("shared");
+            when(rooms.shareSubtitles(id, "")).thenReturn("subs");
             when(rooms.moderate(id, "")).thenReturn("moderated");
             when(rooms.movie(id)).thenReturn("movie");
             when(rooms.stopMovie(id)).thenReturn("stopped");
@@ -224,6 +225,7 @@ class RestRouterTest {
             assertEquals("ice", router.route("GET", "/api/rooms/" + id + "/ice", exchange));
             assertEquals("sfu", router.route("GET", "/api/rooms/" + id + "/sfu", exchange));
             assertEquals("shared", router.route("POST", "/api/rooms/" + id + "/movie", exchange));
+            assertEquals("subs", router.route("POST", "/api/rooms/" + id + "/movie/subtitles", exchange));
             assertEquals("moderated", router.route("POST", "/api/rooms/" + id + "/moderate", exchange));
             assertEquals("movie", router.route("GET", "/api/rooms/" + id + "/movie", exchange));
             assertEquals("stopped", router.route("DELETE", "/api/rooms/" + id + "/movie", exchange));

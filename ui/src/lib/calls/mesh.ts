@@ -46,6 +46,9 @@ export class CallMesh {
   /** What the host shares, if anything (known to everyone through the room channel) */
   movie: { from: string; title: string } | null = null;
   private myMovie: string | null = null;
+  /** The subtitle line on screen in the shared movie, from whoever shares it */
+  cue: string | null = null;
+  private myCue: string | null = null;
   private readonly links = new Map<string, Link>();
   private local: MediaStream | null = null;
   private joined = false;
@@ -76,8 +79,18 @@ export class CallMesh {
   /** The host says that a movie is (or is no longer) shared. */
   announceMovie(title: string | null) {
     this.myMovie = title;
+    if (title === null) { this.myCue = null; this.cue = null; }
     this.movie = title === null ? null : { from: this.me, title };
     if (this.joined) this.signaller.send('*', { k: 'movie', on: title !== null, ...(title !== null ? { title } : {}) });
+    this.changed();
+  }
+
+  /** The host says which subtitle line is on screen now (null: none). */
+  announceCue(text: string | null) {
+    if (text === this.myCue) return;
+    this.myCue = text;
+    this.cue = text;
+    if (this.joined) this.signaller.send('*', { k: 'cue', text });
     this.changed();
   }
 
@@ -114,12 +127,17 @@ export class CallMesh {
       if (this.movie?.from === from) this.movie = null;
       this.changed(); return;
     }
-    if (message.k === 'movie') { this.movie = message.on ? { from, title: message.title ?? 'Movie' } : null; this.changed(); return; }
+    if (message.k === 'movie') { this.movie = message.on ? { from, title: message.title ?? 'Movie' } : null; if (!message.on) this.cue = null; this.changed(); return; }
+    // only the one sharing the movie may set its subtitles
+    if (message.k === 'cue') { if (this.movie?.from === from) { this.cue = message.text; this.changed(); } return; }
     if (!this.joined) return; // not in the call: signals are not for us
     if (message.k === 'hello') {
       this.present.set(from, { name: message.name, muted: message.muted, cameraOff: message.cameraOff });
       // someone who comes in while a movie is shared must hear of it
-      if (this.myMovie !== null && !message.reply) this.signaller.send(from, { k: 'movie', on: true, title: this.myMovie });
+      if (this.myMovie !== null && !message.reply) {
+        this.signaller.send(from, { k: 'movie', on: true, title: this.myMovie });
+        if (this.myCue !== null) this.signaller.send(from, { k: 'cue', text: this.myCue });
+      }
       if (this.linksOn) {
         const link = this.link(from);
         link.view.name = message.name; link.view.muted = message.muted; link.view.cameraOff = message.cameraOff;

@@ -163,4 +163,33 @@ class MovieServiceTest {
         assertThat(none.canTranscode()).isFalse();
         assertThatThrownBy(() -> none.transcode(shared, 0)).hasMessageContaining("FFmpeg");
     }
+
+    @Test
+    void subtitlesAreConvertedKeptWithTheMovieAndForgottenWhenItStops() throws Exception {
+        Path film = video(downloads, "Film.mp4");
+        Path srt = Files.writeString(downloads.resolve("Film.srt"), "1\n00:00:01,000 --> 00:00:02,000\nHi\n");
+        MovieService.Shared shared = movies.share("room", film.toString());
+
+        String vtt = movies.shareSubtitles("room", srt.toString());
+
+        assertThat(vtt).startsWith("WEBVTT").contains("00:00:01.000 --> 00:00:02.000");
+        assertThat(movies.subtitles(shared.token())).contains(vtt);
+        movies.stop("room");
+        assertThat(movies.subtitles(shared.token())).isEmpty();
+    }
+
+    @Test
+    void subtitlesNeedAMovieAnAllowedFolderTheRightTypeAndASaneSize() throws Exception {
+        Path film = video(downloads, "Film.mp4");
+        Path txt = Files.writeString(downloads.resolve("notes.txt"), "x");
+        Path big = Files.write(downloads.resolve("Big.srt"), new byte[2 * 1024 * 1024 + 1]);
+        Path outside = Files.writeString(elsewhere.resolve("Other.srt"), "x");
+
+        assertThatThrownBy(() -> movies.shareSubtitles("room", txt.toString())).hasMessageContaining("Share a movie first");
+        movies.share("room", film.toString());
+        assertThatThrownBy(() -> movies.shareSubtitles("room", outside.toString())).hasMessageContaining("downloads or shared");
+        assertThatThrownBy(() -> movies.shareSubtitles("room", txt.toString())).hasMessageContaining(".srt or .vtt");
+        assertThatThrownBy(() -> movies.shareSubtitles("room", big.toString())).hasMessageContaining("too big");
+        assertThatThrownBy(() -> movies.shareSubtitles("room", " ")).isInstanceOf(IllegalArgumentException.class);
+    }
 }

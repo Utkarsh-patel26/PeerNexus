@@ -29,6 +29,9 @@ class FakePC {
     if (d.type === 'answer') { this.connectionState = 'connected'; this.onconnectionstatechange?.(); }
     for (const id of JSON.parse(d.sdp ?? '[]') as string[]) this.ontrack?.({ streams: [new FakeStream([new FakeTrack('video', id)])], track: new FakeTrack('video', id) });
   }
+  restarts = 0;
+  /** A browser asks to negotiate again after this, and the next offer starts the connection over */
+  restartIce() { this.restarts++; queueMicrotask(() => { if (this.signalingState === 'stable') this.onnegotiationneeded?.(); }); }
   async addIceCandidate(c: unknown) { this.candidates.push(c); }
   async getStats() { return new Map(); }
   close() { this.closed = true; }
@@ -207,12 +210,39 @@ describe('calls that outgrow the mesh', () => {
     expect(meshes.get('b')!.movie).toBeNull(); expect(meshes.get('c')!.movie).toBeNull();
   });
 
+  it('passes the subtitle line to everyone, also to those who join later, and only from the one sharing the movie', async () => {
+    const { meshes, settle } = room(['a', 'b', 'c']);
+    meshes.get('a')!.join(media(), 'Ada'); meshes.get('b')!.join(media(), 'Bea'); await settle();
+    meshes.get('a')!.announceMovie('Film'); meshes.get('a')!.announceCue('Hello there'); await settle();
+    expect(meshes.get('b')!.cue).toBe('Hello there');
+    meshes.get('c')!.join(media(), 'Cy'); await settle();
+    expect(meshes.get('c')!.cue).toBe('Hello there');
+    // a member who is not sharing cannot change them
+    meshes.get('b')!.announceCue('FAKE'); await settle();
+    expect(meshes.get('c')!.cue).toBe('Hello there');
+    meshes.get('a')!.announceMovie(null); await settle();
+    expect(meshes.get('b')!.cue).toBeNull(); expect(meshes.get('c')!.cue).toBeNull();
+  });
+
   it('forgets the movie when the host leaves', async () => {
     const { meshes, settle } = room(['a', 'b']);
     meshes.get('a')!.join(media(), 'Ada'); meshes.get('b')!.join(media(), 'Bea'); await settle();
     meshes.get('a')!.announceMovie('Film'); await settle();
     meshes.get('a')!.leave(); await settle();
     expect(meshes.get('b')!.movie).toBeNull();
+  });
+
+  it('starts a connection over when the network drops it, and the call carries on', async () => {
+    const { meshes, pcs, settle } = room(['a', 'b']);
+    meshes.get('a')!.join(media(), 'Ada'); meshes.get('b')!.join(media(), 'Bea'); await settle();
+    const pc = pcs.get('a')![0]; const before = pc.offersMade;
+
+    pc.iceConnectionState = 'failed'; pc.oniceconnectionstatechange?.(); await settle();
+
+    expect(pc.restarts).toBe(1);
+    expect(pc.offersMade).toBe(before + 1);
+    expect(pcs.get('a')).toHaveLength(1); // the same connection, not a new one
+    expect(meshes.get('a')!.size).toBe(2);
   });
 
   it('carries mute and camera state of members that have no link', async () => {

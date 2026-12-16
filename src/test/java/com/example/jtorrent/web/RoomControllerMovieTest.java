@@ -100,4 +100,19 @@ class RoomControllerMovieTest {
         assertThat(movies.byRoom("mine")).isEmpty();
         assertThat(data(controller.movie("mine")).get("movie")).isNull();
     }
+
+    @Test
+    void theHostChoosesSubtitlesAndAGuestOrAMissingMovieIsRefused() throws Exception {
+        Path srt = Files.writeString(tempDir.resolve("Film.srt"), "1\n00:00:01,000 --> 00:00:02,000\nHi\n");
+        String body = "{\"path\": " + JsonResponse.toJson(srt.toString()) + "}";
+
+        assertThatThrownBy(() -> controller.shareSubtitles("mine", body)).isInstanceOf(HttpStatusException.class)
+                .hasMessageContaining("Share a movie first");
+        movies.share("mine", Files.writeString(tempDir.resolve("Film.mp4"), "x").toString());
+        Map<String, Object> reply = data(controller.shareSubtitles("mine", body));
+
+        assertThat(reply.get("url").toString()).endsWith("/subs.vtt").startsWith("/movie/");
+        assertThatThrownBy(() -> controller.shareSubtitles("theirs", body)).hasMessageContaining("host");
+        assertThatThrownBy(() -> controller.shareSubtitles("mine", "{}")).hasMessageContaining("path");
+    }
 }

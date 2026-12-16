@@ -36,6 +36,8 @@ function makeMovie(name, args) {
   return out;
 }
 const mp4 = makeMovie('Colours.mp4', ['-c:v', 'libx264', '-preset', 'ultrafast', '-g', '25', '-c:a', 'aac']);
+const srt = join(dlAda, 'Colours.srt');
+writeFileSync(srt, Array.from({ length: 9 }, (_, n) => `${n + 1}\n00:00:${String(n * 10 + 1).padStart(2, '0')},000 --> 00:00:${String(n * 10 + 6).padStart(2, '0')},000\nLine ${n}\n`).join('\n'));
 const mkv = makeMovie('Odd.mkv', ['-c:v', 'mpeg4', '-q:v', '3', '-g', '25', '-c:a', 'ac3']);
 
 procs.push(spawn('java', ['-Xmx200m', '-cp', jar, 'com.example.jtorrent.relay.RelayMain', '--bind', '127.0.0.1', '--tcp-port', String(BASE + 90), '--udp-port', String(BASE + 90), '--http-port', String(BASE + 91), '--ws-port', String(BASE + 92)], {
@@ -132,6 +134,20 @@ try {
   const median = delays[Math.floor(delays.length / 2)];
   console.log(`  delay from the host's picture to a viewer's, ms: median ${Math.round(median)}, min ${Math.round(delays[0])}, max ${Math.round(delays[delays.length - 1])} (${delays.length} changes)`);
   check(delays.length >= 10 && median < 1500, `a viewer sees what the host plays within ${Math.round(median)} ms (median)`);
+
+  // subtitles: the host picks a file, everyone gets the cues, each person can switch them off
+  await pages[0].getByTestId('subs-path').fill(srt);
+  await pages[0].getByTestId('subs-use').click();
+  const cueOf = (p, id) => p.evaluate((t) => document.querySelector(`[data-testid=${t}]`)?.textContent ?? null, id);
+  const gotCues = await until(async () => /^Line \d$/.test((await cueOf(pages[1], 'movie-cue')) ?? '') && /^Line \d$/.test((await cueOf(pages[2], 'movie-cue')) ?? ''), 25000, 250);
+  if (!gotCues) console.log('  cues now:', await cueOf(pages[0], 'host-cue'), await cueOf(pages[1], 'movie-cue'), await cueOf(pages[2], 'movie-cue'), 'host error:', await pages[0].getByTestId('movie-error').innerText().catch(() => '(none)'));
+  check(gotCues, 'the host chooses subtitles and both viewers see the line that is on screen');
+  const sameLine = await until(async () => { const h = await cueOf(pages[0], 'host-cue'); return h !== null && h === (await cueOf(pages[1], 'movie-cue')); }, 25000, 100);
+  check(sameLine, 'a viewer shows the same line as the host at the same moment');
+  await pages[1].getByTestId('subs-toggle').uncheck();
+  const hidden = await until(async () => (await cueOf(pages[1], 'movie-cue')) === null, 5000);
+  const stillShown = await until(async () => (await cueOf(pages[2], 'movie-cue')) !== null, 8000, 100);
+  check(hidden && stillShown, `${NAMES[1]} switches the subtitles off for themselves and ${NAMES[2]} still sees them`);
 
   // quality per person: one takes the low size, the other the high size
   await pages[1].getByTestId('movie-quality').selectOption('low');

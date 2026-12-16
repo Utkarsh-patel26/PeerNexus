@@ -33,6 +33,8 @@ public final class MovieService implements AutoCloseable {
       "wmv", "flv", "3gp");
   private static final SecureRandom RANDOM = new SecureRandom();
 
+  private static final long MAX_SUBTITLE_BYTES = 2L * 1024 * 1024;
+
   /**
    * A shared movie.
    *
@@ -50,6 +52,7 @@ public final class MovieService implements AutoCloseable {
   private final LongSupplier clock;
   private final Map<String, Shared> byToken = new ConcurrentHashMap<>();
   private final Map<String, String> tokenOfRoom = new ConcurrentHashMap<>();
+  private final Map<String, String> subtitleOf = new ConcurrentHashMap<>();
   private final Set<Process> running = ConcurrentHashMap.newKeySet();
   private final AtomicReference<String> lastError = new AtomicReference<>("");
 
@@ -90,6 +93,27 @@ public final class MovieService implements AutoCloseable {
     if (path == null || path.isBlank()) {
       throw new IllegalArgumentException("Give the path of a video file");
     }
+    Path real = insideAllowedFolders(path);
+    String name = real.getFileName().toString();
+    String extension = name.contains(".") ? name.substring(name.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT) : "";
+    if (!VIDEO.contains(extension)) {
+      throw new IllegalArgumentException("\"" + name + "\" is not a video file");
+    }
+    byte[] random = new byte[18];
+    RANDOM.nextBytes(random);
+    String token = Base64.getUrlEncoder().withoutPadding().encodeToString(random);
+    Shared shared = new Shared(roomId, token, real, name, clock.getAsLong() + LINK_MILLIS);
+    String old = tokenOfRoom.put(roomId, token);
+    if (old != null) {
+      byToken.remove(old);
+      subtitleOf.remove(old);
+    }
+    byToken.put(token, shared);
+    return shared;
+  }
+
+  /** The real path of a file that exists and lies inside the download or a shared folder. */
+  private Path insideAllowedFolders(String path) {
     Path real;
     try {
       Path given = Path.of(path.trim());
@@ -114,21 +138,47 @@ public final class MovieService implements AutoCloseable {
     if (!allowed) {
       throw new IllegalArgumentException("Only videos inside your downloads or shared folders can be shared");
     }
-    String name = real.getFileName().toString();
-    String extension = name.contains(".") ? name.substring(name.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT) : "";
-    if (!VIDEO.contains(extension)) {
-      throw new IllegalArgumentException("\"" + name + "\" is not a video file");
+    return real;
+  }
+
+  /**
+   * Choose the subtitles for the movie shared in a room (replacing any chosen before).
+   *
+   * @param roomId the room
+   * @param path a {@code .srt} or {@code .vtt} file inside the downloads or shared folders, up to 2 MB
+   * @return the subtitles as WebVTT
+   * @throws IllegalArgumentException if no movie is shared in the room, or the file is not acceptable
+   */
+  public String shareSubtitles(String roomId, String path) {
+    Shared shared = byRoom(roomId).orElseThrow(() -> new IllegalArgumentException("Share a movie first"));
+    if (path == null || path.isBlank()) {
+      throw new IllegalArgumentException("Give the path of a subtitle file");
     }
-    byte[] random = new byte[18];
-    RANDOM.nextBytes(random);
-    String token = Base64.getUrlEncoder().withoutPadding().encodeToString(random);
-    Shared shared = new Shared(roomId, token, real, name, clock.getAsLong() + LINK_MILLIS);
-    String old = tokenOfRoom.put(roomId, token);
-    if (old != null) {
-      byToken.remove(old);
+    Path real = insideAllowedFolders(path);
+    String lower = real.getFileName().toString().toLowerCase(Locale.ROOT);
+    if (!lower.endsWith(".srt") && !lower.endsWith(".vtt")) {
+      throw new IllegalArgumentException("Subtitles must be a .srt or .vtt file");
     }
-    byToken.put(token, shared);
-    return shared;
+    try {
+      if (Files.size(real) > MAX_SUBTITLE_BYTES) {
+        throw new IllegalArgumentException("That subtitle file is too big (2 MB at most)");
+      }
+      String vtt = SubtitleConverter.toVtt(Files.readAllBytes(real));
+      subtitleOf.put(shared.token(), vtt);
+      return vtt;
+    } catch (IOException e) {
+      throw new IllegalArgumentException("The subtitle file could not be read", e);
+    }
+  }
+
+  /**
+   * The subtitles chosen for a movie link.
+   *
+   * @param token the movie link
+   * @return WebVTT, empty when none were chosen or the link is not valid
+   */
+  public Optional<String> subtitles(String token) {
+    return byToken(token).map(shared -> subtitleOf.get(shared.token()));
   }
 
   /**
@@ -140,6 +190,7 @@ public final class MovieService implements AutoCloseable {
     String token = tokenOfRoom.remove(roomId);
     if (token != null) {
       byToken.remove(token);
+      subtitleOf.remove(token);
     }
   }
 
@@ -261,5 +312,6 @@ public final class MovieService implements AutoCloseable {
     }
     byToken.clear();
     tokenOfRoom.clear();
+    subtitleOf.clear();
   }
 }

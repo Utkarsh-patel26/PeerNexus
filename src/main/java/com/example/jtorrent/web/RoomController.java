@@ -182,6 +182,31 @@ public class RoomController {
   }
 
   /**
+   * Choose the subtitles of the shared movie (host only); the host's page sends them on to everyone.
+   *
+   * @param id the room's id
+   * @param body {@code {"path": "/downloads/Film.srt"}}
+   * @return JSON envelope with {@code url}, where the page reads them as WebVTT
+   */
+  public String shareSubtitles(String id, String body) {
+    String path = text(JsonResponse.parse(body), "path");
+    if (path == null) {
+      throw new HttpStatusException(400, "\"path\" is required");
+    }
+    RoomService rooms = services.rooms();
+    return guarded(() -> {
+      hostOf(rooms, id);
+      try {
+        services.movies().shareSubtitles(id, path);
+      } catch (IllegalArgumentException e) {
+        throw new HttpStatusException(400, e.getMessage());
+      }
+      String token = services.movies().byRoom(id).orElseThrow().token();
+      return JsonResponse.success(Map.of("url", "/movie/" + token + "/subs.vtt"));
+    });
+  }
+
+  /**
    * The movie this node shares with the room (the host's browser asks, to play it).
    *
    * @param id the room's id

@@ -138,6 +138,7 @@ public class RestRouter {
         register("GET", "/api/rooms/{id}/ice", (ex, p) -> controller.ice(p.get("id")));
         register("POST", "/api/rooms/{id}/moderate", (ex, p) -> controller.moderate(p.get("id"), readBody(ex)));
         register("POST", "/api/rooms/{id}/movie", (ex, p) -> controller.shareMovie(p.get("id"), readBody(ex)));
+        register("POST", "/api/rooms/{id}/movie/subtitles", (ex, p) -> controller.shareSubtitles(p.get("id"), readBody(ex)));
         register("GET", "/api/rooms/{id}/movie", (ex, p) -> controller.movie(p.get("id")));
         register("DELETE", "/api/rooms/{id}/movie", (ex, p) -> controller.stopMovie(p.get("id")));
         register("GET", "/api/rooms/{id}/sfu", (ex, p) -> controller.sfu(p.get("id")));
