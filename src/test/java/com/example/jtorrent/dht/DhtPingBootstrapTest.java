@@ -89,4 +89,27 @@ class DhtPingBootstrapTest {
             assertThat(a.awaitFirstContact(50)).isTrue();
         }
     }
+
+    @Test
+    @Timeout(30)
+    void bootstrapAsksEveryNodeAtOnceSoDeadOnesAheadOfTheLiveOneCostNothing() throws Exception {
+        List<InetSocketAddress> nodes = new java.util.ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            try (DatagramSocket probe = new DatagramSocket(0, InetAddress.getLoopbackAddress())) {
+                nodes.add(new InetSocketAddress(InetAddress.getLoopbackAddress(), probe.getLocalPort()));
+            }
+        }
+        try (DhtNode a = new DhtNode(DhtSettings.loopback().requestTimeoutMillis(1_500).bootstrapBackoffMillis(10, 10));
+             DhtNode b = new DhtNode(settings())) {
+            nodes.add(addressOf(b)); // after four that never answer; one at a time that would be six seconds
+            long start = System.nanoTime();
+
+            boolean ok = a.bootstrap(nodes);
+
+            long elapsedMillis = (System.nanoTime() - start) / 1_000_000;
+            assertThat(ok).isTrue();
+            assertThat(elapsedMillis).as("the live node's answer is enough to go on").isLessThan(1_000);
+            assertThat(a.getWorkingNodes()).contains(addressOf(b));
+        }
+    }
 }

@@ -1,0 +1,46 @@
+== PeerNexus bench ==
+first peer (handshake)  : 2.04 s
+first piece             : 5.37 s
+peers at  5 s           : 2
+peers at 10 s           : 13
+peers at 30 s           : 35
+peers at 60 s           : 52
+rate at  30 s (10 s avg): 10.04 MB/s
+rate at  60 s (10 s avg): 9.86 MB/s
+rate at 120 s (10 s avg): 9.63 MB/s
+downloaded in 120 s      : 993.7 MB (mean 8.28 MB/s)
+request queue per peer : mean 80.6, max 500
+cpu                     : 36906 ms of CPU in 120 s; rss 85 MB
+connect attempts        : 1760 tried, 378 connected, 0 timed out, 634 failed
+unchoked by peers      : 305 times by 160 peers (of 209 connected)
+trackers                : 18 asked, 18 answered (first at 1.57 s), 0 failed
+dht                     : 9 lookups, first answer at 4.37 s
+disk                    : writes=60517 mean_us=55.4 max_us=765726.8 lock_wait_ms=51
+window                  : 120 s
+2026-12-17 03:03:50.218 [INFO ] [bench] Handshake successful with peer: 504e1599.vpn.njalla.net/80.78.21.153:62709, amChoking=true, peerChoking=true
+2026-12-17 03:03:50.218 [INFO ] [bench] Peer 504e1599.vpn.njalla.net/80.78.21.153:62709 is a SEEDER (has all 15566 pieces)
+2026-12-17 03:03:50.587 [INFO ] [bench] Handshake successful with peer: 159.26.103.92/159.26.103.92:37665, amChoking=true, peerChoking=true
+2026-12-17 03:03:50.588 [INFO ] [bench] Peer 159.26.103.92/159.26.103.92:37665 is a SEEDER (has all 15566 pieces)
+2026-12-17 03:03:50.635 [INFO ] [bench] Handshake successful with peer: 178.210.125.2/178.210.125.2:12345, amChoking=true, peerChoking=true
+2026-12-17 03:03:50.636 [INFO ] [bench] Peer 178.210.125.2/178.210.125.2:12345 is a SEEDER (has all 15566 pieces)
+2026-12-17 03:03:50.726 [INFO ] [bench] Handshake successful with peer: 83.243.72.202/83.243.72.202:54321, amChoking=true, peerChoking=true
+2026-12-17 03:03:50.727 [INFO ] [bench] Peer 83.243.72.202/83.243.72.202:54321 is a SEEDER (has all 15566 pieces)
+2026-12-17 03:03:50.975 [INFO ] [bench] Handshake successful with peer: 176.113.74.84/176.113.74.84:61753, amChoking=true, peerChoking=true
+2026-12-17 03:03:50.975 [INFO ] [bench] Peer 176.113.74.84/176.113.74.84:61753 is a SEEDER (has all 15566 pieces)
+2026-12-17 03:03:51.021 [INFO ] [bench] Handshake successful with peer: 147.185.188.185/147.185.188.185:47150, amChoking=true, peerChoking=true
+2026-12-17 03:03:51.022 [INFO ] [bench] Peer 147.185.188.185/147.185.188.185:47150 is a SEEDER (has all 15566 pieces)
+2026-12-17 03:03:51.940 [INFO ] [bench] Handshake successful with peer: 85.203.34.31/85.203.34.31:56116, amChoking=true, peerChoking=true
+2026-12-17 03:03:51.941 [INFO ] [bench] Peer 85.203.34.31/85.203.34.31:56116 is a SEEDER (has all 15566 pieces)
+2026-12-17 03:03:53.918 [INFO ] [bench] Handshake successful with peer: 66.234.150.5/66.234.150.5:43322, amChoking=true, peerChoking=true
+2026-12-17 03:03:53.918 [INFO ] [bench] Handshake successful with peer: 37.187.110.150/37.187.110.150:65513, amChoking=true, peerChoking=true
+2026-12-17 03:03:53.919 [INFO ] [bench] Peer 37.187.110.150/37.187.110.150:65513 is a SEEDER (has all 15566 pieces)
+2026-12-17 03:03:53.920 [INFO ] [bench] Peer 66.234.150.5/66.234.150.5:43322 is a SEEDER (has all 15566 pieces)
+2026-12-17 03:03:53.920 [INFO ] [bench] Handshake successful with peer: 192.208.14.7/192.208.14.7:49617, amChoking=true, peerChoking=true
+2026-12-17 03:03:53.920 [INFO ] [bench] Peer 192.208.14.7/192.208.14.7:49617 is a SEEDER (has all 15566 pieces)
+2026-12-17 03:03:53.921 [WARN ] [bench] Handshake failed with peer 184.103.109.213/184.103.109.213:62137: End of stream
+2026-12-17 03:03:53.935 [INFO ] [bench] Handshake successful with peer: 143.20.114.30/143.20.114.30:51413, amChoking=true, peerChoking=true
+2026-12-17 03:03:53.936 [INFO ] [bench] Peer 143.20.114.30/143.20.114.30:51413 is a SEEDER (has all 15566 pieces)
+2026-12-17 03:03:53.937 [INFO ] [bench] Handshake successful with peer: 205.147.28.12/205.147.28.12:62644, amChoking=true, peerChoking=true
+2026-12-17 03:03:53.938 [INFO ] [bench] Peer 205.147.28.12/205.147.28.12:62644 is a SEEDER (has all 15566 pieces)
+2026-12-17 03:03:54.106 [INFO ] [bench] Handshake successful with peer: 85.17.200.234/85.17.200.234:51846, amChoking=true, peerChoking=true
+2026-12-17 03:03:54.107 [INFO ] [bench] Peer 85.17.200.234/85.17.200.234:51846 is a SEEDER (has all 15566 pieces)

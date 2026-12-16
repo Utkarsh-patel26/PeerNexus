@@ -99,4 +99,38 @@ class BlockRequestTrackerTest {
         assertEquals(0, tracker.getTotalRequestCount());
         assertTrue(tracker.getAllRequests().isEmpty());
     }
+
+    @Test
+    @DisplayName("Stale requests are looked for a few times a second, not on every tick")
+    void staleRequestsAreScannedAtMostEveryQuarterSecond() {
+        long[] now = {0};
+        BlockRequestTracker tracker = new BlockRequestTracker(1000);
+        tracker.setClock(() -> now[0]);
+        now[0] = 0;
+        tracker.addRequest(new BlockRequest(1, 0, 16384, PEER1, 0));
+        now[0] = 100;
+        tracker.addRequest(new BlockRequest(2, 0, 16384, PEER1, 100));
+
+        now[0] = 1050;
+        assertEquals(1, tracker.getStaleRequests().size(), "the first request is a second old");
+        now[0] = 1110;
+        assertTrue(tracker.getStaleRequests().isEmpty(), "the second is stale now, but the last look was 60 ms ago");
+        now[0] = 1300;
+        assertEquals(2, tracker.getStaleRequests().size(), "the next look finds both (the first was not cancelled)");
+    }
+
+    @Test
+    @DisplayName("A clock that goes back does not stop the looking")
+    void aClockThatGoesBackStillScans() {
+        long[] now = {5000};
+        BlockRequestTracker tracker = new BlockRequestTracker(1000);
+        tracker.setClock(() -> now[0]);
+        tracker.addRequest(new BlockRequest(1, 0, 16384, PEER1, 0));
+        assertEquals(1, tracker.getStaleRequests().size());
+
+        now[0] = 100; // the computer's clock was set back
+        tracker.addRequest(new BlockRequest(2, 0, 16384, PEER1, 100));
+        now[0] = 1500;
+        assertEquals(2, tracker.getStaleRequests().size());
+    }
 }

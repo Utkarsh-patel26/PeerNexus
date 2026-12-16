@@ -21,3 +21,5 @@ One line per commit, push or decision (IST).
 - 20:34 Part W: full mvn verify started in the verify copy (log C:/Users/utkar/AppData/Local/Temp/verify-w.log)
 - 20:45 Part W: first full run had 2 failures (stub sleep, FreePorts flake), fixed, logged in FAILURES.md; second full run started
 - 02:35 Part W pushed: feat/next-w, PR #16 (second full verify green, 2338 tests). Starting Part S.
+- 21:31 Part S: native.py works against a natively run qBittorrent 5.3.1 (extracted from the official installer, hash checked; the winget install wanted an admin prompt). 3x120 s run started: docs/bench/runs/native-1
+- 21:50 IST S: bench native-1 (3x120 s): PeerNexus peers@30 35 vs qB 44, rate@30 9.81 vs 10.97 MB/s, CPU 32 vs 11 %, mem 365 vs 82 MB. JFR: BlockRequestTracker.getStaleRequests + PieceManager.rarestOf ~45 % of samples; DHT bootstrap pinged routers one by one (dead router = 2 s each). Fix: stale scan every 250 ms, parallel bootstrap ping + parallel name lookup, numwant=200.

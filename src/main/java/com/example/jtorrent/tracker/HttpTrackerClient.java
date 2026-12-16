@@ -101,6 +101,7 @@ public class HttpTrackerClient implements TrackerClient {
     sb.append("&downloaded=").append(request.downloaded());
     sb.append("&left=").append(request.left());
     sb.append("&compact=1");
+    sb.append("&numwant=200");
 
     if (request.event() != AnnounceRequest.Event.NONE) {
       sb.append("&event=").append(request.event().httpValue());
