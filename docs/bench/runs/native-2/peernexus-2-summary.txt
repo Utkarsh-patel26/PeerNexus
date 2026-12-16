@@ -1,0 +1,21 @@
+== PeerNexus bench ==
+first peer (handshake)  : 1.95 s
+first piece             : 7.43 s
+peers at  5 s           : 0
+peers at 10 s           : 1
+peers at 30 s           : 32
+peers at 60 s           : 58
+rate at  30 s (10 s avg): 9.66 MB/s
+rate at  60 s (10 s avg): 10.48 MB/s
+rate at 120 s (10 s avg): 8.82 MB/s
+downloaded in 120 s      : 993.4 MB (mean 8.28 MB/s)
+request queue per peer : mean 85.0, max 565
+cpu                     : 37140 ms of CPU in 120 s; rss 112 MB
+connect attempts        : 1456 tried, 398 connected, 0 timed out, 499 failed
+unchoked by peers      : 344 times by 175 peers (of 223 connected)
+trackers                : 14 asked, 14 answered (first at 1.36 s), 0 failed
+dht                     : 7 lookups, first answer at 2.64 s
+disk                    : writes=59220 mean_us=54.9 max_us=554829.7 lock_wait_ms=91
+window                  : 120 s
+2026-12-17 03:23:46.465 [WARN ] [bench] Handshake failed with peer 180.114.99.216/180.114.99.216:20044: Connection reset
+2026-12-17 03:23:46.933 [WARN ] [bench] Handshake failed with peer 221.227.18.244/221.227.18.244:20021: Connection reset

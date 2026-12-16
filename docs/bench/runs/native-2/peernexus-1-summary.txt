@@ -1,0 +1,35 @@
+== PeerNexus bench ==
+first peer (handshake)  : 1.66 s
+first piece             : 5.02 s
+peers at  5 s           : 1
+peers at 10 s           : 1
+peers at 30 s           : 43
+peers at 60 s           : 47
+rate at  30 s (10 s avg): 9.71 MB/s
+rate at  60 s (10 s avg): 9.07 MB/s
+rate at 120 s (10 s avg): 9.58 MB/s
+downloaded in 120 s      : 1000.7 MB (mean 8.34 MB/s)
+request queue per peer : mean 122.8, max 671
+cpu                     : 40953 ms of CPU in 120 s; rss 126 MB
+connect attempts        : 1830 tried, 302 connected, 0 timed out, 647 failed
+unchoked by peers      : 269 times by 154 peers (of 176 connected)
+trackers                : 20 asked, 20 answered (first at 1.36 s), 0 failed
+dht                     : 10 lookups, first answer at 2.63 s
+disk                    : writes=60262 mean_us=61.6 max_us=809822.7 lock_wait_ms=65
+window                  : 120 s
+2026-12-17 03:21:30.201 [WARN ] [bench] Handshake failed with peer 114.223.189.24/114.223.189.24:20042: Read timed out
+2026-12-17 03:21:30.461 [WARN ] [bench] Handshake failed with peer 180.112.240.22/180.112.240.22:20044: Connection reset
+2026-12-17 03:21:31.096 [WARN ] [bench] Handshake failed with peer 49.76.133.10/49.76.133.10:20044: Connection reset
+2026-12-17 03:21:31.096 [WARN ] [bench] Handshake failed with peer 49.76.18.254/49.76.18.254:20068: Connection reset
+2026-12-17 03:21:31.096 [WARN ] [bench] Handshake failed with peer 49.76.18.254/49.76.18.254:20029: Connection reset
+2026-12-17 03:21:31.098 [WARN ] [bench] Handshake failed with peer 121.238.97.79/121.238.97.79:20023: Connection reset
+2026-12-17 03:21:31.176 [INFO ] [bench] Handshake successful with peer: 146.70.179.109/146.70.179.109:56621, amChoking=true, peerChoking=true
+2026-12-17 03:21:31.176 [WARN ] [bench] Handshake failed with peer 114.225.165.236/114.225.165.236:20068: Connection reset
+2026-12-17 03:21:31.177 [INFO ] [bench] Peer 146.70.179.109/146.70.179.109:56621 is a SEEDER (has all 15566 pieces)
+2026-12-17 03:21:31.363 [WARN ] [bench] Handshake failed with peer 180.113.224.253/180.113.224.253:20084: Connection reset
+2026-12-17 03:21:31.363 [WARN ] [bench] Handshake failed with peer 49.76.51.238/49.76.51.238:20007: Connection reset
+2026-12-17 03:21:31.364 [WARN ] [bench] Handshake failed with peer 49.76.43.212/49.76.43.212:20060: Connection reset
+2026-12-17 03:21:31.364 [WARN ] [bench] Handshake failed with peer 117.84.185.40/117.84.185.40:20030: Connection reset
+2026-12-17 03:21:31.365 [WARN ] [bench] Handshake failed with peer 180.113.224.253/180.113.224.253:20056: Connection reset
+2026-12-17 03:21:31.365 [WARN ] [bench] Handshake failed with peer 221.228.156.101/221.228.156.101:20097: Connection reset
+2026-12-17 03:21:31.365 [WARN ] [bench] Handshake failed with peer 121.235.176.180/121.235.176.180:20020: Connection reset

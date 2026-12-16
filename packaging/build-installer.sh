@@ -40,7 +40,7 @@ common=(
   --main-class com.example.jtorrent.Main
   --add-modules "$modules"
   --app-content "$stage/content/ui"
-  --java-options "-Xmx1g"
+  --java-options "-Xmx512m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xss512k"
   --dest "$root/$out"
 )
 

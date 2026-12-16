@@ -70,3 +70,40 @@ Further steps after S2b, one run of 60 s unless noted: S4 to S7 together 47 peer
 ## Open items
 
 - Tixati and Spider numbers: not measured; to be added if the owner provides them.
+
+## Native comparison on this computer (Part S, 2026-12-17)
+
+`scripts/bench/native.py`: PeerNexus (`java -jar`) and qBittorrent 5.3.1 (portable, run natively), same torrent
+(Ubuntu 24.04.5 server ISO), same link (about 10 MB/s), 120 s, each run cold, CPU and memory sampled from the operating
+system. The three PeerNexus rows are the median of their runs; qBittorrent is the median of 3.
+
+| Metric | PeerNexus before (3 runs) | PeerNexus after peer fixes, default JVM (2 runs) | PeerNexus after, lean JVM flags (3 runs) | qBittorrent (3 runs) |
+|---|---|---|---|---|
+| Time to first peer (s) | 3.0 (3.0-8.0) | 5.5 (4.0-7.0) | 2.0 (2.0-2.0) | 2.7 |
+| Peers at 5 s | 2 | 0 | 11 | 9 |
+| Peers at 30 s | 35 | 38 | 48 | 44 |
+| Rate at 30 s (MB/s) | 9.81 | 9.68 | 9.93 | 10.97 |
+| Rate at 120 s (MB/s) | 9.05 | 9.20 | 9.19 | 9.29 |
+| Downloaded in 120 s (MB) | 994 | 997 | 1052 | 1104 |
+| CPU, mean (%) | 32 | 31 | 23 | 11 |
+| Memory, peak (MB) | 365 | 362 | 169 | 82 |
+
+What the profile (JFR, `docs/bench/runs/native-1`, `native-2`) showed and what was done:
+
+* **Piece choice and stale-request scan** were 45 % of the Java samples (`BlockRequestTracker.getStaleRequests` on every
+  scheduler tick, `PieceManager.rarestOf` over every missing piece for every request). The scan now runs every 250 ms
+  (`BlockRequestTrackerTest`), and rarest-first looks at the next 2048 candidates and stops at a piece one peer has
+  (`PieceManagerSelectionTest`). `isComplete` then showed up in the profile, but the Java samples are only a small part of the process:
+* **The JIT compiler was the largest user of CPU** (the C2 threads together used more than all piece hashing, block
+  writing and the network). The native image has no JIT; for `java -jar` and the installer the lean flags
+  `-XX:TieredStopAtLevel=1 -XX:+UseSerialGC -Xss512k -Xmx256m` (the jlink fallback already used them) cut CPU from 31 to 23 % and the
+  peak memory from 362 to 169 MB at the same rate. `packaging/build-installer.sh` now passes them.
+* **Finding peers**: the DHT routers were asked one after the other, so a dead router at the front of the list cost its
+  whole 2 s timeout, and the names were resolved one after the other too. Both are now parallel; the bootstrap waits up to
+  500 ms after the first answer for the others (without that grace, a routing table of one node gave lookups that found
+  one peer, seen in run `native-3-c1`/2). The HTTP tracker is asked for 200 peers (`numwant`).
+
+Result: peers at 30 s and at 5 s and time to first peer are better than qBittorrent; the steady rate is equal within the
+noise of the link (9.19 against 9.29 MB/s at 120 s), the volume in 120 s is 5 % lower because the first 30 s of
+qBittorrent were faster in one run (10.97 MB/s). CPU is still twice qBittorrent's and memory twice: with the JIT gone
+(the native image) the figures are in `docs/native/baseline.json` (idle 30 MB, 200 seeders 80 MB), which is Part L.
