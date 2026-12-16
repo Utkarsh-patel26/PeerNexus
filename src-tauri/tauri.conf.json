@@ -14,8 +14,25 @@
     "security": { "csp": "default-src 'self'; connect-src 'self' http://127.0.0.1:8080 ws://127.0.0.1:8081; style-src 'self' 'unsafe-inline'; img-src 'self' data:" }
   },
   "bundle": {
-    "active": false,
+    "active": true,
+    "targets": ["nsis", "msi", "dmg", "deb", "rpm", "appimage"],
+    "category": "Network",
+    "shortDescription": "Share files and watch together with a link",
+    "longDescription": "PeerNexus downloads and shares files over BitTorrent, plays them while they download, and runs watch-party rooms.",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
     "externalBin": ["binaries/peernexus"],
-    "resources": { "../ui/dist": "ui" }
+    "resources": { "../ui/dist": "ui", "tools": "tools" },
+    "fileAssociations": [
+      { "ext": ["torrent"], "name": "BitTorrent file", "mimeType": "application/x-bittorrent", "role": "Viewer" }
+    ],
+    "linux": {
+      "deb": { "depends": ["mpv", "ffmpeg"] },
+      "rpm": { "depends": ["mpv", "ffmpeg"] }
+    },
+    "macOS": { "minimumSystemVersion": "11.0" },
+    "windows": { "nsis": { "installMode": "currentUser" } }
+  },
+  "plugins": {
+    "deep-link": { "desktop": { "schemes": ["peernexus", "magnet"] } }
   }
 }
