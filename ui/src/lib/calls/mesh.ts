@@ -1,0 +1,221 @@
+import { CandidateBatcher, decodeSignal, encodeSignal, isPolite, qualityOf, type Quality, type SignalMessage } from './signals';
+
+/** Where signals go: the engine sends them to one member (or `*` for all) through the room, encrypted. */
+export interface Signaller { send(to: string, message: SignalMessage): void }
+
+export interface PeerView {
+  id: string; name: string; stream: MediaStream | null;
+  muted: boolean; cameraOff: boolean; connection: RTCPeerConnectionState | 'new';
+  quality: Quality; speaking: boolean; rttMs: number | null;
+}
+
+export interface MeshOptions {
+  iceServers?: RTCIceServer[];
+  /** For tests: make something that behaves like an RTCPeerConnection. */
+  createPeer?: (config: RTCConfiguration) => RTCPeerConnection;
+  onChange?: () => void;
+  batchMs?: number;
+}
+
+interface Link {
+  pc: RTCPeerConnection; polite: boolean; makingOffer: boolean; ignoreOffer: boolean;
+  batcher: CandidateBatcher; early: RTCIceCandidateInit[]; view: PeerView;
+  /** The tracks added for the peer, so that they can be swapped when a device changes. */
+  senders: RTCRtpSender[];
+}
+
+/**
+ * A call between several members, each joined to each (a mesh): the right size for up to about four people.
+ * Negotiation follows the "perfect negotiation" pattern, so that two members offering at once do not get stuck.
+ */
+export class CallMesh {
+  readonly peers = new Map<string, PeerView>();
+  private readonly links = new Map<string, Link>();
+  private local: MediaStream | null = null;
+  private joined = false;
+  private name = '';
+  muted = false;
+  cameraOff = false;
+
+  constructor(readonly me: string, private readonly signaller: Signaller, private readonly options: MeshOptions = {}) {}
+
+  get inCall() { return this.joined; }
+  private changed() { this.options.onChange?.(); }
+
+  /** Join the call with the given media (null: listen only) and tell everyone. */
+  join(local: MediaStream | null, name: string) {
+    this.local = local;
+    this.name = name;
+    this.joined = true;
+    this.apply();
+    this.signaller.send('*', { k: 'hello', name, muted: this.muted, cameraOff: this.cameraOff });
+    this.changed();
+  }
+
+  leave() {
+    if (!this.joined) return;
+    this.signaller.send('*', { k: 'bye' });
+    for (const id of [...this.links.keys()]) this.drop(id);
+    this.local?.getTracks().forEach((t) => t.stop());
+    this.local = null;
+    this.joined = false;
+    this.changed();
+  }
+
+  /** What arrived from the room for this call; `text` is the signal as the engine delivered it. */
+  receive(from: string, text: string) {
+    const message = decodeSignal(text);
+    if (message && from !== this.me) void this.handle(from, message);
+  }
+
+  async handle(from: string, message: SignalMessage) {
+    if (message.k === 'bye') { this.drop(from); this.changed(); return; }
+    if (!this.joined) return; // not in the call: signals are not for us
+    if (message.k === 'hello') {
+      this.link(from).view.name = message.name;
+      this.link(from).view.muted = message.muted; this.link(from).view.cameraOff = message.cameraOff;
+      // someone who joined after us does not know us yet: tell them who we are (once)
+      if (!message.reply) this.signaller.send(from, { k: 'hello', name: this.name, muted: this.muted, cameraOff: this.cameraOff, reply: true });
+      this.changed();
+      return;
+    }
+    if (message.k === 'state') {
+      const view = this.peers.get(from);
+      if (view) { view.muted = message.muted; view.cameraOff = message.cameraOff; this.changed(); }
+      return;
+    }
+    const link = this.link(from);
+    if (message.k === 'desc') await this.onDescription(link, message.description);
+    else await this.onCandidates(link, message.candidates);
+  }
+
+  private async onDescription(link: Link, description: RTCSessionDescriptionInit) {
+    const { pc } = link;
+    const collision = description.type === 'offer' && (link.makingOffer || pc.signalingState !== 'stable');
+    link.ignoreOffer = !link.polite && collision;
+    if (link.ignoreOffer) return;
+    try {
+      await pc.setRemoteDescription(description);
+      for (const c of link.early.splice(0)) await pc.addIceCandidate(c).catch(() => {});
+      if (description.type === 'offer') {
+        await pc.setLocalDescription();
+        this.signaller.send(link.view.id, { k: 'desc', description: { type: pc.localDescription!.type, sdp: pc.localDescription!.sdp } });
+      }
+    } catch { /* a description that cannot be applied ends this attempt; the next negotiation starts afresh */ }
+  }
+
+  private async onCandidates(link: Link, candidates: RTCIceCandidateInit[]) {
+    for (const c of candidates) {
+      if (!link.pc.remoteDescription) { link.early.push(c); continue; }
+      try { await link.pc.addIceCandidate(c); } catch { if (!link.ignoreOffer) { /* a candidate for a description we replaced */ } }
+    }
+  }
+
+  /** The link to a member, made the first time it is needed. */
+  private link(id: string): Link {
+    const known = this.links.get(id);
+    if (known) return known;
+    const config: RTCConfiguration = { iceServers: this.options.iceServers ?? [] };
+    const pc = this.options.createPeer ? this.options.createPeer(config) : new RTCPeerConnection(config);
+    const view: PeerView = { id, name: id.slice(0, 6), stream: null, muted: false, cameraOff: false, connection: 'new', quality: 'unknown', speaking: false, rttMs: null };
+    const link: Link = {
+      pc, polite: isPolite(this.me, id), makingOffer: false, ignoreOffer: false, early: [], view, senders: [],
+      batcher: new CandidateBatcher((candidates) => this.signaller.send(id, { k: 'cand', candidates }), this.options.batchMs ?? 80)
+    };
+    this.links.set(id, link);
+    this.peers.set(id, view);
+    pc.onicecandidate = ({ candidate }) => { if (candidate) link.batcher.add({ candidate: candidate.candidate, sdpMid: candidate.sdpMid, sdpMLineIndex: candidate.sdpMLineIndex, usernameFragment: candidate.usernameFragment }); else link.batcher.now(); };
+    pc.onnegotiationneeded = async () => {
+      try {
+        link.makingOffer = true;
+        await pc.setLocalDescription();
+        this.signaller.send(id, { k: 'desc', description: { type: pc.localDescription!.type, sdp: pc.localDescription!.sdp } });
+      } catch { /* the next change of tracks tries again */ } finally { link.makingOffer = false; }
+    };
+    pc.ontrack = ({ streams, track }) => {
+      view.stream = streams[0] ?? view.stream ?? new MediaStream([track]);
+      this.changed();
+    };
+    pc.onconnectionstatechange = () => { view.connection = pc.connectionState; this.changed(); };
+    pc.oniceconnectionstatechange = () => { if (pc.iceConnectionState === 'failed') pc.restartIce?.(); };
+    this.attachTracks(link);
+    return link;
+  }
+
+  private attachTracks(link: Link) {
+    if (!this.local) {
+      // listen only: still ask for what the other sends
+      if (!link.pc.getTransceivers?.().length) { link.pc.addTransceiver?.('audio', { direction: 'recvonly' }); link.pc.addTransceiver?.('video', { direction: 'recvonly' }); }
+      return;
+    }
+    for (const track of this.local.getTracks()) link.senders.push(link.pc.addTrack(track, this.local));
+  }
+
+  /** Make links to everyone already known (used after joining with a hello from them). */
+  private apply() {
+    for (const link of this.links.values()) this.attachTracks(link);
+  }
+
+  setMuted(muted: boolean) {
+    this.muted = muted;
+    this.local?.getAudioTracks().forEach((t) => (t.enabled = !muted));
+    this.announce();
+  }
+
+  setCameraOff(off: boolean) {
+    this.cameraOff = off;
+    this.local?.getVideoTracks().forEach((t) => (t.enabled = !off));
+    this.announce();
+  }
+
+  private announce() {
+    if (this.joined) this.signaller.send('*', { k: 'state', muted: this.muted, cameraOff: this.cameraOff });
+    this.changed();
+  }
+
+  /** Use another microphone or camera without ending the call. */
+  async replaceTrack(kind: 'audio' | 'video', track: MediaStreamTrack) {
+    const old = this.local?.getTracks().filter((t) => t.kind === kind) ?? [];
+    for (const t of old) { this.local?.removeTrack(t); t.stop(); }
+    this.local?.addTrack(track);
+    track.enabled = kind === 'audio' ? !this.muted : !this.cameraOff;
+    for (const link of this.links.values()) {
+      const sender = link.pc.getSenders().find((s) => s.track?.kind === kind || (!s.track && link.senders.includes(s)));
+      if (sender) await sender.replaceTrack(track);
+      else link.senders.push(link.pc.addTrack(track, this.local!));
+    }
+    this.changed();
+  }
+
+  /** Read the connection quality of everyone from the browser's own statistics. */
+  async measure() {
+    for (const link of this.links.values()) {
+      try {
+        const report = await link.pc.getStats();
+        let rtt: number | null = null; let lost = 0; let received = 0;
+        report.forEach((s: Record<string, unknown>) => {
+          if (s.type === 'candidate-pair' && (s.nominated || s.state === 'succeeded') && typeof s.currentRoundTripTime === 'number') rtt = (s.currentRoundTripTime as number) * 1000;
+          if (s.type === 'inbound-rtp') { lost += Number(s.packetsLost ?? 0); received += Number(s.packetsReceived ?? 0); }
+        });
+        link.view.rttMs = rtt;
+        link.view.quality = qualityOf(rtt, received + lost > 0 ? Math.max(0, lost) / (received + lost) : null);
+      } catch { /* the link ended while it was measured */ }
+    }
+    this.changed();
+  }
+
+  private drop(id: string) {
+    const link = this.links.get(id);
+    if (!link) return;
+    link.batcher.stop();
+    link.pc.onicecandidate = link.pc.onnegotiationneeded = link.pc.ontrack = link.pc.onconnectionstatechange = null;
+    link.pc.close();
+    this.links.delete(id);
+    this.peers.delete(id);
+  }
+
+  /** A member left the room altogether. */
+  forget(id: string) { this.drop(id); this.changed(); }
+
+  encode = encodeSignal;
+}
