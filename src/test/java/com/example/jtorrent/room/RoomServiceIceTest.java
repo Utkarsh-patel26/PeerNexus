@@ -41,6 +41,43 @@ class RoomServiceIceTest {
     }
 
     @Test
+    void theRoomsRelayGivesATokenForLiveKitInThisNodesName() throws Exception {
+        RelayConfig config = RelayConfig.defaults().bindAddress("127.0.0.1").ports(0, 0, 0).webSocket(0, null, null)
+                .liveKit("wss://sfu.example.org", "devkey", "devsecret-devsecret-devsecret-123456", 600);
+        RelayServer relay = new RelayServer(config);
+        relay.start();
+        try (RoomHarness harness = new RoomHarness(tempDir, relay)) {
+            RoomHarness.Node node = harness.node("Ada");
+            RoomService service = new RoomService(node.identity, node.transport,
+                    () -> List.of(URI.create("http://127.0.0.1:" + relay.httpPort())), RoomHarness.options(), null);
+            Room room = service.create("Party", "Ada");
+
+            Map<String, Object> sfu = service.sfu(room.id());
+
+            assertThat(sfu.get("url")).isEqualTo("wss://sfu.example.org");
+            String payload = new String(java.util.Base64.getUrlDecoder().decode(sfu.get("token").toString().split("\\.")[1]),
+                    java.nio.charset.StandardCharsets.UTF_8);
+            assertThat(payload).contains("\"sub\":\"" + node.identity.nodeIdText() + "\"")
+                    .contains("\"room\":\"" + room.id() + "\"");
+        }
+    }
+
+    @Test
+    void aRelayWithoutLiveKitGivesAnEmptyAnswer() throws Exception {
+        RoomHarness harness = new RoomHarness(tempDir);
+        try {
+            RoomHarness.Node node = harness.node("Ada");
+            RoomService service = new RoomService(node.identity, node.transport, () -> List.of(harness.relayUri()),
+                    RoomHarness.options(), null);
+            Room room = service.create("Party", "Ada");
+
+            assertThat(service.sfu(room.id())).isEmpty();
+        } finally {
+            harness.close();
+        }
+    }
+
+    @Test
     void aRelayWithoutTurnGivesNoServersAndNothingIsInvented() throws Exception {
         RoomHarness harness = new RoomHarness(tempDir);
         try {

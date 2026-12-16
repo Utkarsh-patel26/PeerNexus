@@ -110,6 +110,20 @@ public class RoomController {
   }
 
   /**
+   * How to join the room's LiveKit server for a call with many people.
+   *
+   * @param id the room's id
+   * @return JSON envelope with {@code sfu}: {@code url} and {@code token}, or an empty object when there is none
+   */
+  public String sfu(String id) {
+    RoomService rooms = services.rooms();
+    return guarded(() -> {
+      find(rooms, id);
+      return JsonResponse.success(Map.of("sfu", rooms.sfu(id)));
+    });
+  }
+
+  /**
    * Send a call signal (a WebRTC session description or candidates) to one member or to all.
    *
    * @param id the room's id

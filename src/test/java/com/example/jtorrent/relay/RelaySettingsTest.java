@@ -46,6 +46,27 @@ class RelaySettingsTest {
     }
 
     @Test
+    void turnAndLiveKitSettingsComeFromTheEnvironmentAndMustComeInSets() throws Exception {
+        RelayConfig config = RelaySettings.build(null, Map.of("PEERNEXUS_RELAY_TURN_SECRET", "s",
+                "PEERNEXUS_RELAY_TURN_URLS", "turn:t.example.org:3478, turns:t.example.org:5349",
+                "PEERNEXUS_RELAY_TURN_TTL_SECONDS", "900", "PEERNEXUS_RELAY_LIVE_KIT_URL", "wss://sfu.example.org",
+                "PEERNEXUS_RELAY_LIVE_KIT_KEY", "k", "PEERNEXUS_RELAY_LIVE_KIT_SECRET", "x".repeat(32)), Map.of());
+
+        assertThat(config.turnUrls).containsExactly("turn:t.example.org:3478", "turns:t.example.org:5349");
+        assertThat(config.turnTtlSeconds).isEqualTo(900);
+        assertThat(config.liveKitUrl).isEqualTo("wss://sfu.example.org");
+        assertThatThrownBy(() -> RelaySettings.build(null, Map.of("PEERNEXUS_RELAY_TURN_SECRET", "s"), Map.of()))
+                .hasMessageContaining("turnSecret and turnUrls go together");
+        assertThatThrownBy(() -> RelaySettings.build(null, Map.of("PEERNEXUS_RELAY_TURN_SECRET", "s",
+                "PEERNEXUS_RELAY_TURN_URLS", "http://x"), Map.of())).hasMessageContaining("turn: or turns:");
+        assertThatThrownBy(() -> RelaySettings.build(null, Map.of("PEERNEXUS_RELAY_LIVE_KIT_URL", "wss://s"), Map.of()))
+                .hasMessageContaining("all three or none");
+        assertThatThrownBy(() -> RelaySettings.build(null, Map.of("PEERNEXUS_RELAY_LIVE_KIT_URL", "wss://s",
+                "PEERNEXUS_RELAY_LIVE_KIT_KEY", "k", "PEERNEXUS_RELAY_LIVE_KIT_SECRET", "short"), Map.of()))
+                .hasMessageContaining("at least 32");
+    }
+
+    @Test
     void theDefaultsSuitAPersonalRelayThatStreamsVideo() throws Exception {
         RelayConfig config = RelaySettings.build(null, Map.of(), Map.of());
 

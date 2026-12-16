@@ -24,9 +24,31 @@ public final class RelayConfig {
   String turnSecret = "";
   java.util.List<String> turnUrls = java.util.List.of();
   int turnTtlSeconds = 3600;
+  String liveKitUrl = "";
+  String liveKitKey = "";
+  String liveKitSecret = "";
+  int liveKitTtlSeconds = 600;
 
   public static RelayConfig defaults() {
     return new RelayConfig();
+  }
+
+  /**
+   * Tell the relay about a LiveKit server (a selective forwarding unit for calls with many people), so that it can hand
+   * out tokens to join it.
+   *
+   * @param url the address that browsers connect to, for example {@code wss://sfu.example.org}
+   * @param key the API key's name
+   * @param secret the API key's secret (at least 32 characters)
+   * @param ttlSeconds how long a token can be used to join
+   * @return this
+   */
+  public RelayConfig liveKit(String url, String key, String secret, int ttlSeconds) {
+    this.liveKitUrl = url;
+    this.liveKitKey = key;
+    this.liveKitSecret = secret;
+    this.liveKitTtlSeconds = ttlSeconds;
+    return this;
   }
 
   /**

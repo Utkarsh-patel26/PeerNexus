@@ -136,6 +136,7 @@ public class RestRouter {
         register("POST", "/api/rooms/{id}/say", (ex, p) -> controller.say(p.get("id"), readBody(ex)));
         register("POST", "/api/rooms/{id}/react", (ex, p) -> controller.react(p.get("id"), readBody(ex)));
         register("GET", "/api/rooms/{id}/ice", (ex, p) -> controller.ice(p.get("id")));
+        register("GET", "/api/rooms/{id}/sfu", (ex, p) -> controller.sfu(p.get("id")));
         register("POST", "/api/rooms/{id}/signal", (ex, p) -> controller.signal(p.get("id"), readBody(ex)));
         register("GET", "/api/rooms/{id}/watch", (ex, p) -> controller.watch(p.get("id")));
         register("POST", "/api/rooms/{id}/watch", (ex, p) -> controller.attach(p.get("id"), readBody(ex)));

@@ -212,11 +212,13 @@ class RestRouterTest {
             when(rooms.leave(id)).thenReturn("left");
             when(rooms.signal(id, "")).thenReturn("signalled");
             when(rooms.ice(id)).thenReturn("ice");
+            when(rooms.sfu(id)).thenReturn("sfu");
 
             assertEquals("got", router.route("GET", "/api/rooms/" + id, exchange));
             assertEquals("said", router.route("POST", "/api/rooms/" + id + "/say", exchange));
             assertEquals("left", router.route("DELETE", "/api/rooms/" + id, exchange));
             assertEquals("ice", router.route("GET", "/api/rooms/" + id + "/ice", exchange));
+            assertEquals("sfu", router.route("GET", "/api/rooms/" + id + "/sfu", exchange));
             assertEquals("signalled", router.route("POST", "/api/rooms/" + id + "/signal", exchange));
         }
     }

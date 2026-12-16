@@ -259,8 +259,38 @@ public final class RoomService implements AutoCloseable {
    * @return objects with {@code urls}, {@code username} and {@code credential}; empty when no relay offers TURN
    * @throws RoomException if this node is not in the room
    */
-  @SuppressWarnings("unchecked")
   public List<Map<String, Object>> iceServers(String roomId) {
+    Map<String, Object> answer = askRelay(roomId, "/turn/" + roomId);
+    List<Map<String, Object>> out = new ArrayList<>();
+    if (answer != null && answer.get("iceServers") instanceof List<?> servers) {
+      for (Object server : servers) {
+        if (server instanceof Map<?, ?> map) {
+          @SuppressWarnings("unchecked")
+          Map<String, Object> typed = (Map<String, Object>) map;
+          out.add(typed);
+        }
+      }
+    }
+    return out;
+  }
+
+  /**
+   * How to join the room's LiveKit server (calls with many people): its address and a token for this node, from the
+   * room's relay.
+   *
+   * @param roomId the room
+   * @return {@code url} and {@code token}, or an empty map when no relay of the room has a LiveKit server
+   * @throws RoomException if this node is not in the room
+   */
+  public Map<String, Object> sfu(String roomId) {
+    Map<String, Object> answer = askRelay(roomId, "/livekit/" + roomId + "/" + identity.nodeIdText());
+    return answer != null && answer.get("url") instanceof String && answer.get("token") instanceof String
+        ? Map.of("url", answer.get("url"), "token", answer.get("token")) : Map.of();
+  }
+
+  /** Ask the relays of the room, one after the other, for a path that only a relay that offers it answers. */
+  @SuppressWarnings("unchecked")
+  private Map<String, Object> askRelay(String roomId, String path) {
     Tracked tracked = rooms.get(roomId);
     if (tracked == null) {
       throw new RoomException("You are not in that room");
@@ -277,19 +307,12 @@ public final class RoomService implements AutoCloseable {
         continue;
       }
       try {
-        URI address = new URI(scheme, null, relay.getHost(), relay.getPort(), "/turn/" + roomId, null, null);
+        URI address = new URI(scheme, null, relay.getHost(), relay.getPort(), path, null, null);
         java.net.http.HttpResponse<String> response = http.send(java.net.http.HttpRequest.newBuilder(address)
             .timeout(java.time.Duration.ofSeconds(5)).build(), java.net.http.HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() == 200
-            && com.example.jtorrent.util.Json.parse(response.body()) instanceof Map<?, ?> body
-            && body.get("iceServers") instanceof List<?> servers) {
-          List<Map<String, Object>> out = new ArrayList<>();
-          for (Object server : servers) {
-            if (server instanceof Map<?, ?> map) {
-              out.add((Map<String, Object>) map);
-            }
-          }
-          return out;
+            && com.example.jtorrent.util.Json.parse(response.body()) instanceof Map<?, ?> body) {
+          return (Map<String, Object>) body;
         }
       } catch (java.io.IOException | java.net.URISyntaxException | RuntimeException e) {
         continue; // this relay does not answer; the next one may
@@ -298,7 +321,7 @@ public final class RoomService implements AutoCloseable {
         break;
       }
     }
-    return List.of();
+    return null;
   }
 
   @Override

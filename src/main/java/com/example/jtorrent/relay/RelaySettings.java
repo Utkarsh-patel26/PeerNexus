@@ -23,7 +23,8 @@ public final class RelaySettings {
   public static final java.util.List<String> NAMES = java.util.List.of("bind", "tcpPort", "udpPort", "httpPort",
       "webSocketPort", "tlsKeystore", "tlsKeystorePassword", "trustForwardedFor", "nodeKbps", "globalKbps",
       "sessionMb", "maxSessionsPerNode", "maxSessionsGlobal", "idleSeconds", "registrationsPerIpPerMinute",
-      "connectsPerIpPerMinute", "queueFrames", "turnSecret", "turnUrls", "turnTtlSeconds");
+      "connectsPerIpPerMinute", "queueFrames", "turnSecret", "turnUrls", "turnTtlSeconds", "liveKitUrl", "liveKitKey",
+      "liveKitSecret");
 
   private static final String PREFIX = "PEERNEXUS_RELAY_";
 
@@ -90,6 +91,9 @@ public final class RelaySettings {
     String turnSecret = "";
     java.util.List<String> turnUrls = java.util.List.of();
     int turnTtl = 3600;
+    String liveKitUrl = "";
+    String liveKitKey = "";
+    String liveKitSecret = "";
     for (Map.Entry<String, String> entry : values.entrySet()) {
       String name = entry.getKey();
       String text = entry.getValue();
@@ -117,6 +121,9 @@ public final class RelaySettings {
         case "turnUrls" -> turnUrls = java.util.Arrays.stream(text.split(",")).map(String::trim)
             .filter(url -> !url.isEmpty()).toList();
         case "turnTtlSeconds" -> turnTtl = number(name, text, where, 60, 86_400);
+        case "liveKitUrl" -> liveKitUrl = text;
+        case "liveKitKey" -> liveKitKey = text;
+        case "liveKitSecret" -> liveKitSecret = text;
         default -> throw new IllegalArgumentException("Unknown relay setting \"" + name + "\" " + where);
       }
     }
@@ -131,6 +138,16 @@ public final class RelaySettings {
       throw new IllegalArgumentException("The relay settings turnSecret and turnUrls go together: give both or neither");
     }
     config.turn(turnSecret, turnUrls, turnTtl);
+    if (liveKitUrl.isEmpty() != (liveKitKey.isEmpty() || liveKitSecret.isEmpty())) {
+      throw new IllegalArgumentException("The relay settings liveKitUrl, liveKitKey and liveKitSecret go together: give all three or none");
+    }
+    if (!liveKitUrl.isEmpty() && !liveKitUrl.matches("wss?://[^\\s]+")) {
+      throw new IllegalArgumentException("The relay setting liveKitUrl must be a ws:// or wss:// address but is \"" + liveKitUrl + "\"");
+    }
+    if (!liveKitSecret.isEmpty() && liveKitSecret.length() < 32) {
+      throw new IllegalArgumentException("The relay setting liveKitSecret must be at least 32 characters");
+    }
+    config.liveKit(liveKitUrl, liveKitKey, liveKitSecret, 600);
     return config;
   }
 
