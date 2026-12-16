@@ -65,6 +65,10 @@ case "$(uname -s)" in
     # jpackage's own Info.plist with CFBundleURLTypes added, so that peernexus:// links open PeerNexus
     cp "$here/macos/Info.plist" "$stage/resources/Info.plist"
     jpackage "${common[@]}" --type dmg --mac-package-identifier org.peernexus.app --resource-dir "$stage/resources"
+    # one installer per architecture (it bundles an mpv of that architecture): name it so that two do not collide
+    for dmg in "$root/$out"/*.dmg; do
+      case "$dmg" in *-arm64.dmg|*-x86_64.dmg) ;; *) mv "$dmg" "${dmg%.dmg}-$(uname -m).dmg" ;; esac
+    done
     ;;
   MINGW*|MSYS*|CYGWIN*)
     jpackage "${common[@]}" --type msi --win-menu --win-shortcut --win-per-user-install \

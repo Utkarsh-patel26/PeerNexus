@@ -6,7 +6,7 @@ A release tag (`v*`) builds, on each system, an installer that carries its own J
 |---|---|---|
 | Linux | `.deb`, `.rpm` | the desktop entry names `peernexus://`, `magnet:` links and `.torrent` files (`linux/jpackage.desktop`); the CI job installs the `.deb` in a clean Ubuntu container and checks `--version` and that the system's desktop database maps `peernexus://` to the entry (`verify-deb.sh`) |
 | Windows | `.msi` (per user, no admin rights) | the application writes the keys under `HKEY_CURRENT_USER\Software\Classes\peernexus` each time it starts (`UriSchemeRegistrar`; no administrator rights), so a link works after the first start; `windows/peernexus-uri-scheme.reg` does the same by hand |
-| macOS | `.dmg` (unsigned) | the app bundle's `Info.plist` names the scheme (`CFBundleURLTypes`, from `macos/Info.plist` through jpackage's resource dir), and the running application takes the link from the system's open-URL event |
+| macOS (Apple silicon: `-arm64.dmg`, Intel: `-x86_64.dmg`; each bundles an mpv of its architecture) | `.dmg` (unsigned) | the app bundle's `Info.plist` names the scheme (`CFBundleURLTypes`, from `macos/Info.plist` through jpackage's resource dir), and the running application takes the link from the system's open-URL event |
 
 `packaging/build-installer.sh <version>` builds the installer for the system it runs on from `target/peernexus.jar`
 (the installer carries the built interface in a `ui` folder next to the program). The installers are **not code-signed**: Windows SmartScreen and

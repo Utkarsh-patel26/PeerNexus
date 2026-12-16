@@ -3,7 +3,10 @@
 # without mpv, and the app looks for mpv on the PATH or in PEERNEXUS_MPV, see "Watch while downloading" in the README).
 # Windows: the build mpv.io links to (shinchiro), mpv 0.42.0, checked on 2026-12-14.
 windows https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/mpv-x86_64-20261210-git-afd386480c.7z f91b579ecbbf620c7dcd4de100e5a79589fb5ea224e9d2e95c78c792d5eea63a 7z
-# macOS (Apple silicon, the runners' architecture): mpv.io points to the stolendata builds
-# (laboratory.stolendata.net/~djinn/mpv_osx/), mpv 0.40.0; the sha256 is the one that page lists and the one measured
-# on 2026-12-15. An Intel Mac gets Homebrew's or its own mpv: the bundle is arm64 only.
-macos https://laboratory.stolendata.net/~djinn/mpv_osx/mpv-arm64-0.40.0.tar.gz 3170fb709defebaba33e9755297d70dc3562220541de54fc3d494a8309ef1260 tar
+# macOS: mpv.io points to the stolendata builds (laboratory.stolendata.net/~djinn/mpv_osx/). The sha256 is the one that
+# page lists; both were also measured here. There is one installer per architecture, each with its own mpv, chosen by
+# `uname -m` when the installer is built (fetch-mpv.sh).
+# Apple silicon: mpv 0.40.0 (measured 2026-12-15).
+macos-arm64 https://laboratory.stolendata.net/~djinn/mpv_osx/mpv-arm64-0.40.0.tar.gz 3170fb709defebaba33e9755297d70dc3562220541de54fc3d494a8309ef1260 tar
+# Intel: the newest Intel build the site has is mpv 0.39.0 (the site stopped building Intel after it; measured 2026-12-16).
+macos-x86_64 https://laboratory.stolendata.net/~djinn/mpv_osx/mpv-0.39.0.tar.gz 35ec81ad86a97b24956a8d0f4fa1ba2690b44ae7741c920e923620bcd7bd402a tar

@@ -8,7 +8,7 @@ work="${1:?usage: fetch-mpv.sh <work-dir>}"
 here="$(cd "$(dirname "$0")" && pwd)"
 case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*) system=windows ;;
-  Darwin) system=macos ;;
+  Darwin) system="macos-$(uname -m)" ;;
   *) exit 0 ;;
 esac
 read -r _ url sha type < <(grep -E "^$system " "$here/mpv-sources.txt" || true)
@@ -29,8 +29,8 @@ case "$type" in
   zip) unzip -q -o "$archive" -d "$work/content/mpv" ;;
   *) tar -xf "$archive" -C "$work/content/mpv" ;;
 esac
-if [ "$system" = macos ]; then
-  # the archive holds mpv-arm64-<version>/mpv.app: ship the bundle (its libraries are inside it)
+if [ "${system#macos}" != "$system" ]; then
+  # the archive holds mpv.app (or a folder with it): ship the bundle (its libraries are inside it)
   app="$(find "$work/content/mpv" -maxdepth 2 -name mpv.app -type d | head -1)"
   [ -n "$app" ] || { echo "no mpv.app in the archive" >&2; exit 1; }
   mv "$app" "$work/content/mpv.app.tmp"
