@@ -262,7 +262,7 @@ Started with no command, the program runs the server for this computer only (`--
 java -jar target/peernexus.jar
 ```
 
-The page asks for the web password. There is no default one: the first start makes a random password, prints it once in the terminal, and keeps only a salted hash of it (`webPasswordHash` in the settings file). Start with `--password <text>` (or set `PEERNEXUS_PASSWORD`, which keeps it out of the list of processes) to use a password of your own for that run (it is never written), or delete `webPasswordHash` to get a new random one. The server refuses to start without a password while other computers can reach it (any `--bind` other than a loopback address, or none); `--password ""` is accepted only with `--bind 127.0.0.1`.
+The page asks for the web password. There is no default one: the first start makes a random password, prints it once in the terminal, and keeps only a salted hash of it (`webPasswordHash` in the settings file). Start with `--password <text>` (or set `PEERNEXUS_PASSWORD`, which keeps it out of the list of processes) to use a password of your own for that run (it is never written), or run `password reset` (on this computer, it needs the settings file) to get a new random one. The server refuses to start without a password while other computers can reach it (any `--bind` other than a loopback address, or none); `--password ""` is accepted only with `--bind 127.0.0.1`.
 
 **With a custom config file:**
 ```bash
@@ -965,6 +965,7 @@ Commands:
                                    Open a watch-party room: prints the links to invite people with, then
                                    shows the chat; type to talk, /react <emoji>, /members, /leave
   room join <link> [--as <name>]   Join a room by its peernexus://room/ or https://<relay>/r/ link
+  password reset [--config <file>] Make a new random web password: shown once, only its hash is kept
   room say <link> <text>           Join a room, say one thing and leave
   room leave <link|id> [--port <n>] [--password <text>]
                                    Make the running program (serve) leave a room; the password may also
