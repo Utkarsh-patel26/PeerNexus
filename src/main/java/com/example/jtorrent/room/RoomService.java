@@ -43,9 +43,12 @@ public final class RoomService implements AutoCloseable {
 
   private volatile long relayWaitMillis = 20_000;
 
+  private final java.util.concurrent.atomic.AtomicLong signalCounter = new java.util.concurrent.atomic.AtomicLong();
+
   private static final class Tracked {
     final Room room;
     final Deque<Map<String, Object>> history = new ArrayDeque<>();
+    final CallSignal.Reassembler signals = new CallSignal.Reassembler();
 
     Tracked(Room room) {
       this.room = room;
@@ -230,6 +233,24 @@ public final class RoomService implements AutoCloseable {
     return out;
   }
 
+  /**
+   * Send a call signal (a session description or network candidates) to one member of a room or to all of them.
+   *
+   * @param roomId the room
+   * @param to the member's id in text form, or {@code *} for every other member
+   * @param data the signal, text of up to {@value CallSignal#MAX_CHARS} characters
+   * @throws RoomException if this node is not in the room, is not connected, or the signal is too long
+   */
+  public void signal(String roomId, String to, String data) {
+    Tracked tracked = rooms.get(roomId);
+    if (tracked == null) {
+      throw new RoomException("You are not in that room");
+    }
+    for (byte[] piece : CallSignal.pack(to, data, signalCounter.incrementAndGet())) {
+      tracked.room.sendToAll(CallSignal.TYPE, piece);
+    }
+  }
+
   @Override
   public void close() {
     for (String id : new ArrayList<>(rooms.keySet())) {
@@ -287,10 +308,30 @@ public final class RoomService implements AutoCloseable {
         rooms.remove(room.id(), tracked);
       }
       case RoomEvent.Message other -> {
-        return; // messages of other features are published by those features
+        if (other.type() == CallSignal.TYPE) {
+          onSignal(tracked, other);
+        }
+        return; // the messages of other features are published by those features
       }
     }
     EventBus.getInstance().publish(new RoomActivityEvent(message));
+  }
+
+  private void onSignal(Tracked tracked, RoomEvent.Message message) {
+    String me = com.example.jtorrent.util.Base32.encode(identity.nodeId());
+    String from = message.from().nodeIdText();
+    java.util.Optional<CallSignal.Signal> whole = tracked.signals.accept(from, message.body());
+    if (whole.isEmpty() || !whole.get().isFor(me)) {
+      return;
+    }
+    Map<String, Object> event = new LinkedHashMap<>();
+    event.put("room", tracked.room.id());
+    event.put("event", "signal");
+    event.put("from", from);
+    event.put("to", whole.get().to());
+    event.put("receiver", me);
+    event.put("data", whole.get().data());
+    EventBus.getInstance().publish(new RoomActivityEvent(event));
   }
 
   private static void memberEvent(Map<String, Object> message, String kind, RoomMember member) {

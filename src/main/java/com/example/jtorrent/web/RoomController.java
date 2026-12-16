@@ -96,6 +96,28 @@ public class RoomController {
   }
 
   /**
+   * Send a call signal (a WebRTC session description or candidates) to one member or to all.
+   *
+   * @param id the room's id
+   * @param body {@code {"to": "<member id or *>", "data": "<text>"}}
+   * @return JSON envelope
+   */
+  public String signal(String id, String body) {
+    Map<String, Object> request = JsonResponse.parse(body);
+    String to = text(request, "to");
+    String data = text(request, "data");
+    if (to == null || data == null) {
+      throw new HttpStatusException(400, "\"to\" and \"data\" are required");
+    }
+    RoomService rooms = services.rooms();
+    return guarded(() -> {
+      find(rooms, id);
+      rooms.signal(id, to, data);
+      return JsonResponse.success(Map.of("sent", true));
+    });
+  }
+
+  /**
    * React in a room.
    *
    * @param id the room's id

@@ -383,6 +383,7 @@ curl http://localhost:8080/api/stats
 | `DELETE` | `/api/rooms/{id}` | Leave a room (the host hands it to the member who has been there longest) |
 | `POST` | `/api/rooms/{id}/say` | Say something: `{"text": "hello"}` (up to 1000 bytes, five messages a second) |
 | `POST` | `/api/rooms/{id}/react` | React: `{"emoji": "🎉"}` |
+| `POST` | `/api/rooms/{id}/signal` | Send a call signal (WebRTC description or candidates, end to end encrypted like chat) to one member or all: `{"to": "<member id or *>", "data": "<text up to 60000 characters>"}`; members send it back as `{"type":"room","event":"signal","from":…,"data":…}` on the WebSocket |
 | `GET` | `/api/rooms/{id}/watch` | What the room watches together: playing or not, the position, the speed, whether this node's clock is in step with the host's, and the policy |
 | `POST` | `/api/rooms/{id}/watch` | Attach what the room watches (host only): `{"locator": "peernexus://s/...", "file": 0, "title": "Movie"}`; every member streams it |
 | `POST` | `/api/rooms/{id}/watch/play` | Everyone plays, a moment from now (host only) |

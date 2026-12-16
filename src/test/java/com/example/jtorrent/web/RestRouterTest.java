@@ -210,10 +210,12 @@ class RestRouterTest {
             when(rooms.get(id)).thenReturn("got");
             when(rooms.say(id, "")).thenReturn("said");
             when(rooms.leave(id)).thenReturn("left");
+            when(rooms.signal(id, "")).thenReturn("signalled");
 
             assertEquals("got", router.route("GET", "/api/rooms/" + id, exchange));
             assertEquals("said", router.route("POST", "/api/rooms/" + id + "/say", exchange));
             assertEquals("left", router.route("DELETE", "/api/rooms/" + id, exchange));
+            assertEquals("signalled", router.route("POST", "/api/rooms/" + id + "/signal", exchange));
         }
     }
 }
