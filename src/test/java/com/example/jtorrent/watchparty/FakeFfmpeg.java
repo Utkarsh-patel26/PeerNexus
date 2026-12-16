@@ -27,9 +27,8 @@ public final class FakeFfmpeg {
             while (true) {
                 System.out.write('.');
                 System.out.flush();
-                try {
-                    Thread.sleep(50);
-                } catch (InterruptedException e) {
+                java.util.concurrent.locks.LockSupport.parkNanos(50_000_000L);
+                if (Thread.interrupted()) {
                     return;
                 }
             }
