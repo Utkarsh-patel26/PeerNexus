@@ -10,3 +10,4 @@ One line per commit, push or decision (IST).
 - 16:14 found+fixed: extension messages drained the chat send bucket ("sending too fast" during calls); test added
 - 16:14 found+fixed: glare left some browser connections without candidates; the impolite side now always offers first
 - 16:14 e2e-calls.mjs: 3 and 4 headless Chromium (fake devices) each with own engine + loopback relay: video, mute/camera flags, chat, leave all pass; added to ci.yml
+- 16:41 W3 done except 4-person TURN-only (FAILURES.md); Docker stopped
