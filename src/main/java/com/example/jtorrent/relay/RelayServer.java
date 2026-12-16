@@ -125,6 +125,7 @@ public final class RelayServer implements AutoCloseable {
     http = HttpServer.create(new InetSocketAddress(bind, config.httpPort), 16);
     http.createContext("/healthz", exchange -> respond(exchange, 200, "ok\n"));
     http.createContext("/metrics", exchange -> respond(exchange, 200, metricsText()));
+    http.createContext("/turn/", this::handleTurn);
     http.start();
     if (config.webSocketPort >= 0) {
       webSocket = openWebSocketPort(bind);
@@ -178,6 +179,36 @@ public final class RelayServer implements AutoCloseable {
 
   public long bytesForwarded() {
     return bytesForwarded.get();
+  }
+
+  /** {@code GET /turn/<room>}: ICE servers with a credential for that room, when this relay has a TURN server. */
+  private void handleTurn(com.sun.net.httpserver.HttpExchange exchange) throws IOException {
+    if (config.turnSecret.isEmpty() || config.turnUrls.isEmpty()) {
+      respond(exchange, 404, "this relay has no TURN server\n");
+      return;
+    }
+    String room = exchange.getRequestURI().getPath().substring("/turn/".length());
+    TurnCredentials.Minted minted;
+    try {
+      minted = TurnCredentials.mint(config.turnSecret, room, System.currentTimeMillis() / 1000, config.turnTtlSeconds);
+    } catch (IllegalArgumentException e) {
+      respond(exchange, 400, "not a room id\n");
+      return;
+    }
+    java.util.Map<String, Object> server = new java.util.LinkedHashMap<>();
+    server.put("urls", config.turnUrls);
+    server.put("username", minted.username());
+    server.put("credential", minted.credential());
+    java.util.Map<String, Object> body = new java.util.LinkedHashMap<>();
+    body.put("iceServers", java.util.List.of(server));
+    body.put("ttl", config.turnTtlSeconds);
+    byte[] bytes = com.example.jtorrent.util.Json.write(body).getBytes(StandardCharsets.UTF_8);
+    exchange.getResponseHeaders().set("Content-Type", "application/json");
+    exchange.getResponseHeaders().set("Cache-Control", "no-store");
+    exchange.sendResponseHeaders(200, bytes.length);
+    try (OutputStream out = exchange.getResponseBody()) {
+      out.write(bytes);
+    }
   }
 
   private static void respond(com.sun.net.httpserver.HttpExchange exchange, int status, String body)

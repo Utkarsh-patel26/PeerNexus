@@ -383,6 +383,7 @@ curl http://localhost:8080/api/stats
 | `DELETE` | `/api/rooms/{id}` | Leave a room (the host hands it to the member who has been there longest) |
 | `POST` | `/api/rooms/{id}/say` | Say something: `{"text": "hello"}` (up to 1000 bytes, five messages a second) |
 | `POST` | `/api/rooms/{id}/react` | React: `{"emoji": "🎉"}` |
+| `GET` | `/api/rooms/{id}/ice` | The ICE servers for a call: TURN credentials that the room's relay mints for this room (an hour or so), or an empty list when its relay has no TURN server. No public STUN server is ever assumed |
 | `POST` | `/api/rooms/{id}/signal` | Send a call signal (WebRTC description or candidates, end to end encrypted like chat) to one member or all: `{"to": "<member id or *>", "data": "<text up to 60000 characters>"}`; members send it back as `{"type":"room","event":"signal","from":…,"data":…}` on the WebSocket |
 | `GET` | `/api/rooms/{id}/watch` | What the room watches together: playing or not, the position, the speed, whether this node's clock is in step with the host's, and the policy |
 | `POST` | `/api/rooms/{id}/watch` | Attach what the room watches (host only): `{"locator": "peernexus://s/...", "file": 0, "title": "Movie"}`; every member streams it |
@@ -877,6 +878,9 @@ it.
 | `idleSeconds` | `PEERNEXUS_RELAY_IDLE_SECONDS` | 120 | a silent connection is closed |
 | `registrationsPerIpPerMinute`, `connectsPerIpPerMinute` | `..._REGISTRATIONS_PER_IP_PER_MINUTE`, `..._CONNECTS_PER_IP_PER_MINUTE` | 30, 60 | per-address rate limits |
 | `queueFrames` | `PEERNEXUS_RELAY_QUEUE_FRAMES` | 64 | frames waiting for a slow node; beyond it the sender is paused |
+| `turnSecret` | `PEERNEXUS_RELAY_TURN_SECRET` | none | the secret shared with a coturn server (`use-auth-secret`); with `turnUrls` it makes `GET /turn/<room>` hand out time-limited TURN credentials for that room |
+| `turnUrls` | `PEERNEXUS_RELAY_TURN_URLS` | none | comma-separated `turn:`/`turns:` addresses of that server, for example `turn:turn.example.org:3478,turns:turn.example.org:5349` |
+| `turnTtlSeconds` | `PEERNEXUS_RELAY_TURN_TTL_SECONDS` | 3600 | how long a credential works (60 to 86400) |
 
 A node that asks to be connected to another one that is unknown, offline or unwilling always gets the same
 "unavailable" answer, so the relay cannot be used to find out who is online or what they share. When the relay stops

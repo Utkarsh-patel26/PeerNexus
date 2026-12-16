@@ -96,6 +96,20 @@ public class RoomController {
   }
 
   /**
+   * The ICE servers for a call in a room (TURN credentials from the room's relay, or none).
+   *
+   * @param id the room's id
+   * @return JSON envelope with {@code iceServers}
+   */
+  public String ice(String id) {
+    RoomService rooms = services.rooms();
+    return guarded(() -> {
+      find(rooms, id);
+      return JsonResponse.success(Map.of("iceServers", rooms.iceServers(id)));
+    });
+  }
+
+  /**
    * Send a call signal (a WebRTC session description or candidates) to one member or to all.
    *
    * @param id the room's id

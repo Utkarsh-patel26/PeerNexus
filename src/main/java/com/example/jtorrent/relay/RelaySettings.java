@@ -23,7 +23,7 @@ public final class RelaySettings {
   public static final java.util.List<String> NAMES = java.util.List.of("bind", "tcpPort", "udpPort", "httpPort",
       "webSocketPort", "tlsKeystore", "tlsKeystorePassword", "trustForwardedFor", "nodeKbps", "globalKbps",
       "sessionMb", "maxSessionsPerNode", "maxSessionsGlobal", "idleSeconds", "registrationsPerIpPerMinute",
-      "connectsPerIpPerMinute", "queueFrames");
+      "connectsPerIpPerMinute", "queueFrames", "turnSecret", "turnUrls", "turnTtlSeconds");
 
   private static final String PREFIX = "PEERNEXUS_RELAY_";
 
@@ -87,6 +87,9 @@ public final class RelaySettings {
     Path keystore = null;
     String keystorePassword = null;
     boolean trustForwarded = false;
+    String turnSecret = "";
+    java.util.List<String> turnUrls = java.util.List.of();
+    int turnTtl = 3600;
     for (Map.Entry<String, String> entry : values.entrySet()) {
       String name = entry.getKey();
       String text = entry.getValue();
@@ -110,11 +113,24 @@ public final class RelaySettings {
             config.registrationsPerIpPerMinute = number(name, text, where, 0, 1_000_000);
         case "connectsPerIpPerMinute" -> config.connectsPerIpPerMinute = number(name, text, where, 0, 1_000_000);
         case "queueFrames" -> config.queueFrames = number(name, text, where, 1, 100_000);
+        case "turnSecret" -> turnSecret = text;
+        case "turnUrls" -> turnUrls = java.util.Arrays.stream(text.split(",")).map(String::trim)
+            .filter(url -> !url.isEmpty()).toList();
+        case "turnTtlSeconds" -> turnTtl = number(name, text, where, 60, 86_400);
         default -> throw new IllegalArgumentException("Unknown relay setting \"" + name + "\" " + where);
       }
     }
     config.webSocket(webSocketPort, keystore, keystorePassword);
     config.trustForwardedFor(trustForwarded);
+    for (String url : turnUrls) {
+      if (!url.matches("turns?:[^\\s]+")) {
+        throw new IllegalArgumentException("The relay setting turnUrls must list turn: or turns: addresses but has \"" + url + "\"");
+      }
+    }
+    if (turnUrls.isEmpty() != turnSecret.isEmpty()) {
+      throw new IllegalArgumentException("The relay settings turnSecret and turnUrls go together: give both or neither");
+    }
+    config.turn(turnSecret, turnUrls, turnTtl);
     return config;
   }
 

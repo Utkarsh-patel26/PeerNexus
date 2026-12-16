@@ -21,9 +21,27 @@ public final class RelayConfig {
   java.nio.file.Path tlsKeystore;
   String tlsKeystorePassword = "";
   boolean trustForwardedFor;
+  String turnSecret = "";
+  java.util.List<String> turnUrls = java.util.List.of();
+  int turnTtlSeconds = 3600;
 
   public static RelayConfig defaults() {
     return new RelayConfig();
+  }
+
+  /**
+   * Tell the relay about a TURN server (coturn with {@code use-auth-secret}), so that it can hand out credentials for it.
+   *
+   * @param secret the secret shared with the TURN server
+   * @param urls the addresses of the TURN server, for example {@code turn:turn.example.org:3478}
+   * @param ttlSeconds how long a credential works
+   * @return this
+   */
+  public RelayConfig turn(String secret, java.util.List<String> urls, int ttlSeconds) {
+    this.turnSecret = secret;
+    this.turnUrls = java.util.List.copyOf(urls);
+    this.turnTtlSeconds = ttlSeconds;
+    return this;
   }
 
   public RelayConfig bindAddress(String value) {

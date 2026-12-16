@@ -251,6 +251,56 @@ public final class RoomService implements AutoCloseable {
     }
   }
 
+  /**
+   * The ICE servers for a call in a room: what the room's relay hands out when it has a TURN server (credentials made
+   * for this room, good for an hour or so), otherwise none. Nothing is invented and no public server is assumed.
+   *
+   * @param roomId the room
+   * @return objects with {@code urls}, {@code username} and {@code credential}; empty when no relay offers TURN
+   * @throws RoomException if this node is not in the room
+   */
+  @SuppressWarnings("unchecked")
+  public List<Map<String, Object>> iceServers(String roomId) {
+    Tracked tracked = rooms.get(roomId);
+    if (tracked == null) {
+      throw new RoomException("You are not in that room");
+    }
+    java.net.http.HttpClient http = java.net.http.HttpClient.newBuilder()
+        .connectTimeout(java.time.Duration.ofSeconds(3)).build();
+    for (URI relay : tracked.room.link().relays()) {
+      String scheme = switch (relay.getScheme()) {
+        case "ws", "http" -> "http";
+        case "wss", "https" -> "https";
+        default -> null;
+      };
+      if (scheme == null || relay.getHost() == null) {
+        continue;
+      }
+      try {
+        URI address = new URI(scheme, null, relay.getHost(), relay.getPort(), "/turn/" + roomId, null, null);
+        java.net.http.HttpResponse<String> response = http.send(java.net.http.HttpRequest.newBuilder(address)
+            .timeout(java.time.Duration.ofSeconds(5)).build(), java.net.http.HttpResponse.BodyHandlers.ofString());
+        if (response.statusCode() == 200
+            && com.example.jtorrent.util.Json.parse(response.body()) instanceof Map<?, ?> body
+            && body.get("iceServers") instanceof List<?> servers) {
+          List<Map<String, Object>> out = new ArrayList<>();
+          for (Object server : servers) {
+            if (server instanceof Map<?, ?> map) {
+              out.add((Map<String, Object>) map);
+            }
+          }
+          return out;
+        }
+      } catch (java.io.IOException | java.net.URISyntaxException | RuntimeException e) {
+        continue; // this relay does not answer; the next one may
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        break;
+      }
+    }
+    return List.of();
+  }
+
   @Override
   public void close() {
     for (String id : new ArrayList<>(rooms.keySet())) {
