@@ -18,14 +18,24 @@ fn main() {
                 .expect("the resource folder exists")
                 .join("ui");
             // the daemon keeps its settings in the app's own data folder, not in whatever folder the shell was started in
-            let data = app.path().app_data_dir().expect("the app data folder exists");
+            // (PEERNEXUS_DATA_DIR and PEERNEXUS_PASSWORD are for the desktop check in CI, which starts the app, adds a
+            // download over the API and measures the memory of everything the app runs; they are not settings)
+            let data = match std::env::var("PEERNEXUS_DATA_DIR") {
+                Ok(dir) if !dir.is_empty() => std::path::PathBuf::from(dir),
+                _ => app.path().app_data_dir().expect("the app data folder exists"),
+            };
             std::fs::create_dir_all(&data).expect("the app data folder can be made");
             let config = data.join("config.json");
             // a password for this run only, given to the daemon through its environment (not the command line, which
             // other programs can read) and to the page through the window, so nobody has to type or see it
-            let mut bytes = [0u8; 24];
-            getrandom::fill(&mut bytes).expect("the system has random numbers");
-            let password: String = bytes.iter().map(|b| format!("{:02x}", b)).collect();
+            let password: String = match std::env::var("PEERNEXUS_PASSWORD") {
+                Ok(given) if !given.is_empty() => given,
+                _ => {
+                    let mut bytes = [0u8; 24];
+                    getrandom::fill(&mut bytes).expect("the system has random numbers");
+                    bytes.iter().map(|b| format!("{:02x}", b)).collect()
+                }
+            };
             let sidecar = app
                 .shell()
                 .sidecar("peernexus")
