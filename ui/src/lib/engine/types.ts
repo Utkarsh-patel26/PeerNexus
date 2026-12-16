@@ -39,7 +39,7 @@ export interface NetworkReport {
 
 export interface Member { nodeId: string; name: string; order: number; present: boolean; host: boolean; me: boolean }
 export interface ChatLine { room: string; event: string; from?: string; nodeId?: string; text?: string; at?: number; emoji?: string }
-export interface Room { id: string; name: string; host: boolean; epoch: number; closed: boolean; link: string; httpsLink: string; members: Member[]; messages: ChatLine[] }
+export interface Room { id: string; name: string; host: boolean; locked?: boolean; epoch: number; closed: boolean; link: string; httpsLink: string; members: Member[]; messages: ChatLine[] }
 export interface Watch { [key: string]: unknown }
 
 export interface PlayerState {

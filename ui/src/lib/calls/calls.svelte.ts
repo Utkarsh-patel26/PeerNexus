@@ -35,6 +35,8 @@ class Calls {
   count = $state(1);
   /** Said once when the call outgrows the mesh and the relay has no server to move to */
   sfuMissing = $state(false);
+  /** The host asked for the microphone to be turned off (shown until the person turns it on again) */
+  mutedByHost = $state(false);
   /** The movie the host shares with the room, if any (known whether or not we are in the call) */
   movie = $state<{ from: string; title: string } | null>(null);
   watching = $state(true);
@@ -124,6 +126,8 @@ class Calls {
       if (e.type !== 'room' || e.room !== this.roomId) return;
       if (e.event === 'signal' && typeof e.from === 'string' && typeof e.data === 'string') this.mesh?.receive(e.from, e.data);
       if (e.event === 'left' && typeof e.nodeId === 'string') this.mesh?.forget(e.nodeId);
+      // the host asked this member to mute: it is a request, so the microphone can be turned on again
+      if (e.event === 'moderation' && e.action === 'mute' && !this.muted) { this.toggleMute(); this.mutedByHost = true; }
     });
     this.mesh.join(local, name);
     if (local) this.stopLocal = watchSpeaking(local, (s) => { this.localSpeaking = s; });
@@ -144,7 +148,7 @@ class Calls {
     this.mesh = null;
   }
 
-  toggleMute() { const next = !this.muted; this.mesh?.setMuted(next); void this.sfu?.setMuted(next); }
+  toggleMute() { this.mutedByHost = false; const next = !this.muted; this.mesh?.setMuted(next); void this.sfu?.setMuted(next); }
   toggleCamera() { const next = !this.cameraOff; this.mesh?.setCameraOff(next); void this.sfu?.setCameraOff(next); }
 
   async pick(kind: 'audio' | 'video', deviceId: string) {

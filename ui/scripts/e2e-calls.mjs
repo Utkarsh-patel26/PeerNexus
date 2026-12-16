@@ -138,6 +138,27 @@ try {
   let gone = true;
   for (let i = 0; i < N - 1; i++) gone = gone && await pages[i].waitForFunction((n) => ![...document.querySelectorAll('[data-testid=call-tile]')].some((t) => t.dataset.name === n), NAMES[N - 1], { timeout: 15000 }).then(() => true, () => false);
   check(gone, `${NAMES[N - 1]} disappears from the others after leaving the call`);
+
+  // the host's powers: ask someone to mute, lock the room, remove someone
+  if (!TURN_ONLY) {
+    const bea = pages[0].locator('.tile', { hasText: NAMES[1] });
+    await bea.getByTestId('ask-mute').click();
+    check(await pages[1].getByTestId('muted-by-host').waitFor({ timeout: 15000 }).then(() => true, () => false), `${NAMES[1]} is told the host asked for a mute`);
+    check(await pages[0].locator(`[data-testid=call-tile][data-name="${NAMES[1]}"] [data-testid=flag-muted]`).waitFor({ timeout: 15000 }).then(() => true, () => false), `and ${NAMES[1]}'s microphone shows as off to the host`);
+    check(await pages[1].getByTestId('toggle-mic').getAttribute('aria-pressed') === 'true', `${NAMES[1]} can unmute again (the button is there, nothing is forced)`);
+    check(await pages[1].getByTestId('ask-mute').count() === 0 && await pages[1].getByTestId('lock-room').count() === 0, 'a guest has no moderation buttons');
+
+    await pages[0].getByTestId('lock-room').click();
+    check(await pages[0].waitForFunction(() => document.querySelector('[data-testid=lock-room]')?.getAttribute('aria-pressed') === 'true', null, { timeout: 10000 }).then(() => true, () => false), 'the host locks the room (the button shows it)');
+    const refused = await api(daemons[0], 'GET', '/api/rooms').then((r) => r[0].locked === true);
+    check(refused, 'the engine reports the room as locked');
+
+    const last = pages[0].locator('.tile', { hasText: NAMES[N - 1] });
+    pages[0].once('dialog', (d) => d.accept());
+    await last.getByTestId('remove-member').click();
+    check(await pages[N - 1].getByText('Start a room').waitFor({ timeout: 20000 }).then(() => true, () => false), `${NAMES[N - 1]} is taken out of the room and sees the start page again`);
+    check(await pages[0].locator('.tile', { hasText: NAMES[N - 1] }).waitFor({ state: 'detached', timeout: 20000 }).then(() => true, () => false), `${NAMES[N - 1]} is gone from the host's list`);
+  }
 } catch (e) {
   failed++; console.log('FAIL ' + (e.stack ?? e));
 } finally {
