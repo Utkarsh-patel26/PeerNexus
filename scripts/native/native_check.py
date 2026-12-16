@@ -99,7 +99,14 @@ def serve_once(binary, work):
             raise SystemExit(f"serve did not open its port (exit status {proc.poll()}); it said:\n{said}")
         startup = (time.time() - begin) * 1000
         time.sleep(3)
-        return startup, rss_mb(proc.pid)
+        if proc.poll() is not None:
+            with open(log_path, "rb") as log:
+                said = log.read().decode("utf-8", "replace")[-3000:]
+            raise SystemExit(f"serve ended by itself with status {proc.returncode} within 3 s of opening its port:\n{said}")
+        idle = rss_mb(proc.pid)
+        if idle is None:
+            raise SystemExit(f"the memory of serve (pid {proc.pid}) could not be read on {sys.platform}")
+        return startup, idle
     finally:
         proc.kill()
         proc.wait()

@@ -49,3 +49,7 @@ and idle budgets, and only just keeps under the 200-seeder one. The JVM figures 
 
 Where these numbers come from: `docs/bench/runs/native1` and `native2` (the Ubuntu ISO, 90 s each) and the output of
 `native_check.py` of the day. Run on one machine, one link, one day.
+
+## Baseline changes
+
+- 2026-12-17 (linux): size 39.2 -> 47.1 MB and load RSS 72.1 -> 79.8 MB, measured by the first CI run on the watch-party branch (movie sharing, moderation, call signalling and the new web UI). Windows (+3.4 MB) and macOS (+3 MB) stayed inside 20 %. The budgets (startup 300 ms, idle 50 MB, load 150 MB) are untouched and met by a wide margin. Why Linux grew more than the other two is an open item for Part R.
