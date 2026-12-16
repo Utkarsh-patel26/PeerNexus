@@ -87,7 +87,8 @@ def main():
                 marker = os.path.join(out, f"{client}-{n}-first-data.txt")
                 text = open(marker).read().strip() if os.path.exists(marker) else "None"
                 metrics["first_piece"].append(None if text == "None" else float(text))
-            cpu, mem = docker(os.path.join(out, f"{client}-{n}-docker.csv"))
+            stats = os.path.join(out, f"{client}-{n}-proc.csv")
+            cpu, mem = docker(stats if os.path.exists(stats) else os.path.join(out, f"{client}-{n}-docker.csv"))
             metrics["cpu"].append(cpu)
             metrics["rss"].append(mem)
         clients[client] = (len(files), metrics)
