@@ -206,6 +206,7 @@ public final class RoomService implements AutoCloseable {
     out.put("name", room.name());
     out.put("host", room.isHost());
     out.put("epoch", room.epoch());
+    out.put("locked", room.isLocked());
     out.put("closed", room.isClosed());
     RoomLink link = room.link();
     out.put("link", link.peerNexus());
@@ -249,6 +250,62 @@ public final class RoomService implements AutoCloseable {
     for (byte[] piece : CallSignal.pack(to, data, signalCounter.incrementAndGet())) {
       tracked.room.sendToAll(CallSignal.TYPE, piece);
     }
+  }
+
+  /** The room message type of what a host asks of members (to mute). */
+  public static final int MODERATION_TYPE = 101;
+
+  private Tracked tracked(String roomId) {
+    Tracked tracked = rooms.get(roomId);
+    if (tracked == null) {
+      throw new RoomException("You are not in that room");
+    }
+    return tracked;
+  }
+
+  /**
+   * Ask a member to mute their microphone (host only). It is a request: their page mutes, and they can unmute.
+   *
+   * @param roomId the room
+   * @param nodeIdText the member's NodeId
+   * @throws RoomException if this node is not the host, or the member is not here
+   */
+  public void askToMute(String roomId, String nodeIdText) {
+    Room room = tracked(roomId).room;
+    if (!room.isHost()) {
+      throw new RoomException("Only the host can ask someone to mute");
+    }
+    if (!room.sendTo(com.example.jtorrent.util.Base32.decode(nodeIdText), MODERATION_TYPE,
+        "mute".getBytes(java.nio.charset.StandardCharsets.UTF_8))) {
+      throw new RoomException("That person is not connected");
+    }
+  }
+
+  /**
+   * Remove a member from the room (host only).
+   *
+   * @param roomId the room
+   * @param nodeIdText the member's NodeId
+   * @throws RoomException if this node is not the host or the member is not in the room
+   */
+  public void remove(String roomId, String nodeIdText) {
+    byte[] nodeId;
+    try {
+      nodeId = com.example.jtorrent.util.Base32.decode(nodeIdText);
+    } catch (IllegalArgumentException e) {
+      throw new RoomException("That is not a NodeId");
+    }
+    tracked(roomId).room.remove(nodeId);
+  }
+
+  /**
+   * Lock or open the room (host only).
+   *
+   * @param roomId the room
+   * @param locked true when nobody new may come in
+   */
+  public void setLocked(String roomId, boolean locked) {
+    tracked(roomId).room.setLocked(locked);
   }
 
   /**
@@ -383,11 +440,27 @@ public final class RoomService implements AutoCloseable {
       case RoomEvent.Message other -> {
         if (other.type() == CallSignal.TYPE) {
           onSignal(tracked, other);
+        } else if (other.type() == MODERATION_TYPE) {
+          onModeration(tracked, other);
         }
         return; // the messages of other features are published by those features
       }
     }
     EventBus.getInstance().publish(new RoomActivityEvent(message));
+  }
+
+  private void onModeration(Tracked tracked, RoomEvent.Message message) {
+    // only the host may ask, and only for something this page knows how to do
+    if (!message.from().host() || !"mute".equals(new String(message.body(), java.nio.charset.StandardCharsets.UTF_8))) {
+      return;
+    }
+    Map<String, Object> event = new LinkedHashMap<>();
+    event.put("room", tracked.room.id());
+    event.put("event", "moderation");
+    event.put("action", "mute");
+    event.put("from", message.from().nodeIdText());
+    event.put("receiver", identity.nodeIdText());
+    EventBus.getInstance().publish(new RoomActivityEvent(event));
   }
 
   private void onSignal(Tracked tracked, RoomEvent.Message message) {

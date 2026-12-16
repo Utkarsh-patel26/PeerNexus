@@ -274,6 +274,77 @@ class RoomTest {
     }
 
     @Test
+    void theHostRemovesAMemberWhoIsToldSoAndCannotComeBack() throws Exception {
+        Room host = harness.node("Host").create();
+        RoomLink link = RoomLink.parse(host.link().peerNexus());
+        Room alice = harness.node("Alice").join(link);
+        Node bobNode = harness.node("Bob");
+        Room bob = bobNode.join(link);
+        await().atMost(RoomHarness.WAIT).until(() -> host.members().size() == 3);
+        Events bobEvents = new Events();
+        bob.addListener(bobEvents);
+        Events aliceEvents = new Events();
+        alice.addListener(aliceEvents);
+
+        host.remove(bob.myNodeId());
+
+        bobEvents.await(RoomEvent.Closed.class, closed -> closed.reason().contains("removed"));
+        assertThat(bob.isClosed()).isTrue();
+        assertThat(bob.isHost()).as("a removed member does not take the room over").isFalse();
+        aliceEvents.await(RoomEvent.MemberLeft.class, left -> left.member().name().equals("Bob"));
+        await().atMost(RoomHarness.WAIT).until(() -> names(alice).equals(List.of("Host", "Alice")));
+        assertThat(names(host)).containsExactly("Host", "Alice");
+        assertThatThrownBy(() -> bobNode.join(link)).isInstanceOf(RoomException.class).hasMessageContaining("removed");
+    }
+
+    @Test
+    void onlyTheHostCanRemoveAndNotItself() throws Exception {
+        List<Room> rooms = room("Alice", "Bob");
+        Room host = rooms.get(0);
+        Room alice = rooms.get(1);
+        Room bob = rooms.get(2);
+
+        assertThatThrownBy(() -> alice.remove(bob.myNodeId())).isInstanceOf(RoomException.class)
+                .hasMessageContaining("host");
+        assertThatThrownBy(() -> host.remove(host.myNodeId())).isInstanceOf(RoomException.class)
+                .hasMessageContaining("yourself");
+        assertThatThrownBy(() -> host.remove(new byte[32])).isInstanceOf(RoomException.class)
+                .hasMessageContaining("not in");
+        assertThat(names(host)).containsExactly("Host", "Alice", "Bob");
+    }
+
+    @Test
+    void aLockedRoomRefusesNewMembersButNotOnesWhoWereAlreadyIn() throws Exception {
+        Room host = harness.node("Host").create();
+        Node aliceNode = harness.node("Alice");
+        aliceNode.join(RoomLink.parse(host.link().peerNexus()));
+        await().atMost(RoomHarness.WAIT).until(() -> host.members().size() == 2);
+        host.setLocked(true);
+        assertThat(host.isLocked()).isTrue();
+
+        assertThatThrownBy(() -> harness.node("Late").join(RoomLink.parse(host.link().peerNexus())))
+                .isInstanceOf(RoomException.class).hasMessageContaining("locked");
+        assertThat(names(host)).containsExactly("Host", "Alice");
+
+        aliceNode.transport.dropLinks(); // the connection breaks, and Alice, who was in, comes back by herself
+        await().atMost(RoomHarness.WAIT).until(() -> presentNames(host).equals(List.of("Host", "Alice")));
+        assertThat(aliceNode.room.isClosed()).isFalse();
+
+        host.setLocked(false);
+        Room late = harness.node("Late2").join(RoomLink.parse(host.link().peerNexus()));
+        await().atMost(RoomHarness.WAIT).until(() -> names(host).contains("Late2"));
+        assertThat(late.isClosed()).isFalse();
+    }
+
+    @Test
+    void aGuestCannotLockTheRoom() throws Exception {
+        List<Room> rooms = room("Alice");
+
+        assertThatThrownBy(() -> rooms.get(1).setLocked(true)).isInstanceOf(RoomException.class)
+                .hasMessageContaining("host");
+    }
+
+    @Test
     void theHostLeavingHandsTheRoomToTheLongestPresentMember() throws Exception {
         List<Room> rooms = room("Alice", "Bob", "Carol");
         Room host = rooms.get(0);

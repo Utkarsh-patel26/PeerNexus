@@ -384,6 +384,7 @@ curl http://localhost:8080/api/stats
 | `POST` | `/api/rooms/{id}/say` | Say something: `{"text": "hello"}` (up to 1000 bytes, five messages a second) |
 | `POST` | `/api/rooms/{id}/react` | React: `{"emoji": "🎉"}` |
 | `GET` | `/api/rooms/{id}/ice` | The ICE servers for a call: TURN credentials that the room's relay mints for this room (an hour or so), or an empty list when its relay has no TURN server. No public STUN server is ever assumed |
+| `POST` | `/api/rooms/{id}/moderate` | The host asks someone to mute, removes someone, or locks the room: `{"action": "mute", "nodeId": "..."}`, `"remove"` (the person is told and cannot come back while this node hosts), `{"action": "lock"}` (nobody new can come in; people who were in can come back) and `"unlock"`. Host only |
 | `POST` | `/api/rooms/{id}/movie` | Share a video with the room (host only): `{"path": "/downloads/Film.mkv"}`, a video inside your downloads or shared folders. The page plays it and sends it to the others through the call server in three sizes. Answers `{"movie": {"name", "url", "mp4", "ffmpeg"}}` |
 | `GET` | `/api/rooms/{id}/movie` | The movie this node shares with the room (host only), or `{"movie": null}` |
 | `DELETE` | `/api/rooms/{id}/movie` | Stop sharing the movie (host only) |

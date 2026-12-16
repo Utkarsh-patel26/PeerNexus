@@ -124,6 +124,41 @@ public class RoomController {
   }
 
   /**
+   * What the host does about the people in the room.
+   *
+   * @param id the room's id
+   * @param body {@code {"action": "mute" | "remove", "nodeId": "..."}} or {@code {"action": "lock" | "unlock"}}
+   * @return JSON envelope
+   */
+  public String moderate(String id, String body) {
+    Map<String, Object> request = JsonResponse.parse(body);
+    String action = text(request, "action");
+    String nodeId = text(request, "nodeId");
+    if (action == null) {
+      throw new HttpStatusException(400, "\"action\" is required: mute, remove, lock or unlock");
+    }
+    RoomService rooms = services.rooms();
+    return guarded(() -> {
+      switch (action) {
+        case "mute", "remove" -> {
+          if (nodeId == null) {
+            throw new HttpStatusException(400, "\"nodeId\" is required");
+          }
+          if (action.equals("mute")) {
+            rooms.askToMute(id, nodeId);
+          } else {
+            rooms.remove(id, nodeId);
+          }
+        }
+        case "lock" -> rooms.setLocked(id, true);
+        case "unlock" -> rooms.setLocked(id, false);
+        default -> throw new HttpStatusException(400, "\"action\" must be mute, remove, lock or unlock");
+      }
+      return JsonResponse.success(Map.of("done", action));
+    });
+  }
+
+  /**
    * Share a video with the room (host only): the page plays it and sends it to the others through the call server.
    *
    * @param id the room's id
