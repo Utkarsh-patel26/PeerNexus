@@ -11,7 +11,7 @@
   - [x] W5 per-person movie quality (browser captureStream to LiveKit with simulcast; FFmpeg only for files the browser cannot play; hybrid mode; design differs from the brief, see WATCHPARTY_STATUS)
   - [x] W6 polish (moderation, subtitles, ducking, reconnect restart; hand-off was already there; per-person playback permission NOT done, see WATCHPARTY_STATUS)
   - [x] cycle: full suite (2338 tests green on the second run), FAILURES.md, fixes, pushed as feat/next-w, PR #16
-- [~] Part S: speed (native qBittorrent comparison, profile, fixes, HOW-TO-COMPARE)
+- [x] Part S: speed (native qBittorrent comparison, profile, fixes, HOW-TO-COMPARE)
 - [ ] Part L: lightweight (native budgets, desktop-app measurement in CI)
 - [ ] Part R: dead code (reachability, dependency:analyze, frontend exports, report)
 - [ ] Part I: installable app (Tauri bundles with sidecar, mpv, FFmpeg, deep links, single instance, tray)

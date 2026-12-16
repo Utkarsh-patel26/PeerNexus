@@ -23,3 +23,4 @@ One line per commit, push or decision (IST).
 - 02:35 Part W pushed: feat/next-w, PR #16 (second full verify green, 2338 tests). Starting Part S.
 - 21:31 Part S: native.py works against a natively run qBittorrent 5.3.1 (extracted from the official installer, hash checked; the winget install wanted an admin prompt). 3x120 s run started: docs/bench/runs/native-1
 - 21:50 IST S: bench native-1 (3x120 s): PeerNexus peers@30 35 vs qB 44, rate@30 9.81 vs 10.97 MB/s, CPU 32 vs 11 %, mem 365 vs 82 MB. JFR: BlockRequestTracker.getStaleRequests + PieceManager.rarestOf ~45 % of samples; DHT bootstrap pinged routers one by one (dead router = 2 s each). Fix: stale scan every 250 ms, parallel bootstrap ping + parallel name lookup, numwant=200.
+- 22:07 IST S done: peers@30 s 48 vs qB 44, first peer 2.0 vs 2.7 s, rate equal (9.19 vs 9.29 MB/s at 120 s); lean JVM flags CPU 31->23 %, mem 362->169 MB. Full suite started on the verify copy.
