@@ -326,15 +326,6 @@ public final class ShareService {
     }
   }
 
-  /**
-   * Be told when a peer is first seen holding the whole share.
-   *
-   * @param listener receives the share and the peer's address
-   */
-  public void onFinished(java.util.function.BiConsumer<Share, String> listener) {
-    this.finishedListener = listener;
-  }
-
   private Watched find(String infoHash) {
     for (Watched entry : watched) {
       if (entry.share().infoHash().equals(infoHash)) {

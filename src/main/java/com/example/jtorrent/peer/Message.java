@@ -56,18 +56,6 @@ public class Message {
   }
 
   /**
-   * Create a message that takes over the payload array without copying it (the caller must not change it afterwards).
-   * Used for messages read off the network, where the array was allocated for this message alone.
-   *
-   * @param type message type
-   * @param payload message payload, owned by the message from now on
-   * @return the message
-   */
-  public static Message adopting(int type, byte[] payload) {
-    return new Message(type, payload, 0, true);
-  }
-
-  /**
    * Create a message from a frame read off the network (the type byte, then the payload) without copying: the payload is
    * the frame from its second byte on.
    *
@@ -331,24 +319,6 @@ public class Message {
     buf.put((byte) type);
     buf.put(payload, offset, size());
     return buf.array();
-  }
-
-  /**
-   * Deserialize a message from bytes (without length prefix).
-   *
-   * @param data message data (type + payload)
-   * @return deserialized message
-   */
-  public static Message deserialize(byte[] data) {
-    if (data == null || data.length == 0) {
-      return new Message(KEEP_ALIVE);
-    }
-    int type = data[0] & 0xFF;
-    byte[] payload = new byte[data.length - 1];
-    if (payload.length > 0) {
-      System.arraycopy(data, 1, payload, 0, payload.length);
-    }
-    return new Message(type, payload);
   }
 
   @Override

@@ -182,39 +182,6 @@ public class DiskManager implements AutoCloseable {
   }
 
   /**
-   * Flush (fsync) a piece to disk after completion.
-   *
-   * @param pieceIndex the piece index
-   * @throws IOException if flush fails
-   */
-  public void flushPiece(int pieceIndex) throws IOException {
-    lock.writeLock().lock();
-    try {
-      long startOffset = (long) pieceIndex * pieceLength;
-      int length = getPieceLength(pieceIndex);
-
-      // Find and flush all files that contain this piece
-      long currentOffset = 0;
-      for (FileEntry file : files) {
-        long fileEnd = currentOffset + file.length();
-
-        // Check if piece overlaps with this file
-        if (startOffset < fileEnd && (startOffset + length) > currentOffset) {
-          RandomAccessFile raf = getOrOpenFile(file);
-          raf.getFD().sync(); // Atomic flush
-        }
-
-        currentOffset = fileEnd;
-        if (currentOffset > startOffset + length) {
-          break;
-        }
-      }
-    } finally {
-      lock.writeLock().unlock();
-    }
-  }
-
-  /**
    * Write data at a global byte offset (spans multiple files if needed).
    *
    * @param globalOffset the global byte offset
@@ -369,15 +336,6 @@ public class DiskManager implements AutoCloseable {
       return (int) remaining;
     }
     return pieceLength;
-  }
-
-  /**
-   * Get the base directory.
-   *
-   * @return base directory path
-   */
-  public Path getBaseDir() {
-    return baseDir;
   }
 
   /**

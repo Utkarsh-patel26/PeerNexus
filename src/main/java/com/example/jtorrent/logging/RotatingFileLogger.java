@@ -122,17 +122,6 @@ public class RotatingFileLogger implements AutoCloseable {
     return logFile;
   }
 
-  /**
-   * How often the file has been rotated by this sink.
-   *
-   * @return rotations
-   */
-  public long getRotationCount() {
-    synchronized (lock) {
-      return rotations;
-    }
-  }
-
   @Override
   public void close() {
     synchronized (lock) {

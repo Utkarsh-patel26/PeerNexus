@@ -223,15 +223,6 @@ public class Choker {
   }
 
   /**
-   * Get currently unchoked peers.
-   *
-   * @return set of unchoked peer IDs
-   */
-  public Set<String> getUnchokedPeers() {
-    return new HashSet<>(unchokedPeers);
-  }
-
-  /**
    * Get the optimistically unchoked peer.
    *
    * @return peer ID or null
@@ -241,35 +232,12 @@ public class Choker {
   }
 
   /**
-   * Set optimistic unchoked peer (for testing).
-   *
-   * @param peerId the peer ID
-   */
-  public void setOptimisticUnchokedPeer(String peerId) {
-    this.optimisticUnchokedPeer = peerId;
-  }
-
-  /**
    * Get number of upload slots.
    *
    * @return upload slots
    */
   public int getUploadSlots() {
     return uploadSlots;
-  }
-
-  /**
-   * Get number of active uploads (unchoked interested peers).
-   *
-   * @return count
-   */
-  public int getActiveUploadCount() {
-    return (int) unchokedPeers.stream()
-        .filter(id -> {
-          PeerStats stats = peerStats.get(id);
-          return stats != null && stats.isPeerInterested();
-        })
-        .count();
   }
 
   /**
@@ -301,13 +269,6 @@ public class Choker {
    */
   public int getPeerCount() {
     return peerStats.size();
-  }
-
-  /**
-   * Force optimistic unchoke rotation (for testing).
-   */
-  public void forceOptimisticRotation() {
-    lastOptimisticRotation = 0;
   }
 
   @Override

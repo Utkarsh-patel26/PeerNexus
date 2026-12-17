@@ -153,7 +153,6 @@ public class TorrentSession implements PeerControl, TransferView {
   /** Peers that completed the handshake and are connected right now (inbound and outbound). */
   private final Set<InetSocketAddress> handshakenPeers = ConcurrentHashMap.newKeySet();
 
-
   /**
    * Create a torrent session.
    *
@@ -399,14 +398,6 @@ public class TorrentSession implements PeerControl, TransferView {
     com.example.jtorrent.perf.Timeline.shared().mark("unchoked-us", peer.toString(), 0);
   }
 
-  /**
-   * How many times a peer has unchoked us (the peer chose to send us data).
-   *
-   * @return count since the session started
-   */
-  public long getUnchokesReceived() {
-    return unchokesReceived.get();
-  }
   private volatile BlockWriter blockWriter;
   private volatile ExecutorService hashPool;
   private volatile List<String> dhtBootstrapUsed = List.of();
@@ -4182,15 +4173,6 @@ public class TorrentSession implements PeerControl, TransferView {
   }
 
   /**
-   * Where the torrent's files are saved.
-   *
-   * @return the download directory
-   */
-  public Path getOutputDirectory() {
-    return outputDir;
-  }
-
-  /**
    * The folder that directly holds the torrent's files: the output directory, or the root folder inside it.
    *
    * @return the content directory, or the output directory before the session has started
@@ -4207,20 +4189,6 @@ public class TorrentSession implements PeerControl, TransferView {
    */
   public TorrentFile getTorrentFile() {
     return torrentFile;
-  }
-
-  /**
-   * Tracker-reported seeders (from last successful announce).
-   */
-  public int getTrackerSeeders() {
-    return Math.toIntExact(totalSeeders.get());
-  }
-
-  /**
-   * Tracker-reported leechers (from last successful announce).
-   */
-  public int getTrackerLeechers() {
-    return Math.toIntExact(totalLeechers.get());
   }
 
   /**
@@ -4255,13 +4223,6 @@ public class TorrentSession implements PeerControl, TransferView {
   @Override
   public int getConnectedPeerCount() {
     return handshakenPeers.size();
-  }
-
-  /**
-   * Connected peers that appear to be seeders (have all pieces).
-   */
-  public int getConnectedSeederCount() {
-    return Math.toIntExact(connectedSeeders.get());
   }
 
   /**
@@ -4370,84 +4331,6 @@ public class TorrentSession implements PeerControl, TransferView {
   }
 
   /**
-   * Force reannounce to all trackers immediately.
-   * Useful for refreshing peer list.
-   * 
-   * @return number of new peers discovered, or -1 if reannounce failed
-   */
-  public int forceReannounce() {
-    if (torrentFile == null) {
-      logger.warn("Cannot reannounce: torrent metadata not loaded");
-      return -1;
-    }
-
-    // Collect all tracker URLs
-    Set<String> allTrackers = new LinkedHashSet<>();
-
-    // Add primary announce URL
-    if (torrentFile.primaryAnnounce() != null) {
-      allTrackers.add(torrentFile.primaryAnnounce().toString());
-    }
-
-    // Add announce list URLs
-    if (torrentFile.announceList() != null) {
-      for (URI uri : torrentFile.announceList()) {
-        allTrackers.add(uri.toString());
-      }
-    }
-
-    // Add fallback trackers
-    if (fallbackTrackers) {
-      allTrackers.addAll(getFallbackTrackers());
-    }
-
-    if (allTrackers.isEmpty()) {
-      logger.warn("No trackers configured for reannounce");
-      return 0;
-    }
-
-    logger.info("Reannouncing to %d tracker(s)...", allTrackers.size());
-
-    // Thread-safe peer collection
-    Set<InetSocketAddress> newPeers = ConcurrentHashMap.newKeySet();
-
-    // Query all trackers in parallel
-    ExecutorService executor = Executors.newFixedThreadPool(Math.min(allTrackers.size(), 4));
-    List<Future<Void>> futures = new ArrayList<>();
-
-    for (String trackerUrl : allTrackers) {
-      Future<Void> future = executor.submit(() -> {
-        try {
-          List<PeerEndpoint> peers = queryTracker(trackerUrl, true);
-          for (PeerEndpoint peer : peers) {
-            newPeers.add(peer.address());
-          }
-          logger.info("Tracker %s responded with %d peer(s)", trackerUrl, peers.size());
-        } catch (Exception e) {
-          logger.warn("Tracker %s failed: %s", trackerUrl, e.getMessage());
-        }
-        return null;
-      });
-      futures.add(future);
-    }
-
-    // Wait for all tracker queries to complete (with timeout)
-    executor.shutdown();
-    try {
-      executor.awaitTermination(30, TimeUnit.SECONDS);
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-    }
-
-    // Note: New peers discovered will be picked up by the regular peer discovery
-    // loop
-    // when the session is running. We just report how many we found.
-
-    logger.info("Force reannounce complete: found %d unique peer(s)", newPeers.size());
-    return newPeers.size();
-  }
-
-  /**
    * Get the torrent name (from metadata or filename).
    */
   public String getName() {
@@ -4462,21 +4345,6 @@ public class TorrentSession implements PeerControl, TransferView {
       }
     }
     return "Unknown";
-  }
-
-  /**
-   * Get current seed ratio (uploaded / downloaded).
-   */
-  public double getSeedRatio() {
-    if (downloadState == null) {
-      return 0.0;
-    }
-    long downloaded = downloadState.getDownloadedBytes();
-    if (downloaded == 0) {
-      return 0.0;
-    }
-    long uploaded = transferStats != null ? transferStats.getUploadedBytes() : 0;
-    return (double) uploaded / downloaded;
   }
 
   /**

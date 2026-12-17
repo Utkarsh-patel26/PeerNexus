@@ -276,37 +276,6 @@ public final class PieceManager {
     }
   }
 
-  /** Returns next missing block for piece, or null if complete. */
-  public BlockInfo getNextBlock(int pieceIndex) {
-    lock.readLock().lock();
-    try {
-      BitSet blockMap = pieceBlockMaps[pieceIndex];
-      int totalBlocks = getBlockCount(pieceIndex);
-
-      for (int i = 0; i < totalBlocks; i++) {
-        if (!blockMap.get(i)) {
-          int offset = i * BLOCK_SIZE;
-          int length = BLOCK_SIZE;
-
-          // Last block may be smaller
-          if (i == totalBlocks - 1) {
-            int pieceLen = getPieceLength(pieceIndex);
-            int remaining = pieceLen - offset;
-            if (remaining < BLOCK_SIZE) {
-              length = remaining;
-            }
-          }
-
-          return new BlockInfo(pieceIndex, offset, length);
-        }
-      }
-
-      return null; // All blocks received
-    } finally {
-      lock.readLock().unlock();
-    }
-  }
-
   public List<BlockInfo> getMissingBlocks(int pieceIndex) {
     lock.readLock().lock();
     try {
@@ -529,23 +498,6 @@ public final class PieceManager {
     }
   }
 
-  /**
-   * Select the rarest piece that the peer has and we need.
-   *
-   * @param peerBitfield the peer's bitfield
-   * @return piece index or -1 if no suitable piece
-   */
-  public int selectRarestPiece(BitSet peerBitfield) {
-    lock.readLock().lock();
-    try {
-      BitSet candidates = (BitSet) peerBitfield.clone();
-      candidates.and(incomplete);
-      return rarestOf(candidates);
-    } finally {
-      lock.readLock().unlock();
-    }
-  }
-
   private static final int RAREST_WINDOW = 2048;
 
   /** The candidate that the fewest peers have (the lowest index among equals), or -1. */
@@ -571,21 +523,6 @@ public final class PieceManager {
         }
       }
       return rarestPiece;
-    } finally {
-      lock.readLock().unlock();
-    }
-  }
-
-  /**
-   * Get the availability count for a piece.
-   *
-   * @param pieceIndex the piece index
-   * @return number of peers that have this piece
-   */
-  public int getPieceAvailability(int pieceIndex) {
-    lock.readLock().lock();
-    try {
-      return pieceAvailability[pieceIndex];
     } finally {
       lock.readLock().unlock();
     }
@@ -649,15 +586,6 @@ public final class PieceManager {
    */
   public int getPieceCount() {
     return pieceCount;
-  }
-
-  /**
-   * Get standard piece length.
-   *
-   * @return piece length
-   */
-  public int getStandardPieceLength() {
-    return pieceLength;
   }
 
   /**

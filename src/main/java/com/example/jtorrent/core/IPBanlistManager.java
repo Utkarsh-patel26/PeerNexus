@@ -434,15 +434,6 @@ public class IPBanlistManager {
     }
 
     /**
-     * Get the total number of loaded entries.
-     *
-     * @return total entries
-     */
-    public int getTotalEntries() {
-        return totalEntries;
-    }
-
-    /**
      * Get all individually banned IPs.
      *
      * @return list of banned IPs

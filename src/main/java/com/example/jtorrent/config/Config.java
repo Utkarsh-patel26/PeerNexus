@@ -675,15 +675,6 @@ public class Config {
     return encryption != com.example.jtorrent.encryption.EncryptionMode.DISABLED;
   }
 
-  public void setEncryptionEnabled(boolean encryptionEnabled) {
-    this.encryption = encryptionEnabled ? com.example.jtorrent.encryption.EncryptionMode.ENABLED
-        : com.example.jtorrent.encryption.EncryptionMode.DISABLED;
-  }
-
-  public List<String> getTrackerBlacklist() {
-    return new ArrayList<>(trackerBlacklist);
-  }
-
   public void setTrackerBlacklist(List<String> trackerBlacklist) {
     this.trackerBlacklist = new ArrayList<>(trackerBlacklist);
   }

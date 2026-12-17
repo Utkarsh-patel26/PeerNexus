@@ -85,10 +85,6 @@ public class DownloadTui {
     this.seedsConnected.set(seeds);
   }
 
-  public void setPeers(List<PeerInfo> peers) {
-    this.peers = new ArrayList<>(peers);
-  }
-
   public void setTrackerStats(long seeders, long leechers) {
     this.trackerSeeders.set(seeders);
     this.trackerLeechers.set(leechers);

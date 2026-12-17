@@ -65,17 +65,6 @@ public class PeerScoring {
     }
 
     /**
-     * An invalid message.
-     *
-     * @param peer the peer
-     * @param reason what was wrong
-     */
-    public void recordInvalidMessage(InetSocketAddress peer, String reason) {
-        score(peer).adjust(-PENALTY_INVALID_MESSAGE);
-        logger.warn("Peer %s invalid message: %s", peer, reason);
-    }
-
-    /**
      * A request that timed out.
      *
      * @param peer the peer

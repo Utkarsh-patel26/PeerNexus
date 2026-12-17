@@ -262,26 +262,6 @@ public class BlockRequestTracker {
     }
 
     /**
-     * Cancel all requests for a specific piece.
-     *
-     * @param pieceIndex the piece index
-     * @return number of requests cancelled
-     */
-    public synchronized int cancelPieceRequests(int pieceIndex) {
-        List<BlockRequest> asked = byPiece.get(pieceIndex);
-        if (asked == null) {
-            return 0;
-        }
-        int cancelled = 0;
-        for (BlockRequest request : new ArrayList<>(asked)) {
-            if (removeRequest(request)) {
-                cancelled++;
-            }
-        }
-        return cancelled;
-    }
-
-    /**
      * Check if a block is already requested.
      *
      * @param pieceIndex piece index

@@ -150,15 +150,6 @@ public final class PeerConnectionManager {
     }
 
     /**
-     * Set the peer scoring system.
-     *
-     * @param peerScoring the peer scoring system
-     */
-    public void setPeerScoring(PeerScoring peerScoring) {
-        this.peerScoring = peerScoring;
-    }
-
-    /**
      * Try to register a new peer connection.
      *
      * @param address    peer address
@@ -575,27 +566,6 @@ public final class PeerConnectionManager {
     }
 
     /**
-     * Get peers sorted by combined score for a specific torrent.
-     *
-     * @param torrentId torrent identifier
-     * @param count     max number of peers to return
-     * @return sorted list of peers (best first)
-     */
-    public List<ManagedPeerConnection> getBestPeersForTorrent(String torrentId, int count) {
-        List<ManagedPeerConnection> torrentPeers = peersByTorrent.get(torrentId);
-        if (torrentPeers == null) {
-            return new ArrayList<>();
-        }
-
-        return torrentPeers.stream()
-                .filter(p -> !p.isClosed())
-                .sorted(Comparator.comparingDouble(
-                        (ManagedPeerConnection p) -> p.getCombinedScore()).reversed())
-                .limit(count)
-                .collect(Collectors.toList());
-    }
-
-    /**
      * Start cleanup thread.
      */
     private void startCleanupThread() {
@@ -635,22 +605,4 @@ public final class PeerConnectionManager {
         logger.info("Peer connection manager shutdown complete");
     }
 
-    /**
-     * Get statistics summary.
-     *
-     * @return stats summary string
-     */
-    public String getStatsSummary() {
-        return String.format(
-                "Peers: %d/%d global | Avg Score: %.1f | Top 5: %s",
-                totalConnections.get(),
-                MAX_GLOBAL_PEERS,
-                activePeers.values().stream()
-                        .mapToDouble(ManagedPeerConnection::getCombinedScore)
-                        .average()
-                        .orElse(0.0),
-                getTopPeers(5).stream()
-                        .map(p -> String.format("%.0f", p.getCombinedScore()))
-                        .collect(Collectors.joining(", ")));
-    }
 }

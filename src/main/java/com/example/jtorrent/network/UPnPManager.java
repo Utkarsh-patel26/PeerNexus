@@ -399,15 +399,6 @@ public class UPnPManager {
     }
 
     /**
-     * Check if UPnP is available.
-     * 
-     * @return true if gateway discovered
-     */
-    public boolean isAvailable() {
-        return initialized.get();
-    }
-
-    /**
      * Clean up and remove port mappings.
      */
     public void cleanup() {

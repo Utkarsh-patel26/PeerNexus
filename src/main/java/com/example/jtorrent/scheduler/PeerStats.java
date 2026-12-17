@@ -356,15 +356,6 @@ public class PeerStats {
   }
 
   /**
-   * Check if peer is responsive (activity within last 30 seconds).
-   *
-   * @return true if responsive
-   */
-  public boolean isResponsive() {
-    return getIdleTime() < 30000;
-  }
-
-  /**
    * Check if peer is slow (download rate below threshold).
    *
    * @param thresholdBytesPerSec minimum acceptable rate

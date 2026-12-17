@@ -156,47 +156,6 @@ public class DiskCache {
     }
 
     /**
-     * Get the number of cached pieces.
-     *
-     * @return number of pieces in cache
-     */
-    public int getCachedPieceCount() {
-        lock.readLock().lock();
-        try {
-            return cache.size();
-        } finally {
-            lock.readLock().unlock();
-        }
-    }
-
-    /**
-     * Get current cache size in bytes.
-     *
-     * @return cache size
-     */
-    public long getCurrentSizeBytes() {
-        lock.readLock().lock();
-        try {
-            return currentSizeBytes;
-        } finally {
-            lock.readLock().unlock();
-        }
-    }
-
-    /**
-     * Reset statistics.
-     */
-    public void resetStatistics() {
-        lock.writeLock().lock();
-        try {
-            cacheHits = 0;
-            cacheMisses = 0;
-        } finally {
-            lock.writeLock().unlock();
-        }
-    }
-
-    /**
      * Cache key for piece identification.
      */
     private static class CacheKey {
