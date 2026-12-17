@@ -33,5 +33,5 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: mvn -B -q -DskipTests package
+      - run: mvn -B -q compile jar:jar shade:shade
       - run: python scripts/check-docs.py --jar target/peernexus.jar
