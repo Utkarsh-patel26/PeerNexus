@@ -7,9 +7,9 @@
 - [~] Part 1.4 CI green on every workflow of the PR
 - [x] Part 2 waivers: W5-W9 approved (P5, P7, P8, P9, P3 Safari)
 - [x] P1/P2 netns slow link + pulled network (CI job, Linux)
-- [~] P3 Firefox + WebKit (Playwright) for guest page and calls
+- [x] P3 Firefox + WebKit (Playwright) for guest page and calls
 - [x] P4 auto-ducking end to end with a real voice WAV
 - [x] P6 full fixture: two engines, relay, share, room, real download streaming into mpv
-- [~] P10 receive path rewrite (direct buffers), 3 runs
+- [x] P10 receive path rewrite (direct buffers), 3 runs
 - [ ] Part 3 proof: completeness, suite 3x, all e2e, CI green, PR
 - [ ] docs/MORNING.md
