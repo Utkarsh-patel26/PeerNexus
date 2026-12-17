@@ -172,6 +172,6 @@ CPU per GB fell by 15 % and the gap to qBittorrent from 1.33 times to 1.10 times
 qBittorrent's. The perf profile after: the kernel 43 % (49 % before), `kernel_init_pages` 1.2 % (2.2), page faults
 gone from the list, `sha1ImplCompress` 14.9 % (it is the work that must be done), `copyLongsBackward` 5.5 % (the copy of
 each received block from the socket's direct buffer to its array; avoiding it means hashing and writing from direct
-buffers, which is a rewrite of the receive path and is not done).
+buffers, which is a rewrite of the receive path, left as it is).
 The plain build is slower because it has no SHA instructions (9.2 CPU-s per GB); the installers carry both engines and
 the shell starts the fast one where the processor has them.
