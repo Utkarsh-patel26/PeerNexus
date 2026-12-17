@@ -3601,12 +3601,15 @@ public class TorrentSession implements PeerControl, TransferView {
 
               if (incomingMsg.type() == Message.PIECE) {
                 // SUCCESS! We got a piece block
-                byte[] piecePayload = incomingMsg.payload();
-                if (piecePayload.length >= 8) {
-                  java.nio.ByteBuffer payloadBuf = java.nio.ByteBuffer.wrap(piecePayload);
+                // the two numbers at the front are read where they are: copying the 16 KiB block for that was a copy
+                // per block and the largest allocation of the loop
+                int payloadSize = incomingMsg.payloadArray().length - incomingMsg.payloadOffset();
+                if (payloadSize >= 8) {
+                  java.nio.ByteBuffer payloadBuf = java.nio.ByteBuffer.wrap(incomingMsg.payloadArray(),
+                      incomingMsg.payloadOffset(), payloadSize);
                   int pieceIndex = payloadBuf.getInt();
                   int offset = payloadBuf.getInt();
-                  int blockSize = piecePayload.length - 8;
+                  int blockSize = payloadSize - 8;
 
                   try {
                     // Handle piece data

@@ -568,8 +568,9 @@ public final class PieceManager {
     }
     lock.readLock().lock();
     try {
-      for (int i = 0; i < pieceCount; i++) {
-        if (levels[i] > 0 && pieceStates[i] != PieceState.COMPLETE) {
+      // only the pieces not complete are looked at (the set shrinks as the download goes on), not all of them
+      for (int i = incomplete.nextSetBit(0); i >= 0 && i < pieceCount; i = incomplete.nextSetBit(i + 1)) {
+        if (levels[i] > 0) {
           return false;
         }
       }
