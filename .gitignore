@@ -100,3 +100,5 @@ src-tauri/binaries/
 src-tauri/dev-sidecar/target/
 docs/bench/runs/**/*.jfr
 __pycache__/
+
+!packaging/testdata/sample.mkv
