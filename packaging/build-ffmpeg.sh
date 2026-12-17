@@ -48,7 +48,7 @@ configure_extra=()
 # NVENC (Windows, Linux): the headers only; the program loads the driver's library when it runs
 if [ "$system" = windows ] || [ "$system" = linux ]; then
   dir="$(fetch nv-codec-headers)"
-  make -C "$dir" PREFIX="$prefix" install >/dev/null
+  make -C "$dir" PREFIX="$prefix" install
   configure_extra+=(--enable-ffnvcodec --enable-nvenc --enable-encoder=h264_nvenc)
 fi
 # AMF (Windows): the headers only
@@ -63,9 +63,9 @@ if [ "$system" = windows ] || [ "$system" = linux ]; then
   dir="$(fetch libvpl)"
   cmake -S "$dir" -B "$work/vpl-build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" \
     -DBUILD_SHARED_LIBS=OFF -DBUILD_TOOLS=OFF -DBUILD_EXAMPLES=OFF -DBUILD_TESTS=OFF -DBUILD_PREVIEW=OFF \
-    -DINSTALL_EXAMPLE_CODE=OFF -DBUILD_EXPERIMENTAL=OFF >/dev/null
-  cmake --build "$work/vpl-build" -j "$jobs" >/dev/null
-  cmake --install "$work/vpl-build" >/dev/null
+    -DINSTALL_EXAMPLE_CODE=OFF -DBUILD_EXPERIMENTAL=OFF -DCMAKE_INSTALL_LIBDIR=lib
+  cmake --build "$work/vpl-build" -j "$jobs"
+  cmake --install "$work/vpl-build"
   configure_extra+=(--enable-libvpl --enable-encoder=h264_qsv)
 fi
 # VideoToolbox (macOS)
@@ -81,7 +81,7 @@ case "$system" in
   macos-x86_64) o=(OS=darwin ARCH=x86_64) ;;
   *) o=(OS=linux ARCH=x86_64) ;;
 esac
-make -C "$dir" -j "$jobs" "${o[@]}" PREFIX="$prefix" BUILDTYPE=Release install-static >/dev/null
+make -C "$dir" -j "$jobs" "${o[@]}" PREFIX="$prefix" BUILDTYPE=Release install-static >/dev/null 2>"$work/openh264.err" || { tail -40 "$work/openh264.err" >&2; exit 1; }
 configure_extra+=(--enable-libopenh264 --enable-encoder=libopenh264)
 
 ffdir="$(fetch ffmpeg)"
@@ -103,8 +103,8 @@ cd "$work/ffbuild"
   --enable-ffmpeg --enable-avfilter --enable-swscale --enable-swresample \
   --enable-protocol=file,pipe --enable-demuxer="$demuxers" --enable-decoder="$decoders" --enable-parser="$parsers" \
   --enable-bsf="$bsfs" --enable-muxer=mp4,null --enable-encoder=aac --enable-filter="$filters" \
-  "${ldflags[@]}" "${configure_extra[@]}"
-make -j "$jobs" >/dev/null
+  ${ldflags[@]+"${ldflags[@]}"} ${configure_extra[@]+"${configure_extra[@]}"}
+make -j "$jobs"
 strip "ffmpeg$exe" 2>/dev/null || true
 cp "ffmpeg$exe" "$out/ffmpeg$exe"
 {
