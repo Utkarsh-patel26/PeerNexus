@@ -6,6 +6,17 @@
 # =============================================================================
 
 # ---------------------------------------------------------------------------
+# Stage 0 — the page a browser opens from a room link (https://<relay>/r/<room>#...); the relay serves it
+# ---------------------------------------------------------------------------
+FROM node:22-alpine AS guest
+WORKDIR /ui
+COPY ui/package.json ui/package-lock.json ./
+RUN npm ci --ignore-scripts
+COPY ui/guest.html ui/vite.guest.config.ts ui/tsconfig.json ./
+COPY ui/src ./src
+RUN npx vite build -c vite.guest.config.ts
+
+# ---------------------------------------------------------------------------
 # Stage 1 — Build
 # ---------------------------------------------------------------------------
 FROM maven:3.9.9-eclipse-temurin-21 AS builder
@@ -20,6 +31,8 @@ RUN --mount=type=cache,target=/root/.m2/repository \
 
 # -- Source compilation ------------------------------------------------------
 COPY src ./src
+# the guest page goes into the jar (pom.xml copies ui/dist-guest to guest/)
+COPY --from=guest /ui/dist-guest ./ui/dist-guest
 RUN --mount=type=cache,target=/root/.m2/repository \
     mvn clean package -B -q -DskipTests \
     && mv target/peernexus.jar /build/app.jar

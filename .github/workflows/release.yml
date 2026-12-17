@@ -45,6 +45,17 @@ jobs:
           java-version: ${{ env.JAVA_VERSION }}
           cache: maven
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      # the page a browser opens from a room link goes into the jar (pom.xml copies ui/dist-guest to guest/)
+      - name: Build the guest page
+        working-directory: ui
+        run: npm ci && npm run build:guest
+
       - name: Set Maven version
         run: mvn versions:set -DnewVersion=${{ steps.version.outputs.version }} -B -q
 

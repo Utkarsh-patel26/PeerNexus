@@ -755,6 +755,16 @@ sent to the relay that serves the page. Then it shows the chat: type a line to s
 own joins through the relay named in the link. Making a room needs a relay with a web address (`ws://` or `wss://`)
 under `relays` in the settings, because a raw TCP relay cannot be named in a link.
 
+**Joining from a browser, with nothing installed.** The web link opens a page that the relay itself serves
+(`https://<relay>/r/<id>`): enter a name and you are a guest in the room, in the browser: members, chat, reactions, the
+call (camera and microphone) and the video or screen the host shares, with its subtitles. The page does the encrypted
+connection and the signed, sealed room messages itself (code in `ui/src/guest/`, built by `npm run build:guest` and
+included in the jar and in the relay's Docker image), so the room key, which is after the `#`, never reaches the relay,
+and no file is downloaded to the guest's computer. Calls and shared videos need the relay's call server (LiveKit, see
+`deploy/relay/`): the apps move the call there as soon as a guest is in it. Without one the guest still has chat,
+reactions and members, and the page says why there is no video. Tested in Chromium; Firefox and Safari use the same
+standard browser APIs but are not part of the tests yet.
+
 **Privacy.** Every message is sealed with the room key (AES-256-GCM) that is in the link, and signed with the sender's
 node key, so the host and the relay can neither read a message nor write one in somebody's name; a member who knows the
 key still cannot speak for another member. The connection to the host is a second layer: the same Noise handshake as

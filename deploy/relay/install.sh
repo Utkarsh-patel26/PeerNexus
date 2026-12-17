@@ -171,6 +171,9 @@ $domain {
     # call credentials for a room (TURN) and a token for the call server (LiveKit): only these paths, not /metrics
     reverse_proxy /turn/* relay:7701
     reverse_proxy /livekit/* relay:7701
+    # the page a browser opens from a room link, and its files
+    reverse_proxy /r/* relay:7701
+    reverse_proxy /guest/* relay:7701
 }
 
 $sfu {

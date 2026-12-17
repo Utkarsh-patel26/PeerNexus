@@ -1,6 +1,7 @@
 import { newIdentity } from './identity';
 import { parseRoomLink, type RoomLink } from './link';
 import { GuestRoom, type Member } from './room';
+import { GuestCall, type Tile } from './call';
 import { mountStyles } from './style';
 import { el, clear } from './dom';
 
@@ -47,6 +48,7 @@ async function enter(name: string) {
   view.attach(room);
   await room.join(name);
   view.start();
+  void view.startCall(room, name);
 }
 
 function buildRoom(myName: string) {
@@ -59,6 +61,17 @@ function buildRoom(myName: string) {
   const reactions = el('div', { class: 'reactions', 'data-testid': 'reactions' });
   const floating = el('div', { class: 'floating', 'aria-hidden': 'true' });
   const stage = el('section', { class: 'stage', 'data-testid': 'stage', hidden: '' });
+  const stageTitle = el('div', { class: 'title', 'data-testid': 'movie-title' }, '');
+  const cue = el('div', { class: 'cue', 'data-testid': 'movie-cue', 'aria-live': 'polite' }, '');
+  const callStatus = el('p', { class: 'small', 'data-testid': 'call-status', role: 'status' }, '');
+  const tiles = el('div', { class: 'tiles', 'data-testid': 'call-tiles' });
+  const joinCall = el('button', { type: 'button', class: 'primary', 'data-testid': 'join-call', hidden: '' }, 'Join the call');
+  const mic = el('button', { type: 'button', 'data-testid': 'toggle-mic', hidden: '' }, 'Mute');
+  const cam = el('button', { type: 'button', 'data-testid': 'toggle-camera', hidden: '' }, 'Camera off');
+  const leaveCall = el('button', { type: 'button', 'data-testid': 'leave-call', hidden: '' }, 'Leave the call');
+  const tileEls = new Map<string, { box: HTMLElement; video: HTMLVideoElement; label: HTMLElement }>();
+  let call: GuestCall | null = null;
+  let micOff = false, camOff = false;
   const leave = el('button', { type: 'button', 'data-testid': 'guest-leave' }, 'Leave');
   const form = el('form', { class: 'chat-form' }, input, send);
   let room: GuestRoom | null = null;
@@ -89,7 +102,49 @@ function buildRoom(myName: string) {
     line(myName, text, true);
     input.value = '';
   });
-  leave.addEventListener('click', () => { room?.leave(); });
+  leave.addEventListener('click', () => { call?.stop(); room?.leave(); });
+
+  const showTiles = (list: Tile[]) => {
+    const keep = new Set(list.map((t) => t.id));
+    for (const [id, t] of tileEls) if (!keep.has(id)) { t.box.remove(); tileEls.delete(id); }
+    for (const t of list) {
+      const e = tileFor(t.id);
+      e.label.textContent = `${t.name}${t.local ? ' (you)' : ''}${t.muted ? ' · muted' : ''}${t.cameraOff ? ' · camera off' : ''}`;
+      e.box.setAttribute('data-name', t.name);
+      e.box.toggleAttribute('data-muted', t.muted); e.box.toggleAttribute('data-camera-off', t.cameraOff);
+      if (!tiles.contains(e.box)) tiles.append(e.box);
+    }
+    leaveCall.toggleAttribute('hidden', !list.some((t) => t.local)); mic.toggleAttribute('hidden', !list.some((t) => t.local)); cam.toggleAttribute('hidden', !list.some((t) => t.local));
+    joinCall.toggleAttribute('hidden', !call || list.some((t) => t.local));
+  };
+  const tileFor = (id: string) => {
+    let t = tileEls.get(id);
+    if (!t) {
+      const video = el('video', { autoplay: '', playsinline: '', muted: '' }) as HTMLVideoElement;
+      video.muted = true; // the sound of other people comes through their audio elements, not through the faces
+      const label = el('div', { class: 'who' }, '');
+      const box = el('div', { class: 'tile', 'data-testid': 'call-tile' }, video, label);
+      t = { box, video, label };
+      tileEls.set(id, t);
+    }
+    return t;
+  };
+  const callEvents = {
+    tiles: showTiles,
+    movie(shared: { title: string } | null) {
+      stage.toggleAttribute('hidden', !shared);
+      stageTitle.textContent = shared ? shared.title : '';
+      if (!shared) cue.textContent = '';
+    },
+    cue(text: string | null) { cue.textContent = text ?? ''; },
+    status(text: string) { callStatus.textContent = text; },
+    attach(id: string) { return tileFor(id).video; }
+  };
+  joinCall.addEventListener('click', () => { joinCall.setAttribute('disabled', ''); void call?.join().finally(() => joinCall.removeAttribute('disabled')); });
+  leaveCall.addEventListener('click', () => { void call?.leaveCall(); });
+  mic.addEventListener('click', () => { micOff = !micOff; mic.textContent = micOff ? 'Unmute' : 'Mute'; void call?.setMuted(micOff); });
+  cam.addEventListener('click', () => { camOff = !camOff; cam.textContent = camOff ? 'Camera on' : 'Camera off'; void call?.setCameraOff(camOff); });
+  window.addEventListener('pagehide', () => call?.stop());
 
   const events = {
     members(list: Member[], roomName: string) {
@@ -103,7 +158,7 @@ function buildRoom(myName: string) {
     },
     chat(from: Member | null, text: string) { line(nameOf(from), text); },
     react(from: Member | null, emoji: string) { fly(emoji); notice.textContent = ''; void from; },
-    message(_from: Member | null, _type: number, _body: Uint8Array, _direct: boolean) { /* the features below listen here */ },
+    message(from: Member | null, type: number, body: Uint8Array) { call?.onRoomMessage(from, type, body); },
     notice(text: string) { notice.textContent = text; },
     closed(reason: string) { show(reason === 'left' ? 'You left the room. You can close this page.' : `The room is closed for you: ${reason}`, reason === 'left' ? 'info' : 'error'); }
   };
@@ -111,11 +166,22 @@ function buildRoom(myName: string) {
   return {
     events,
     attach(r: GuestRoom) { room = r; },
+    /** Connect to the room's call server, if the relay has one; the page works without. */
+    async startCall(r: GuestRoom, myName: string) {
+      const c = new GuestCall(r, myName, callEvents, stage);
+      call = c;
+      try {
+        if (!(await c.start())) { call = null; return; }
+      } catch (e) { callStatus.textContent = `The call server could not be reached (${(e as Error).message}).`; call = null; return; }
+      joinCall.removeAttribute('hidden');
+    },
     start() {
       clear(root);
+      stage.append(stageTitle, cue);
       root.append(el('div', { class: 'room' },
         el('header', {}, title, leave),
         notice, stage,
+        el('section', { class: 'call' }, callStatus, el('div', { class: 'row' }, joinCall, mic, cam, leaveCall), tiles),
         el('div', { class: 'cols' },
           el('aside', {}, el('h2', {}, 'In the room'), members),
           el('section', { class: 'chat' }, el('h2', {}, 'Chat'), log, form, reactions)),

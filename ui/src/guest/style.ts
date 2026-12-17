@@ -22,6 +22,10 @@ aside, .chat { background: var(--panel); border: 1px solid var(--line); border-r
 .stage { background: #000; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; display: grid; } .stage[hidden] { display: none; }
 .stage video { width: 100%; max-height: 62vh; background: #000; } .stage .title { padding: 8px 12px; background: var(--panel); font-size: .85rem; color: var(--dim); }
 .stage .cue { position: absolute; left: 0; right: 0; bottom: 14%; text-align: center; font-size: 1.2rem; text-shadow: 0 0 4px #000, 0 0 2px #000; pointer-events: none; }
+.call { display: grid; gap: 8px; } .row { display: flex; gap: 8px; flex-wrap: wrap; } [hidden] { display: none !important; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; } .tile { position: relative; background: #000; border-radius: 10px; overflow: hidden; aspect-ratio: 16/9; }
+.tile video { width: 100%; height: 100%; object-fit: cover; } .tile .who { position: absolute; left: 0; right: 0; bottom: 0; padding: 4px 8px; font-size: .75rem; background: rgba(0,0,0,.55); }
+.stage { position: relative; }
 .floating { position: fixed; inset: 0; pointer-events: none; overflow: hidden; } .fly { position: absolute; bottom: 0; font-size: 2rem; animation: up 2.2s ease-out forwards; }
 @keyframes up { to { transform: translateY(-70vh); opacity: 0; } } @media (prefers-reduced-motion: reduce) { .fly { animation: none; opacity: 0; } }
 `;
