@@ -1807,7 +1807,9 @@ public class TorrentSession implements PeerControl, TransferView {
     String mode = config.getTransport();
     List<java.util.function.Supplier<java.net.Socket>> list = new ArrayList<>();
     if (!"utp".equals(mode)) {
-      list.add(java.net.Socket::new);
+      // TCP; a socket that can be read into direct buffers unless that is switched off (PEERNEXUS_DIRECT_RECEIVE=off)
+      list.add(com.example.jtorrent.peer.BlockBuffers.directEnabled() ? com.example.jtorrent.net.NioTcpSocket::new
+          : java.net.Socket::new);
     }
     com.example.jtorrent.utp.UdpPort port = "tcp".equals(mode) ? null : udpPort();
     if (port != null) {
@@ -2184,7 +2186,18 @@ public class TorrentSession implements PeerControl, TransferView {
         piecesConcat);
 
     // Blocks are written, and finished pieces hashed, off the threads that read from the network
-    blockWriter = new BlockWriter(diskManager::writeBlock, WRITE_BEHIND_BYTES);
+    DiskManager disk = diskManager;
+    blockWriter = new BlockWriter(new BlockWriter.Sink() {
+      @Override
+      public void write(int pieceIndex, int offset, byte[] data, int dataOffset, int length) throws java.io.IOException {
+        disk.writeBlock(pieceIndex, offset, data, dataOffset, length);
+      }
+
+      @Override
+      public void write(int pieceIndex, int offset, java.nio.ByteBuffer block) throws java.io.IOException {
+        disk.writeBlock(pieceIndex, offset, block); // from the buffer the block was read into
+      }
+    }, WRITE_BEHIND_BYTES);
     hashPool = Executors.newFixedThreadPool(Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() / 2)),
         runnable -> {
           Thread hasher = new Thread(runnable, "piece-hasher");
@@ -3612,12 +3625,10 @@ public class TorrentSession implements PeerControl, TransferView {
                 // SUCCESS! We got a piece block
                 // the two numbers at the front are read where they are: copying the 16 KiB block for that was a copy
                 // per block and the largest allocation of the loop
-                int payloadSize = incomingMsg.payloadArray().length - incomingMsg.payloadOffset();
+                int payloadSize = incomingMsg.payloadSize();
                 if (payloadSize >= 8) {
-                  java.nio.ByteBuffer payloadBuf = java.nio.ByteBuffer.wrap(incomingMsg.payloadArray(),
-                      incomingMsg.payloadOffset(), payloadSize);
-                  int pieceIndex = payloadBuf.getInt();
-                  int offset = payloadBuf.getInt();
+                  int pieceIndex = incomingMsg.pieceIndex();
+                  int offset = incomingMsg.pieceBegin();
                   int blockSize = payloadSize - 8;
 
                   try {
@@ -3864,57 +3875,70 @@ public class TorrentSession implements PeerControl, TransferView {
    * and announced once.
    */
   private void handlePieceData(Message msg, int pieceIndex, InetSocketAddress from) throws Exception {
-    byte[] payload = msg.payloadArray(); // the bytes as they were read: the block is not copied
-    int start = msg.payloadOffset();
-    int size = payload.length - start;
-    if (size < 8) {
-      return;
-    }
-
-    java.nio.ByteBuffer buf = java.nio.ByteBuffer.wrap(payload, start, size);
-    int index = buf.getInt();
-    int begin = buf.getInt();
-
-    if (index != pieceIndex) {
-      return;
-    }
-
-    java.util.concurrent.locks.ReentrantLock lock = pieceLocks.computeIfAbsent(pieceIndex,
-        k -> new java.util.concurrent.locks.ReentrantLock());
-    BlockWriter writer = blockWriter;
-    lock.lock();
+    boolean handedOver = false; // the writer's completion gives the buffer back once the block is on disk
     try {
-      // A duplicate block of a piece that is already verified must not be verified and announced again
-      if (pieceManager.getPieceState(pieceIndex) == PieceState.COMPLETE || pieceManager.hasBlock(pieceIndex, begin)
-          || (writer != null && writer.isPending(pieceIndex, begin))) {
-        duplicateBlocks.incrementAndGet();
-        msg.release();
+      int size = msg.payloadSize();
+      if (size < 8) {
         return;
       }
-      pieceContributors.computeIfAbsent(pieceIndex, k -> ConcurrentHashMap.newKeySet()).add(from);
-    } finally {
-      lock.unlock();
-    }
-
-    // Written behind this thread: it goes back to reading from the network. It waits here only when the disk is so far
-    // behind that the queue is full. (Not under the piece lock: the writer's completion takes that lock.)
-    // the array goes back to be used again once the block is on disk
-    if (writer != null && writer.submit(pieceIndex, begin, payload, start + 8, size - 8, failure -> {
-      try {
-        blockWritten(pieceIndex, begin, failure);
-      } finally {
-        msg.release();
+      int index = msg.pieceIndex();
+      int begin = msg.pieceBegin();
+      if (index != pieceIndex) {
+        return;
       }
-    })) {
-      return;
-    }
-    try {
+
+      java.util.concurrent.locks.ReentrantLock lock = pieceLocks.computeIfAbsent(pieceIndex,
+          k -> new java.util.concurrent.locks.ReentrantLock());
+      BlockWriter writer = blockWriter;
+      lock.lock();
+      try {
+        // A duplicate block of a piece that is already verified must not be verified and announced again
+        if (pieceManager.getPieceState(pieceIndex) == PieceState.COMPLETE || pieceManager.hasBlock(pieceIndex, begin)
+            || (writer != null && writer.isPending(pieceIndex, begin))) {
+          duplicateBlocks.incrementAndGet();
+          return;
+        }
+        pieceContributors.computeIfAbsent(pieceIndex, k -> ConcurrentHashMap.newKeySet()).add(from);
+      } finally {
+        lock.unlock();
+      }
+
+      // Written behind this thread: it goes back to reading from the network. It waits here only when the disk is so far
+      // behind that the queue is full. (Not under the piece lock: the writer's completion takes that lock.)
+      // the buffer goes back to be used again once the block is on disk
+      BlockWriter.Completion done = failure -> {
+        try {
+          blockWritten(pieceIndex, begin, failure);
+        } finally {
+          msg.release();
+        }
+      };
+      if (msg.isDirect()) {
+        // read from the socket into this buffer, written to the file from it: no array in between
+        if (writer != null && writer.submit(pieceIndex, begin, msg.pieceBlockBuffer(), done)) {
+          handedOver = true;
+          return;
+        }
+        if (diskManager != null) {
+          diskManager.writeBlock(pieceIndex, begin, msg.pieceBlockBuffer());
+        }
+        blockWritten(pieceIndex, begin, null);
+        return;
+      }
+      byte[] payload = msg.payloadArray(); // the bytes as they were read: the block is not copied
+      int start = msg.payloadOffset();
+      if (writer != null && writer.submit(pieceIndex, begin, payload, start + 8, size - 8, done)) {
+        handedOver = true;
+        return;
+      }
       if (diskManager != null) {
         diskManager.writeBlock(pieceIndex, begin, payload, start + 8, size - 8);
       }
       blockWritten(pieceIndex, begin, null);
     } finally {
-      msg.release();
+      if (!handedOver) {
+        msg.release();
+      }
     }
   }
 

@@ -7,6 +7,7 @@ on:
   push:
     paths:
       - "scripts/bench/loopback.py"
+      - "src/main/java/com/example/jtorrent/net/NioTcpSocket.java"
       - "scripts/native/loadtest.py"
       - ".github/workflows/bench-loopback.yml"
   workflow_dispatch:
@@ -64,6 +65,10 @@ jobs:
           echo "--- whole-piece affinity off" | tee -a loopback.txt
           PEERNEXUS_PIECE_AFFINITY=off python scripts/bench/loopback.py --peernexus native-fast/peernexus \
             --size-mb 2048 --seeders 8 --seeder-processes 4 --runs 2 --out loopback-noaffinity.json | tee -a loopback.txt
+          # ... and with the blocks read into arrays instead of direct buffers (the way it was before), for the difference that makes
+          echo "--- direct receive off (blocks through arrays)" | tee -a loopback.txt
+          PEERNEXUS_DIRECT_RECEIVE=off python scripts/bench/loopback.py --peernexus native-fast/peernexus \
+            --size-mb 2048 --seeders 8 --seeder-processes 4 --runs 3 --out loopback-nodirect.json | tee -a loopback.txt
       # Where the native engine's CPU goes: perf over one 1 GB download (user and kernel, by function)
       - name: Profile the native engine
         continue-on-error: true
@@ -98,5 +103,6 @@ jobs:
             loopback.json
             loopback-plain.json
             loopback-noaffinity.json
+            loopback-nodirect.json
             perf-top.txt
             perf-dso.txt

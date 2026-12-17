@@ -1,6 +1,7 @@
 package com.example.jtorrent.peer;
 
 import com.example.jtorrent.scheduler.BandwidthLimiter;
+import com.example.jtorrent.net.NioTcpSocket;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -26,6 +27,8 @@ public class PeerConnection implements AutoCloseable {
   private final byte[] infoHash;
   private final byte[] localPeerId;
   private Socket socket;
+  /** The stream of the socket itself; {@code in} is another one (Noise, MSE) when the bytes are not read as they are. */
+  private InputStream plainIn;
   private java.util.List<java.util.function.Supplier<Socket>> transports = java.util.List.of(Socket::new);
   private final Object sendLock = new Object();
   private com.example.jtorrent.identity.NodeIdentity noiseIdentity;
@@ -216,6 +219,7 @@ public class PeerConnection implements AutoCloseable {
     socket = opened;
     socket.setSoTimeout(timeout);
     in = socket.getInputStream();
+    plainIn = in;
     out = socket.getOutputStream();
     connected.set(true);
   }
@@ -667,11 +671,38 @@ public class PeerConnection implements AutoCloseable {
       }
 
       // Read the type and the payload in one call (a relayed stream is slow per call) into the array the message will
-      // sit in: the block is not copied again
-      byte[] frame = Message.newFrame(length);
-      readFullyWithBandwidth(frame, 0, length);
-
-      Message message = Message.ofPooledFrame(frame);
+      // sit in: the block is not copied again. A block of a plain TCP connection goes straight into a direct buffer, which
+      // the file is written from (and a piece hashed from): no array is made at all.
+      Message message = null;
+      if (length == BlockBuffers.FRAME && socket instanceof NioTcpSocket nio && in == plainIn) {
+        ByteBuffer frame = Message.newDirectFrame();
+        if (frame != null) {
+          boolean ok = false;
+          try {
+            readFullyDirect(nio, frame, length);
+            ok = true;
+          } finally {
+            if (!ok) {
+              BlockBuffers.releaseDirect(frame);
+            }
+          }
+          frame.flip();
+          if (frame.get(0) == Message.PIECE) {
+            message = Message.ofDirectFrame(frame);
+          } else {
+            // not a block after all (another message of the same length): an ordinary message
+            byte[] bytes = new byte[length];
+            frame.get(0, bytes);
+            BlockBuffers.releaseDirect(frame);
+            message = Message.ofFrame(bytes);
+          }
+        }
+      }
+      if (message == null) {
+        byte[] frame = Message.newFrame(length);
+        readFullyWithBandwidth(frame, 0, length);
+        message = Message.ofPooledFrame(frame);
+      }
 
       // Update state based on message type
       switch (message.type()) {
@@ -692,8 +723,13 @@ public class PeerConnection implements AutoCloseable {
       }
 
       // Notify listeners
-      for (MessageListener listener : listeners) {
-        listener.onMessage(message);
+      try {
+        for (MessageListener listener : listeners) {
+          listener.onMessage(message);
+        }
+      } catch (RuntimeException e) {
+        message.release();
+        throw e;
       }
 
       return message;
@@ -741,6 +777,32 @@ public class PeerConnection implements AutoCloseable {
           throw new IOException("End of stream");
         }
         totalRead += bytesRead;
+      }
+    }
+  }
+
+  /**
+   * Read length bytes into a direct buffer, from its start, with the same bandwidth limit as {@link #readFullyWithBandwidth}.
+   * The buffer's position is at the length afterwards.
+   */
+  private void readFullyDirect(NioTcpSocket nio, ByteBuffer buffer, int length) throws IOException {
+    buffer.clear().limit(length);
+    while (buffer.hasRemaining()) {
+      int remaining = buffer.remaining();
+      int allowed = remaining;
+      if (bandwidthLimiter != null && socketId != null) {
+        try {
+          allowed = (int) Math.min(bandwidthLimiter.acquireDownload(socketId, remaining), remaining);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          throw new IOException("Interrupted while waiting for bandwidth", e);
+        }
+      }
+      buffer.limit(buffer.position() + allowed);
+      int n = nio.readDirect(buffer);
+      buffer.limit(length);
+      if (n < 0) {
+        throw new IOException("End of stream");
       }
     }
   }

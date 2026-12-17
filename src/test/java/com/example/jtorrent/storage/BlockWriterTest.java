@@ -123,4 +123,44 @@ class BlockWriterTest {
         assertThat(writer.submit(0, 0, DATA, 0, DATA.length, failure -> {
         })).isFalse();
     }
+    @Test
+    void aBlockInABufferIsWrittenFromTheBufferAndCountsAsReceivedOnlyAfterwards() throws Exception {
+        List<String> seen = Collections.synchronizedList(new ArrayList<>());
+        CountDownLatch done = new CountDownLatch(1);
+        AtomicReference<IOException> failure = new AtomicReference<>();
+        BlockWriter.Sink sink = new BlockWriter.Sink() {
+            @Override
+            public void write(int pieceIndex, int offset, byte[] data, int dataOffset, int length) {
+                seen.add("array");
+            }
+
+            @Override
+            public void write(int pieceIndex, int offset, java.nio.ByteBuffer block) {
+                seen.add("buffer " + pieceIndex + ":" + offset + " " + block.remaining() + " " + block.get(0));
+            }
+        };
+        try (BlockWriter writer = new BlockWriter(sink, 1 << 20)) {
+            java.nio.ByteBuffer block = java.nio.ByteBuffer.allocateDirect(1000);
+            block.put(0, (byte) 77);
+            assertThat(writer.submit(3, 16384, block, f -> {
+                failure.set(f);
+                done.countDown();
+            })).isTrue();
+            assertThat(writer.isPending(3, 16384) || done.getCount() == 0).isTrue();
+            assertThat(done.await(5, TimeUnit.SECONDS)).isTrue();
+        }
+        assertThat(seen).containsExactly("buffer 3:16384 1000 77");
+        assertThat(failure.get()).isNull();
+    }
+
+    @Test
+    void aSinkThatKnowsOnlyArraysGetsACopyOfABufferBlock() throws Exception {
+        List<Integer> lengths = Collections.synchronizedList(new ArrayList<>());
+        CountDownLatch done = new CountDownLatch(1);
+        try (BlockWriter writer = new BlockWriter((piece, offset, data, off, len) -> lengths.add(len), 1 << 20)) {
+            writer.submit(0, 0, java.nio.ByteBuffer.allocateDirect(500), f -> done.countDown());
+            assertThat(done.await(5, TimeUnit.SECONDS)).isTrue();
+        }
+        assertThat(lengths).containsExactly(500);
+    }
 }

@@ -23,9 +23,10 @@ public class Message {
   public static final int KEEP_ALIVE = -1;
 
   private final int type;
-  private final byte[] payload;
-  private final int offset; // the payload is payload[offset..]: a message can sit in the frame it was read into
+  private byte[] payload;
+  private int offset; // the payload is payload[offset..]: a message can sit in the frame it was read into
   private final boolean pooled; // the frame came from BlockBuffers and goes back there with release()
+  private final ByteBuffer direct; // a PIECE frame read into a direct buffer: the type byte, index, begin, block (payload is empty until asked for)
   private final java.util.concurrent.atomic.AtomicBoolean released = new java.util.concurrent.atomic.AtomicBoolean();
 
   /**
@@ -38,6 +39,7 @@ public class Message {
     this.payload = new byte[0];
     this.offset = 0;
     this.pooled = false;
+    this.direct = null;
   }
 
   /**
@@ -51,6 +53,7 @@ public class Message {
     this.payload = payload != null ? payload.clone() : new byte[0];
     this.offset = 0;
     this.pooled = false;
+    this.direct = null;
   }
 
   private Message(int type, byte[] payload, int offset, boolean pooled) {
@@ -58,6 +61,49 @@ public class Message {
     this.payload = payload;
     this.offset = offset;
     this.pooled = pooled;
+    this.direct = null;
+  }
+
+  private Message(ByteBuffer frame) {
+    this.type = frame.get(0) & 0xFF;
+    this.payload = new byte[0];
+    this.offset = 0;
+    this.pooled = true;
+    this.direct = frame;
+  }
+
+  /**
+   * A direct buffer to read a block frame into (see {@link #ofDirectFrame(ByteBuffer)}).
+   *
+   * @return a buffer of the length of a 16 KiB block's frame, or null when blocks are not read into direct buffers
+   */
+  public static ByteBuffer newDirectFrame() {
+    return BlockBuffers.acquireDirect();
+  }
+
+  /**
+   * Like {@link #ofPooledFrame(byte[])} for a frame read into a direct buffer from {@link #newDirectFrame()}: the PIECE
+   * message that sits in it, to be written to the file and hashed from there. {@link #release()} gives the buffer back.
+   *
+   * @param frame the type byte followed by the payload, between position 0 and its limit
+   * @return the message
+   */
+  public static Message ofDirectFrame(ByteBuffer frame) {
+    return new Message(frame);
+  }
+
+  /** Whether the bytes are in a direct buffer ({@link #pieceBlockBuffer()}) and not in an array. */
+  public boolean isDirect() {
+    return direct != null;
+  }
+
+  /** For a message in a direct buffer: the bytes are copied into an array, for whoever wants the array. */
+  private void materialize() {
+    if (direct != null && payload.length == 0 && direct.limit() > 1) {
+      byte[] copy = new byte[direct.limit() - 1];
+      direct.get(1, copy);
+      payload = copy;
+    }
   }
 
   /**
@@ -99,13 +145,17 @@ public class Message {
    */
   public void release() {
     if (pooled && released.compareAndSet(false, true)) {
-      BlockBuffers.release(payload);
+      if (direct != null) {
+        BlockBuffers.releaseDirect(direct);
+      } else {
+        BlockBuffers.release(payload);
+      }
     }
   }
 
   /** The number of payload bytes. */
   private int size() {
-    return payload.length - offset;
+    return direct != null ? direct.limit() - 1 : payload.length - offset;
   }
 
   /**
@@ -115,6 +165,7 @@ public class Message {
    * @return the backing array
    */
   public byte[] payloadArray() {
+    materialize();
     return payload;
   }
 
@@ -142,6 +193,7 @@ public class Message {
    * @return payload bytes
    */
   public byte[] payload() {
+    materialize();
     return Arrays.copyOfRange(payload, offset, payload.length);
   }
 
@@ -297,8 +349,53 @@ public class Message {
     if (type != PIECE || size() < 8) {
       throw new IllegalStateException("Not a PIECE message");
     }
-    ByteBuffer buf = ByteBuffer.wrap(payload, offset, size());
-    return new int[] {buf.getInt(), buf.getInt()};
+    return new int[] {pieceIndex(), pieceBegin()};
+  }
+
+  /**
+   * The piece a PIECE message belongs to.
+   *
+   * @return the piece index
+   */
+  public int pieceIndex() {
+    if (type != PIECE || size() < 8) {
+      throw new IllegalStateException("Not a PIECE message");
+    }
+    return direct != null ? direct.getInt(1) : ByteBuffer.wrap(payload, offset, 8).getInt();
+  }
+
+  /**
+   * Where in the piece the block of a PIECE message starts.
+   *
+   * @return the byte offset
+   */
+  public int pieceBegin() {
+    if (type != PIECE || size() < 8) {
+      throw new IllegalStateException("Not a PIECE message");
+    }
+    return direct != null ? direct.getInt(5) : ByteBuffer.wrap(payload, offset + 4, 4).getInt();
+  }
+
+  /**
+   * The number of bytes after the type byte (for a PIECE: 8 and the block).
+   *
+   * @return the payload size
+   */
+  public int payloadSize() {
+    return size();
+  }
+
+  /**
+   * The block of a PIECE message read into a direct buffer, as a buffer of its own (position and limit around the block;
+   * the buffer is valid until {@link #release()}).
+   *
+   * @return the block
+   */
+  public ByteBuffer pieceBlockBuffer() {
+    if (direct == null || size() < 8) {
+      throw new IllegalStateException("Not a PIECE message in a direct buffer");
+    }
+    return direct.duplicate().position(9).limit(direct.limit()).slice();
   }
 
   /**
@@ -311,7 +408,11 @@ public class Message {
       throw new IllegalStateException("Not a PIECE message");
     }
     byte[] block = new byte[size() - 8];
-    System.arraycopy(payload, offset + 8, block, 0, block.length);
+    if (direct != null) {
+      direct.get(9, block);
+    } else {
+      System.arraycopy(payload, offset + 8, block, 0, block.length);
+    }
     return block;
   }
 
@@ -350,6 +451,7 @@ public class Message {
       return new byte[] {0, 0, 0, 0};
     }
 
+    materialize();
     int length = 1 + size();
     ByteBuffer buf = ByteBuffer.allocate(4 + length);
     buf.putInt(length);
@@ -409,11 +511,14 @@ public class Message {
       return false;
     }
     Message other = (Message) obj;
+    materialize();
+    other.materialize();
     return type == other.type && Arrays.equals(payload, offset, payload.length, other.payload, other.offset, other.payload.length);
   }
 
   @Override
   public int hashCode() {
+    materialize();
     int result = type;
     result = 31 * result + Arrays.hashCode(Arrays.copyOfRange(payload, offset, payload.length));
     return result;
