@@ -5,7 +5,7 @@ removed or skipped.
 
 | | Before | After |
 |---|---|---|
-| Whole `verify` (2343 unit + 63 integration tests) | 19 min 10 s | see "Measured" below |
+| Whole `verify` (one integration JVM) | 19 min 10 s (2343 unit + 63 integration tests) | **15 min 03 s** (2350 unit + 63 integration, 0 failures, 0 skipped) |
 | `ShareConnectivityIntegrationTest` (10 NAT/path combinations) | 316 s | 70 s |
 | All 63 integration tests alone on **two** JVMs | about 12 min on one | 3 min 49 s and 4 min 01 s (two runs) |
 
@@ -19,7 +19,6 @@ What changed:
   (both pass alone, also on two JVMs: 3:16 min for the two). The tests are paced by simulated links and timers, so
   a loaded computer moves them. The failure is in `docs/FAILURES.md`. Until that is understood, the build keeps one JVM.
 
-Measured: see the last section of this file for the full build with one JVM.
 
 Left as it is, on purpose: `ConnectionLadderIntegrationTest` (176 s) sends 16 MB at 512 kB/s so that the transfer is
 still running when the path changes; a faster link would make it race the switch.
