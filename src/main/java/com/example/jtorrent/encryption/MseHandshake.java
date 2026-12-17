@@ -70,6 +70,17 @@ public final class MseHandshake {
     if (mode == EncryptionMode.DISABLED) {
       throw new IllegalArgumentException("Encryption is disabled");
     }
+    int provide = mode == EncryptionMode.FORCED ? MessageStreamEncryption.CryptoMode.RC4.getValue()
+        : MessageStreamEncryption.CryptoMode.RC4.getValue() | MessageStreamEncryption.CryptoMode.PLAINTEXT.getValue();
+    return initiate(in, out, infoHash, provide, random);
+  }
+
+  /**
+   * Initiator that offers exactly the crypto methods in {@code provide} (the bits of crypto_provide). Kept apart so a
+   * peer that offers plaintext only, which no mode of ours does, can be played in tests.
+   */
+  static Channel initiate(InputStream in, OutputStream out, byte[] infoHash, int provide, Random random)
+      throws IOException {
     MessageStreamEncryption dh = new MessageStreamEncryption();
     byte[] privateKey = new byte[20];
     random.nextBytes(privateKey);
@@ -88,8 +99,6 @@ public final class MseHandshake {
     byte[] secret = dh.getSecret();
     dh.initializeCiphers(infoHash, true);
 
-    int provide = mode == EncryptionMode.FORCED ? MessageStreamEncryption.CryptoMode.RC4.getValue()
-        : MessageStreamEncryption.CryptoMode.RC4.getValue() | MessageStreamEncryption.CryptoMode.PLAINTEXT.getValue();
     byte[] padC = randomBytes(random, random.nextInt(MAX_PAD + 1));
     byte[] req2 = MessageStreamEncryption.hash("req2", infoHash);
     byte[] req3 = MessageStreamEncryption.hash("req3", secret);

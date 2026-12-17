@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
-/** The program's real entry point: {@code Main.main("download", ...)} returns (exit code 0) with the file in place. */
+/** The program's real entry point: {@code Main.run("download", ...)} gives exit code 0 with the file in place. */
 class CliDownloadThroughMainIntegrationTest {
 
     private static final int PIECE = 16384;
@@ -35,10 +35,10 @@ class CliDownloadThroughMainIntegrationTest {
                         + "\"}", StandardCharsets.UTF_8);
                 Path out = tempDir.resolve("out");
 
-                // Main.main ends the process with System.exit for a non-zero code, so returning means success
-                Main.main(new String[] {"download", fixture.torrentPath.toString(), out.toString(), "--config",
+                int code = Main.run(new String[] {"download", fixture.torrentPath.toString(), out.toString(), "--config",
                         config.toString()});
 
+                assertThat(code).as("exit code of the program's entry point").isZero();
                 assertThat(Files.readAllBytes(out.resolve("payload.bin"))).isEqualTo(fixture.content);
                 assertThat(seeder.bytesServed()).isEqualTo(fixture.content.length);
             }

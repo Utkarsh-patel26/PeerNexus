@@ -1450,6 +1450,14 @@ public class TorrentSession implements PeerControl, TransferView {
     }
   }
 
+  /**
+   * The ut_pex flags byte for a peer we are connected to (BEP 11, BEP 55): we connected out (0x10), it prefers or uses
+   * encryption (0x01), it is a seed (0x02), it can take part in a hole punch (0x0c).
+   */
+  static int pexFlags(boolean seeder, boolean encrypted, boolean holepunch) {
+    return 0x10 | (encrypted ? 0x01 : 0) | (seeder ? 0x02 : 0) | (holepunch ? 0x0c : 0);
+  }
+
   /** One peer exchange round (once a minute): tell each peer that speaks ut_pex what changed since the last one. */
   private void runPexRound() {
     if (!running.get() || !pexAllowed()) {
@@ -1458,7 +1466,8 @@ public class TorrentSession implements PeerControl, TransferView {
     java.util.Map<InetSocketAddress, Integer> current = new java.util.LinkedHashMap<>();
     for (ActivePeer active : activePeers.values()) {
       if (active.isConnected() && !isBanned(active.getAddress())) {
-        current.put(active.getAddress(), 0x10 | (active.getConnection().isPeerSeeder() ? 0x02 : 0) | (holepunchAllowed() ? 0x0c : 0));
+        current.put(active.getAddress(), pexFlags(active.getConnection().isPeerSeeder(), active.getConnection().isEncrypted(),
+            holepunchAllowed()));
       }
     }
     for (java.util.Map.Entry<PeerConnection, PexPeer> entry : pexPeers.entrySet()) {

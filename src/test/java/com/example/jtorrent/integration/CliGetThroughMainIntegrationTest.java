@@ -41,7 +41,9 @@ class CliGetThroughMainIntegrationTest {
                         + "\"}", StandardCharsets.UTF_8);
                 Path out = tempDir.resolve("out");
 
-                Main.main(new String[] {"get", link, out.toString(), "--config", config.toString()});
+                int code = Main.run(new String[] {"get", link, out.toString(), "--config", config.toString()});
+
+                assertThat(code).as("exit code of the program's entry point").isZero();
 
                 assertThat(Files.readAllBytes(out.resolve("payload.bin"))).isEqualTo(fixture.content);
             }
