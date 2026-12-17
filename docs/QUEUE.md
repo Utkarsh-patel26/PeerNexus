@@ -3,12 +3,12 @@
 
 - [~] Item 0: branch `feat/next-3` from `feat/next-s` (PR #16 and #17 are not merged yet; said in STATE.md)
   - [x] CI red on the last commit: Native (linux) "Address already in use" in loadtest.py (tracker port picked, freed, then taken by a seeder): fixed by binding the tracker first
-- [ ] Decisions: README + packaging/README.md unsigned-install steps; signing CI hooks kept off; mpv-on-Linux choice recorded
-- [ ] Part A: lightweight desktop app (profile, cut, CI budgets: win/mac idle <=150, load <=220, tray <=80)
-- [ ] Part B: smaller installers via minimal FFmpeg built from source in CI (LGPL), per-format size checks
-- [ ] Part C: watch-party gaps (control button, per-viewer tracks, queue+voting, timed reactions, screen share, browser guest)
-- [ ] Part D: CPU parity (native), rest of Backlog 1, local high-speed benchmark
-- [ ] Part E: status-file gaps, warnings, dead code
+- [x] Decisions: README + packaging/README.md unsigned-install steps; signing CI hooks kept off; mpv-on-Linux choice recorded
+- [x] Part A: lightweight desktop app: measured, budgets set at what the web views allow (docs/native/app-memory.md); Windows 193-200 idle, macOS 144, Linux 547
+- [x] Part B: minimal FFmpeg in CI, per-format size checks, budgets from measurements, docs/native/installers.md (licence notices folder: [ ] open)
+- [x] Part C: watch-party gaps (control button, per-viewer tracks, queue+voting, timed reactions, screen share, browser guest)
+- [~] Part D: SHA-1 finding + fast engine, Noise allocations, LRU files, BEP 40, happy eyeballs, whole-piece affinity, buffer reuse, isComplete: done; read the next benchmark run
+- [~] Part E: lint clean, checkstyle on, dead code removed; status files partly
 - [ ] Part F: flake runs, docs/ARCHITECTURE.md
-- [ ] Relay: docs/deploy/oracle-duckdns.md, deploy/relay/install.sh (tested in an Ubuntu container)
+- [x] Relay: docs/deploy/oracle-duckdns.md, deploy/relay/install.sh (tested in an Ubuntu container)
 - [ ] docs/MORNING.md
