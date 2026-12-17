@@ -16,6 +16,8 @@ tagged or published. The draft release exists as a draft only.
    installers for every system, attaches them with `SHA256SUMS`, and (with the secret) the signed update packages and `latest.json`.
    A manual run of the release workflow only ever makes a **draft**.
 
+On the pull request, the check named **CodeQL** shows red: it reports one new "high" alert, `java/potentially-weak-cryptographic-algorithm` for SHA-1 in `DiskManager.pieceDigest`. BitTorrent requires SHA-1 for pieces, and `main` already has open alerts of the same kind (`CipherState`, `Cli`, ...). I did not dismiss it (that is a change to your repository's security records): dismiss it as "won't fix" in *Security -> Code scanning* if you agree. The CodeQL *analysis* job itself passes.
+
 Also: `LICENSE` says "PeerNexus contributors": put your own name in it if you want. The scratch folders `D:\tmp-pn-data`,
 `D:\tmp-pn-lb`, `D:\tmp-pn-lb2` ... `lb7`, `D:\tmp-pn-smoke` can be deleted (I was not allowed to delete them).
 Docker Desktop is quit.
