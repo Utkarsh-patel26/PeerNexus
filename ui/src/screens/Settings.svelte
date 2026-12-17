@@ -80,6 +80,9 @@
       {@render toggle('autoStart', 'Start on launch', 'resume what was running')}
       {@render toggle('seedAfterComplete', 'Keep seeding', 'after a download finishes')}
     </Panel>
+    <Panel title="Updates">
+      {@render toggle('checkForUpdates', 'Check for updates', 'the desktop app asks GitHub for a newer signed version when it starts; off until you turn it on')}
+    </Panel>
     <Panel title="Queue">
       {@render field('maxActiveDownloads', 'Active downloads', 'at once; the rest wait', 'width:110px')}
       {@render field('maxActiveSeeds', 'Active seeds', 'at once', 'width:110px')}

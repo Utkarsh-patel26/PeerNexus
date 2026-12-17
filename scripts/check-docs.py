@@ -162,7 +162,7 @@ def run_offline_examples(jar):
 def main():
     jar = os.path.join(ROOT, "target", "peernexus.jar")
     if "--jar" in sys.argv:
-        jar = sys.argv[sys.argv.index("--jar") + 1]
+        jar = os.path.abspath(sys.argv[sys.argv.index("--jar") + 1])
     check_links()
     count = 0
     if os.path.exists(jar):

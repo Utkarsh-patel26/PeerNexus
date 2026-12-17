@@ -33,6 +33,10 @@
     "windows": { "nsis": { "installMode": "currentUser" } }
   },
   "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDRCMUI5ODQ2N0I3M0M5QzYKUldUR3lYTjdScGdiUysxZ21FSmdRV2JkcXBpa1VNZjZnNFRIMVV5UmRRR0VkNmsrUFFRMCt4K0oK",
+      "endpoints": ["https://github.com/Utkarsh-patel26/PeerNexus/releases/latest/download/latest.json"]
+    },
     "deep-link": { "desktop": { "schemes": ["peernexus", "magnet"] } }
   }
 }

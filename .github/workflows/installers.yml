@@ -30,10 +30,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, label: linux, triple: x86_64-unknown-linux-gnu, exe: peernexus, bundles: "deb,rpm,appimage", pattern: "installers/*.deb\ninstallers/*.rpm\ninstallers/*.AppImage\ninstallers/*.tar.gz" }
-          - { os: windows-latest, label: windows, triple: x86_64-pc-windows-msvc, exe: peernexus.exe, bundles: "nsis,msi", pattern: "installers/*.exe\ninstallers/*.msi\ninstallers/*.zip" }
-          - { os: macos-latest, label: macos, triple: aarch64-apple-darwin, exe: peernexus, bundles: "dmg", pattern: "installers/*.dmg" }
-          - { os: macos-15-intel, label: macos-intel, triple: x86_64-apple-darwin, exe: peernexus, bundles: "dmg", pattern: "installers/*.dmg" }
+          - { os: ubuntu-latest, label: linux, triple: x86_64-unknown-linux-gnu, exe: peernexus, bundles: "deb,rpm,appimage", pattern: "installers/*.deb\ninstallers/*.rpm\ninstallers/*.AppImage\ninstallers/*.tar.gz\ninstallers/*.sig" }
+          - { os: windows-latest, label: windows, triple: x86_64-pc-windows-msvc, exe: peernexus.exe, bundles: "nsis,msi", pattern: "installers/*.exe\ninstallers/*.msi\ninstallers/*.zip\ninstallers/*.sig" }
+          - { os: macos-latest, label: macos, triple: aarch64-apple-darwin, exe: peernexus, bundles: "dmg", pattern: "installers/*.dmg\ninstallers/*.app.tar.gz\ninstallers/*.sig" }
+          - { os: macos-15-intel, label: macos-intel, triple: x86_64-apple-darwin, exe: peernexus, bundles: "dmg", pattern: "installers/*.dmg\ninstallers/*.app.tar.gz\ninstallers/*.sig" }
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -115,7 +115,7 @@ jobs:
             # x86-64: a second build for the CPUs that have the SHA instructions; the shell picks one at start
             NATIVE_FLAVOUR=fast sh scripts/native/build.sh "$CP" native-sha
             cp "native-sha/${{ matrix.exe }}" "src-tauri/binaries/peernexus-sha-${{ matrix.triple }}$ext"
-            echo 'EXTERNAL_BIN=,"bundle":{"externalBin":["binaries/peernexus","binaries/peernexus-sha"]}' >> "$GITHUB_ENV"
+            echo 'TWO_ENGINES=1' >> "$GITHUB_ENV"
           fi
 
       - name: Minimal FFmpeg (built from source, cached by its pinned versions)
@@ -132,14 +132,37 @@ jobs:
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
           NO_STRIP: "true"
+          # the key of the update packages (repository secrets, see docs/updater.md); without them no update package is made
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           version="${{ inputs.version }}"
           numeric="${version%%-*}"   # the .msi and macOS want numbers only
           # Git for Windows has its own /usr/bin/link (the file linker) that comes before the compiler's link.exe in bash
           if [ "${{ runner.os }}" = "Windows" ]; then rm -f /usr/bin/link.exe; fi
-          npx --yes @tauri-apps/cli@2 build --bundles ${{ matrix.bundles }} --config "{\"version\":\"$numeric\"${EXTERNAL_BIN:-}}"
+          # the version, the second engine where there is one, and the update packages only where the signing key is given
+          config="$(NUMERIC="$numeric" python -c "
+          import json, os
+          c = {'version': os.environ['NUMERIC']}
+          b = {}
+          if os.environ.get('TWO_ENGINES'):
+              b['externalBin'] = ['binaries/peernexus', 'binaries/peernexus-sha']
+          if os.environ.get('TAURI_SIGNING_PRIVATE_KEY'):
+              b['createUpdaterArtifacts'] = True
+          if b:
+              c['bundle'] = b
+          print(json.dumps(c))")"
+          echo "tauri config: $config"
+          npx --yes @tauri-apps/cli@2 build --bundles ${{ matrix.bundles }} --config "$config"
           mkdir -p installers
-          find src-tauri/target/release/bundle -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.dmg' -o -name '*.msi' -o -name '*-setup.exe' \) ! -name 'linuxdeploy*' -exec cp -v {} installers/ \;
+          find src-tauri/target/release/bundle -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.dmg' -o -name '*.msi' -o -name '*-setup.exe' -o -name '*.sig' -o -name '*.app.tar.gz' \) ! -name 'linuxdeploy*' -exec cp -v {} installers/ \;
+          # the two Macs make a package of the same name: tell them apart by the target
+          if [ "${{ matrix.label }}" = macos ] || [ "${{ matrix.label }}" = macos-intel ]; then
+            for f in installers/*.app.tar.gz installers/*.app.tar.gz.sig; do
+              [ -e "$f" ] || continue
+              case "$f" in *.sig) base="${f%.app.tar.gz.sig}"; mv "$f" "${base}_${{ matrix.triple }}.app.tar.gz.sig" ;; *) base="${f%.app.tar.gz}"; mv "$f" "${base}_${{ matrix.triple }}.app.tar.gz" ;; esac
+            done
+          fi
           ls -la installers
 
       # Each kind of installer has a size it may not pass (docs/native/installer-budgets.json); the sizes go in the job summary

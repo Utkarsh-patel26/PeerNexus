@@ -171,6 +171,7 @@ fn main() {
         }))
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             // start the daemon; it is stopped with the app
             let ui = app
@@ -251,6 +252,7 @@ fn main() {
             app.manage(Daemon { child: Mutex::new(Some(child)), data });
 
             app.manage(Password(password.clone()));
+            check_for_update_if_asked(app.handle().clone(), config.clone());
             open_window(app.handle(), &password)?;
 
             // links that opened this start (Windows and Linux give them as arguments), and, on macOS, the system's own event
@@ -308,6 +310,69 @@ fn main() {
             }
             RunEvent::Exit => stop_daemon(app),
             _ => {}
+        }
+    });
+}
+
+/// "checkForUpdates" in the daemon's settings file (off unless the person turned it on in Settings).
+fn updates_wanted(config: &std::path::Path) -> bool {
+    std::fs::read_to_string(config)
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|value| value.get("checkForUpdates").and_then(|v| v.as_bool()))
+        .unwrap_or(false)
+}
+
+/// At start, when the person asked for it: ask the release page for a newer version, check its signature against the
+/// key built into this app, install it and restart. Nothing is sent when the setting is off; a failure is only logged.
+/// PEERNEXUS_UPDATE_URL points the check at another manifest (the update test uses it); the signature is still checked.
+fn check_for_update_if_asked(app: AppHandle, config: PathBuf) {
+    if !updates_wanted(&config) {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        use tauri_plugin_updater::UpdaterExt;
+        let log = |line: String| {
+            use std::io::Write;
+            if let Some(dir) = config.parent() {
+                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("engine.log")) {
+                    let _ = writeln!(f, "{line}");
+                }
+            }
+        };
+        let mut builder = app.updater_builder();
+        if let Ok(url) = std::env::var("PEERNEXUS_UPDATE_URL") {
+            if let Ok(parsed) = url.parse() {
+                builder = match builder.endpoints(vec![parsed]) {
+                    Ok(b) => b,
+                    Err(e) => {
+                        log(format!("update: bad address: {e}"));
+                        return;
+                    }
+                };
+            }
+        }
+        let updater = match builder.build() {
+            Ok(u) => u,
+            Err(e) => {
+                log(format!("update: not set up: {e}"));
+                return;
+            }
+        };
+        match updater.check().await {
+            Ok(Some(update)) => {
+                log(format!("update: {} is available (this is {})", update.version, update.current_version));
+                match update.download_and_install(|_, _| {}, || {}).await {
+                    Ok(()) => {
+                        log("update: installed, restarting".to_string());
+                        stop_daemon(&app);
+                        app.restart();
+                    }
+                    Err(e) => log(format!("update: not installed: {e}")),
+                }
+            }
+            Ok(None) => log("update: this is the newest version".to_string()),
+            Err(e) => log(format!("update: could not ask: {e}")),
         }
     });
 }

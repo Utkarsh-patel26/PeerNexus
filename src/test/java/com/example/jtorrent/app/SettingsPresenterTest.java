@@ -62,7 +62,7 @@ class SettingsPresenterTest {
                 "a.example:6881\n  b.example:1234 \n\n", tempDir.resolve("new-dl").toString(),
                 tempDir.resolve("new-state").toString(), false, false, "debug",
                 tempDir.resolve("logs").resolve("x.log").toString(), "45", "9",
-                String.valueOf(TorrentFixture.freePort()), "forced", "4", "6", "8");
+                String.valueOf(TorrentFixture.freePort()), "forced", "4", "6", "8", true);
     }
 
     @Test
@@ -83,6 +83,7 @@ class SettingsPresenterTest {
         assertThat(form.logFile()).isEmpty();
         assertThat(form.port()).isEqualTo(String.valueOf(config.getPort()));
         assertThat(form.autoStart()).isTrue();
+        assertThat(form.checkForUpdates()).as("the app asks nobody for updates until told to").isFalse();
         assertThat(form.seedAfterComplete()).isTrue();
         assertThat(form.upnpEnabled()).isFalse();
         assertThat(form.requestQueueSize()).isEqualTo("15");
@@ -125,6 +126,7 @@ class SettingsPresenterTest {
         assertThat(saved.getDownloadDirectory()).isEqualTo(tempDir.resolve("new-dl").toString());
         assertThat(saved.getStateDirectory()).isEqualTo(tempDir.resolve("new-state").toString());
         assertThat(saved.isAutoStart()).isFalse();
+        assertThat(saved.isCheckForUpdates()).as("the choice reaches the file the desktop app reads").isTrue();
         assertThat(saved.isSeedAfterComplete()).isFalse();
         assertThat(saved.getLogLevel()).isEqualTo("DEBUG");
         assertThat(saved.getLogFile()).isEqualTo(tempDir.resolve("logs").resolve("x.log").toString());
@@ -189,7 +191,7 @@ class SettingsPresenterTest {
         String before = services.config().toJson();
         Form good = changed();
         Form bad = new Form("80", "0", "abc", true, "-1", "x", "0", true, "99999", "no-port-here",
-                "", " ", true, true, "LOUD", "", "0", "501", "70000", "sometimes", "-1", "x", "1001");
+                "", " ", true, true, "LOUD", "", "0", "501", "70000", "sometimes", "-1", "x", "1001", false);
 
         Result result = presenter.apply(bad);
 

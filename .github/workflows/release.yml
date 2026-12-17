@@ -147,11 +147,17 @@ jobs:
       - name: Release notes from CHANGELOG.md
         run: python source/scripts/release-notes.py "${{ needs.build.outputs.version }}" > notes.md
 
+      - name: The updater's manifest (latest.json), when the packages were signed
+        run: |
+          python source/scripts/updater/make-manifest.py installers "${{ needs.build.outputs.version }}" "v${{ needs.build.outputs.version }}" --notes notes.md || true
+
       - name: Checksums of everything that is attached
         run: |
           mkdir -p assets
           cp peernexus.jar bom.xml bom.json assets/
           find installers -type f ! -name 'installer-sizes.json' -exec cp {} assets/ \;
+          # a stable name for the updater to find: only the manifest of a real release is the "latest"
+          if [ "${{ needs.build.outputs.draft }}" = "true" ]; then rm -f assets/latest.json; fi
           (cd assets && sha256sum * > SHA256SUMS && cat SHA256SUMS)
 
       - name: Create GitHub Release

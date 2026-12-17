@@ -187,10 +187,33 @@ public class DiskManager implements AutoCloseable {
   /** Size of the pieces of data hashed at a time: small enough to stay in the processor's cache. */
   private static final int DIGEST_CHUNK = 256 * 1024;
 
-  private static final ThreadLocal<byte[]> DIGEST_BUFFER = ThreadLocal.withInitial(() -> new byte[DIGEST_CHUNK]);
+  /** Buffers not in use; at most this many are kept, so a hundred reader threads do not each keep a quarter of a megabyte. */
+  private static final int DIGEST_BUFFERS_KEPT = 4;
+
+  private static final java.util.concurrent.ConcurrentLinkedQueue<byte[]> DIGEST_BUFFERS =
+      new java.util.concurrent.ConcurrentLinkedQueue<>();
+  private static final java.util.concurrent.atomic.AtomicInteger DIGEST_BUFFERS_FREE =
+      new java.util.concurrent.atomic.AtomicInteger();
+
+  private static byte[] borrowDigestBuffer() {
+    byte[] buffer = DIGEST_BUFFERS.poll();
+    if (buffer == null) {
+      return new byte[DIGEST_CHUNK];
+    }
+    DIGEST_BUFFERS_FREE.decrementAndGet();
+    return buffer;
+  }
+
+  private static void returnDigestBuffer(byte[] buffer) {
+    if (DIGEST_BUFFERS_FREE.incrementAndGet() <= DIGEST_BUFFERS_KEPT) {
+      DIGEST_BUFFERS.add(buffer);
+    } else {
+      DIGEST_BUFFERS_FREE.decrementAndGet();
+    }
+  }
 
   /**
-   * The SHA-1 of a piece, hashed as it is read in chunks of 256 KiB into a buffer the thread keeps: no array the size of
+   * The SHA-1 of a piece, hashed as it is read in chunks of 256 KiB into a buffer borrowed from a small set: no array the size of
    * the piece is made for every piece (a few MiB each, which the collector would have to copy and the system to zero),
    * and the data is hashed while it is still in the processor's cache. A piece that is in the cache is hashed from there.
    *
@@ -212,7 +235,7 @@ public class DiskManager implements AutoCloseable {
         return digest.digest(cached);
       }
     }
-    byte[] chunk = DIGEST_BUFFER.get();
+    byte[] chunk = borrowDigestBuffer();
     lock.readLock().lock();
     try {
       long globalOffset = (long) pieceIndex * pieceLength;
@@ -225,6 +248,7 @@ public class DiskManager implements AutoCloseable {
       }
     } finally {
       lock.readLock().unlock();
+      returnDigestBuffer(chunk);
     }
     return digest.digest();
   }

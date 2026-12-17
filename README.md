@@ -1096,6 +1096,7 @@ cp config.example.json config.json
 
   // Security
   "encryption": "disabled",           // MSE message stream encryption: disabled, enabled (prefer, fall back) or forced
+  "checkForUpdates": false,           // the desktop app asks GitHub for a newer signed version at start (see docs/updater.md)
 
   // Logging
   "logLevel": "INFO",                // DEBUG | INFO | WARN | ERROR
