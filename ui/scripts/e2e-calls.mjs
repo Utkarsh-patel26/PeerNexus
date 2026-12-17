@@ -198,7 +198,8 @@ try {
   failed++; console.log('FAIL ' + (e.stack ?? e));
 } finally {
   await browser?.close().catch(() => {});
-  for (const p of procs) p.kill();
+  // wait until they are really gone: the next run (4 people after 3) uses the same ports
+  await Promise.all(procs.map((p) => new Promise((done) => { if (p.exitCode !== null || p.signalCode) return done(); p.once('exit', done); p.kill(); setTimeout(done, 10000); })));
 }
 console.log(failed ? `${failed} check(s) failed` : 'all checks passed');
 process.exit(failed ? 1 : 0);

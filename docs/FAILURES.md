@@ -49,3 +49,7 @@ Reproduce: `mvn test -Dtest='NoSkippedTestsGuardTest,NoPlaceholdersGuardTest'`. 
 - Reproduce: `docker run` the LiveKit server as in `ci.yml`, then `cd ui && node scripts/e2e-movie.mjs` (the step "A movie sent to a room through the LiveKit server (Docker, FFmpeg), quality per person").
 - Next step: log the host's `publishTrack` result and the viewers' subscription events for the second share (a share that follows a stopped share in the same call); the "encodings mismatch" warning suggests the second publish uses a layer set the first one left behind.
 - The other step that failed once on the pull request ("Ada's daemon is up" in `e2e-calls.mjs`, a daemon not answering for 60 s) passed on the re-run; the script now keeps each daemon's output in `daemon.log` and prints its tail when a daemon does not come up.
+
+## CI `e2e-calls.mjs` "Ada's daemon is up" (fixed, to be confirmed by CI)
+
+- Cause (from the new `daemon.log`): `Error: Address already in use`. The 3-person run ends with `p.kill()` and the 4-person run starts at once on the same ports while the old JVMs are still dying. The script now waits for every process to exit before it ends.
