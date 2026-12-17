@@ -33,7 +33,7 @@ if [ -z "${url:-}" ] || [ "$url" = "-" ] || [ "${sha:--}" = "-" ]; then
 fi
 mkdir -p "$work/ffmpeg-dl"
 archive="$work/ffmpeg-dl/archive.$type"
-curl -fsSL --retry 3 -o "$archive" "$url"
+curl -fsSL --connect-timeout 20 --max-time 300 --retry 3 --retry-all-errors -o "$archive" "$url"
 actual="$( (sha256sum "$archive" 2>/dev/null || shasum -a 256 "$archive") | cut -d' ' -f1)"
 if [ "$actual" != "$sha" ]; then
   echo "the FFmpeg download does not match its pinned sha256 (got $actual): not bundling it" >&2

@@ -2523,9 +2523,15 @@ public class TorrentSession implements PeerControl, TransferView {
   /** Candidate addresses kept for later dialling (turned away at a limit, or found while all workers were busy). */
   private static final int MAX_CANDIDATES = 2000;
 
+  /** Addresses that did not answer lately: they are left alone for a while instead of being dialled every round. */
+  private final FailedPeers failedPeers = new FailedPeers();
+
   /** Give an address a worker if one is free, else keep it as a candidate. Returns true if it was new. */
   private boolean takePeer(InetSocketAddress peer, Set<InetSocketAddress> peers, ExecutorService executor,
       List<Future<?>> workers) {
+    if (failedPeers.waiting(peer, clock.getAsLong())) {
+      return false;
+    }
     synchronized (peers) {
       if (!peers.add(peer)) {
         return false;
@@ -3555,6 +3561,7 @@ public class TorrentSession implements PeerControl, TransferView {
       ActivePeer activePeer = new ActivePeer(peerAddress, peer, stats);
       registerActivePeer(peerAddress, activePeer);
       ownEntry = activePeer;
+      failedPeers.answered(peerAddress);
       onPeerHandshakeComplete(peerAddress);
       publishPeerConnected(peerAddress, peer);
       if (isLinkSender(peerAddress)) {
@@ -3795,6 +3802,7 @@ public class TorrentSession implements PeerControl, TransferView {
         peerNodes.remove(peerAddress);
       }
       if (peer == null || !peer.isConnected()) {
+        failedPeers.failed(peerAddress, clock.getAsLong());
         askForHolepunch(peerAddress);
       }
       if (peer != null) {
