@@ -2,6 +2,7 @@
   import Panel from '../lib/components/Panel.svelte';
   import Hero from '../lib/components/Hero.svelte';
   import ThemeCards from '../lib/components/ThemeCards.svelte';
+  import InstallHelp from '../lib/components/InstallHelp.svelte';
   import { fx } from '../lib/fx.svelte';
   import { app } from '../lib/store.svelte';
   import { ApiError } from '../lib/engine/client';
@@ -93,6 +94,9 @@
     <button class="btn" onclick={importBlocklist}>Import</button></div>
 </Panel>
 
+<Panel title="Other computers">
+  <InstallHelp />
+</Panel>
 <Panel title="Appearance">
   <div class="field"><div><b>Effects</b><div class="hint">backdrop art, rain, petals, transitions. 0 turns every animation off; your system's reduced-motion setting does the same.</div></div>
     <div class="row"><input type="range" min="0" max="100" class="grow" value={fx.level} oninput={(e) => fx.set(Number(e.currentTarget.value))} aria-label="Effects level" /><output class="mono">{fx.reduced ? 'off (system)' : fx.level}</output></div></div>

@@ -51,6 +51,12 @@ for (const theme of themes) {
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => !document.querySelector('[role="combobox"]'), null, { timeout: 3000 }).catch(() => {});
   check(await page.$('[role="combobox"]') === null, `${theme}: Escape does not close the palette`);
+  // the install help of the first-run screen opens from the keyboard and tells how to get past the unsigned-app warnings
+  await open(page, server.base, theme, 'setup');
+  await page.focus('.install-help summary');
+  await page.keyboard.press('Enter');
+  const help = await page.evaluate(() => document.querySelector('.install-help')?.innerText ?? '');
+  check(/More info/.test(help) && /Run anyway/.test(help) && /xattr -dr com\.apple\.quarantine/.test(help) && /apt install/.test(help), `${theme}: the install help on the setup screen is missing a system's steps`);
   await context.close();
 }
 await browser.close();
