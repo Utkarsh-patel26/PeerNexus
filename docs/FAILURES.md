@@ -9,3 +9,10 @@
 
 1. `NoSkippedTestsGuardTest`: `src/test/java/com/example/jtorrent/watchparty/FakeFfmpeg.java:31` used `Thread.sleep(`. Reproduce: `mvn test -Dtest=NoSkippedTestsGuardTest`. Cause: the stub FFmpeg of W5 waited between writes with a sleep. Fix: `LockSupport.parkNanos`.
 2. `FreePortsTest.aPortThatIsTakenForUdpIsNotHandedOutEvenWhenItsTcpSideIsFree`: `NoSuchElementException` in `FreePorts.next`. Reproduce: run the whole suite (it needs the operating system to give a port that an earlier test of the same run already used, which Windows does after thousands of tests); alone it passes. Cause: the test offered exactly one "fresh" port, and that port had been handed out earlier in the run, so the pool was empty. A flake of the test, not of `FreePorts`. Fix: the two tests offer 20 different free ports.
+
+## Parts L/I full suite on two integration JVMs (verify copy, 2350 unit tests passed, 63 integration tests, 2 errors)
+
+1. `ConnectionLadderIntegrationTest.whenTheDirectConnectionDropsTheRelayTakesOverAndTheTransferCompletes`: Awaitility timeout after 4 min in `assertReceivedIntact`; the class took 392 s (177 s alone).
+2. `ShareResumeIntegrationTest.aSenderThatGoesOfflineAndComesBackIsPickedUpAgainAndNothingVerifiedIsFetchedTwice`: timeout after 2 min (the class takes 49 s alone).
+
+Reproduce: `mvn clean verify -Dbuild.dir=target-cli -Dit.forks=2`. Both pass alone (`-Dit.test='ShareResumeIntegrationTest,ConnectionLadderIntegrationTest'`, 3:16 min) and the 63 integration tests passed twice together on two JVMs without the unit tests before them. Cause: not found; only the full build with two JVMs failed, so the default is back to one JVM (`it.forks` = 1). A first guess, the removed failed-peer backoff, was not it (the files were not in the tree that failed).
