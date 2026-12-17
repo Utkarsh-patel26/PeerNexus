@@ -350,8 +350,18 @@ public final class AppServices {
         throw new IllegalArgumentException("This node has no download " + hash);
       }
     } else {
-      hash = new com.example.jtorrent.share.ShareReceiver(sessions).add(input, Path.of(config.getDownloadDirectory()),
-          false);
+      try {
+        hash = new com.example.jtorrent.share.ShareReceiver(sessions).add(input, Path.of(config.getDownloadDirectory()),
+            false);
+      } catch (IllegalStateException e) {
+        // the host attaches a share of its own: this node has the download already, so it plays that one
+        String message = e.getMessage() == null ? "" : e.getMessage();
+        String known = "Torrent already exists: ";
+        if (!message.startsWith(known) || sessions.getSession(message.substring(known.length()).trim()) == null) {
+          throw e;
+        }
+        hash = message.substring(known.length()).trim();
+      }
     }
     if (!sessions.getSession(hash).isRunning()) {
       sessions.startTorrent(hash);
