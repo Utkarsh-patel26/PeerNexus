@@ -21,6 +21,13 @@ public final class FakeFfmpeg {
             System.err.println("boom: no such codec");
             System.exit(3);
         }
+        java.util.List<String> given = Arrays.asList(args);
+        int refused = given.indexOf("-refuse-encoder");
+        int chosen = given.indexOf("-c:v");
+        if (refused >= 0 && chosen >= 0 && given.get(refused + 1).equals(given.get(chosen + 1))) {
+            System.err.println("Unknown encoder '" + given.get(chosen + 1) + "'");
+            System.exit(1);
+        }
         System.out.write(("FAKEMP4 " + String.join(" ", args)).getBytes(StandardCharsets.UTF_8));
         System.out.flush();
         if (Arrays.asList(args).contains("-forever")) {

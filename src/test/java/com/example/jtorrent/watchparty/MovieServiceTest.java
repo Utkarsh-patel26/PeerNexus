@@ -119,8 +119,44 @@ class MovieServiceTest {
         try (InputStream in = movies.transcode(shared, 90.5)) {
             String said = new String(in.readAllBytes(), StandardCharsets.UTF_8);
             assertThat(said).startsWith("FAKEMP4 ").contains("-ss 90.5").contains("-i " + shared.file())
-                    .contains("libx264").contains("aac").contains("frag_keyframe").endsWith("pipe:1");
+                    .contains("-c:v " + FfmpegEncoders.forSystem(System.getProperty("os.name")).get(0).get(1))
+                    .contains("aac").contains("frag_keyframe").endsWith("pipe:1");
         }
+    }
+
+    @Test
+    void anEncoderThatDoesNotWorkHereIsSkippedForTheNextOneAndRemembered() throws Exception {
+        List<List<String>> encoders = List.of(List.of("-c:v", "h264_nvenc"), List.of("-c:v", "libopenh264"));
+        MovieService noGraphicsCard = new MovieService(() -> List.of(downloads), () -> {
+            java.util.ArrayList<String> command = new java.util.ArrayList<>(fake());
+            command.addAll(List.of("-refuse-encoder", "h264_nvenc"));
+            return command;
+        }, System::currentTimeMillis, encoders);
+        MovieService.Shared shared = noGraphicsCard.share("r", video(downloads, "Film.mkv").toString());
+
+        try (InputStream in = noGraphicsCard.transcode(shared, 0)) {
+            assertThat(new String(in.readAllBytes(), StandardCharsets.UTF_8)).contains("-c:v libopenh264")
+                    .doesNotContain("-c:v h264_nvenc");
+        }
+        try (InputStream again = noGraphicsCard.transcode(shared, 5)) {
+            assertThat(new String(again.readAllBytes(), StandardCharsets.UTF_8)).contains("-ss 5.0")
+                    .contains("-c:v libopenh264");
+        }
+    }
+
+    @Test
+    void whenEveryEncoderFailsTheStreamIsEmptyAndFfmpegsWordsAreKept() throws Exception {
+        MovieService none = new MovieService(() -> List.of(downloads), () -> {
+            java.util.ArrayList<String> command = new java.util.ArrayList<>(fake());
+            command.add("-fail");
+            return command;
+        }, System::currentTimeMillis, List.of(List.of("-c:v", "a"), List.of("-c:v", "b")));
+        MovieService.Shared shared = none.share("r", video(downloads, "Film.mkv").toString());
+
+        try (InputStream in = none.transcode(shared, 0)) {
+            assertThat(in.readAllBytes()).isEmpty();
+        }
+        Awaitility.await().atMost(java.time.Duration.ofSeconds(20)).until(() -> none.lastFfmpegError().contains("no such codec"));
     }
 
     @Test
