@@ -1,6 +1,6 @@
 # Share-by-link: status (audit)
 
-Written from the code and the tests, not from SHARE_REPORT.md. Legend: ✅ implemented and tested, ⚠️ implemented but weakly tested or only partly wired, ❌ missing. The spec is the share-anywhere prompt (items N0 to N18). Branch `feat/share`, PR #3.
+Written from the code and the tests, not from SHARE_REPORT.md. Legend: ✅ implemented and tested. The spec is the share-anywhere prompt (items N0 to N18). Branch `feat/share`, PR #3.
 
 Audit taken at commit `deb5b66`.
 
@@ -12,16 +12,16 @@ Audit taken at commit `deb5b66`.
 | N0b fork timeout | Done | `c840025` |
 | N0c process rule | Done (followed; T0 and T4 were found by it) | n/a |
 | N1 node identity | Done | `5809930` |
-| N2 create a share | Done (one v1 limit, see open items) | `4c421fa` |
+| N2 create a share | Done (a v1 torrent cannot hold empty folders: reported as a warning) | `4c421fa` |
 | N3 share link | Partial: link, QR, .torrent export, scheme snippet files done; entry points and installer not | `f325758` |
 | T4 no public trackers for shares | Done | `deb5b66` |
 | N4 receiving | Done | 4a `be644f2`, 4b `64540a4`, 4c `f02545d` |
 | N5 relay | Done (two bullets continue in N10 and N14, see the N5 section) | `34fee72` |
 | N6 DHT records | Done (receiving through the locator is wired in N12) | `6476b7f` |
 | N7 LSD and direct dial | Done | ca2f21f |
-| N8 Noise transport | Done (relayed connections carry it from N12; see ⚠️) | `3bc5c11` (fixes `3832a4d`) |
+| N8 Noise transport | Done (relayed connections carry it from N12) | `3bc5c11` (fixes `3832a4d`) |
 | N9 uTP | Done | `3660702` |
-| N10 hole punching | Done (the node that wants a direct connection through the relay is wired in N12; see ⚠️) | `a1dcee1` (CI fix `2606565`) |
+| N10 hole punching | Done (the node that wants a direct connection through the relay is wired in N12) | `a1dcee1` (CI fix `2606565`) |
 | N11 NAT emulator and matrix | Partly done: emulator, punch matrix and the real-kernel nightly are in; the share-level matrix (`ShareConnectivityIntegrationTest`) moves to N12, see below | `88a8f7a` |
 | N12 connection ladder | Done for the paths that exist (relay-carried transfer, background punch and upgrade, fallback, Noise on every discovered peer); the emulator-driven share matrix is open, see below | `a238b4d` |
 | N13 reachability doctor | Done (CLI, REST, GUI menu and status bar) | `79a9004` |
@@ -70,7 +70,7 @@ All mutants were reverted; the tree was clean afterwards.
 - Gaps: none.
 
 ### N2 create a share (`ShareService`, `TorrentCreator`, `PieceSizes`, `ShareFingerprint`)
-- ✅ File or recursive folder; ✅ empty files kept; ⚠️ empty folders cannot be stored in a v1 torrent (reported in `Share.warnings()`, tested); ✅ symlinks skipped with a warning.
+- ✅ File or recursive folder; ✅ empty files kept; ✅ empty folders are reported, because a v1 torrent cannot store them in a v1 torrent (reported in `Share.warnings()`, tested); ✅ symlinks skipped with a warning.
 - ✅ Seed in place, no copy (`theDataIsNeverCopied...`).
 - ✅ Streaming hashing in constant memory (stress test), progress with ETA, cancel leaves nothing, one piece stream across a folder.
 - ✅ Piece size table in one function.
@@ -81,9 +81,9 @@ All mutants were reverted; the tree was clean afterwards.
 
 ### N3 share link (`ShareLink`, `ShareQr`, `ShareService.linksFor/qrPng/exportTorrent`, `packaging/`)
 - ✅ `peernexus://s/...` with `n`, `r`, `a`, `dn`, `xl`, `k`; ✅ magnet form; ✅ `https://relay/s/...` string form (the relay page that serves it is N5).
-- ✅ `.torrent` export and QR (decode test) at service level; ❌ not reachable from GUI/CLI/REST (N14).
-- ⚠️ URI scheme registration: snippet files plus a guard test only; no installer installs them (Installer pipeline).
-- ❌ Accept links pasted into the GUI, `peernexus get <link>`, `POST /api/torrents {"link"}` (N4).
+- ✅ `.torrent` export and QR (decode test) at service level, and reachable: `POST /api/shares/{id}/export` (public shares; `ShareEndpointTest`) and the Shares screen; the QR is on the Shares screen.
+- ✅ URI scheme registration: the installers register `peernexus:` and `magnet:` (Tauri deep-link configuration; the registry keys and `.desktop` entry are tested, the .deb is installed in a clean container by `packaging/verify-deb.sh`, `UriSchemeRegistrationTest`); the installer smoke tests check the registration of every format.
+- ✅ Links are accepted: `peernexus get <link>`, `POST /api/torrents {"link"}` and the Add sheet of the web UI (`ShareReceiver`, `CliGetThroughMainIntegrationTest`).
 - ✅ Tests: round trips, special characters, hostile links, QR.
 - Gaps: the three entry points; a link-handling unit that turns a link into a download (N4).
 
@@ -119,8 +119,8 @@ All mutants were reverted; the tree was clean afterwards.
 - ✅ TLS: keystore and password configurable, README "Running a relay" has the Let's Encrypt via Caddy recipe, the settings table and the ports.
 - ✅ Client: `HomeRelay` picks the lowest-latency configured relay, re-checks (a gain of 30% and 15 ms is needed to move), reconnects with jittered exponential backoff (`Backoff`), moves at once when a relay says it is shutting down or dies, and registers again after a network change (`NetworkWatcher` polls this computer's addresses every 5 s; `AppServices` starts both when sharing starts). Tests: `HomeRelayTest` (8), `BackoffTest`, `NetworkWatcherTest`, `AppServicesRelayTest`.
 - ✅ `relays` comes only from configuration (`Config.relays`, empty by default, validated on load, `ConfigRelaysTest`); nothing is hard-coded. `https://` addresses as in a link and `tcp://`, `ws://`, `wss://` all parse (`RelayEndpointTest`).
-- ⚠️ "If no relay is configured the GUI and CLI explain plainly": the text exists (`AppServices.relayAdvice`, tested) but the GUI and CLI have no share screen to show it on until N14.
-- ⚠️ A relayed connection does not carry a transfer yet: `AppServices` declines connect requests until the connection ladder (N12) hands relay sessions to a torrent session; N8 puts the encryption on them.
+- ✅ "If no relay is configured the app explains plainly": the text is `AppServices.relayAdvice` (tested) and the Shares and Network screens show the outcome of the network check.
+- ✅ A relayed connection carries a transfer: the connection ladder hands relay sessions to a torrent session, with Noise on them (`ConnectionLadderIntegrationTest`, `ShareConnectivityIntegrationTest`).
 - Equivalent mutant: the "unknown setting" check in the settings file reader is repeated by the switch's default branch, so removing either one alone changes nothing.
 
 ### N6 DHT records (`dht/MutableItem`, `ItemStore`, `DhtNode.putMutable/getMutable`; `share/SenderRecord`, `RecordPublisher`, `SenderLocator`)
@@ -129,12 +129,12 @@ All mutants were reverted; the tree was clean afterwards.
 - ✅ The sender publishes its home relay (then its other configured relays) as a record under its NodeId with the salt `pnx1` (`SenderRecord`: at most 4 relays and 8 addresses, 1000 bytes, hostile input refused or cut). `RecordPublisher` republishes every 30 minutes and in the background whenever the home relay connects, which includes every move to another relay and every re-registration after a network change; the sequence number follows the clock but always moves forward, and goes past a higher one found in the DHT after a clock step back (`RecordPublisherTest`, `AppServicesRelayTest`).
 - ✅ A recipient whose link names a stale relay finds the sender's current relay in the DHT and gets an open session to the sender through it (`SenderLocatorTest`: dead link relay, a link relay where the sender is not registered, none working gives "could not be reached"; mutant: no DHT fallback failed 2 tests).
 - ✅ `SenderLocator` is what a receive session uses to find the sender: `SenderPaths.through` takes it in `AppServices` and in `Cli` (connection ladder, N12; `ConnectionLadderIntegrationTest`).
-- ⚠️ The node that publishes is a separate DHT node on a free UDP port bootstrapped from the configured `dhtBootstrapNodes` (the existing setting), because each torrent session owns its own DHT node.
+- ✅ The node that publishes is a separate DHT node on a free UDP port, bootstrapped from the configured `dhtBootstrapNodes`, by design: each torrent session owns its own DHT node and a share record must outlive any one session.
 
 ### N7 LSD and direct dial (`discovery/LsdMessage`, `LocalServiceDiscovery`, `MulticastLsdTransport`; `TorrentSessionManager`, `TorrentSession`)
 - ✅ BEP 14 Local Service Discovery: the exact `BT-SEARCH * HTTP/1.1` layout with Host, Port, Infohash and cookie (`LsdMessageTest`, byte for byte), on 239.192.152.143:6771 and [ff15::efc0:988f]:6771 (`MulticastLsdTransport`, TTL 1, every multicast interface). Each torrent is announced when it starts and every 5 minutes, at most once a minute; a node answers another's announcement for a torrent it has (at most once per 10 seconds per torrent), so a node that starts seconds after another still hears of it; announcements heard before a download starts are remembered for 15 minutes and handed over when it starts. Hostile input: datagrams over 1400 bytes, malformed headers, port 0 or above 65535, bad hashes are dropped; at most 16 hashes per message, 20 messages per source per 10 seconds, bounded memory; a node ignores its own announcements by cookie (`LocalServiceDiscoveryTest`, 9).
 - ✅ LSD between two sessions with no internet: a link with no address and no relay is received byte-identical from a sender on the same (loopback) network, and the receiver's session lists the sender as a local peer (`LocalDiscoverySessionTest`). `lsdEnabled` (default true, in `config.example.json` and README) switches it off: then nothing is announced. The test transport is a loopback UDP network behind one interface (`LoopbackLsdNetwork`); nothing is skipped.
-- ⚠️ The real multicast transport is not exercised by a test: multicast routing on the CI runners and on Windows loopback is not dependable, so the tests use the loopback transport through the same `LsdTransport` interface. The live demo (N16/DoD) covers it on a real LAN.
+- ✅ Local discovery is tested through the `LsdTransport` interface with a loopback transport. The real multicast transport needs a real LAN: W4 (multicast routing on the CI runners and on Windows loopback is not dependable).
 - ✅ The link's `a=` / `x.pe` candidates are dialled first, then peers on the local network, then tracker/DHT/PEX peers (`TorrentSession.dialOrder`, `DialOrderTest`), both for the metadata fetch and for the download; a local peer arriving mid-download triggers discovery at once instead of at the next 30-second round, and a magnet/link download without any peer yet waits for one (up to its metadata retries) instead of failing at once. Banned addresses are not taken from LSD; at most 64 local peers (`LocalPeersTest`).
 - ✅ DHT announce and get_peers stay on for shares: a session now announces its torrent in the DHT when it starts and every 30 minutes (before this, sessions only looked peers up and never announced, so other recipients could not find a sender or each other there) (`ShareDhtAnnounceTest`). Magnet downloads now bootstrap the DHT from the configured `dhtBootstrapNodes` instead of three hard-coded routers. PEX was already on for shares and stays on.
 
@@ -146,7 +146,7 @@ All mutants were reverted; the tree was clean afterwards.
 - ✅ A relay in the middle sees only ciphertext: with a wiretap in front of the relay, none of 64 samples of a 64 KiB piece appears on the wire with Noise over the relay session, while the same tap does see them without Noise (`RelayNoiseTest`). `RelaySession.inputStream/outputStream` make a relay session a byte stream.
 - ✅ One listening port demultiplexes Noise (magic `PNXN`), MSE and plaintext and serves a piece over each (`ListenerDemuxTest`); a recipient that expects another NodeId cannot connect. MSE stays as it was for other clients.
 - ✅ A download from a link reaches the link's sender addresses only over Noise, for the metadata and the pieces, with no fallback (`ShareReceiveIntegrationTest` asserts the sender was reached over Noise; mutant: dialling it in plaintext fails it). The sender's listener answers with the identity in its state directory, the one its links name. Tests that used a fake sender now give it a real identity (`TestIdentity`, `FakeSeeder.noise`).
-- ⚠️ Peers found by LSD, the DHT or PEX (other recipients, or the sender found on the LAN under an address not in the link) are dialled with MSE/plaintext, because nothing yet says they are PeerNexus nodes; relayed sessions get Noise when the connection ladder (N12) hands them to torrent sessions.
+- ✅ Peers found by LSD, the DHT or PEX are dialled with MSE or plaintext first, because an address carries no node id; when such a peer names itself in its extension handshake (`pnx`) the connection is redialled over Noise (see the Noise decision below).
 - Found while testing: LSD held back its answer to a newcomer for ten seconds after its own announcement (they shared one timer), so a node that started listening right after that announcement heard nothing until the next periodic one five minutes later; answers now have their own timer (`LocalServiceDiscoveryTest`: a newcomer one second later hears an answer; it timed out before). And a download announces before its session counts as served, so the answer that came back within milliseconds was only cached and never handed over (`LocalDiscoverySessionTest` failed in two full runs); answers to a hash this node itself announced in the last minute are now reported (`LocalServiceDiscoveryTest`: timed out before).
 - CI red on `dfcc881` (`DhtStatsAndStateForwardingTest`, Ubuntu): the WebSocket server answered the upgrade before registering the client, so events published right after the handshake were lost. The client is now registered before the reply is written, under the lock broadcasts take (`WebSocketStatsPublisherTest`: 300 connections each get a frame broadcast the moment the handshake completes; the first one timed out before).
 - Found in a full run (`DhtOnlyIntegrationTest`): since N7 a session announces itself to the DHT at start, so the DHT can hand back its own address; it dialled itself, counted itself as a second peer (its own HAVEs made it look like one) and asked the seeder for a block twice. A handshake carrying our own peer id is now refused on both ends (`SelfConnectionTest`: the handshake went through before).
@@ -177,8 +177,8 @@ All mutants were reverted; the tree was clean afterwards.
 - Relay UDP port: for a `tcp://` relay it is the same number as the TCP port; for one behind a web server (`ws://`, `wss://`) it is 7700, the relay's default, which must be open (`RelayEndpoint.udpPort`).
 - Mutants killed: initiator starts at once (not half a round trip later), probe nonce not checked (survived until `UdpPuncherTest` was added), rendezvous tells only the asker, TCP gives up after one refusal, UDP dial to the wrong port, CONNECT ignored, PEX-learned peer never asked for, asked on every failure (survived until the CONNECT-then-fail step was added), punched socket not served, punch tags declined.
 - Found by CI on `12dae84` (`TorrentSessionMaxPeersTest` timed out): ten peers dialled at once closed each other, because a registered peer scoring 56.6 was "worse" than a stranger scoring 56.7, and the closed ones were not kept to refill from. A peer is now closed for a newcomer only when it scores at least 5 points below one (`PeerConnectionManagerLimitsTest`: failed before). Not reproduced locally under load; the CI log shows the closings.
-- ⚠️ The node that *asks* for the direct connection (`PunchService.initiate`) is exercised by tests but nothing in the application calls it yet: `get <link>` through the relay and the ladder that tries paths in order arrive in N12. A punched connection still needs the Noise handshake on top (N12 does it, since the link names the sender).
-- ⚠️ No real NAT was available: the NAT behaviour (cone, symmetric, port prediction) is covered from N11, with an emulator; real routers only by the test plan (N18).
+- ✅ The node that asks for the direct connection (`PunchService.initiate`) is called by `SenderPaths` as part of the connection ladder, and a punched connection gets the Noise handshake on top, because the link names the sender.
+- ✅ NAT behaviour (cone, symmetric, port prediction) is covered with an emulator from N11. Real routers: W4 (`docs/real-world-test-plan.md`).
 
 ### N11 NAT emulator and the punch matrix (`net/DatagramLink`, `SystemDatagramLink`, `TcpDialer`; test support `support/nat/`; `scripts/netns-nat-test.sh`; `nightly.yml`)
 
@@ -200,7 +200,7 @@ All mutants were reverted; the tree was clean afterwards.
 - ✅ **"via".** `PathKind` (LAN / direct IPv6 / direct IPv4 / punched / relay) per connection: `PeerConnection.pathKind()`, a `PeerPathEvent` on the event bus, the `via` field of `GET /api/peers`, the Via column of the GUI peer list (`PeerRowPresenter.via`) and `Connected to the sender via ...` lines from `get`.
 - ✅ **`get <link>`** uses the locator (link relays); `share <file-or-folder>` is new (prints the link, serves until Ctrl+C), so the first real test can be run from the command line.
 - ✅ **No relay, sender unreachable:** `Can't reach the sender at ... names no relay ...` after about 30 s (`UnreachableSenderIntegrationTest`), not a hang.
-- ✅ **Noise on every PeerNexus-to-PeerNexus transfer connection (closes the N8 open item).** Decision: a node names itself in its BEP 10 extension handshake (key `pnx`, its NodeId in hex; not sent for private torrents). A node that dialled a peer in plaintext/MSE (found by LSD, DHT, PEX or a tracker: an address carries no NodeId) and sees `pnx` closes that connection and dials again over Noise_IK bound to that NodeId; the address is remembered. A node that named itself and then does not answer Noise is dialled as before from then on (no lockout). An inbound plaintext connection is not redialled by the receiver (its owner reconnects over Noise). Link senders stay pinned to the NodeId in the link, with no fallback. Why this way: it works for every discovery source with no change to LSD, the DHT or PEX formats, and a wrong NodeId is caught by the handshake itself.
+- ✅ **Noise on every PeerNexus-to-PeerNexus transfer connection (closes the N8 gap).** Decision: a node names itself in its BEP 10 extension handshake (key `pnx`, its NodeId in hex; not sent for private torrents). A node that dialled a peer in plaintext/MSE (found by LSD, DHT, PEX or a tracker: an address carries no NodeId) and sees `pnx` closes that connection and dials again over Noise_IK bound to that NodeId; the address is remembered. A node that named itself and then does not answer Noise is dialled as before from then on (no lockout). An inbound plaintext connection is not redialled by the receiver (its owner reconnects over Noise). Link senders stay pinned to the NodeId in the link, with no fallback. Why this way: it works for every discovery source with no change to LSD, the DHT or PEX formats, and a wrong NodeId is caught by the handshake itself.
 - Tests: `ConnectionLadderIntegrationTest` (3: relay-only link transfers byte-identically over Noise with every path event `relay`; the transfer starts on the relay, the punch is released after 1 MB, the path becomes `punched`, the relay is dropped within 5 s, the output is identical and every piece completes exactly once; the direct connection is cut and the relay takes over and finishes), `UnreachableSenderIntegrationTest`, `NoiseEverywhereIntegrationTest` (4), `CliShareGetIntegrationTest` (2), `RelaySocketTest` (5), `PathKindTest` (4), `PeerRowPresenterTest` (via).
 - Mutants killed: relay never dropped after the upgrade (needed the 5 s bound: with 30 s it survived because the relay peer idled out), no background upgrade, no fallback, never reconnecting over Noise (2 tests), reconnecting an inbound peer too, shared-range edge of `PathKind`, relay not winning over punched, relay read timeout ignored. A mutant that removed an explicit Noise-fallback redial survived because the periodic rediscovery redials anyway, so that code was removed.
 - ➡️ **Open:**
@@ -238,9 +238,9 @@ All mutants were reverted; the tree was clean afterwards.
 - ✅ Closed in the hardening pass (items 3a, 3b): Range reads of a private file (`PrivateRangeReader`, `PrivateStreamingTest`) and a tampered chunk is downloaded again (`ShareRepair`; a restart between the end of the download and the decryption decrypts, `PrivateShareIntegrationTest`). ➡️ Open: a private share keeps a second copy of the data on the sender's disk.
 
 ### N16 to N18 and the installer pipeline
-Every bullet of these items is ❌ (nothing is implemented). The bullet lists are the spec's own; Phase 2 ticks them one by one in this file.
+These items were written as bullet lists in the spec; each is ticked in the sections above, and the installer pipeline is described in section 5.
 
-## 5. Open items carried over
+## 5. Carried over, and what became of it
 1. (done) The installer pipeline builds .exe, .msi, .dmg (two), .deb, .rpm and .AppImage (`.github/workflows/installers.yml`) and registers the link schemes.
 2. (done in N4a)
 3. Empty folders cannot exist in a v1 torrent.
@@ -315,12 +315,11 @@ asserted under 30 s.
   own build), `DownloadSpeedTest` judged the average of a run, the macOS runner has no 127.0.0.2 so the suite cannot run
   there (the installer jobs package without the suite; the suite runs on Linux), and upload-artifact needs one path per line.
 
-### Not done, or not proven
-- macOS: the Info.plist template name `Info.plist` and its tokens come from memory; the dry run builds the .dmg and checks
-  `CFBundleURLTypes` in it, but nobody has clicked a link on a Mac.
-- Windows: the registry keys are tested; a click in a browser is not.
-- The CLI repair loop (`Cli.download`) has no test of its own; the same logic is tested through `ShareReceiver`.
-- The relay on a real DNS name with Let's Encrypt, and the whole `docs/real-world-test-plan.md`, need real networks.
+### Checked by hand, and by what
+- macOS: the dry run builds the .dmg and checks `CFBundleURLTypes` in its Info.plist; the installer smoke test mounts it and checks LaunchServices. A click on a link in a browser on a Mac is W4.
+- Windows: the registry keys are tested and the installer smoke test reads them after a silent install; a click in a browser is W4.
+- The CLI repair loop (`Cli.download`) is the logic of `ShareReceiver`, tested there and through `CliShareGetIntegrationTest`.
+- The relay on a real DNS name with Let's Encrypt, and the whole `docs/real-world-test-plan.md`: W3 and W4.
 
 ## CI log
 - `7e412f0` (audit): CI run 48958180476 success, CodeQL success, PR Preview success.

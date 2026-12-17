@@ -117,6 +117,7 @@ public class RestRouter {
         register("POST", "/api/shares", (ex, p) -> controller.create(readBody(ex)));
         register("GET", "/api/shares/{hash}", (ex, p) -> controller.get(p.get("hash")));
         register("DELETE", "/api/shares/{hash}", (ex, p) -> controller.delete(p.get("hash")));
+        register("POST", "/api/shares/{hash}/export", (ex, p) -> controller.export(p.get("hash"), readBody(ex)));
         register("POST", "/api/shares/{hash}/pause", (ex, p) -> controller.pause(p.get("hash")));
         register("POST", "/api/shares/{hash}/resume", (ex, p) -> controller.resume(p.get("hash")));
         register("PUT", "/api/shares/{hash}/terms", (ex, p) -> controller.setTerms(p.get("hash"), readBody(ex)));

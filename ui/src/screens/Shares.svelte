@@ -35,6 +35,12 @@
     const body = { maxCopies: copies ? Number(copies) : 0, expiresAt: until ? `${until}:00Z` : null };
     if (await app.act('Terms', () => app.client.put(`/api/shares/${s.id}/terms`, body))) { app.toast('done', 'Terms saved'); await load(); }
   }
+  let exportTo = $state('');
+  async function exportTorrent(s: Share) {
+    if (!exportTo.trim()) { app.toast('error', 'Type where to save the .torrent, inside a shared folder'); return; }
+    const res = await app.act('Save .torrent', () => app.client.post<{ path: string }>(`/api/shares/${s.id}/export`, { target: exportTo.trim() }));
+    if (res) app.toast('done', `Saved ${res.path}`);
+  }
   async function copy(text: string) {
     try { await navigator.clipboard.writeText(text); app.toast('done', 'Link copied'); } catch { app.toast('error', 'Copying is blocked here; select the link and copy it by hand'); }
   }
@@ -70,6 +76,12 @@
                 <label for="terms-until">Until (UTC)</label><input id="terms-until" class="input" type="datetime-local" bind:value={until} />
                 <button class="btn small" onclick={() => saveTerms(current)}>Save terms</button>
               </div>
+              {#if !current.private}
+                <div class="row wrap">
+                  <label for="export-to">.torrent for other clients</label><input id="export-to" class="input" placeholder="D:\\shared\\name.torrent" bind:value={exportTo} />
+                  <button class="btn small" onclick={() => exportTorrent(current)}>Save .torrent</button>
+                </div>
+              {/if}
             </div>
           </div>
         {:else}<p class="muted" style="margin:0">The link is shown when a share is created; stop and share again to get a new one.</p>{/if}

@@ -285,6 +285,22 @@ public final class ShareService {
     Files.copy(share.torrentFile(), target);
   }
 
+  /**
+   * Save a copy of a public share's .torrent for other BitTorrent clients.
+   *
+   * @param infoHash the share
+   * @param target where to write it; an existing file is not overwritten
+   * @throws IOException if the share is private (its pieces are encrypted, other clients could not read them), the file
+   *     exists or cannot be written
+   */
+  public void exportTorrent(String infoHash, Path target) throws IOException {
+    Share share = find(infoHash).share();
+    if (share.isPrivate()) {
+      throw new IOException("A private share is encrypted: another BitTorrent client could not read its .torrent");
+    }
+    exportTorrent(share, target);
+  }
+
   private boolean expired(Share share) {
     ShareTerms terms = share.terms();
     if (terms.expiresAt() != null && !clock.instant().isBefore(terms.expiresAt())) {
