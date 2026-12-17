@@ -291,9 +291,21 @@ def main():
             if close_window_to_tray(app.pid) == 0:
                 problems.append("no window to close to the tray")
             time.sleep(12)
+            _, _, _, early = sample(family(root, started_at), primed)
+            result["tray_private_after_12s_mb"] = round(early, 1)
+            # the engine gives the memory of a finished transfer back after 10 quiet seconds (IdleHeap, checked every 5 s)
+            time.sleep(18)
             rss, _, names, private = sample(family(root, started_at), primed)
             result["tray_rss_mb"] = round(rss, 1)
             result["tray_private_mb"] = round(private, 1)
+            tray_parts = {}
+            for process in family(root, started_at):  # what is left in the tray, by role: the engine, the shell, anything of the web view
+                try:
+                    role = app_memory.kind(process)
+                    tray_parts[role] = tray_parts.get(role, 0) + private_bytes(process) / 1048576
+                except psutil.Error:
+                    pass
+            result["tray_private_breakdown_mb"] = {k: round(v, 1) for k, v in sorted(tray_parts.items(), key=lambda kv: -kv[1])}
             if any("webview" in n.lower() for n in names):
                 problems.append(f"the web view still runs after the window was closed to the tray: {sorted(set(names))}")
     except BaseException:

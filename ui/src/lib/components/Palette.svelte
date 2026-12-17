@@ -62,8 +62,10 @@
       </label>
       <ul id="pal-list" role="listbox" aria-label="Commands">
         {#each shown as c, i (c.id)}
-          <li id={`pal-${c.id}`} role="option" aria-selected={i === active} class:on={i === active}>
-            <button tabindex="-1" onclick={() => choose(c)} onmousemove={() => (active = i)}><span class="g">{c.group}</span><span class="l">{c.label}</span></button>
+          <!-- the combobox above is the keyboard way in; a click or a tap on an option runs it -->
+          <!-- svelte-ignore a11y_click_events_have_key_events -->
+          <li id={`pal-${c.id}`} role="option" aria-selected={i === active} class:on={i === active} onclick={() => choose(c)} onmousemove={() => (active = i)}>
+            <span class="g">{c.group}</span><span class="l">{c.label}</span>
           </li>
         {:else}
           <li class="none" role="presentation">Nothing matches “{query}”.</li>

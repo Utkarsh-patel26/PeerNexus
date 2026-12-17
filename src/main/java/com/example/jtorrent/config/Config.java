@@ -80,6 +80,8 @@ public class Config {
   private int connectionTimeoutMs = DEFAULT_CONNECTION_TIMEOUT_MS;
   private boolean upnpEnabled = false;
   private boolean autoStart = true;
+  /** Whether the desktop app looks for a newer version of itself (off until the person turns it on). */
+  private boolean checkForUpdates = false;
   private com.example.jtorrent.encryption.EncryptionMode encryption = com.example.jtorrent.encryption.EncryptionMode.DISABLED;
   private List<String> trackerBlacklist = new ArrayList<>();
   private List<String> relays = new ArrayList<>(ReleaseConfig.relays());
@@ -163,6 +165,7 @@ public class Config {
     config.connectionTimeoutMs = intValue(map, "connectionTimeoutMs", config.connectionTimeoutMs);
     config.upnpEnabled = booleanValue(map, "upnpEnabled", config.upnpEnabled);
     config.autoStart = booleanValue(map, "autoStart", config.autoStart);
+    config.checkForUpdates = booleanValue(map, "checkForUpdates", config.checkForUpdates);
     config.dhtPort = intValue(map, "dhtPort", config.dhtPort);
     config.dhtBootstrapNodes = textListValue(map, "dhtBootstrapNodes", config.dhtBootstrapNodes);
     config.pieceTimeout = intValue(map, "pieceTimeoutMs", config.pieceTimeout);
@@ -287,6 +290,7 @@ public class Config {
     map.put("connectionTimeoutMs", connectionTimeoutMs);
     map.put("upnpEnabled", upnpEnabled);
     map.put("autoStart", autoStart);
+    map.put("checkForUpdates", checkForUpdates);
     map.put("dhtPort", dhtPort);
     map.put("dhtBootstrapNodes", dhtBootstrapNodes);
     map.put("pieceTimeoutMs", pieceTimeout);
@@ -655,6 +659,14 @@ public class Config {
    * @return true if downloads start automatically
    */
 
+  public boolean isCheckForUpdates() {
+    return checkForUpdates;
+  }
+
+  public void setCheckForUpdates(boolean checkForUpdates) {
+    this.checkForUpdates = checkForUpdates;
+  }
+
   public boolean isAutoStart() {
     return autoStart;
   }
@@ -839,6 +851,7 @@ public class Config {
     copy.connectionTimeoutMs = this.connectionTimeoutMs;
     copy.upnpEnabled = this.upnpEnabled;
     copy.autoStart = this.autoStart;
+    copy.checkForUpdates = this.checkForUpdates;
     copy.webPort = this.webPort;
     copy.webSocketPort = this.webSocketPort;
     copy.streamPort = this.streamPort;
@@ -892,6 +905,7 @@ public class Config {
     this.connectionTimeoutMs = other.connectionTimeoutMs;
     this.upnpEnabled = other.upnpEnabled;
     this.autoStart = other.autoStart;
+    this.checkForUpdates = other.checkForUpdates;
     this.webPort = other.webPort;
     this.webSocketPort = other.webSocketPort;
     this.streamPort = other.streamPort;

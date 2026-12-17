@@ -2,6 +2,7 @@
   import Panel from '../lib/components/Panel.svelte';
   import ThemeCards from '../lib/components/ThemeCards.svelte';
   import Icon from '../lib/components/Icon.svelte';
+  import InstallHelp from '../lib/components/InstallHelp.svelte';
   import { app } from '../lib/store.svelte';
   import { bytes } from '../lib/fmt';
 
@@ -31,6 +32,10 @@
   </Panel>
   <Panel title="3 · Pick a look">
     <ThemeCards />
+  </Panel>
+  <Panel title="4 · Other computers">
+    <p style="margin:0">Want PeerNexus on another computer too?</p>
+    <InstallHelp />
   </Panel>
   <div class="row end"><a class="btn" href="#/dashboard">Back</a><button class="btn primary" onclick={finish}><Icon name="check" size={16} /> Start using PeerNexus</button></div>
 </main>

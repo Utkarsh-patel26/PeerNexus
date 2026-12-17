@@ -11,6 +11,7 @@
   import Network from './screens/Network.svelte';
   import Settings from './screens/Settings.svelte';
   import Setup from './screens/Setup.svelte';
+  import Banner from './lib/components/Banner.svelte';
   import Empty from './screens/Empty.svelte';
   import Design from './screens/Design.svelte';
   import { theme } from './lib/theme.svelte';
@@ -68,6 +69,7 @@
 
 {#if current.name === 'setup'}
   <Backdrop />
+  <Banner />
   <Setup />
 {:else}
   <Shell route={current.name + (current.arg ?? '')} {nav}>

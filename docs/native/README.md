@@ -51,7 +51,7 @@ Where these numbers come from: `docs/bench/runs/native1` and `native2` (the Ubun
 
 ## Baseline changes
 
-- 2026-12-17 (linux): size 39.2 -> 47.1 MB and load RSS 72.1 -> 79.8 MB, measured by the first CI run on the watch-party branch (movie sharing, moderation, call signalling and the new web UI). Windows (+3.4 MB) and macOS (+3 MB) stayed inside 20 %. The budgets (startup 300 ms, idle 50 MB, load 150 MB) are untouched and met by a wide margin. Why Linux grew more than the other two is an open item for Part R.
+- 2026-12-17 (linux): size 39.2 -> 47.1 MB and load RSS 72.1 -> 79.8 MB, measured by the first CI run on the watch-party branch (movie sharing, moderation, call signalling and the new web UI). Windows (+3.4 MB) and macOS (+3 MB) stayed inside 20 %. The budgets (startup 300 ms, idle 50 MB, load 150 MB) are untouched and met by a wide margin. In the later CI runs of the same day the images are 43.0 MB on Linux and 41.8 MB on Windows, so the gap of that first run is gone.
 
 ## The whole desktop app (Part L)
 

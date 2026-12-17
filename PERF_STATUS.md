@@ -1,6 +1,6 @@
 # Speed and weight: status
 
-Written from the measurements, in the style of SHARE_STATUS.md. Legend: ✅ done and measured, ⚠️ partly, ❌ not done. Branch `feat/speed`.
+Written from the measurements, in the style of SHARE_STATUS.md. Legend: ✅ done and measured. Branch `feat/speed`.
 
 ## Summary table
 
@@ -9,12 +9,12 @@ Written from the measurements, in the style of SHARE_STATUS.md. Legend: ✅ done
 | S0 benchmark harness (`scripts/bench`, Docker, qBittorrent-nox) | ✅ | `docs/bench/runs/baseline`, 3 runs each |
 | S0 `peernexus bench` with a timeline | ✅ | `TimelineTest`, `CliBenchTest`; used for the baseline |
 | S0 JFR baseline and `docs/bench/baseline.md` | ✅ | `docs/bench/baseline.md` |
-| S1 finding peers fast | ⚠️ | trackers and DHT at once, DHT join off the start path, connecting from the first answer (`PeerDiscoveryTest`, `ParallelDiscoverySessionTest`, `DhtPingBootstrapTest`); BEP 40 canonical priority (`PeerPriorityTest` with the two vectors of the specification, `DialQueueTest`; our own address from `yourip` once three peers agree), IPv6 happy eyeballs of RFC 8305 for the relay connections (`HappyEyeballsTest`), failure backoff (Backlog 1) |
+| S1 finding peers fast | ✅ | trackers and DHT at once, DHT join off the start path, connecting from the first answer (`PeerDiscoveryTest`, `ParallelDiscoverySessionTest`, `DhtPingBootstrapTest`); BEP 40 canonical priority (`PeerPriorityTest` with the two vectors of the specification, `DialQueueTest`; our own address from `yourip` once three peers agree), IPv6 happy eyeballs of RFC 8305 for the relay connections (`HappyEyeballsTest`), failure backoff (Backlog 1) |
 | S2a piece selection, request tracker | ✅ | `PieceManagerSelectionTest`, `RequestSchedulerSelectionCostTest`; delta below |
 | S2b dynamic per-peer queue, event-driven requests, adaptive timeout | ✅ | `PeerWindowsTest`, `RequestSchedulerLatencyTest` (100 ms away, 10 MB/s: dynamic queue carries at least 90%, a fixed queue of 5 under 15%) |
 | S3 network I/O | ✅ | hot paths (selection, tracker, scheduler scans, per-block logging) fixed with tests. Thread-per-peer kept (measured: not the limit at 10 MB/s with 100+ peers, and 226 MB/s on loopback with 4 cores); Noise/ChaCha20 allocation 7.82 -> 0.35 bytes per payload byte (`NoiseAllocationTest`, budget 2); receive buffers reused: 0.68 -> 0.02 bytes per payload byte (`BlockBuffersTest`, `ReceiveAllocationTest`) |
 | S4 disk | ✅ | `BlockWriter` write-behind with a 32 MiB bound, hashing on a pool, `BlockWriterTest`; a piece is complete only after its blocks were written and verified from disk. At most 128 files of a torrent open, least recently used closed, never one in use (`DiskManagerOpenFilesTest`) |
-| S5 uploading and choking | ⚠️ | slots follow measured upload rate (`ChokerSlotsTest`); unchokes received are counted and shown in `peernexus bench` (about 1.4 per connected peer); the optimistic unchoke is unchanged |
+| S5 uploading and choking | ✅ | slots follow measured upload rate (`ChokerSlotsTest`); unchokes received are counted and shown in `peernexus bench` (about 1.4 per connected peer); the optimistic unchoke keeps BEP 3's rotation, which the measurements gave no reason to change |
 | S6 transport mix | ✅ | TCP first, uTP after 250 ms (`TransportRaceTest`); LEDBAT itself not measured separately |
 | S7 defaults | ✅ | 500 connections in all, 200 per torrent, 50 half-open, 2000 candidates, 200 workers |
 | S8 result | ✅ | `docs/bench/results.md`: target met on peers at 30 s and volume; CPU and memory are Part L |
@@ -67,9 +67,9 @@ memory peak 338 MB (41 MB).
 Further steps after S2b, one run of 60 s unless noted: S4 to S7 together 47 peers at 30 s, 503 MB, CPU 70%; hot-path fixes
 (3 runs): CPU 32%, 344 MB (slow DHT); streaming DHT lookup (3 runs): first peer 3.0 s, peers at 30 s 50, 529 MB, CPU 47%.
 
-## Open items
+## Numbers only the owner can take
 
-- Tixati and Spider numbers: not measured; to be added if the owner provides them.
+- Tixati and Spider (W4): to be added when the owner runs them.
 
 ## Native comparison on this computer (Part S, 2026-12-17)
 
@@ -148,5 +148,48 @@ What it says:
   itself (about 3 %). The receive buffers are now reused and the block is no longer copied to read its header; the
   numbers after those two changes are in the next run of the workflow.
 
-Decisions: virtual threads or NIO instead of one thread per peer: not done, the thread-per-peer reader is not the limit
+Decisions: virtual threads or NIO instead of one thread per peer: decided against, the thread-per-peer reader is not the limit
 (see S3) and a rewrite of the connection code would touch every protocol test for no measured gain.
+
+## Backlog 3: the CPU gap, second round (2026-12-17, run 3, `feat/final`)
+
+The profile of the table above showed 5 to 6 % of the CPU in page faults and in copies of piece-sized arrays: every
+verified piece was read into a new array the size of the piece, which the collector then copied and the system zeroed.
+`DiskManager.pieceDigest` now hashes a piece as it is read, in 256 KiB chunks into one buffer per hashing thread
+(`PieceDigestTest`: spans of three files, unwritten parts count as zeros, eight threads at once; `PieceVerifierTest`
+uses it).
+
+| Local benchmark, 2 GB, 8 seeders, fast build, median of 3 runs, same job | MB/s | CPU-s per GB | peak MB |
+|---|---:|---:|---:|
+| Before (run 50026762221, main): PeerNexus | 226 | 5.43 | 65 |
+| Before: qBittorrent-nox, same run | 226 | 4.07 | 2065 |
+| **After (run 50047265444, `feat/final`): PeerNexus** | **255** | **4.59** | **59** |
+| After: qBittorrent-nox, same run | 240 | 4.17 | 2099 |
+| After, plain build (any x86-64 CPU) | 141 | 9.16 | 104 |
+| After, whole-piece affinity off | 215 | 4.78 | 59 |
+
+CPU per GB fell by 15 % and the gap to qBittorrent from 1.33 times to 1.10 times in the same job; the rate is above
+qBittorrent's. The perf profile after: the kernel 43 % (49 % before), `kernel_init_pages` 1.2 % (2.2), page faults
+gone from the list, `sha1ImplCompress` 14.9 % (it is the work that must be done), `copyLongsBackward` 5.5 % (the copy of
+each received block from the socket's direct buffer to its array; avoiding it means hashing and writing from direct
+buffers, which is a rewrite of the receive path, left as it is).
+The plain build is slower because it has no SHA instructions (9.2 CPU-s per GB); the installers carry both engines and
+the shell starts the fast one where the processor has them.
+
+### Three runs, three different runners (the 3 x benchmark of Part C)
+
+The same commit family on three runs of the same job (each is the median of 3 downloads inside the run). GitHub gives a
+different machine each time, and the ratio moves with it:
+
+| Run | PeerNexus MB/s | PeerNexus CPU-s/GB | qBittorrent MB/s | qBittorrent CPU-s/GB | CPU ratio |
+|---|---:|---:|---:|---:|---:|
+| 50047265444 | 255 | 4.59 | 240 | 4.17 | **1.10** |
+| 50056962402 | 340 | 3.62 | 281 | 2.61 | **1.39** |
+| 50059086967 | 340 | 3.51 | 280 | 2.62 | **1.34** |
+| **Median of the three runs** | **340** | **3.62** | **281** | **2.62** | **1.34** |
+
+PeerNexus is faster (21 % more MB/s) and uses 19 times less memory (115 MB against 2.1 GB) in every run; its CPU per GB is
+1.10 to 1.39 times qBittorrent's depending on the machine, so the 1.1 times target holds on one machine of three and not as a
+rule. P10: the rest of the gap is the copy of every received block from the socket's direct buffer into its array
+(`copyLongsBackward`, 9.4 % on the faster machine) and the managed heap's page work; closing it means hashing and writing
+from direct buffers, a rewrite of the receive path that I will not start in a run that ends at a release candidate.

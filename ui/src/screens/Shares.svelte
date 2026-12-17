@@ -15,7 +15,7 @@
   let selected = $state<string | null>(null);
   let loaded = $state(false);
 
-  async function load() { try { app.shares = await app.client.get<Share[]>('/api/shares'); loaded = true; } catch { /* banner */ } }
+  async function load() { try { const list = await app.client.get<Share[]>('/api/shares'); if (!Array.isArray(list)) throw new Error('not a list'); app.shares = list; loaded = true; } catch { /* banner */ } }
   $effect(() => { void load(); const t = setInterval(load, 2000); return () => clearInterval(t); });
 
   const current = $derived(app.shares.find((s) => s.id === selected) ?? app.shares[0]);
@@ -27,6 +27,19 @@
     const made = await app.act('Share', () => app.client.post<Share>('/api/shares', { path: path.trim(), private: priv }));
     busy = false;
     if (made) { withLink[made.id] = made; selected = made.id; path = ''; app.toast('done', `Sharing ${made.name}`); await load(); }
+  }
+  let copies = $state('');
+  let until = $state('');
+  $effect(() => { const s = current; copies = s && s.maxCopies ? String(s.maxCopies) : ''; until = s?.expiresAt ? s.expiresAt.slice(0, 16) : ''; });
+  async function saveTerms(s: Share) {
+    const body = { maxCopies: copies ? Number(copies) : 0, expiresAt: until ? `${until}:00Z` : null };
+    if (await app.act('Terms', () => app.client.put(`/api/shares/${s.id}/terms`, body))) { app.toast('done', 'Terms saved'); await load(); }
+  }
+  let exportTo = $state('');
+  async function exportTorrent(s: Share) {
+    if (!exportTo.trim()) { app.toast('error', 'Type where to save the .torrent, inside a shared folder'); return; }
+    const res = await app.act('Save .torrent', () => app.client.post<{ path: string }>(`/api/shares/${s.id}/export`, { target: exportTo.trim() }));
+    if (res) app.toast('done', `Saved ${res.path}`);
   }
   async function copy(text: string) {
     try { await navigator.clipboard.writeText(text); app.toast('done', 'Link copied'); } catch { app.toast('error', 'Copying is blocked here; select the link and copy it by hand'); }
@@ -57,7 +70,18 @@
             <div class="stack">
               <button class="btn primary" onclick={() => copy(link(current))}>Copy link</button>
               {#if current.webLink}<button class="btn" onclick={() => copy(current.webLink ?? '')}>Copy web link</button>{/if}
-              <span class="muted">Anyone with this link can download until you stop sharing.</span>
+              <span class="muted">Anyone with this link can download until you stop sharing, or until one of these ends it:</span>
+              <div class="row wrap">
+                <label for="terms-copies">Copies</label><input id="terms-copies" class="input" style="width:90px" inputmode="numeric" placeholder="no limit" bind:value={copies} />
+                <label for="terms-until">Until (UTC)</label><input id="terms-until" class="input" type="datetime-local" bind:value={until} />
+                <button class="btn small" onclick={() => saveTerms(current)}>Save terms</button>
+              </div>
+              {#if !current.private}
+                <div class="row wrap">
+                  <label for="export-to">.torrent for other clients</label><input id="export-to" class="input" placeholder="D:\\shared\\name.torrent" bind:value={exportTo} />
+                  <button class="btn small" onclick={() => exportTorrent(current)}>Save .torrent</button>
+                </div>
+              {/if}
             </div>
           </div>
         {:else}<p class="muted" style="margin:0">The link is shown when a share is created; stop and share again to get a new one.</p>{/if}
@@ -68,7 +92,7 @@
   <Panel title="What you share">
     <table class="fixed shares">
       <colgroup><col /><col style="width:96px" /><col style="width:110px" /><col style="width:130px" /><col style="width:150px" /></colgroup>
-      <thead><tr><th>Name</th><th class="num">Size</th><th class="num">Upload</th><th>State</th><th></th></tr></thead>
+      <thead><tr><th>Name</th><th class="num">Size</th><th class="num">Upload</th><th>State</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
       <tbody>
         {#each app.shares as s (s.id)}
           <tr class:sel={s.id === current?.id} class="link" onclick={() => (selected = s.id)}>

@@ -158,6 +158,63 @@ class MseHandshakeTest {
                 .hasMessage("The synchronisation marker was not found");
     }
 
+    /** A peer that offers plaintext only is answered with plaintext by a node that allows it, and the initiator takes it. */
+    @Test
+    void whenOnlyPlaintextIsOfferedTheResponderSelectsItAndBothSidesCarryOnUnencrypted() throws Exception {
+        try (ServerSocket server = new ServerSocket(0)) {
+            CompletableFuture<MseHandshake.Channel> accepted = new CompletableFuture<>();
+            CompletableFuture<byte[]> serverSaw = new CompletableFuture<>();
+            CompletableFuture.runAsync(() -> {
+                try (Socket socket = server.accept()) {
+                    MseHandshake.Channel channel = MseHandshake.respond(socket.getInputStream(),
+                            socket.getOutputStream(), new byte[0], List.of(SKEY), EncryptionMode.ENABLED, null);
+                    accepted.complete(channel);
+                    serverSaw.complete(channel.in().readNBytes(5));
+                } catch (IOException e) {
+                    accepted.completeExceptionally(e);
+                    serverSaw.completeExceptionally(e);
+                }
+            });
+            try (Socket socket = new Socket("127.0.0.1", server.getLocalPort())) {
+                MseHandshake.Channel channel = MseHandshake.initiate(socket.getInputStream(), socket.getOutputStream(), SKEY,
+                        MessageStreamEncryption.CryptoMode.PLAINTEXT.getValue(), new Random(7));
+                assertThat(channel.encrypted()).as("initiator").isFalse();
+                channel.out().write("plain".getBytes(StandardCharsets.US_ASCII));
+                channel.out().flush();
+                assertThat(new String(serverSaw.get(20, java.util.concurrent.TimeUnit.SECONDS), StandardCharsets.US_ASCII))
+                        .isEqualTo("plain");
+                assertThat(accepted.get().encrypted()).as("responder").isFalse();
+            }
+        }
+    }
+
+    @Test
+    void aNodeThatRequiresEncryptionRefusesAPeerThatOffersPlaintextOnly() throws Exception {
+        try (ServerSocket server = new ServerSocket(0)) {
+            CompletableFuture<Throwable> refused = new CompletableFuture<>();
+            CompletableFuture.runAsync(() -> {
+                try (Socket socket = server.accept()) {
+                    MseHandshake.respond(socket.getInputStream(), socket.getOutputStream(), new byte[0], List.of(SKEY),
+                            EncryptionMode.FORCED, null);
+                    refused.complete(null);
+                } catch (IOException e) {
+                    refused.complete(e);
+                }
+            });
+            try (Socket socket = new Socket("127.0.0.1", server.getLocalPort())) {
+                socket.setSoTimeout(5000);
+                try {
+                    MseHandshake.initiate(socket.getInputStream(), socket.getOutputStream(), SKEY,
+                            MessageStreamEncryption.CryptoMode.PLAINTEXT.getValue(), new Random(8));
+                } catch (IOException expected) {
+                    // the other side closed or went silent: the point is what it answered with
+                }
+            }
+            assertThat(refused.get(20, java.util.concurrent.TimeUnit.SECONDS)).isInstanceOf(MseHandshake.MseException.class)
+                    .hasMessageContaining("no crypto method we accept");
+        }
+    }
+
     @Test
     void theModesDisabledCannotRunTheHandshake() {
         assertThatThrownBy(() -> MseHandshake.initiate(new ByteArrayInputStream(new byte[0]),

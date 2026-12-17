@@ -11,19 +11,25 @@ on:
   pull_request:
     branches: [main, develop]
     paths: ['ui/**', 'docs/ui/**', '.github/workflows/ui.yml']
+  workflow_dispatch:
+    inputs:
+      update_visual:
+        description: "Write new visual baselines (tests/visual-baselines.json) as an artifact instead of comparing"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ui-${{ github.ref }}
+  group: ui-${{ github.ref }}-${{ inputs.update_visual }}
   cancel-in-progress: true
 
 jobs:
   ui:
     name: Build and review
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: ui
@@ -43,6 +49,26 @@ jobs:
         run: npm run build
       - name: Layout checks in a real browser (one-line names, no sideways scroll, fonts, QR)
         run: npm run verify
+      - name: "Accessibility (axe-core on every screen in every theme at desktop and phone widths, 0 violations)"
+        run: npm run a11y
+      - name: "Keyboard only (a visible ring and a name on every Tab stop, the palette from the keyboard)"
+        run: npm run keyboard
+      - name: "Responsive (every screen at 360, 768 and 1280 px in every theme: no sideways scroll, no overlapping controls)"
+        run: npm run responsive
+      - name: "States (empty, error, slow, nonsense, engine gone) on every screen"
+        run: npm run states
+      - name: Visual regression (perceptual hash of every screen in every theme and width against the baselines)
+        if: ${{ !inputs.update_visual }}
+        run: npm run visual
+      - name: Write the visual baselines (asked for by hand)
+        if: ${{ inputs.update_visual }}
+        run: npm run visual -- --update
+      - name: Upload the visual baselines
+        if: ${{ inputs.update_visual }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-baselines
+          path: ui/tests/visual-baselines.json
       # The budget is 3 % of one core on a laptop-class computer (this repository's measurements: Sakura Dusk 0.9 %, Neon 1.2 %).
       # GitHub's runner has no GPU and a slow shared CPU: the same page measures 2.5 to 3.5 % there (3.3, 3.3 and 3.5 % for
       # Sakura Dusk on three runs, 2.3 % before the new screens), so the runner's limit is 4.5 %. Run `npm run perf` locally for the 3 %.

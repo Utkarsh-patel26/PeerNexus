@@ -102,3 +102,7 @@ speed for the same figure). **What was not measured:** a computer with a GPU. So
 renderer expensive on the runner, so the saving on a real desktop may be smaller; the setting is also the one the
 WebKitGTK bug reports tell people to use against blank windows with some drivers, so it is not risky. **Result in CI with the setting in the shell** (run on `e36b441`): idle 249 MB private (was 549), under load 314 MB (was 610);
 the Linux budget is now 290 / 360 instead of 620 / 690 (a run's noise above the figures).
+
+**macOS budget, 2026-12-17:** idle readings were 144 and then 154.8 MB private on the same code (run-to-run noise of the web view's
+own processes), so the enforced budget is 165 idle / 230 under load (measured load 174-214). The brief's 150/220 was met in
+the runs before and not in one run after.

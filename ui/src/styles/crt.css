@@ -15,7 +15,7 @@
 [data-style='scan'] .panel > header h2::before { content: '[ '; color: var(--accent); } [data-style='scan'] .panel > header h2::after { content: ' ]'; color: var(--accent); }
 [data-style='scan'] .hero { background: rgba(4, 9, 4, 0.9); border: 1px solid var(--accent); box-shadow: 0 0 calc(var(--fx) * 22px) rgba(60, 255, 122, 0.25); }
 [data-style='scan'] .hero-art { display: flex; align-items: flex-start; justify-content: flex-end; padding: 14px 18px; }
-[data-style='scan'] .hero-art .ascii { margin: 0; font-family: var(--font-mono); font-size: 12px; line-height: 1.25; color: var(--line-strong); text-shadow: none; }
+[data-style='scan'] .hero-art .ascii { margin: 0; font-family: var(--font-mono); font-size: 12px; line-height: 1.25; color: var(--text); text-shadow: none; }
 [data-style='scan'] .hero-title { font-family: var(--font-display); font-weight: 400; font-size: clamp(42px, 6.4vw, 84px); color: var(--accent); letter-spacing: 0.02em; }
 [data-style='scan'] .hero-title span::before { content: '> '; } [data-style='scan'] .hero-title span::after { content: '█'; margin-left: 4px; animation: none; }
 [data-style='scan'] .kicker { color: var(--accent2); } [data-style='scan'] .kicker::before { content: '$ '; }

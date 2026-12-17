@@ -49,9 +49,9 @@
   </aside>
   <div class="col">
     <header class="top">
-      <a class="brand phone-brand" href="#/dashboard" aria-label="PeerNexus, dashboard"><span class="mark" aria-hidden="true">P</span><span>PeerNexus</span></a>
+      <a class="brand phone-brand" href="#/dashboard"><span class="mark" aria-hidden="true">P</span><span>PeerNexus</span></a>
       <label class="search"><Icon name="search" size={16} /><input placeholder="Search torrents" aria-label="Search torrents" bind:value={app.query} onfocus={() => { if (!location.hash.startsWith('#/dashboard') && location.hash !== '' ) location.hash = '#/dashboard'; }} /></label>
-      <button class="btn small palette-btn" onclick={() => (app.paletteOpen = true)} aria-label="Open the command palette" title="Command palette (Ctrl+K)"><Icon name="cmd" size={14} /><kbd>Ctrl K</kbd></button>
+      <button class="btn small palette-btn" onclick={() => (app.paletteOpen = true)} aria-label="Ctrl K, open the command palette" title="Command palette (Ctrl+K)"><Icon name="cmd" size={14} /><kbd>Ctrl K</kbd></button>
       <span class="spacer"></span>
       <span class="speed"><span><Icon name="down" size={14} /> <b>{rate(app.stats?.downloadRate ?? 0)}</b></span><span><Icon name="up" size={14} /> <b>{rate(app.stats?.uploadRate ?? 0)}</b></span></span>
       <label class="fx" title="Effects: 0 turns every animation off"><span>FX</span>

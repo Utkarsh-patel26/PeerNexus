@@ -135,7 +135,7 @@ class PieceVerifierTest {
         void testVerifyValidPiece() throws IOException {
             int pieceIndex = 0;
             byte[] pieceData = createTestData(pieceIndex);
-            when(diskManager.readPiece(pieceIndex, PIECE_SIZE)).thenReturn(pieceData);
+            when(diskManager.pieceDigest(pieceIndex, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(pieceData));
 
             assertTrue(verifier.verifyPiece(pieceIndex));
         }
@@ -146,7 +146,7 @@ class PieceVerifierTest {
             int pieceIndex = 0;
             byte[] corruptData = createTestData(pieceIndex);
             corruptData[0] ^= 1; // Flip one bit
-            when(diskManager.readPiece(pieceIndex, PIECE_SIZE)).thenReturn(corruptData);
+            when(diskManager.pieceDigest(pieceIndex, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(corruptData));
 
             assertFalse(verifier.verifyPiece(pieceIndex));
         }
@@ -156,7 +156,7 @@ class PieceVerifierTest {
         void testVerifyAllPieces() throws IOException {
             for (int i = 0; i < PIECE_COUNT; i++) {
                 byte[] pieceData = createTestData(i);
-                when(diskManager.readPiece(i, PIECE_SIZE)).thenReturn(pieceData);
+                when(diskManager.pieceDigest(i, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(pieceData));
                 assertTrue(verifier.verifyPiece(i), "Piece " + i + " should be valid");
             }
         }
@@ -165,7 +165,7 @@ class PieceVerifierTest {
         @DisplayName("Verify first piece")
         void testVerifyFirstPiece() throws IOException {
             byte[] pieceData = createTestData(0);
-            when(diskManager.readPiece(0, PIECE_SIZE)).thenReturn(pieceData);
+            when(diskManager.pieceDigest(0, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(pieceData));
             assertTrue(verifier.verifyPiece(0));
         }
 
@@ -174,7 +174,7 @@ class PieceVerifierTest {
         void testVerifyLastPiece() throws IOException {
             int lastIndex = PIECE_COUNT - 1;
             byte[] pieceData = createTestData(lastIndex);
-            when(diskManager.readPiece(lastIndex, PIECE_SIZE)).thenReturn(pieceData);
+            when(diskManager.pieceDigest(lastIndex, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(pieceData));
             assertTrue(verifier.verifyPiece(lastIndex));
         }
 
@@ -183,7 +183,7 @@ class PieceVerifierTest {
         void testVerifyMiddlePiece() throws IOException {
             int middleIndex = PIECE_COUNT / 2;
             byte[] pieceData = createTestData(middleIndex);
-            when(diskManager.readPiece(middleIndex, PIECE_SIZE)).thenReturn(pieceData);
+            when(diskManager.pieceDigest(middleIndex, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(pieceData));
             assertTrue(verifier.verifyPiece(middleIndex));
         }
     }
@@ -201,14 +201,14 @@ class PieceVerifierTest {
         @DisplayName("Verify piece with wrong length")
         void testWrongLengthPiece() throws IOException {
             byte[] shortData = new byte[PIECE_SIZE / 2];
-            when(diskManager.readPiece(0, PIECE_SIZE)).thenReturn(shortData);
+            when(diskManager.pieceDigest(0, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(shortData));
             assertFalse(verifier.verifyPiece(0));
         }
 
         @Test
         @DisplayName("Verify empty piece data")
         void testEmptyPieceData() throws IOException {
-            when(diskManager.readPiece(0, PIECE_SIZE)).thenReturn(new byte[0]);
+            when(diskManager.pieceDigest(0, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(new byte[0]));
             assertFalse(verifier.verifyPiece(0));
         }
 
@@ -216,7 +216,7 @@ class PieceVerifierTest {
         @DisplayName("Verify piece with all zeros")
         void testAllZerosPiece() throws IOException {
             byte[] zeros = new byte[PIECE_SIZE];
-            when(diskManager.readPiece(0, PIECE_SIZE)).thenReturn(zeros);
+            when(diskManager.pieceDigest(0, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(zeros));
             assertFalse(verifier.verifyPiece(0));
         }
 
@@ -225,7 +225,7 @@ class PieceVerifierTest {
         void testAllOnesPiece() throws IOException {
             byte[] ones = new byte[PIECE_SIZE];
             Arrays.fill(ones, (byte) 0xFF);
-            when(diskManager.readPiece(0, PIECE_SIZE)).thenReturn(ones);
+            when(diskManager.pieceDigest(0, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(ones));
             assertFalse(verifier.verifyPiece(0));
         }
 
@@ -234,7 +234,7 @@ class PieceVerifierTest {
         void testSingleBitFlip() throws IOException {
             byte[] data = createTestData(0);
             data[PIECE_SIZE / 2] ^= 1; // Flip middle bit
-            when(diskManager.readPiece(0, PIECE_SIZE)).thenReturn(data);
+            when(diskManager.pieceDigest(0, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(data));
             assertFalse(verifier.verifyPiece(0));
         }
 
@@ -243,7 +243,7 @@ class PieceVerifierTest {
         void testSingleByteFlip() throws IOException {
             byte[] data = createTestData(0);
             data[100] ^= (byte) 0xFF; // Flip all bits in one byte
-            when(diskManager.readPiece(0, PIECE_SIZE)).thenReturn(data);
+            when(diskManager.pieceDigest(0, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(data));
             assertFalse(verifier.verifyPiece(0));
         }
 
@@ -252,7 +252,7 @@ class PieceVerifierTest {
         void testFirstByteCorrupted() throws IOException {
             byte[] data = createTestData(0);
             data[0] = (byte) ~data[0];
-            when(diskManager.readPiece(0, PIECE_SIZE)).thenReturn(data);
+            when(diskManager.pieceDigest(0, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(data));
             assertFalse(verifier.verifyPiece(0));
         }
 
@@ -261,7 +261,7 @@ class PieceVerifierTest {
         void testLastByteCorrupted() throws IOException {
             byte[] data = createTestData(0);
             data[PIECE_SIZE - 1] = (byte) ~data[PIECE_SIZE - 1];
-            when(diskManager.readPiece(0, PIECE_SIZE)).thenReturn(data);
+            when(diskManager.pieceDigest(0, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(data));
             assertFalse(verifier.verifyPiece(0));
         }
 
@@ -272,7 +272,7 @@ class PieceVerifierTest {
             for (int i = PIECE_SIZE / 2 - 5; i < PIECE_SIZE / 2 + 5; i++) {
                 data[i] = (byte) ~data[i];
             }
-            when(diskManager.readPiece(0, PIECE_SIZE)).thenReturn(data);
+            when(diskManager.pieceDigest(0, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(data));
             assertFalse(verifier.verifyPiece(0));
         }
 
@@ -285,7 +285,7 @@ class PieceVerifierTest {
                 int pos = rand.nextInt(PIECE_SIZE);
                 data[pos] = (byte) rand.nextInt(256);
             }
-            when(diskManager.readPiece(0, PIECE_SIZE)).thenReturn(data);
+            when(diskManager.pieceDigest(0, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(data));
             assertFalse(verifier.verifyPiece(0));
         }
     }
@@ -302,7 +302,7 @@ class PieceVerifierTest {
         @Test
         @DisplayName("IOException on read propagates")
         void testIOExceptionPropagates() throws IOException {
-            when(diskManager.readPiece(0, PIECE_SIZE))
+            when(diskManager.pieceDigest(0, PIECE_SIZE))
                     .thenThrow(new IOException("Disk read error"));
 
             assertThrows(IOException.class, () -> verifier.verifyPiece(0));
@@ -312,7 +312,7 @@ class PieceVerifierTest {
         @DisplayName("IOException with specific message")
         void testIOExceptionMessage() throws IOException {
             String errorMsg = "Permission denied";
-            when(diskManager.readPiece(0, PIECE_SIZE))
+            when(diskManager.pieceDigest(0, PIECE_SIZE))
                     .thenThrow(new IOException(errorMsg));
 
             IOException e = assertThrows(IOException.class, () -> verifier.verifyPiece(0));
@@ -322,9 +322,9 @@ class PieceVerifierTest {
         @Test
         @DisplayName("Multiple IO errors")
         void testMultipleIOErrors() throws IOException {
-            when(diskManager.readPiece(0, PIECE_SIZE))
+            when(diskManager.pieceDigest(0, PIECE_SIZE))
                     .thenThrow(new IOException("Error 1"));
-            when(diskManager.readPiece(1, PIECE_SIZE))
+            when(diskManager.pieceDigest(1, PIECE_SIZE))
                     .thenThrow(new IOException("Error 2"));
 
             assertThrows(IOException.class, () -> verifier.verifyPiece(0));
@@ -335,8 +335,8 @@ class PieceVerifierTest {
         @DisplayName("IO error after successful verification")
         void testIOErrorAfterSuccess() throws IOException {
             byte[] validData = createTestData(0);
-            when(diskManager.readPiece(0, PIECE_SIZE)).thenReturn(validData);
-            when(diskManager.readPiece(1, PIECE_SIZE))
+            when(diskManager.pieceDigest(0, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(validData));
+            when(diskManager.pieceDigest(1, PIECE_SIZE))
                     .thenThrow(new IOException("Error"));
 
             assertTrue(verifier.verifyPiece(0));
@@ -357,7 +357,7 @@ class PieceVerifierTest {
         @DisplayName("Valid piece marks complete")
         void testValidPieceMarksComplete() throws IOException {
             byte[] data = createTestData(0);
-            when(diskManager.readPiece(0, PIECE_SIZE)).thenReturn(data);
+            when(diskManager.pieceDigest(0, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(data));
 
             assertTrue(verifier.verifyAndMarkComplete(0));
             verify(pieceManager).setPieceState(0, PieceState.COMPLETE);
@@ -369,7 +369,7 @@ class PieceVerifierTest {
         void testInvalidPieceResets() throws IOException {
             byte[] corruptData = createTestData(0);
             corruptData[0] ^= 1;
-            when(diskManager.readPiece(0, PIECE_SIZE)).thenReturn(corruptData);
+            when(diskManager.pieceDigest(0, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(corruptData));
 
             assertFalse(verifier.verifyAndMarkComplete(0));
             verify(pieceManager).resetPiece(0);
@@ -381,7 +381,7 @@ class PieceVerifierTest {
         void testMultiplePiecesComplete() throws IOException {
             for (int i = 0; i < 5; i++) {
                 byte[] data = createTestData(i);
-                when(diskManager.readPiece(i, PIECE_SIZE)).thenReturn(data);
+                when(diskManager.pieceDigest(i, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(data));
                 assertTrue(verifier.verifyAndMarkComplete(i));
                 verify(pieceManager).setPieceState(i, PieceState.COMPLETE);
             }
@@ -395,7 +395,7 @@ class PieceVerifierTest {
                 if (i % 2 == 1) {
                     data[0] ^= 1; // Corrupt odd pieces
                 }
-                when(diskManager.readPiece(i, PIECE_SIZE)).thenReturn(data);
+                when(diskManager.pieceDigest(i, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(data));
 
                 boolean result = verifier.verifyAndMarkComplete(i);
                 assertEquals(i % 2 == 0, result);
@@ -411,7 +411,7 @@ class PieceVerifierTest {
         @Test
         @DisplayName("IO error does not mark complete")
         void testIOErrorNoMark() throws IOException {
-            when(diskManager.readPiece(0, PIECE_SIZE))
+            when(diskManager.pieceDigest(0, PIECE_SIZE))
                     .thenThrow(new IOException("Disk error"));
 
             assertThrows(IOException.class, () -> verifier.verifyAndMarkComplete(0));
@@ -434,7 +434,7 @@ class PieceVerifierTest {
         void testAllValidPieces() throws IOException {
             for (int i = 0; i < PIECE_COUNT; i++) {
                 byte[] data = createTestData(i);
-                when(diskManager.readPiece(i, PIECE_SIZE)).thenReturn(data);
+                when(diskManager.pieceDigest(i, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(data));
             }
 
             int valid = verifier.recheckAllPieces();
@@ -451,7 +451,7 @@ class PieceVerifierTest {
             for (int i = 0; i < PIECE_COUNT; i++) {
                 byte[] data = createTestData(i);
                 data[0] ^= 1; // Corrupt all
-                when(diskManager.readPiece(i, PIECE_SIZE)).thenReturn(data);
+                when(diskManager.pieceDigest(i, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(data));
             }
 
             int valid = verifier.recheckAllPieces();
@@ -473,7 +473,7 @@ class PieceVerifierTest {
                 } else {
                     expectedValid++;
                 }
-                when(diskManager.readPiece(i, PIECE_SIZE)).thenReturn(data);
+                when(diskManager.pieceDigest(i, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(data));
             }
 
             int valid = verifier.recheckAllPieces();
@@ -486,9 +486,9 @@ class PieceVerifierTest {
             for (int i = 0; i < PIECE_COUNT; i++) {
                 if (i < 5) {
                     byte[] data = createTestData(i);
-                    when(diskManager.readPiece(i, PIECE_SIZE)).thenReturn(data);
+                    when(diskManager.pieceDigest(i, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(data));
                 } else {
-                    when(diskManager.readPiece(i, PIECE_SIZE))
+                    when(diskManager.pieceDigest(i, PIECE_SIZE))
                             .thenThrow(new IOException("Not found"));
                 }
             }
@@ -520,7 +520,7 @@ class PieceVerifierTest {
             verifier = new PieceVerifier(diskManager, pieceManager, singleHash);
 
             byte[] data = createTestData(0);
-            when(diskManager.readPiece(0, PIECE_SIZE)).thenReturn(data);
+            when(diskManager.pieceDigest(0, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(data));
 
             int valid = verifier.recheckAllPieces();
             assertEquals(1, valid);
@@ -536,7 +536,7 @@ class PieceVerifierTest {
 
             byte[] data = createTestData(0);
             data[0] ^= 1;
-            when(diskManager.readPiece(0, PIECE_SIZE)).thenReturn(data);
+            when(diskManager.pieceDigest(0, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(data));
 
             int valid = verifier.recheckAllPieces();
             assertEquals(0, valid);
@@ -547,12 +547,12 @@ class PieceVerifierTest {
         @DisplayName("First piece valid, rest invalid")
         void testFirstValidRestInvalid() throws IOException {
             byte[] validData = createTestData(0);
-            when(diskManager.readPiece(0, PIECE_SIZE)).thenReturn(validData);
+            when(diskManager.pieceDigest(0, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(validData));
 
             for (int i = 1; i < PIECE_COUNT; i++) {
                 byte[] data = createTestData(i);
                 data[0] ^= 1;
-                when(diskManager.readPiece(i, PIECE_SIZE)).thenReturn(data);
+                when(diskManager.pieceDigest(i, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(data));
             }
 
             int valid = verifier.recheckAllPieces();
@@ -565,11 +565,11 @@ class PieceVerifierTest {
             for (int i = 0; i < PIECE_COUNT - 1; i++) {
                 byte[] data = createTestData(i);
                 data[0] ^= 1;
-                when(diskManager.readPiece(i, PIECE_SIZE)).thenReturn(data);
+                when(diskManager.pieceDigest(i, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(data));
             }
 
             byte[] validData = createTestData(PIECE_COUNT - 1);
-            when(diskManager.readPiece(PIECE_COUNT - 1, PIECE_SIZE)).thenReturn(validData);
+            when(diskManager.pieceDigest(PIECE_COUNT - 1, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(validData));
 
             int valid = verifier.recheckAllPieces();
             assertEquals(1, valid);
@@ -780,7 +780,7 @@ class PieceVerifierTest {
             for (int i = 0; i < threads && i < PIECE_COUNT; i++) {
                 final int pieceIndex = i;
                 byte[] data = createTestData(pieceIndex);
-                when(diskManager.readPiece(pieceIndex, PIECE_SIZE)).thenReturn(data);
+                when(diskManager.pieceDigest(pieceIndex, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(data));
 
                 executor.submit(() -> {
                     try {
@@ -813,7 +813,7 @@ class PieceVerifierTest {
             AtomicInteger successCount = new AtomicInteger(0);
 
             byte[] data = createTestData(0);
-            when(diskManager.readPiece(0, PIECE_SIZE)).thenReturn(data);
+            when(diskManager.pieceDigest(0, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(data));
 
             for (int i = 0; i < threads; i++) {
                 executor.submit(() -> {
@@ -843,7 +843,7 @@ class PieceVerifierTest {
 
             for (int i = 0; i < PIECE_COUNT; i++) {
                 byte[] data = createTestData(i);
-                when(diskManager.readPiece(i, PIECE_SIZE)).thenReturn(data);
+                when(diskManager.pieceDigest(i, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(data));
             }
 
             CountDownLatch latch = new CountDownLatch(threads);
@@ -883,7 +883,7 @@ class PieceVerifierTest {
             // Simulate downloading pieces in order
             for (int i = 0; i < PIECE_COUNT; i++) {
                 byte[] data = createTestData(i);
-                when(diskManager.readPiece(i, PIECE_SIZE)).thenReturn(data);
+                when(diskManager.pieceDigest(i, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(data));
 
                 assertTrue(verifier.verifyAndMarkComplete(i));
                 verify(pieceManager).setPieceState(i, PieceState.COMPLETE);
@@ -898,12 +898,12 @@ class PieceVerifierTest {
             // First half downloaded
             for (int i = 0; i < PIECE_COUNT / 2; i++) {
                 byte[] data = createTestData(i);
-                when(diskManager.readPiece(i, PIECE_SIZE)).thenReturn(data);
+                when(diskManager.pieceDigest(i, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(data));
             }
 
             // Second half missing (IO errors)
             for (int i = PIECE_COUNT / 2; i < PIECE_COUNT; i++) {
-                when(diskManager.readPiece(i, PIECE_SIZE))
+                when(diskManager.pieceDigest(i, PIECE_SIZE))
                         .thenThrow(new IOException("Not downloaded"));
             }
 
@@ -919,9 +919,9 @@ class PieceVerifierTest {
             // First attempt: corrupted
             byte[] corruptData = createTestData(0);
             corruptData[0] ^= 1;
-            when(diskManager.readPiece(0, PIECE_SIZE))
-                    .thenReturn(corruptData)
-                    .thenReturn(createTestData(0)); // Second attempt: valid
+            when(diskManager.pieceDigest(0, PIECE_SIZE))
+                    .thenReturn(PieceVerifier.computeSha1(corruptData))
+                    .thenReturn(PieceVerifier.computeSha1(createTestData(0))); // Second attempt: valid
 
             assertFalse(verifier.verifyAndMarkComplete(0));
             verify(pieceManager).resetPiece(0);
@@ -942,7 +942,7 @@ class PieceVerifierTest {
             int maxIndex = PIECE_COUNT - 1;
 
             byte[] data = createTestData(maxIndex);
-            when(diskManager.readPiece(maxIndex, PIECE_SIZE)).thenReturn(data);
+            when(diskManager.pieceDigest(maxIndex, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(data));
 
             assertTrue(verifier.verifyPiece(maxIndex));
         }
@@ -954,7 +954,7 @@ class PieceVerifierTest {
             verifier = new PieceVerifier(diskManager, pieceManager, pieceHashes);
 
             byte[] data = new byte[1];
-            when(diskManager.readPiece(0, 1)).thenReturn(data);
+            when(diskManager.pieceDigest(0, 1)).thenReturn(PieceVerifier.computeSha1(data));
 
             assertDoesNotThrow(() -> verifier.verifyPiece(0));
         }
@@ -967,7 +967,7 @@ class PieceVerifierTest {
             verifier = new PieceVerifier(diskManager, pieceManager, pieceHashes);
 
             byte[] data = new byte[largePieceSize];
-            when(diskManager.readPiece(0, largePieceSize)).thenReturn(data);
+            when(diskManager.pieceDigest(0, largePieceSize)).thenReturn(PieceVerifier.computeSha1(data));
 
             assertDoesNotThrow(() -> verifier.verifyPiece(0));
         }
@@ -990,7 +990,7 @@ class PieceVerifierTest {
                 byte[] hash = PieceVerifier.computeSha1(data);
                 System.arraycopy(hash, 0, manyHashes, i * 20, 20);
                 when(pieceManager.getPieceLength(i)).thenReturn(PIECE_SIZE);
-                when(diskManager.readPiece(i, PIECE_SIZE)).thenReturn(data);
+                when(diskManager.pieceDigest(i, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(data));
             }
 
             verifier = new PieceVerifier(diskManager, pieceManager, manyHashes);
@@ -1012,7 +1012,7 @@ class PieceVerifierTest {
 
             for (int i = 0; i < PIECE_COUNT; i++) {
                 byte[] data = createTestData(i);
-                when(diskManager.readPiece(i, PIECE_SIZE)).thenReturn(data);
+                when(diskManager.pieceDigest(i, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(data));
             }
 
             long start = System.currentTimeMillis();

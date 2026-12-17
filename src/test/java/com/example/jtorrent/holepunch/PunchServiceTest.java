@@ -16,6 +16,7 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
@@ -47,7 +48,7 @@ class PunchServiceTest {
                 Candidate.Kind.HOST));
     }
 
-    @Test
+    @RepeatedTest(25)
     void aUdpPunchOverTheRelayYieldsAUtpConnectionThatCarriesBytesBothWays() throws Exception {
         try (UdpPort portA = UdpPort.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0));
                 UdpPort portB = UdpPort.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0))) {
@@ -79,7 +80,23 @@ class PunchServiceTest {
                 out.write("hello through the hole".getBytes());
                 out.flush();
                 InputStream in = s2.getInputStream();
-                byte[] got = in.readNBytes(22);
+                // bounded, and the failure says what both ends looked like: a blocked read would only show the
+                // 60 s timeout of the class
+                CompletableFuture<byte[]> read = CompletableFuture.supplyAsync(() -> {
+                    try {
+                        return in.readNBytes(22);
+                    } catch (java.io.IOException e) {
+                        throw new java.io.UncheckedIOException(e);
+                    }
+                });
+                byte[] got;
+                try {
+                    got = read.get(15, TimeUnit.SECONDS);
+                } catch (java.util.concurrent.TimeoutException e) {
+                    throw new AssertionError("no bytes arrived in 15 s; writer " + s1 + ", reader " + s2
+                            + ", portA connections " + portA.utp().connectionCount() + ", portB "
+                            + portB.utp().connectionCount(), e);
+                }
                 assertThat(new String(got)).isEqualTo("hello through the hole");
             }
             a.close();

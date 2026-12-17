@@ -200,6 +200,7 @@ public class WebServer {
         java.util.Map<String, Object> body = new java.util.LinkedHashMap<>();
         body.put("status", healthy ? "ok" : "degraded");
         body.put("subsystems", subsystems);
+        body.put("version", com.example.jtorrent.util.BuildInfo.version());
         byte[] bytes = com.example.jtorrent.util.Json.write(body).getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().set("Content-Type", "application/json");
         exchange.sendResponseHeaders(healthy ? 200 : 503, bytes.length);

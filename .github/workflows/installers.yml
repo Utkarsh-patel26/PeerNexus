@@ -30,10 +30,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, label: linux, triple: x86_64-unknown-linux-gnu, exe: peernexus, bundles: "deb,rpm,appimage", pattern: "installers/*.deb\ninstallers/*.rpm\ninstallers/*.AppImage" }
-          - { os: windows-latest, label: windows, triple: x86_64-pc-windows-msvc, exe: peernexus.exe, bundles: "nsis,msi", pattern: "installers/*.exe\ninstallers/*.msi" }
-          - { os: macos-latest, label: macos, triple: aarch64-apple-darwin, exe: peernexus, bundles: "dmg", pattern: "installers/*.dmg" }
-          - { os: macos-15-intel, label: macos-intel, triple: x86_64-apple-darwin, exe: peernexus, bundles: "dmg", pattern: "installers/*.dmg" }
+          - { os: ubuntu-latest, label: linux, triple: x86_64-unknown-linux-gnu, exe: peernexus, bundles: "deb,rpm,appimage", pattern: "installers/*.deb\ninstallers/*.rpm\ninstallers/*.AppImage\ninstallers/*.tar.gz\ninstallers/*.sig" }
+          - { os: windows-latest, label: windows, triple: x86_64-pc-windows-msvc, exe: peernexus.exe, bundles: "nsis,msi", pattern: "installers/*.exe\ninstallers/*.msi\ninstallers/*.zip\ninstallers/*.sig" }
+          - { os: macos-latest, label: macos, triple: aarch64-apple-darwin, exe: peernexus, bundles: "dmg", pattern: "installers/*.dmg\ninstallers/*.app.tar.gz\ninstallers/*.sig" }
+          - { os: macos-15-intel, label: macos-intel, triple: x86_64-apple-darwin, exe: peernexus, bundles: "dmg", pattern: "installers/*.dmg\ninstallers/*.app.tar.gz\ninstallers/*.sig" }
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -115,7 +115,7 @@ jobs:
             # x86-64: a second build for the CPUs that have the SHA instructions; the shell picks one at start
             NATIVE_FLAVOUR=fast sh scripts/native/build.sh "$CP" native-sha
             cp "native-sha/${{ matrix.exe }}" "src-tauri/binaries/peernexus-sha-${{ matrix.triple }}$ext"
-            echo 'EXTERNAL_BIN=,"bundle":{"externalBin":["binaries/peernexus","binaries/peernexus-sha"]}' >> "$GITHUB_ENV"
+            echo 'TWO_ENGINES=1' >> "$GITHUB_ENV"
           fi
 
       - name: Minimal FFmpeg (built from source, cached by its pinned versions)
@@ -132,20 +132,61 @@ jobs:
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
           NO_STRIP: "true"
+          # the key of the update packages (repository secrets, see docs/updater.md); without them no update package is made
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           version="${{ inputs.version }}"
           numeric="${version%%-*}"   # the .msi and macOS want numbers only
           # Git for Windows has its own /usr/bin/link (the file linker) that comes before the compiler's link.exe in bash
           if [ "${{ runner.os }}" = "Windows" ]; then rm -f /usr/bin/link.exe; fi
-          npx --yes @tauri-apps/cli@2 build --bundles ${{ matrix.bundles }} --config "{\"version\":\"$numeric\"${EXTERNAL_BIN:-}}"
+          # the version, the second engine where there is one, and the update packages only where the signing key is given
+          config="$(NUMERIC="$numeric" python -c "
+          import json, os
+          c = {'version': os.environ['NUMERIC']}
+          b = {}
+          if os.environ.get('TWO_ENGINES'):
+              b['externalBin'] = ['binaries/peernexus', 'binaries/peernexus-sha']
+          if os.environ.get('TAURI_SIGNING_PRIVATE_KEY'):
+              b['createUpdaterArtifacts'] = True
+          if b:
+              c['bundle'] = b
+          print(json.dumps(c))")"
+          echo "tauri config: $config"
+          npx --yes @tauri-apps/cli@2 build --bundles ${{ matrix.bundles }} --config "$config"
           mkdir -p installers
-          find src-tauri/target/release/bundle -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.dmg' -o -name '*.msi' -o -name '*-setup.exe' \) ! -name 'linuxdeploy*' -exec cp -v {} installers/ \;
+          find src-tauri/target/release/bundle -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.dmg' -o -name '*.msi' -o -name '*-setup.exe' -o -name '*.sig' -o -name '*.app.tar.gz' \) ! -name 'linuxdeploy*' -exec cp -v {} installers/ \;
+          # the two Macs make a package of the same name: tell them apart by the target
+          if [ "${{ matrix.label }}" = macos ] || [ "${{ matrix.label }}" = macos-intel ]; then
+            for f in installers/*.app.tar.gz installers/*.app.tar.gz.sig; do
+              [ -e "$f" ] || continue
+              case "$f" in *.sig) base="${f%.app.tar.gz.sig}"; mv "$f" "${base}_${{ matrix.triple }}.app.tar.gz.sig" ;; *) base="${f%.app.tar.gz}"; mv "$f" "${base}_${{ matrix.triple }}.app.tar.gz" ;; esac
+            done
+          fi
           ls -la installers
 
       # Each kind of installer has a size it may not pass (docs/native/installer-budgets.json); the sizes go in the job summary
       - name: Check the installer sizes
         shell: bash
         run: python packaging/check_sizes.py installers --label ${{ matrix.label }} --out installer-sizes.json
+
+      # A folder to unpack anywhere and run, without installing: the package's own layout (the shell finds the interface and
+      # the tools relative to itself), checked by unpacking it somewhere else and starting its engine there.
+      - name: Portable archive of the Linux package, unpacked and run elsewhere
+        if: matrix.label == 'linux'
+        shell: bash
+        run: |
+          deb="$(ls installers/*.deb | head -1)"
+          work="$(mktemp -d)"
+          dpkg-deb -x "$deb" "$work/PeerNexus"
+          archive="installers/PeerNexus_${{ inputs.version }}_linux-x86_64-portable.tar.gz"
+          tar -C "$work" -czf "$archive" PeerNexus
+          mkdir "$work/elsewhere"
+          tar -C "$work/elsewhere" -xzf "$archive"
+          engine="$(find "$work/elsewhere" -type f -name peernexus -perm -u+x | grep '/bin/' | head -1)"
+          ui="$(dirname "$(find "$work/elsewhere" -name index.html -path '*ui*' | head -1)")"
+          python packaging/smoke.py --engine "$engine" --ui-dir "$ui" --version "${{ inputs.version }}"
+          ls -la installers
 
       - name: Check the macOS app (link schemes, .torrent, the engine and the tools inside)
         if: startsWith(matrix.label, 'macos')
@@ -164,7 +205,28 @@ jobs:
           grep -q '^PeerNexus' "$RUNNER_TEMP/version.txt"
           test -f "$app/Contents/Resources/ui/index.html"
           test -x "$app/Contents/Resources/tools/mpv/mpv.app/Contents/MacOS/mpv"
+          # what a user does: drag the app to Applications, clear the quarantine of the unsigned download, open it
+          rm -rf /Applications/PeerNexus.app
+          cp -R "$app" /Applications/
           hdiutil detach "$mount_point" -quiet
+          xattr -cr /Applications/PeerNexus.app
+          if xattr -l /Applications/PeerNexus.app | grep -q quarantine; then echo "the quarantine flag is still set"; xattr -l /Applications/PeerNexus.app; exit 1; fi
+          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f /Applications/PeerNexus.app
+          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -dump > "$RUNNER_TEMP/ls.txt"
+          python - "$RUNNER_TEMP/ls.txt" <<'PY'
+          import re, sys
+          blocks = re.split(r"\n-{20,}\n", open(sys.argv[1], errors="replace").read())
+          mine = [b for b in blocks if "/Applications/PeerNexus.app" in b and "bindings" in b]
+          print(len(mine), "LaunchServices record(s) for the app")
+          for b in mine[:1]:
+              print(b[:1500])
+          text = "\n".join(mine)
+          for scheme in ("peernexus:", "magnet:"):
+              if scheme not in text:
+                  sys.exit("LaunchServices does not list the " + scheme + " scheme")
+          PY
+          python packaging/smoke.py --engine /Applications/PeerNexus.app/Contents/MacOS/peernexus --ui-dir /Applications/PeerNexus.app/Contents/Resources/ui --version "${{ inputs.version }}"
+          rm -rf /Applications/PeerNexus.app
 
       - name: Install the Windows setup and check what it put there
         if: matrix.label == 'windows'
@@ -189,6 +251,63 @@ jobs:
           $key = "HKCU:\Software\Classes\peernexus"
           if (-not (Test-Path $key)) { throw "the peernexus:// scheme was not registered by the setup" }
           reg query HKCU\Software\Classes\peernexus\shell\open\command /ve
+          if (-not (Test-Path "HKCU:\Software\Classes\magnet")) { throw "the magnet: scheme was not registered by the setup" }
+          reg query HKCU\Software\Classes\magnet\shell\open\command /ve
+          # the engine as the app starts it: health, version, interface, password
+          $ui = (Get-ChildItem $dir.FullName -Filter index.html -Recurse | Select-Object -First 1).DirectoryName
+          python packaging/smoke.py --engine $engine.FullName --ui-dir $ui --version "${{ inputs.version }}"
+          if ($LASTEXITCODE -ne 0) { throw "the installed engine failed the smoke test" }
+          # an upgrade over the installed copy (same installer again) keeps what the app keeps outside its folder
+          $data = "$env:APPDATA\dev.peernexus.app"
+          New-Item -ItemType Directory -Force $data | Out-Null
+          Set-Content "$data\upgrade-marker.txt" "kept"
+          $again = Start-Process $setup.FullName -ArgumentList "/S" -Wait -PassThru
+          if ($again.ExitCode -ne 0) { throw "the setup over the installed copy exited with $($again.ExitCode)" }
+          if ((Get-Content "$data\upgrade-marker.txt") -ne "kept") { throw "an upgrade lost the user's data" }
+          # the portable zip is that folder without the uninstaller, unpacked somewhere else and run there
+          $stage = Join-Path $env:RUNNER_TEMP "PeerNexus"
+          if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+          Copy-Item $dir.FullName $stage -Recurse
+          Get-ChildItem $stage -Filter "uninstall*.exe" | Remove-Item -Force
+          $zip = "installers/PeerNexus_${{ inputs.version }}_windows-x86_64-portable.zip"
+          Compress-Archive -Path $stage -DestinationPath $zip -Force
+          $elsewhere = Join-Path $env:RUNNER_TEMP "elsewhere"
+          if (Test-Path $elsewhere) { Remove-Item $elsewhere -Recurse -Force }
+          Expand-Archive $zip -DestinationPath $elsewhere
+          $pengine = Get-ChildItem $elsewhere -Filter peernexus.exe -Recurse | Select-Object -First 1
+          $pui = (Get-ChildItem $elsewhere -Filter index.html -Recurse | Select-Object -First 1).DirectoryName
+          python packaging/smoke.py --engine $pengine.FullName --ui-dir $pui --version "${{ inputs.version }}"
+          if ($LASTEXITCODE -ne 0) { throw "the portable copy failed the smoke test" }
+          Get-Item $zip | Select-Object Name, Length
+          # uninstall: the folder and the link schemes go, the user's data stays
+          $uninstaller = Get-ChildItem $dir.FullName -Filter "uninstall*.exe" | Select-Object -First 1
+          if (-not $uninstaller) { throw "no uninstaller was installed" }
+          $un = Start-Process $uninstaller.FullName -ArgumentList "/S" -Wait -PassThru
+          if ($un.ExitCode -ne 0) { throw "the uninstaller exited with $($un.ExitCode)" }
+          Start-Sleep -Seconds 5
+          if (Get-ChildItem $dir.FullName -Filter peernexus.exe -Recurse -ErrorAction SilentlyContinue) { throw "the engine is still there after uninstalling" }
+          if (Test-Path "HKCU:\Software\Classes\peernexus") { throw "the peernexus:// scheme is still registered after uninstalling" }
+          if (-not (Test-Path "$data\upgrade-marker.txt")) { throw "uninstalling removed the user's data" }
+
+      - name: Install the Windows MSI and check what it put there
+        if: matrix.label == 'windows'
+        shell: pwsh
+        run: |
+          $msi = Get-ChildItem installers/*.msi | Select-Object -First 1
+          $install = Start-Process msiexec.exe -ArgumentList "/i `"$($msi.FullName)`" /qn /norestart /l*v msi-install.log" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { Get-Content msi-install.log -Tail 60; throw "msiexec /i exited with $($install.ExitCode)" }
+          $dir = @("$env:ProgramFiles\PeerNexus", "${env:ProgramFiles(x86)}\PeerNexus", "$env:LOCALAPPDATA\PeerNexus") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $dir) { throw "the MSI installed nothing under Program Files or LOCALAPPDATA" }
+          $engine = Get-ChildItem $dir -Filter peernexus.exe -Recurse | Select-Object -First 1
+          if (-not $engine) { throw "the engine (peernexus.exe) was not installed by the MSI" }
+          $ui = (Get-ChildItem $dir -Filter index.html -Recurse | Select-Object -First 1).DirectoryName
+          python packaging/smoke.py --engine $engine.FullName --ui-dir $ui --version "${{ inputs.version }}"
+          if ($LASTEXITCODE -ne 0) { throw "the engine installed by the MSI failed the smoke test" }
+          $schemes = @("HKLM:\Software\Classes\peernexus", "HKCU:\Software\Classes\peernexus", "HKLM:\Software\Classes\magnet", "HKCU:\Software\Classes\magnet")
+          Write-Host "link schemes registered:" ($schemes | Where-Object { Test-Path $_ })
+          $un = Start-Process msiexec.exe -ArgumentList "/x `"$($msi.FullName)`" /qn /norestart" -Wait -PassThru
+          if ($un.ExitCode -ne 0) { throw "msiexec /x exited with $($un.ExitCode)" }
+          if (Get-ChildItem $dir -Filter peernexus.exe -Recurse -ErrorAction SilentlyContinue) { throw "the engine is still there after the MSI was removed" }
 
       - name: Upload the installer
         uses: actions/upload-artifact@v4
@@ -216,3 +335,51 @@ jobs:
       - name: Install it in a clean Ubuntu and check it
         # the artifact keeps the folders of the files (it holds installer-sizes.json too), so the .deb is looked for
         run: bash packaging/verify-deb.sh "$(find installers -name '*.deb' | head -1)" ubuntu:24.04
+
+      - name: Run the installed engine of the .deb in the container (health, version, interface, password)
+        run: |
+          deb="$(find installers -name '*.deb' | head -1)"
+          docker run --rm -v "$PWD:/src:ro" -v "$(cd "$(dirname "$deb")" && pwd)/$(basename "$deb"):/tmp/peernexus.deb:ro" ubuntu:24.04 bash -euxo pipefail -c '
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -qq
+            mkdir -p /usr/share/applications /usr/share/desktop-directories /etc/xdg/menus/applications-merged
+            apt-get install -y -qq --no-install-recommends python3 xdg-utils >/dev/null
+            apt-get install -y -qq /tmp/peernexus.deb
+            package=$(dpkg-deb -f /tmp/peernexus.deb Package)
+            engine=$(dpkg -L "$package" | grep "/bin/peernexus$" | head -1)
+            ui=$(dirname "$(dpkg -L "$package" | grep "/ui/index.html$" | head -1)")
+            python3 /src/packaging/smoke.py --engine "$engine" --ui-dir "$ui" --version "${{ inputs.version }}"
+            apt-get remove -y -qq "$package"
+            test ! -e "$engine"
+            ! dpkg -s "$package" 2>/dev/null | grep -q "Status: install ok installed"
+          '
+
+      - name: Install the .rpm in a clean Fedora, run it, remove it
+        run: |
+          rpm="$(find installers -name '*.rpm' | head -1)"
+          docker run --rm -v "$PWD:/src:ro" -v "$(cd "$(dirname "$rpm")" && pwd)/$(basename "$rpm"):/tmp/peernexus.rpm:ro" fedora:40 bash -euxo pipefail -c '
+            dnf install -y -q python3 /tmp/peernexus.rpm
+            package=$(rpm -qp --qf "%{NAME}" /tmp/peernexus.rpm)
+            engine=$(rpm -ql "$package" | grep "/bin/peernexus$" | head -1)
+            ui=$(dirname "$(rpm -ql "$package" | grep "/ui/index.html$" | head -1)")
+            desktop=$(rpm -ql "$package" | grep "\.desktop$" | head -1)
+            grep -q "x-scheme-handler/peernexus" "$desktop"
+            grep -q "x-scheme-handler/magnet" "$desktop"
+            python3 /src/packaging/smoke.py --engine "$engine" --ui-dir "$ui" --version "${{ inputs.version }}"
+            dnf remove -y -q "$package"
+            test ! -e "$engine"
+          '
+
+      - name: Run the AppImage (extracted, headless) and check its desktop entry
+        run: |
+          image="$(find installers -name '*.AppImage' | head -1)"
+          chmod +x "$image"
+          work="$(mktemp -d)"
+          (cd "$work" && "$OLDPWD/$image" --appimage-extract >/dev/null)
+          root="$work/squashfs-root"
+          desktop="$(find "$root" -maxdepth 2 -name '*.desktop' | head -1)"
+          grep -q "x-scheme-handler/peernexus" "$desktop"
+          grep -q "x-scheme-handler/magnet" "$desktop"
+          engine="$(find "$root" -type f -name 'peernexus' -perm -u+x | grep -v '/lib/' | head -1)"
+          ui="$(dirname "$(find "$root" -name index.html -path '*ui*' | head -1)")"
+          python3 packaging/smoke.py --engine "$engine" --ui-dir "$ui" --version "${{ inputs.version }}"

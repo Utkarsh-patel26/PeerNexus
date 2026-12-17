@@ -25,6 +25,7 @@
       try {
         const d = await app.detail(hash);
         if (!alive) return;
+        if (!d || !Array.isArray(d.files) || !d.pieces) throw new Error('The engine answered something else than a torrent');
         detail = d; missing = false;
         if (tab === 'peers' || tab === 'overview') peerList = await app.peers(hash);
       } catch (e) { if (alive && (e as { status?: number }).status !== 0) missing = true; }
@@ -40,6 +41,7 @@
   const running = $derived(t ? t.state === 'DOWNLOADING' || (t.state === 'COMPLETED' && detail?.running) : false);
 
   const toggle = () => app.act(running ? 'Pause' : 'Resume', () => app.client.post(`/api/torrents/${id}/${running ? 'stop' : 'start'}`));
+  const move = (where: 'top' | 'up' | 'down' | 'bottom') => app.act('Queue', async () => { await app.client.post(`/api/torrents/${id}/queue`, { move: where }); await app.refresh(); });
   async function remove() {
     if (!confirm(`Remove “${title}” from the list? The files stay on disk.`)) return;
     if (await app.act('Remove', () => app.client.del(`/api/torrents/${id}`))) { app.toast('info', `Removed ${title}`); location.hash = back; }
@@ -117,7 +119,7 @@
             {#each peerList as p (p.address)}
               <tr><td class="mono"><span class="tname" title={p.address}>{p.address}</span></td><td><span class="tname">{p.client}</span></td><td class="mono" title="S seeder, C choking you, U unchoked, I interested">{flags(p)}</td>
                 <td class="num">{rate(p.downloadRate)}</td><td class="num">{rate(p.uploadRate)}</td><td><Chip tone={p.via === 'TCP' ? 'info' : 'warn'}>{p.via}</Chip></td>
-                <td><span class="row"><button class="btn small" aria-label={`Disconnect ${p.address}`} onclick={() => dropPeer(p.address)}>Drop</button><button class="btn small ghost" aria-label={`Ban ${p.address.replace(/:\d+$/, '')}`} onclick={() => banPeer(p.address)}>Ban</button></span></td></tr>
+                <td><span class="row"><button class="btn small" aria-label={`Drop ${p.address}`} onclick={() => dropPeer(p.address)}>Drop</button><button class="btn small ghost" aria-label={`Ban ${p.address.replace(/:\d+$/, '')}`} onclick={() => banPeer(p.address)}>Ban</button></span></td></tr>
             {:else}<tr><td colspan="7" class="muted">No peers connected right now.</td></tr>{/each}
           </tbody>
         </table>
@@ -140,7 +142,7 @@
     {:else}
       <div class="grid cols-2">
         <Panel title="Pieces">
-          {#snippet actions()}<span class="muted">{detail ? `${detail.pieces.completed} of ${detail.pieces.total} pieces` : ''}</span>{/snippet}
+          {#snippet actions()}<span class="muted">{detail ? `${detail.pieces?.completed ?? 0} of ${detail.pieces?.total ?? 0} pieces` : ''}</span>{/snippet}
           <PieceMap {cells} />
           <div class="row muted legend wrap"><span class="k-have">have</span><span class="k-get">downloading</span><span class="k-miss">missing</span></div>
         </Panel>
@@ -150,7 +152,8 @@
             <tr><td class="muted">Fingerprint</td><td class="mono"><span class="tname" title={id}>{id}</span></td></tr>
             <tr><td class="muted">Downloaded</td><td class="mono">{bytes(t?.downloaded ?? 0)} of {bytes(t?.size ?? 0)}</td></tr>
             <tr><td class="muted">Uploaded</td><td class="mono">{bytes(t?.uploaded ?? 0)}</td></tr>
-            <tr><td class="muted">Queue</td><td class="mono">#{t?.queuePosition ?? '—'}</td></tr>
+            <tr><td class="muted">Queue</td><td class="mono">#{t?.queuePosition ?? '—'}
+              <span class="row" role="group" aria-label="Move in the queue"><button class="btn small ghost" onclick={() => move('top')}>Top</button><button class="btn small ghost" onclick={() => move('up')}>Up</button><button class="btn small ghost" onclick={() => move('down')}>Down</button><button class="btn small ghost" onclick={() => move('bottom')}>Bottom</button></span></td></tr>
             <tr><td class="muted">Trackers</td><td class="mono">{detail ? `${detail.trackers.filter((x) => x.state === 'WORKING').length} of ${detail.trackers.length} working` : '—'}</td></tr>
           </tbody></table>
         </Panel>

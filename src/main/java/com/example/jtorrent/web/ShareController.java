@@ -112,6 +112,30 @@ public class ShareController {
   }
 
   /**
+   * Save the share's .torrent next to the files, for other BitTorrent clients (public shares only).
+   *
+   * @param id the share
+   * @param body {@code {"target": "/folder/in/an/allowed/root/name.torrent"}}; the folder must lie inside a shared root
+   * @return JSON envelope with the path written
+   */
+  public String export(String id, String body) {
+    Object target = JsonResponse.parse(body).get("target");
+    if (!(target instanceof String text) || text.isBlank()) {
+      throw new HttpStatusException(400, "\"target\" is required");
+    }
+    Path file = Path.of(text).toAbsolutePath().normalize();
+    Path folder = file.getParent();
+    if (folder == null) {
+      throw new HttpStatusException(400, "\"target\" needs a folder");
+    }
+    Path inside = allowed(folder.toString()).resolve(file.getFileName());
+    return guarded(() -> {
+      services.shares().exportTorrent(id.toLowerCase(java.util.Locale.ROOT), inside);
+      return JsonResponse.success(Map.of("path", inside.toString()));
+    });
+  }
+
+  /**
    * Stop serving a share and keep it.
    *
    * @param id the share

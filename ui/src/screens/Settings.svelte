@@ -2,6 +2,7 @@
   import Panel from '../lib/components/Panel.svelte';
   import Hero from '../lib/components/Hero.svelte';
   import ThemeCards from '../lib/components/ThemeCards.svelte';
+  import InstallHelp from '../lib/components/InstallHelp.svelte';
   import { fx } from '../lib/fx.svelte';
   import { app } from '../lib/store.svelte';
   import { ApiError } from '../lib/engine/client';
@@ -30,6 +31,12 @@
       if (e instanceof ApiError) { errors = e.fields; app.toast('error', e.message); }
     }
     busy = false;
+  }
+  let blocklistPath = $state('');
+  async function importBlocklist() {
+    if (!blocklistPath.trim()) { app.toast('error', 'Type the path of a blocklist file'); return; }
+    const res = await app.act('Import blocklist', () => app.client.post<{ entries: number; message: string }>('/api/blocklist', { path: blocklistPath.trim() }));
+    if (res) { app.toast('done', res.message || `${res.entries} entries`); blocklistPath = ''; }
   }
   const num = (k: string) => ({ value: String(form[k] ?? ''), oninput: (e: Event) => (form[k] = (e.currentTarget as HTMLInputElement).value) });
   const flip = (k: string) => (form[k] = !form[k]);
@@ -73,6 +80,9 @@
       {@render toggle('autoStart', 'Start on launch', 'resume what was running')}
       {@render toggle('seedAfterComplete', 'Keep seeding', 'after a download finishes')}
     </Panel>
+    <Panel title="Updates">
+      {@render toggle('checkForUpdates', 'Check for updates', 'the desktop app asks GitHub for a newer signed version when it starts; off until you turn it on')}
+    </Panel>
     <Panel title="Queue">
       {@render field('maxActiveDownloads', 'Active downloads', 'at once; the rest wait', 'width:110px')}
       {@render field('maxActiveSeeds', 'Active seeds', 'at once', 'width:110px')}
@@ -81,6 +91,15 @@
   </div>
 {/if}
 
+<Panel title="Blocklist">
+  <div class="field"><div><b>Import a blocklist</b><div class="hint">a text file of address ranges (PeerGuardian or one range per line); connections from them are refused</div></div>
+    <input class="input" aria-label="Blocklist file" placeholder="D:\lists\level1.txt" bind:value={blocklistPath} />
+    <button class="btn" onclick={importBlocklist}>Import</button></div>
+</Panel>
+
+<Panel title="Other computers">
+  <InstallHelp />
+</Panel>
 <Panel title="Appearance">
   <div class="field"><div><b>Effects</b><div class="hint">backdrop art, rain, petals, transitions. 0 turns every animation off; your system's reduced-motion setting does the same.</div></div>
     <div class="row"><input type="range" min="0" max="100" class="grow" value={fx.level} oninput={(e) => fx.set(Number(e.currentTarget.value))} aria-label="Effects level" /><output class="mono">{fx.reduced ? 'off (system)' : fx.level}</output></div></div>

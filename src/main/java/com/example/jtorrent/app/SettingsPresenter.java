@@ -21,7 +21,7 @@ public final class SettingsPresenter {
       String bootstrapNodes, String downloadDirectory, String stateDirectory, boolean autoStart,
       boolean seedAfterComplete, String logLevel, String logFile, String pieceTimeoutSeconds,
       String requestQueueSize, String streamPort, String encryption,
-      String maxActiveDownloads, String maxActiveSeeds, String maxActiveTorrents) {
+      String maxActiveDownloads, String maxActiveSeeds, String maxActiveTorrents, boolean checkForUpdates) {
   }
 
   /**
@@ -56,7 +56,7 @@ public final class SettingsPresenter {
         String.valueOf(c.getPieceTimeout() / 1000), String.valueOf(c.getRequestQueueSize()),
         String.valueOf(c.getStreamPort()), c.getEncryption().id(),
         String.valueOf(c.getMaxActiveDownloads()), String.valueOf(c.getMaxActiveSeeds()),
-        String.valueOf(c.getMaxActiveTorrents()));
+        String.valueOf(c.getMaxActiveTorrents()), c.isCheckForUpdates());
   }
 
   /**
@@ -92,6 +92,7 @@ public final class SettingsPresenter {
     updated.setStateDirectory(required(errors, "stateDirectory", "State directory", form.stateDirectory(),
         updated.getStateDirectory()));
     updated.setAutoStart(form.autoStart());
+    updated.setCheckForUpdates(form.checkForUpdates());
     updated.setSeedAfterComplete(form.seedAfterComplete());
     try {
       updated.setLogLevel(LoggingSettings.parseLevel(form.logLevel()).name());

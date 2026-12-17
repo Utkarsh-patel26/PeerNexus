@@ -42,6 +42,7 @@ class ConfigSettingsTest {
         c.setConnectionTimeoutMs(2500);
         c.setUpnpEnabled(true);
         c.setAutoStart(false);
+        c.setCheckForUpdates(true);
         c.setMaxCorruptPieces(5);
         c.setPeerTimeoutSeconds(75);
         c.setMaxActiveDownloads(2);

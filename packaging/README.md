@@ -38,6 +38,7 @@ Gatekeeper warn on first start.
   only offers "Move to Bin"). If macOS says the app is damaged, remove the download quarantine mark and open it again:
   `xattr -dr com.apple.quarantine /Applications/PeerNexus.app`
 * **Linux**: `sudo apt install ./peernexus_*.deb` (or `sudo dnf install ./peernexus-*.rpm`), or `chmod +x PeerNexus*.AppImage`
+  * The `.deb` pulls in `mpv` and `ffmpeg` (the player and the converter). Fedora's own repositories have neither, so the `.rpm` does not require them: downloading and sharing work without; to play while downloading enable [RPM Fusion](https://rpmfusion.org/Configuration) and run `sudo dnf install mpv ffmpeg`. (Found by the installer smoke test in a clean Fedora: a hard dependency made the package uninstallable there.)
   and run it. Nothing is signed there and nothing warns.
 
 ### Signing later (off now)

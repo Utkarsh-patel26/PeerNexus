@@ -31,9 +31,7 @@ public class PieceVerifier {
   /** Verifies piece by computing SHA-1 hash. */
   public boolean verifyPiece(int pieceIndex) throws IOException {
     int pieceLength = pieceManager.getPieceLength(pieceIndex);
-    byte[] pieceData = diskManager.readPiece(pieceIndex, pieceLength);
-
-    byte[] computedHash = computeSha1(pieceData);
+    byte[] computedHash = diskManager.pieceDigest(pieceIndex, pieceLength);
     byte[] expectedHash = getExpectedHash(pieceIndex);
 
     return Arrays.equals(computedHash, expectedHash);

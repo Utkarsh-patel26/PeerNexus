@@ -127,6 +127,34 @@ class ShareEndpointTest {
     }
 
     @Test
+    void aPublicSharesTorrentIsSavedInsideARootAndNotOverwritten() throws Exception {
+        String id = (String) data(call("POST", "/api/shares", json(allowed.resolve("a.txt")) + "}")).get("id");
+        java.nio.file.Path target = allowed.resolve("a.torrent");
+        String body = "{\"target\": \"" + target.toString().replace("\\", "\\\\") + "\"}";
+
+        assertThat(call("POST", "/api/shares/" + id + "/export", body).statusCode()).isEqualTo(200);
+        assertThat(Files.readAllBytes(target)).startsWith((byte) 'd'); // a bencoded dictionary
+        assertThat(call("POST", "/api/shares/" + id + "/export", body).statusCode()).isEqualTo(409);
+        java.nio.file.Path elsewhere = outside.resolve("a.torrent");
+        assertThat(call("POST", "/api/shares/" + id + "/export",
+                "{\"target\": \"" + elsewhere.toString().replace("\\", "\\\\") + "\"}").statusCode()).isEqualTo(403);
+        assertThat(elsewhere).doesNotExist();
+    }
+
+    @Test
+    void aPrivateSharesTorrentIsNotExported() throws Exception {
+        String id = (String) data(call("POST", "/api/shares", json(allowed.resolve("a.txt")) + ", \"private\": true}"))
+                .get("id");
+        java.nio.file.Path target = allowed.resolve("private.torrent");
+
+        HttpResponse<String> refused = call("POST", "/api/shares/" + id + "/export",
+                "{\"target\": \"" + target.toString().replace("\\", "\\\\") + "\"}");
+
+        assertThat(refused.statusCode()).isEqualTo(409);
+        assertThat(target).doesNotExist();
+    }
+
+    @Test
     void pauseResumeLimitsAndRemoveWorkAndUnknownIdsAre404() throws Exception {
         String id = (String) data(call("POST", "/api/shares", json(allowed.resolve("a.txt")) + "}")).get("id");
 

@@ -17,7 +17,7 @@
 {#if l}
   <div class="scrim" role="presentation">
     <div class="sheet incoming" role="dialog" aria-modal="true" aria-label="A link was opened">
-      <header class="sheet-head"><h2>A link was opened</h2><button class="btn small ghost" aria-label="Close" onclick={close}><Icon name="x" size={14} /></button></header>
+      <div class="sheet-head"><h2>A link was opened</h2><button class="btn small ghost" aria-label="Close" onclick={close}><Icon name="x" size={14} /></button></div>
       <dl class="facts">
         <dt>What</dt><dd><span class="chip info">{title}</span> {#if l.kind === 'peernexus'}{l.encrypted ? 'private, end-to-end encrypted' : 'public'}{/if}</dd>
         {#if l.kind === 'magnet'}

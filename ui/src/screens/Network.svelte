@@ -20,7 +20,7 @@
   const checks = $derived(n ? [
     { name: 'IPv4', ok: n.ipv4, detail: n.ipv4 ? 'Available.' : 'Not available on this connection.' },
     { name: 'IPv6', ok: n.ipv6, detail: n.ipv6 ? 'A global address is available; more peers can reach you.' : 'Not available. Not a problem.' },
-    { name: 'Public address', ok: n.publicAddresses.length > 0, detail: n.publicAddresses.length ? n.publicAddresses.join(', ') : 'Unknown: nobody could be asked.' },
+    { name: 'Public address', ok: (n.publicAddresses?.length ?? 0) > 0, detail: n.publicAddresses?.length ? n.publicAddresses?.join(', ') : 'Unknown: nobody could be asked.' },
     { name: 'Router (NAT)', ok: !['SYMMETRIC', 'UNKNOWN'].includes(n.nat), detail: n.natDescription },
     { name: 'Port mapping', ok: !!n.portMapping, detail: n.portMapping ? `Worked (${n.portMapping}).` : 'The router did not open a port.' },
     { name: 'Carrier-grade NAT', ok: !n.carrierGradeNat, detail: n.carrierGradeNat ? `Likely: ${n.carrierGradeReason ?? 'the provider shares one address'}.` : 'Not detected.' },
@@ -59,7 +59,7 @@
       </Panel>
       <Panel title="This node">
         <table class="kv"><tbody>
-          <tr><td class="muted">Addresses</td><td class="mono">{n.publicAddresses.join(', ') || '—'}</td></tr>
+          <tr><td class="muted">Addresses</td><td class="mono">{n.publicAddresses?.join(', ') || '—'}</td></tr>
           <tr><td class="muted">Connections</td><td class="mono">{app.stats?.totalPeers ?? 0}</td></tr>
           <tr><td class="muted">Transfer now</td><td class="mono">{rate(app.stats?.downloadRate ?? 0)} down · {rate(app.stats?.uploadRate ?? 0)} up</td></tr>
         </tbody></table>

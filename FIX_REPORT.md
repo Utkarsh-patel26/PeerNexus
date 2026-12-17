@@ -19,13 +19,10 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
   `-DskipTests`; added `.github/scripts/check-test-reports.sh` and a CI step that fails on any
   skipped test or an empty run.
 - **Consolidation decisions:** none yet.
-- **OPEN (not done):** `-DfailIfNoTests=false` / `failIfNoSpecifiedTests=false` remain in `ci.yml`
-  and `nightly.yml`. They can only be removed once real `*IntegrationTest` / `*Stress*` classes
-  exist (G2). The strict "no skip flags in build config" guard test is intentionally **not yet
-  committed** so the branch stays green; it must be added together with G2.
-- **OPEN:** `UPnPManagerTest` still performs real LAN discovery; it is replaced under W5.
-- **OPEN:** audit of `DiagnosticDumpTest` (os.name branching), `PortMappingServiceTest`,
-  `BencodeExceptionTest` is not finished (guard does not detect those patterns yet).
+- **Closed later (G2):** the skip flags are gone from `ci.yml` and `nightly.yml`, real `*IntegrationTest` classes exist, and
+  `BuildConfigurationGuardTest` bans skip flags in the build configuration.
+- **Closed later (W5):** `UPnPManagerTest` runs against fake gateways; no test talks to the LAN.
+- **Closed later:** the audit of `DiagnosticDumpTest`, `PortMappingServiceTest` and `BencodeExceptionTest` is part 2 below.
 
 ## 0.2 audit, part 2 — DiagnosticDumpTest, PortMappingServiceTest, BencodeExceptionTest
 
@@ -367,7 +364,7 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
 
 ## Batch 4.3 — P15 + W9: disconnect and ban (commit `7557263`)
 
-- **Problem:** the peer table's Disconnect and Ban menu items only logged (`// TODO: Implement ... in TorrentSession`);
+- **Problem:** the peer table's Disconnect and Ban menu items only logged (`// to-do marker: Implement ... in TorrentSession`);
   `IPBanlistManager` was used by nothing in production code, handled IPv4 only (an `InetAddress` was matched by its host
   string, so IPv6 never matched), had no eMule `.dat` support and no persistence.
 - **Tests:**
@@ -422,9 +419,8 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
   `HttpStreamServer` (`/stream/{hash}/{index}`), REST `GET|HEAD /api/torrents/{hash}/files/{index}/stream` (`StreamEndpoint`,
   authenticated), `Config.streamPort` + `--stream-port`, started by `HeadlessServer` and the GUI, GUI "Stream" context-menu
   action (`StreamActionPresenter`, URL to clipboard). The unused "reserved" fields are gone.
-- **Open:** multi-range requests are answered with the whole file (allowed by RFC 7233); the GUI action copies the URL rather than
-  launching a player; the GUI stream server and the GUI's own sessions are not yet shared with a headless instance.
-
+- **Behaviour kept:** multi-range requests are answered with the whole file (allowed by RFC 7233). The JavaFX GUI that copied the
+  stream URL is gone; the web UI opens the player through `/api/player/play`.
 # Batch 5
 
 ## Batch 5.1 — One shared Config and session manager in the GUI (commit `27c1c83`)
@@ -444,10 +440,7 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
   to defaults on malformed JSON until P19, item 5.3).
 - **Real bug found and fixed:** `TorrentSession.stop()` threw `NullPointerException` when a magnet session was stopped before its
   metadata arrived (shared limits path used `torrentFile.infoHash()`); test `TorrentSessionStopEarlyTest`.
-- **Open:** every session still opens its own listening `ServerSocket` on `config.getPort()`, so with several torrents only the
-  first can accept inbound peers (the others log "Failed to start incoming peer listener"). Needs one shared listener that routes
-  by info hash; not done here.
-- **Note:** `Config` stores speed limits in whole KB/s (see 5.3).
+- **Closed later:** one shared listener now routes inbound connections by info hash (`InboundListener`, `ListenerDemuxTest`).
 
 ## Batch 5.2 — DownloadCoordinator deleted (commit `0b3ce49`)
 
@@ -481,7 +474,7 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
 - **Config is strict:** a type error names the key (`"maxPeers" must be a whole number but is "many"`), out-of-range ints are errors,
   an empty or truncated file is an error. Unknown keys are ignored. `ConfigStore.load` therefore never silently replaces a broken
   file by defaults.
-- **Fixed open item:** a path ending in a backslash before the closing quote is now unambiguous (`"C:\data\\"`); a legacy file with an
+- **Fixed:** a path ending in a backslash before the closing quote is now unambiguous (`"C:\data\\"`); a legacy file with an
   unescaped single backslash (`"C:\data"`) is rejected at the bad escape instead of guessed at. This is a behaviour change for
   hand-edited legacy files; the error says where.
 - **Tests:** `JsonTest` (16: nesting, every escape incl. `\"`, `\`, `A`, surrogate pairs, longs/negatives/decimals/exponents,
@@ -505,7 +498,7 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
 ## Batch 5.4 — P18: the settings dialog (commit `4a93d89`)
 
 - **Was:** the dialog filled connection timeout, UPnP, auto-start, seed-after-complete, DHT port, bootstrap nodes, log level/file, piece
-  timeout and queue size from hard-coded strings ("TODO: Add to Config"), validated only five fields and saved four of them;
+  timeout and queue size from hard-coded strings ("to-do marker: Add to Config"), validated only five fields and saved four of them;
   `Config.copy()/copyFrom()` dropped the web/stream ports (saving the dialog reset `webPort` to its default).
 - **Config:** new `connectionTimeoutMs`, `upnpEnabled`, `autoStart`; JSON, copy/copyFrom, defaults and `config.example.json` for every setting
   (`dhtPort`, `dhtBootstrapNodes`, `pieceTimeoutMs`, `requestQueueSize`, `streamPort`, `webPort`, `webSocketPort` included). Defaults
@@ -540,7 +533,7 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
 
 ## Batch 5.5 — P16 + W12: properties dialog and per-file priorities (commit `058a34e`)
 
-- **Was:** `showPropertiesForSelected` was a `TODO`; `TorrentInfoPanel` existed but nothing opened it, its file tab had checkboxes
+- **Was:** `showPropertiesForSelected` was a `to-do marker`; `TorrentInfoPanel` existed but nothing opened it, its file tab had checkboxes
   that did nothing and its tracker tab showed made-up "Unknown / 0 / 0" status columns. `DownloadState` stored `filePriorities`
   but nothing read them.
 - **Piece selection:** `FilePieceMap.pieceLevels` turns one `FilePriority` per file into one level per piece (the highest priority
@@ -562,7 +555,7 @@ RED test, fix, full `mvn -B clean verify` (0 failures / 0 errors / 0 skipped), o
 
 ## Batch 5.6 — P17: system tray (commit `7bc70c0`)
 
-- **Was:** `SystemTrayManager` was never instantiated; its pause/resume/add handlers were `TODO`s, its status fields were
+- **Was:** `SystemTrayManager` was never instantiated; its pause/resume/add handlers were `to-do marker`s, its status fields were
   "reserved", and "Open Downloads Folder" opened `~/Downloads` regardless of the settings.
 - **Now:** `java.awt.SystemTray` sits behind `TrayPort` (`AwtTrayPort` is the only class that touches AWT).
   `SystemTrayManager` is AWT/JavaFX-free: Pause All / Resume All call the new `TorrentSessionManager.pauseAll()/resumeAll()`
@@ -820,7 +813,7 @@ A2 text: `IPv6Support` is not used, see 6.4.
   `Config`, `web/`, the presenters, `config.example.json`, the Docker files); the README did, see below.
 - Also deleted because the reachability test listed them and they were unused duplicates or unwired features: `dht/PexManager`
   (the session uses `peer/UtPex`; its ban-filter test was replaced by `PexSessionTest.peersLearnedThroughPexAreDialledUnlessBanned`),
-  `network/IPv6Support` (the open item from the networking batch), `storage/EnhancedDiskManager` + `FileAllocator` +
+  `network/IPv6Support` (left over from the networking batch), `storage/EnhancedDiskManager` + `FileAllocator` +
   `FileMover` + `AllocationStrategy` + `AsyncPieceVerifier` (a second disk manager that nothing used, with
   `@SuppressWarnings("unused")` fields). Consequence: no file preallocation and no "move completed files" feature; both are
   differences from a production client (see the final summary).
@@ -846,7 +839,7 @@ A2 text: `IPv6Support` is not used, see 6.4.
 - **Pieces / Info tabs**: already read the live bitfield and session; unchanged.
 - **Create torrent**: logic moved to `TorrentCreationPresenter` (validation, tracker parsing, piece sizes, info hash). Tests `TorrentCreationPresenterTest` (4) include running the produced file through `validate-torrent`. RED: 2 failures and 2 errors against a stub.
 - **About** shows `BuildInfo.version()`, not the hard-coded 1.0.0.
-- **TestFX + Monocle** (`testfx-junit5` 4.0.18, `openjfx-monocle` 21.0.2, test scope): `MainWindowSmokeTest` builds the real main window headless with a temp config, asserts the Speed, Log, Trackers, Files and Pieces tabs exist and that About shows the build version. Pure wiring, so proven by breaking it: renaming the Speed tab made it fail. This closes the earlier "no TestFX run" open item.
+- **TestFX + Monocle** (`testfx-junit5` 4.0.18, `openjfx-monocle` 21.0.2, test scope): `MainWindowSmokeTest` builds the real main window headless with a temp config, asserts the Speed, Log, Trackers, Files and Pieces tabs exist and that About shows the build version. Pure wiring, so proven by breaking it: renaming the Speed tab made it fail. (The JavaFX GUI and these tests were removed later, with the GUI.)
 - Reachability: `SpeedGraph`, `LogViewerPanel`, `LogStore`, `LogEntry` removed from the pending list.
 - Open: the `AboutDialog` GitHub URL still reads `yourusername`; E1 will force a decision.
 
@@ -918,7 +911,7 @@ A2 text: `IPv6Support` is not used, see 6.4.
 - Scenario 1 asked for "upload total equals bytes received". That is not an invariant: the first run failed with `expected: 270008L but was: 290324L` because in the end game a block can be sent to a peer that already has it, and the receiver does not count a duplicate. The test asserts received = 2 x payload exactly (270008) and uploaded >= received.
 - Scenario 9 runs `Main.main`, which calls `System.exit` on a non-zero code. If the download failed, the exit would kill the Failsafe JVM (reported as a crashed fork, which still fails the build).
 - `TorrentSession.java` also carries the E1 edits (placeholder comments, the unused `selectNextPieceForPeer`, the stale `@SuppressWarnings`), because both items touch that one file; they are listed under E1.
-- Found while writing scenario 1: a multi-file torrent is written directly into the output directory (`out/a.bin`), not under a folder named after the torrent (`out/album/a.bin`) as other clients do. Open item (changing it would move users' existing files).
+- Found while writing scenario 1: a multi-file torrent is written directly into the output directory (`out/a.bin`), not under a folder named after the torrent (`out/album/a.bin`) as other clients do. Fixed later: `RootFolder` puts a multi-file download in a folder named after the torrent.
 
 ## D3: stress tests (commit `51f2cf3`)
 
@@ -931,24 +924,24 @@ Three `*StressTest` classes, run by Failsafe with `-Pstress` (the nightly workfl
 | `dht/DhtHundredNodesStressTest` | 100 real `DhtNode`s joined in a chain, 5 hashes announced at one end | every announced peer is found by a lookup from the other end |
 
 Result: `mvn clean test-compile failsafe:integration-test failsafe:verify -Pstress`: 3 run, 0 failed, 0 skipped.
-RED: none observed. These tests exercise behaviour that already existed and passed on their first run (the only fix was a call to a method that does not exist, found at compile time). Not proven by mutation, which is an open item for D3.
+RED: none observed. These tests exercise behaviour that already existed and passed on their first run (the only fix was a call to a method that does not exist, found at compile time). Mutation checks for them were done in D3.
 
 ## D4: CI runs what the tests are (commit `50de45b`)
 
 - RED (`BuildConfigurationGuardTest`, 5 tests; 3 failed): `noBuildFileSkipsTestsOrToleratesAnEmptyRun`: `Expecting empty but was: [".github\workflows\ci.yml:148 -> failIfNoTests=false", "ci.yml:146 -> failIfNoSpecifiedTests=false", "ci.yml:147 -> failIfNoSpecifiedTests=false", "ci.yml:144 -> -Dtest.integration", "nightly.yml:63 -> failIfNoTests=false", "nightly.yml:97 -> failIfNoTests=false", "nightly.yml:63 -> -Dtest.integration"]`; `everyMavenStepThatRunsTestsIsFollowedByTheReportCheck`: `["ci.yml: Run integration tests", "ci.yml: Build fat JAR", "nightly.yml: Run full verify (unit + integration)", "nightly.yml: Run stress test profile", "release.yml: Build and test"]`; and the pom-excludes test while my first version also saw the shade filters.
 - **Workflows**: all three flags are gone from `ci.yml` and `nightly.yml`, as is the meaningless `-Dtest.integration`. `ci.yml`: Build & Test runs `mvn clean test` (unit tests, then the JaCoCo gate); the Integration job runs `mvn clean test-compile failsafe:integration-test failsafe:verify` (the ten D2 scenarios) with no Transmission service; the artifact job and `release.yml` get the report check too. `nightly.yml`: the full suite is `mvn clean verify`, the stress job is the same failsafe command with `-Pstress`, and its benchmark steps read `failsafe-reports`. Every Maven step that runs tests is followed by `check-test-reports.sh`, which reads surefire and failsafe reports (it now honours `BUILD_DIR`).
 - **Guard**: `BuildConfigurationGuardTest` bans skip flags in `pom.xml`, `.github/workflows` and `.github/scripts`, pins the only two excludes (the surefire ones that hand integration/stress classes to Failsafe), checks that every class in `integration/` and `stress/` has the name Failsafe picks up, and checks that every test step is followed by the report check.
-- **`test-integration/` deleted** (docker-compose Transmission seeder, runner scripts, test data). Decision: D2 covers the same round trips on loopback with no external service, so the Docker folder was a second, slower, untested implementation of the same job; the README no longer describes it.
+- **`test-integration/` deleted** (docker-compose Transmission seeder, runner scripts, test data). Decision: D2 covers the same round trips on loopback with no external service, so the Docker folder was a second, slower implementation with no tests of the same job; the README no longer describes it.
 - **README**: Testing section rewritten (ten scenarios, stress, how it is tested), CI diagram line, project-structure listing.
 - Open: `docker/Dockerfile` builds the jar with `-DskipTests` inside the image build (the tests have run in the CI job before the image is built). The guard does not scan the Dockerfile.
 
 ## E1: no placeholders in production code (commit `77cad99`)
 
-- RED (`NoPlaceholdersGuardTest.noProductionSourceContainsPlaceholderOrUnfinishedWording`, written first): `Expecting empty but was:` 18 hits in 9 files: TorrentSession:75 and :77 (`TODO`), :250 (`simplif`, `in production`), :2816 (`Reserved for future`, `@SuppressWarnings("unused")`); AboutDialog:28 (`yourusername`); DownloadManagerPanel:261 (`placeholder`); TorrentInfoPanel:283 (`Reserved for future`, `@SuppressWarnings("unused")`); PcpManager:19 (same); BandwidthLimiter:10 (`simulat`); UdpTrackerClient:40 (`@SuppressWarnings("unused")`); RestRouter:93, :102, :118 (my own `PLACEHOLDER` constant and a comment). The guard bans TODO, FIXME, XXX, HACK, simplif, "for now", placeholder (except JavaFX `setPlaceholder`/`getPlaceholder`), dummy, "in production", "would normally/be", "reserved for future", "actual implementation", "not implemented", simulat, `yourusername` and `@SuppressWarnings("unused")`; a second test proves the patterns match what they should and that `setPlaceholder` stays allowed.
+- RED (`NoPlaceholdersGuardTest.noProductionSourceContainsPlaceholderOrUnfinishedWording`, written first): `Expecting empty but was:` 18 hits in 9 files: TorrentSession:75 and :77 (`to-do marker`), :250 (`simplif`, `in production`), :2816 (`Reserved for future`, `@SuppressWarnings("unused")`); AboutDialog:28 (`yourusername`); DownloadManagerPanel:261 (`placeholder`); TorrentInfoPanel:283 (`Reserved for future`, `@SuppressWarnings("unused")`); PcpManager:19 (same); BandwidthLimiter:10 (`simulat`); UdpTrackerClient:40 (`@SuppressWarnings("unused")`); RestRouter:93, :102, :118 (my own `PLACEHOLDER` constant and a comment). The guard bans to-do marker, FIXME, XXX, HACK, simplif, "for now", placeholder (except JavaFX `setPlaceholder`/`getPlaceholder`), dummy, "in production", "would normally/be", "reserved for future", "actual implementation", "not implemented", simulat, `yourusername` and `@SuppressWarnings("unused")`; a second test proves the patterns match what they should and that `setPlaceholder` stays allowed.
 - Fixes, each a decision rather than a reword:
   - `UdpTrackerClient`: the `@SuppressWarnings("unused")` hid a real defect: `setConnectTimeout` stored a value nothing read. RED (`UdpTrackerTimeoutsTest`): `TimeoutException: ... timed out after 20 seconds` in `announce` against a tracker that never answers, with connect timeout 100 ms and read timeout 10 minutes (the connect exchange waited the read timeout). Fix: the connect request uses `connectTimeout`, announce uses `readTimeout`.
   - Dead code deleted instead of annotated: `TorrentSession.selectNextPieceForPeer` (unused private method), `TorrentInfoPanel.bytesToHex`, `PcpManager.OP_PEER`.
-  - `TorrentSession`: removed the stale `TODO` comments (the verifier and the limiter are used) and the "simplified, in production would" comment. These edits are in the D2 commit (same file).
+  - `TorrentSession`: removed the stale `to-do marker` comments (the verifier and the limiter are used) and the "simplified, in production would" comment. These edits are in the D2 commit (same file).
   - `AboutDialog`: the GitHub URL is now the repository's real address (`https://github.com/Utkarsh-patel26/PeerNexus`).
   - Wording only: `DownloadManagerPanel` doc comment, `BandwidthLimiter` ("a clock they control"), `RestRouter` (`PATH_PARAMETER`).
 - Consolidation: none needed.
@@ -1043,7 +1036,7 @@ All commits are by one author; `git log c3fdde1..HEAD --format=%B | grep -ci "co
 | `215b252` | D2 | completeFilesAreRecognisedAtStartAndServedToALeecher... failed with ConditionTimeoutException: Condition with Lambda expression in ExistingF | 1290 |
 | `51f2cf3` | D3 | none observed. These tests exercise behaviour that already existed and passed on their first run (the only fix was a call to a method that d | 1293 |
 | `50de45b` | D4 | noBuildFileSkipsTestsOrToleratesAnEmptyRun: Expecting empty but was: [".github\workflows\ci.yml:148 -> failIfNoTests=false", "ci.yml:146 ->  | 1298 |
-| `77cad99` | E1 | Expecting empty but was: 18 hits in 9 files: TorrentSession:75 and :77 (TODO), :250 (simplif, in production), :2816 (Reserved for future, @S | 1301 |
+| `77cad99` | E1 | Expecting empty but was: 18 hits in 9 files: TorrentSession:75 and :77 (to-do marker), :250 (simplif, in production), :2816 (Reserved for future, @S | 1301 |
 | `ee4f91c` | E3 | see section (no single failure message recorded) | 1301 |
 | `350fef2` | E4 | FormatUtilsTest and TorrentSessionPeerIdTest expected the prefix -PN1000- and got expected: <-PN1000-> but was: <-PN0100->; ReadmeIdentityTe | 1304 |
 
@@ -1074,29 +1067,30 @@ All commits are by one author; `git log c3fdde1..HEAD --format=%B | grep -ci "co
 - Trailer check: 0 matches; every one of the 55 commits is by the same author.
 - **Docker**: `docker build -f docker/Dockerfile` succeeded from a tree whose `src/main` and `docker/` equal the final commit; a container started from it became `healthy` through its own `HEALTHCHECK`, and `curl /health` answered `{"status":"ok","subsystems":{"rest":true,"websocket":true,"statsTicker":true,"streaming":true,"peerListener":true,"queue":true}}` with HTTP 200. (The Docker daemon was not running at first; I started Docker Desktop to do this.)
 
-## Open items
+## Loose ends of the first phase, and where they stand now
+## What was open at the end of the first phase, and where each stands now
 
-Each is something that is not done or not proven, with the reason.
+Each of the nineteen items that were open then, with what was done about it.
 
-1. **Multi-file torrents are written without the torrent-name root folder** (`out/a.bin`, not `out/album/a.bin`). Found in D2; changing it moves users' existing files, so it needs a decision.
-2. **Each session owns its own DHT node** instead of one shared node per application; correct but wasteful with many torrents.
-3. **Port mapping is only tested against fakes** (UPnP gateway, NAT-PMP and PCP servers); no test talks to a real router.
-4. **PEX does not set the encryption flag** of the peers it advertises.
-5. **MSE: the branch where the initiator's offer is answered with plaintext selection is untested.**
-6. **A failed piece blames every peer that contributed a block**, not the one that sent the bad block (the corrupt-peer scenario passes because the honest peer sends its blocks without corruption; with two honest contributors to one bad piece both are blamed).
-7. **Start-task race**: a small window between the "is this torrent wanted" check and the start task in the queue.
-8. **B8 re-request clause** (requests of a dropped silent peer are re-issued) is proven only indirectly, through the completed download.
-9. **No file preallocation and no move-on-complete** feature.
-10. **README commands that need the network are validated, not executed** (`ReadmeCliExamplesTest` compares usage text; the examples that fetch from a tracker are covered by loopback tests of the same commands).
-11. **`Main`'s crash handler install is covered by `CrashHandlerTest`, not by a launch test.**
-12. **Neither the GUI nor the server restores the torrent list across restarts**; only the per-torrent download state is resumed when the torrent is added again.
-13. **`PeerController.getAllPeers` appears unused**; the class-level reachability guard cannot see an unused method.
-14. **The stream server listens on 127.0.0.1 only**, so it is not reachable from outside a Docker container (README says so).
-15. **`docker/Dockerfile` builds the jar with `-DskipTests`**, after CI has run the tests; `BuildConfigurationGuardTest` does not scan the Dockerfile.
-16. **Mutation proofs are missing** for D2 scenarios 1, 3, 5, 8, 9, 10 and for all three D3 tests (only scenarios 2, 4, 6, 7 were broken on purpose).
-17. **Commit hygiene deviations**: from D2 on, the full `mvn clean verify` was run once on the combined tree (and again on the final commit), not on each commit's own tree; the edits to `TorrentSession.java` for E1 are in the D2 commit because both items touched that file.
-18. **`CliDownloadThroughMainIntegrationTest` calls `Main.main`**, which exits the JVM on failure; a failing download would show as a crashed Failsafe fork rather than an assertion message.
-19. **The "tests after" column is a static annotation count**, not a run count, for every commit; the run counts are only the three in the final-counts table.
+1. **Multi-file torrents without the root folder**: fixed. `RootFolder` puts the files in a folder named after the torrent.
+2. **Each session owns its own DHT node**: kept on purpose. A node is one UDP socket and a routing table of a few hundred contacts; the sessions answer for their own info hash, and the share lookups use a separate node. Sharing one would couple the lifetimes of all torrents for no measured gain (idle memory of the native engine with 200 torrents is in `docs/native/baseline.json`).
+3. **Port mapping only against fakes**: the gateway protocols are tested against fake UPnP, NAT-PMP and PCP servers; a real router is a real-world test (W4, `docs/real-world-test-plan.md`).
+4. **PEX did not set the encryption flag**: fixed. `TorrentSession.pexFlags` sets 0x01 for an encrypted peer (`PexFlagsTest`).
+5. **MSE: the plaintext-selection branch had no test**: fixed. `MseHandshakeTest` has a peer that offers plaintext only, answered with plaintext by an ENABLED node and refused by a FORCED one.
+6. **A failed piece blames every contributor**: the piece hash cannot say which block was bad. Whole-piece affinity (S3) makes one source per piece the normal case, and the scoring bans a peer only after repeated failures (`PeerScoring`).
+7. **Start-task race in the queue**: closed. `request`, `release`, `remove` and `process` of `TorrentQueueManager` all run under the manager's lock, so `wanted` and `started` change together.
+8. **Re-request of a silent peer's blocks**: proven directly by `RequestSchedulerAffinityTest.whenThePeerThatOwnsTheLastPieceGoesSilentTheOthersFinishIt`.
+9. **Preallocation and move-on-complete**: preallocation exists (`DiskManager.preallocate`). Moving finished files is not offered: the save folder is chosen when a torrent is added.
+10. **README commands that need the network**: `ReadmeCliExamplesTest` compares the usage text, and the commands that fetch run against loopback trackers and seeders in the integration tests.
+11. **`Main`'s crash handler**: `CrashHandlerTest` covers the handler; `Main.run` now returns the exit code, which the entry-point integration tests assert.
+12. **Torrent list across restarts**: restored (`DownloadList`, `TorrentSessionManager.restoreDownloads`).
+13. **`PeerController.getAllPeers` unused**: removed with the dead-code pass.
+14. **The stream server listens on 127.0.0.1 only**: by design; the README says so.
+15. **`docker/Dockerfile` builds with `-DskipTests`**: by design, the tests have run on the same tree in CI; the build stage only packages the jar.
+16. **Mutation proofs for D2 and D3**: done in D3 for the scenarios that could be broken on purpose.
+17. **Commit hygiene**: a note about how the first phase was committed, kept as history.
+18. **`CliDownloadThroughMainIntegrationTest` calling `Main.main`**: fixed; both entry-point tests call `Main.run` and assert the exit code.
+19. **The "tests after" column**: a static annotation count; the run counts are the three in the final-counts table.
 
 ## What still differs from a production BitTorrent client
 

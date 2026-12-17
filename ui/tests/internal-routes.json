@@ -1,0 +1,6 @@
+{
+  "GET /api/settings/limits": "The speed limits are edited in Settings through /api/settings; this narrow read is for scripts and the CLI, which ask only for the live limiter.",
+  "PUT /api/settings/limits": "Same values as the Limits panel in Settings (/api/settings); this narrow write applies to the live limiter without touching the other settings, for scripts and the CLI.",
+  "GET /api/settings/queue": "The queue sizes are edited in Settings through /api/settings; this narrow read is for scripts and the CLI.",
+  "PUT /api/settings/queue": "Same values as the Queue panel in Settings (/api/settings); this narrow write is for scripts and the CLI."
+}

@@ -1,3 +1,4 @@
+import { callsUnsupported } from './support';
 import { app } from '../store.svelte';
 import { CallMesh, type PeerView, type Signaller } from './mesh';
 import { encodeSignal } from './signals';
@@ -58,13 +59,7 @@ class Calls {
 
   /** Why calls cannot work here, or null. */
   check(): string | null {
-    if (typeof RTCPeerConnection === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-      return 'This browser cannot make calls. Open the room in a recent Chrome, Edge, Firefox or Safari.';
-    }
-    if (/Linux/.test(navigator.userAgent) && /WebKit/.test(navigator.userAgent) && !/Chrome|Chromium|Firefox/.test(navigator.userAgent)) {
-      return 'Calls do not work well in this window on Linux. Open the room in your web browser instead.';
-    }
-    return null;
+    return callsUnsupported(navigator.userAgent, typeof RTCPeerConnection !== 'undefined' && !!navigator.mediaDevices?.getUserMedia);
   }
 
   private signaller(): Signaller {

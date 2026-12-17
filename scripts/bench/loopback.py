@@ -274,7 +274,12 @@ def main():
         rows = [r for r in results if r["client"] == name and r["ok"]]
         if rows:
             summary[name] = {k: round(statistics.median(r[k] for r in rows), 2) for k in ("seconds", "mb_per_s", "cpu_s", "system_s", "cpu_s_per_gb", "cpu_pct", "peak_mb")}
-    print(json.dumps({"size_mb": args.size_mb, "seeders": args.seeders, "median": summary}, indent=2))
+    cpu = ""
+    try:
+        cpu = next((l.split(":", 1)[1].strip() for l in open("/proc/cpuinfo") if l.startswith("model name")), "")
+    except OSError:
+        pass
+    print(json.dumps({"cpu": cpu, "size_mb": args.size_mb, "seeders": args.seeders, "median": summary}, indent=2))
     with open(args.out, "w") as f:
         json.dump({"size_mb": args.size_mb, "seeders": args.seeders, "runs": results, "median": summary}, f, indent=2)
     shutil.rmtree(work, ignore_errors=True)

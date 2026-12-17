@@ -4,7 +4,7 @@
 // Needs PEERNEXUS_JAR and a built dist/. PARTICIPANTS (3 or 4, default 3). With TURN_ONLY=1 every browser is limited to
 // relayed candidates and the room's relay is given a TURN server (E2E_TURN_URL, E2E_TURN_SECRET): see docs/bench.
 import { spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, openSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
@@ -33,9 +33,9 @@ const daemons = NAMES.map((name, i) => {
   mkdirSync(join(dir, 'state'), { recursive: true }); mkdirSync(join(dir, 'dl'));
   const config = join(dir, 'config.json');
   writeFileSync(config, JSON.stringify({ port: port + 5, listenAddress: '127.0.0.1', stateDirectory: join(dir, 'state'), downloadDirectory: join(dir, 'dl'), dhtEnabled: false, upnpEnabled: false, autoStart: false, streamPort: port + 2, sharedRoots: [dir], relays: [`ws://127.0.0.1:${BASE + 92}`] }));
-  const p = spawn('java', ['-jar', jar, 'serve', '--config', config, '--port', String(port), '--ws-port', String(port + 1), '--bind', '127.0.0.1', '--password', PASSWORD, '--ui-dir', join(root, 'dist')], { stdio: 'ignore' });
+  const p = spawn('java', ['-jar', jar, 'serve', '--config', config, '--port', String(port), '--ws-port', String(port + 1), '--bind', '127.0.0.1', '--password', PASSWORD, '--ui-dir', join(root, 'dist')], { stdio: ['ignore', openSync(join(dir, 'daemon.log'), 'a'), openSync(join(dir, 'daemon.log'), 'a')] });
   procs.push(p);
-  return { name, port, ws: port + 1, auth: 'Basic ' + Buffer.from(`admin:${PASSWORD}`).toString('base64') };
+  return { name, dir, port, ws: port + 1, auth: 'Basic ' + Buffer.from(`admin:${PASSWORD}`).toString('base64') };
 });
 
 async function api(d, method, path, body) {
@@ -46,7 +46,7 @@ async function api(d, method, path, body) {
 }
 async function waitUntil(test, ms = 15000) { const end = Date.now() + ms; while (Date.now() < end) { if (await test()) return true; await sleep(300); } return false; }
 async function waitRelay() { for (let i = 0; i < 120; i++) { try { if ((await fetch(`http://127.0.0.1:${BASE + 91}/healthz`)).status === 200) return true; } catch { /* not yet */ } await sleep(500); } return false; }
-async function waitUp(d) { for (let i = 0; i < 120; i++) { try { if ((await fetch(`http://127.0.0.1:${d.port}/health`)).status === 200) return true; } catch { /* not yet */ } await sleep(500); } return false; }
+async function waitUp(d) { for (let i = 0; i < 120; i++) { try { if ((await fetch(`http://127.0.0.1:${d.port}/health`)).status === 200) return true; } catch { /* not yet */ } await sleep(500); } try { console.error(`--- ${d.name}'s daemon.log (last 40 lines)\n` + readFileSync(join(d.dir, 'daemon.log'), 'utf8').split('\n').slice(-40).join('\n')); } catch { /* no log */ } return false; }
 
 let browser;
 try {
@@ -198,7 +198,8 @@ try {
   failed++; console.log('FAIL ' + (e.stack ?? e));
 } finally {
   await browser?.close().catch(() => {});
-  for (const p of procs) p.kill();
+  // wait until they are really gone: the next run (4 people after 3) uses the same ports
+  await Promise.all(procs.map((p) => new Promise((done) => { if (p.exitCode !== null || p.signalCode) return done(); p.once('exit', done); p.kill(); setTimeout(done, 10000); })));
 }
 console.log(failed ? `${failed} check(s) failed` : 'all checks passed');
 process.exit(failed ? 1 : 0);
