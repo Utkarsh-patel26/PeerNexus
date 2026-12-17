@@ -127,7 +127,8 @@ public class RoomController {
    * What the host does about the people in the room.
    *
    * @param id the room's id
-   * @param body {@code {"action": "mute" | "remove", "nodeId": "..."}} or {@code {"action": "lock" | "unlock"}}
+   * @param body {@code {"action": "mute" | "remove" | "allow-control" | "revoke-control", "nodeId": "..."}} or
+   *     {@code {"action": "lock" | "unlock"}}; allow-control lets that person play, pause, seek and change the speed
    * @return JSON envelope
    */
   public String moderate(String id, String body) {
@@ -135,7 +136,7 @@ public class RoomController {
     String action = text(request, "action");
     String nodeId = text(request, "nodeId");
     if (action == null) {
-      throw new HttpStatusException(400, "\"action\" is required: mute, remove, lock or unlock");
+      throw new HttpStatusException(400, "\"action\" is required: mute, remove, allow-control, revoke-control, lock or unlock");
     }
     RoomService rooms = services.rooms();
     return guarded(() -> {
@@ -150,9 +151,17 @@ public class RoomController {
             rooms.remove(id, nodeId);
           }
         }
+        case "allow-control", "revoke-control" -> {
+          if (nodeId == null) {
+            throw new HttpStatusException(400, "\"nodeId\" is required");
+          }
+          services.watchParties().party(id)
+              .allowControl(com.example.jtorrent.util.Base32.decode(nodeId), action.equals("allow-control"));
+        }
         case "lock" -> rooms.setLocked(id, true);
         case "unlock" -> rooms.setLocked(id, false);
-        default -> throw new HttpStatusException(400, "\"action\" must be mute, remove, lock or unlock");
+        default -> throw new HttpStatusException(400,
+            "\"action\" must be mute, remove, allow-control, revoke-control, lock or unlock");
       }
       return JsonResponse.success(Map.of("done", action));
     });
