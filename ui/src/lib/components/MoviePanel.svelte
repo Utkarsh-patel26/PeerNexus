@@ -67,13 +67,14 @@
         <p class="muted" style="margin:0">Send a video from this computer to everyone in the call, each in the size that suits their connection. Everyone else watches the stream or plays their own copy.</p>
         <div class="field-row"><label for="mp">Video file</label><input id="mp" class="input" data-testid="movie-path" bind:value={path} placeholder="a video inside your downloads or shared folders" /></div>
         <button class="btn primary" data-testid="movie-share" disabled={!path.trim() || !calls.inCall} onclick={() => hostMovie.share(room.id, path.trim())}><Icon name="play" size={14} /> Send to the room</button>
+        <button class="btn" data-testid="screen-share" disabled={!calls.inCall} onclick={() => hostMovie.shareScreen(room.id)}>Share a screen or window</button>
         {#if !calls.inCall}<p class="muted" style="margin:0">Join the call first.</p>{/if}
       {:else}
         <div class="row spread wrap"><span class="tname grow" data-testid="movie-title">{hostMovie.title}</span>{#if hostMovie.transcoded}<span class="muted">made playable by FFmpeg</span>{/if}</div>
         <div class="stage"><div bind:this={hostSlot}></div>{#if hostMovie.cue}<div class="cue" data-testid="host-cue">{hostMovie.cue}</div>{/if}</div>
         <div class="row wrap">
-          {#if hostMovie.transcoded}<input class="input" aria-label="Jump to" placeholder="m:ss" bind:value={jump} /><button class="btn" onclick={() => { const s = seconds(jump); if (!Number.isNaN(s)) void hostMovie.jump(s); }}>Jump</button>{/if}
-          <input class="input" aria-label="Subtitle file" data-testid="subs-path" placeholder="a .srt or .vtt file in your folders" bind:value={subsPath} /><button class="btn" data-testid="subs-use" disabled={!subsPath.trim()} onclick={() => hostMovie.setSubtitles(subsPath.trim())}>Use subtitles</button>
+          {#if hostMovie.transcoded && !hostMovie.screen}<input class="input" aria-label="Jump to" placeholder="m:ss" bind:value={jump} /><button class="btn" onclick={() => { const s = seconds(jump); if (!Number.isNaN(s)) void hostMovie.jump(s); }}>Jump</button>{/if}
+          {#if !hostMovie.screen}<input class="input" aria-label="Subtitle file" data-testid="subs-path" placeholder="a .srt or .vtt file in your folders" bind:value={subsPath} /><button class="btn" data-testid="subs-use" disabled={!subsPath.trim()} onclick={() => hostMovie.setSubtitles(subsPath.trim())}>Use subtitles</button>{/if}
           <button class="btn" data-testid="movie-stop" onclick={() => hostMovie.stop()}>Stop sending</button>
         </div>
       {/if}

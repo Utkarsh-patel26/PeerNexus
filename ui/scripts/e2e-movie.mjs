@@ -76,7 +76,7 @@ try {
   const guest = await api(daemons[1], 'POST', `/api/rooms/${room.id}/movie`, { path: mp4 }).then(() => 'accepted', (e) => e.message);
   check(/host/.test(guest), `a guest cannot share ("${guest}")`);
 
-  const args = [...(process.env.BROWSER_LOG ? ['--enable-logging=stderr', '--v=0'] : []), '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required'];
+  const args = [...(process.env.BROWSER_LOG ? ['--enable-logging=stderr', '--v=0'] : []), '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--auto-select-desktop-capture-source=Entire screen', '--autoplay-policy=no-user-gesture-required'];
   browser = await chromium.launch({ channel: process.env.E2E_CHANNEL ?? 'msedge', headless: true, args }).catch(() => chromium.launch({ channel: 'chrome', headless: true, args }));
   const pages = [];
   for (const d of daemons) {
@@ -174,6 +174,14 @@ try {
   check(await until(async () => (await Promise.all(pages.map(async (p) => (await mode(p)) === 'mesh:3'))).every(Boolean), 60000), 'and the call goes back to direct connections');
 
   }
+  // a screen (here the fake one of the test browser) shared by the host: the others watch it as they watch a movie
+  await pages[0].getByTestId('screen-share').click();
+  check(await until(async () => (await Promise.all(pages.slice(1).map((p) => p.getByTestId('movie-title').innerText().catch(() => '')))).every((t) => t === 'Screen share'), 40000), 'the others are told a screen is being shared');
+  check(await until(async () => (await live(pages[1], '[data-testid=movie-view]')) && (await live(pages[2], '[data-testid=movie-view]')), 60000), 'both viewers see the shared screen');
+  check(await pages[0].getByTestId('subs-use').count() === 0, 'a shared screen has no subtitle or jump controls');
+  await pages[0].getByTestId('movie-stop').click();
+  check(await until(async () => (await Promise.all(pages.slice(1).map((p) => p.getByTestId('movie-view').count()))).every((n) => n === 0), 20000), 'when the host stops sharing, the pictures go');
+
   // a file the browser cannot play: FFmpeg makes it playable
   await pages[0].getByTestId('movie-path').fill(mkv);
   await pages[0].getByTestId('movie-share').click();
