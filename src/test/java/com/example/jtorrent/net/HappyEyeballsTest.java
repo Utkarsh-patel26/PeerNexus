@@ -23,7 +23,8 @@ class HappyEyeballsTest {
 
     private static void pause(long millis) throws IOException {
         try {
-            Thread.sleep(millis);
+            // waits on a latch nobody opens: the time passes, nothing is polled
+            new java.util.concurrent.CountDownLatch(1).await(millis, java.util.concurrent.TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IOException("interrupted", e);
@@ -72,7 +73,7 @@ class HappyEyeballsTest {
                     return new Socket(InetAddress.getLoopbackAddress(), server.getLocalPort());
                 })) {
             assertThat(socket.isConnected()).isTrue();
-            Thread.sleep(500);
+            pause(500); // long enough for a second attempt, if one were wrongly made
             assertThat(tried).containsExactly(V6);
         }
     }

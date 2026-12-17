@@ -386,7 +386,7 @@ public class RequestScheduler {
         // verified, shared and streamed) instead of every request opening a new piece. Only pieces that still have a
         // block nobody was asked for are looked at: one whose blocks are all requested leaves this set until a request
         // for it is dropped, so the cost of a choice does not grow with the number of pieces in flight.
-        // With affinity, a piece that another peer is on is left to it for now (second pass, below).
+        // With affinity, a piece that another peer is on is left to it in the first pass and shared in the second one, below.
         BlockInfo taken = firstBlockOfStartedPiece(peerBitfield, peerAddress, !affinity);
         if (taken != null) {
             return taken;

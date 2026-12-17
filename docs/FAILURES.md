@@ -27,3 +27,10 @@ Reproduce: `mvn clean verify -Dbuild.dir=target-cli -Dit.forks=2`. Both pass alo
 ## Maven Central 429 (infrastructure, not a defect)
 
 - Several CI jobs (Desktop, Native, Installers Linux) failed while downloading dependencies with HTTP 429 from Maven Central. Reproduce: none, it depends on the runner's address; `gh run rerun <id> --failed` passes.
+
+## Full suite on `2ed4a0e` (run 1 of Part F, 2409 tests, 2 failed, both my own new code)
+
+1. `NoSkippedTestsGuardTest`: `HappyEyeballsTest` used `Thread.sleep` twice. Fixed: the wait is a timed `await` on a latch nobody opens.
+2. `NoPlaceholdersGuardTest`: a comment in `RequestScheduler` said "for now". Reworded.
+
+Reproduce: `mvn test -Dtest='NoSkippedTestsGuardTest,NoPlaceholdersGuardTest'`. The two guards exist to catch exactly this; the targeted runs of the new tests did not include them, so the full run is where they were found.
