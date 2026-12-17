@@ -34,3 +34,9 @@ Reproduce: `mvn clean verify -Dbuild.dir=target-cli -Dit.forks=2`. Both pass alo
 2. `NoPlaceholdersGuardTest`: a comment in `RequestScheduler` said "for now". Reworded.
 
 Reproduce: `mvn test -Dtest='NoSkippedTestsGuardTest,NoPlaceholdersGuardTest'`. The two guards exist to catch exactly this; the targeted runs of the new tests did not include them, so the full run is where they were found.
+
+## Full suite run 2 of Part F (2409 tests, 1 error): `PunchServiceTest.aUdpPunchOverTheRelayYieldsAUtpConnectionThatCarriesBytesBothWays`
+
+- Seen once: timeout after 60 s with the test thread in `InputStream.readNBytes` (`PunchServiceTest.java:82`), the bytes written on the initiator's uTP socket never arrived on the acceptor's. The punch itself had succeeded (both sockets were returned).
+- Not reproduced: passes in run 1 of the same tree, 3 isolated runs, and 4 isolated runs with six busy-loop processes on the machine (`mvn test -Dtest=PunchServiceTest`). It touches neither the code of this branch's changes (the relay dial with happy eyeballs is not on this path: the test uses loopback UDP) nor a shared port.
+- Open: a uTP data packet sent right after the connection is accepted should be retransmitted after the first RTO (1 s, `UtpConnection.INITIAL_RTO_MICROS`) and arrive; 60 s without it means either the acceptor's connection dropped the packet and the retransmission timer did not fire, or a timer thread was stalled. Next step if it returns: run with `UtpConnection` state logging on the failing run. Not marked as fixed, and the 60 s limit was not raised.
