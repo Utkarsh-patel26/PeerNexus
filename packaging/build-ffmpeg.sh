@@ -106,7 +106,7 @@ if ! "$ffdir/configure" --prefix="$work/ffinstall" --pkg-config-flags=--static \
   --disable-everything --disable-autodetect --disable-doc --disable-debug --disable-network --disable-ffplay --disable-ffprobe \
   --enable-ffmpeg --enable-avfilter --enable-swscale --enable-swresample \
   --enable-protocol=file,pipe --enable-demuxer="$demuxers" --enable-decoder="$decoders" --enable-parser="$parsers" \
-  --enable-bsf="$bsfs" --enable-muxer=mp4,null --enable-encoder=aac --enable-filter="$filters" \
+  --enable-bsf="$bsfs" --enable-muxer=mp4,null --enable-encoder=aac,wrapped_avframe,pcm_s16le --enable-filter="$filters" \
   ${ldflags[@]+"${ldflags[@]}"} ${configure_extra[@]+"${configure_extra[@]}"}; then
   tail -80 ffbuild/config.log >&2
   exit 1
