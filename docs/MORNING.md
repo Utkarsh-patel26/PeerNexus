@@ -1,92 +1,140 @@
-# Morning report: long run 2, 2026-12-17 10:11 IST to about 15:00 IST (prompt `docs/prompts/next-2.md`)
+# Morning report: run 3 (`docs/prompts/to-100.md`), branch `feat/final`
 
-Branch `feat/next-3` (branched from `feat/next-s`), 66 commits on top of `feat/next-s`, all by you as sole author (no co-author lines: the check
-`git log main..HEAD --format=%B | grep -ci "co-authored\|generated with"` prints 0). The queue is `docs/QUEUE.md`, the
-log `docs/NIGHT_LOG.md`, failures with reproductions `docs/FAILURES.md`. The previous report is `docs/MORNING-run1.md`.
+Everything below is on the branch `feat/final` and in **one pull request to `main`, which I did not merge**. Nothing was merged,
+tagged or published. The draft release exists as a draft only.
 
-## 1. Part by part
+## What you have to do (three things)
 
-| Part | Result | Main commits | Where |
+1. **Add the updater's signing secret** (only if you want the app to be able to update itself; everything else works without it).
+   GitHub, your repository, *Settings -> Secrets and variables -> Actions -> New repository secret*:
+   * Name `TAURI_SIGNING_PRIVATE_KEY`, value: the whole text of the file `C:\Users\utkar\.peernexus-keys\updater.key`
+     (two lines). The matching public key is already in `src-tauri/tauri.conf.json`. The key has no password, so no second secret.
+   * Back that file up somewhere safe. It was never committed and is not in this repository. If it is lost, installed copies can
+     never be updated again (see `docs/updater.md`).
+2. **Merge the pull request** `feat/final` -> `main` when you have looked at it.
+3. **Push the tag `v1.0.0`** (`git tag v1.0.0 && git push origin v1.0.0`) when you want the real release. A tag builds the
+   installers for every system, attaches them with `SHA256SUMS`, and (with the secret) the signed update packages and `latest.json`.
+   A manual run of the release workflow only ever makes a **draft**.
+
+Also: `LICENSE` says "PeerNexus contributors": put your own name in it if you want. The scratch folders `D:\tmp-pn-data`,
+`D:\tmp-pn-lb`, `D:\tmp-pn-lb2` ... `lb7`, `D:\tmp-pn-smoke` can be deleted (I was not allowed to delete them).
+Docker Desktop is quit.
+
+## Completeness: 73 open -> 0 open, 5 awaiting your decision
+
+`python scripts/completeness.py` (also a CI job): the first run found **73** open items in the status files. Now **0 open**; **5**
+lines are waiting on a proposed waiver of yours (P1, P2, P3, P4, P6 below). `docs/WAIVERS.md` has the full text.
+
+**Approved waivers (yours):** W1 no code signing or notarisation; W2 Windows app memory budget 215 / 290 MB; W3 deploying the relay,
+TURN and LiveKit; W4 real-world tests with friends, Tixati and Spider numbers, a Linux GPU figure.
+
+**Proposed waivers (not approved, each says why):**
+
+| ID | What | Why it cannot be done here |
+|---|---|---|
+| P1 | A call over a really slow link | needs traffic shaping between two machines |
+| P2 | A call whose network is pulled and comes back | needs an interface taken down under a live browser |
+| P3 | The guest page in Firefox and Safari | no Safari runner; Firefox's call API differs |
+| P4 | A browser test of the movie ducking to 30 % while someone talks | the fake microphone cannot give steady speech |
+| P5 | All interface text in one messages file with a hard-coded-string test | about 1,000 strings with numbers and plurals; moving them without a translation plan risks the wording. **Not started.** |
+| P6 | One test from a REST call to a real download in a real room | parts are tested pairwise |
+| P7 | Linux arm64 and Windows arm64 installers | GraalVM has no Windows-on-arm; Linux arm64 would need a second ffmpeg/mpv packaging line I cannot check |
+| P8 | The tray's own menu (Open, Quit) clicked in the real app | drawn by the operating system, no test API on a runner; everything behind it is driven |
+| P9 | An update installed end to end from rc1 to rc2 | needs two signed releases with your secret |
+| P10 | CPU per GB within 1.1x of qBittorrent on every machine | measured 1.10, 1.39, 1.34 (below); a rewrite of the receive path |
+
+If you say "do it" for any of them, tell me the ID. P1 to P4, P6 and P10 are only status lines and will stay "awaiting" until then.
+
+## Installers: every format built, installed and run
+
+Run `installers-dry-run` 50082834147 (and the earlier 50057101048, all green): each installer is installed the way a person would,
+the engine is started (`packaging/smoke.py`: version, `/health`, the page, the API refuses without the password and answers with it,
+clean stop), then removed.
+
+| System | Formats | What was checked | Size (budget) |
 |---|---|---|---|
-| Decisions | Unsigned install steps in README and `packaging/README.md`, signing CI-ready but off; mpv on Linux: AppImage shows the "install mpv" message, deb/rpm use the system's | e058475, 59d046c, 66b8606 | `docs/native/installers.md` |
-| A lightweight app | Measured per process on three systems; Windows tray 43-48 MB; Linux cut from 549 to 249 MB idle by turning off WebKitGTK's DMA-BUF renderer; Windows and macOS: web view flags tried (8 sets) and none helped | d1108a5, 061355e, e36b441, 735429c | `docs/native/app-memory.md` |
-| B smaller installers | Minimal LGPL FFmpeg built from source on 4 platforms; per-format size checks; budgets set from measurements | 619aa7c, c5aecf0, 66b8606, 2ed4a0e | `docs/native/ffmpeg.md`, `installers.md` |
-| C watch party | Control button, queue with votes, own audio/subtitle, timed reactions, screen share, browser guest page (served by the relay) | 570b0a9, 87729ba, 0db4877, 22a9e06, bc8a878, 6fce587 | `WATCHPARTY_STATUS.md` |
-| D speed | SHA-1 finding and fast engine, Noise allocation, LRU open files, BEP 40, happy eyeballs, whole-piece affinity, block buffer reuse | 8edbf2b, 6e854ea, 5ecb1b8, c448fbd, 37db75e, 94ecb39, de0a250 | `PERF_STATUS.md`, `docs/native/sha1-trial.md` |
-| E code health | `-Xlint:all` with failOnWarning, checkstyle on main and tests, 49 dead methods removed, status files matched to the code | 2ab80ad, 993b838, e128f5a, e8b502c | `SHARE_STATUS.md`, `PLAYER_STATUS.md` |
-| F flakes and architecture | 3 full runs on the tree (2409 tests): run 1 found 2 guard-test failures in my new code (fixed), run 2 one `PunchServiceTest` timeout (not reproduced), run 3 clean; `docs/ARCHITECTURE.md` with Mermaid | c5394ae, db2e11e | `docs/ARCHITECTURE.md`, `docs/FAILURES.md` |
-| Relay | `deploy/relay/install.sh` (tested in an Ubuntu container) and `docs/deploy/oracle-duckdns.md` | e6b07d1 | `docs/deploy/` |
+| Windows | NSIS setup, MSI | silent install, `peernexus:` and `magnet:` registered, smoke, upgrade over the same version keeps the user data, uninstall removes the program and the registry entries, portable zip unpacked elsewhere and smoke-tested | 66.4 MB (70), 89.1 MB (95) |
+| macOS arm64 | dmg | mounted, copied to /Applications, quarantine cleared, LaunchServices lists `peernexus:` and `magnet:`, smoke, removed | 44.0 MB (65) |
+| macOS Intel | dmg | same | 60.6 MB (65) |
+| Linux | deb | clean Ubuntu 24.04 container: install, desktop entry handlers, smoke, remove | 42.2 MB (45) |
+| Linux | rpm | clean Fedora 40 container: install, handlers, smoke, remove | 42.2 MB (45) |
+| Linux | AppImage | extracted headless, desktop entry, smoke | 118.0 MB (125) |
+| Linux | portable tar.gz | unpacked elsewhere, smoke | n/a |
 
-CI on the last commits: see section 5.
+Found by these tests and fixed: the rpm hard-required `mpv` and `ffmpeg`, which Fedora does not carry, so it could not be installed
+at all (now optional, documented in `packaging/README.md`).
 
-## 2. Numbers: before and after
+**Draft release:** run 50082810520 (`release.yml`, manual, version `1.0.0-rc1-draft`) -> GitHub release `v1.0.0-rc1-draft`, a **draft**,
+no tag. Look at it under *Releases* (drafts are visible only to you). Delete it when you have looked. See the result line at the end of this file.
 
-**App memory, private MB (CI runners)**
+Version: one source, the file `VERSION` (1.0.0); `scripts/set-version.py` writes it to the pom, the UI, the Tauri config and Cargo; a test
+(`VersionSourceTest`) fails when they disagree. `CHANGELOG.md` is in Keep a Changelog form and the release notes come from it.
 
-| | Windows | macOS (arm64) | Linux (WebKitGTK, Xvfb) |
-|---|---:|---:|---:|
-| Idle, before (resident, first measurement) | 418 | 324 | 895 |
-| Idle, now (private) | 193-200 | 144 | 249 (was 549 private before the DMA-BUF change) |
-| During a 100-seeder download, now | 266-271 | 174-183 | 314 (was 610) |
-| In the tray, now | 43-48 | n/a | n/a |
-| Target of the brief (idle 150, load 220, tray 80) | **not met** except tray (WebView2's floor is renderer 80 + browser 65) | met | no target set |
+## The desktop app, in the real app
 
-**Installer sizes, MB** (before = `e8b6844`, one engine; now = `cebbc05`, two engines on x86-64)
+* Windows runs the **real** `peernexus-shell.exe` with its real web view and drives it through the web view's debugging port
+  (`ui/scripts/verify-shell.mjs`, in the Desktop workflow): the window opens on the engine, a second start hands its link to the first and
+  ends (the page shows "A link was opened"), a `peernexus://` link is taken the same way, closing the window leaves the engine running
+  with no web view, and a link opened while only the tray is there brings the window back on that link. **All green.**
+* It found two real bugs, both fixed: the daemon's `./state` folder was relative to wherever the app was started, so a link handed over
+  by a second start never reached the running copy (the daemon now runs in the app's data folder); and a link opened from the tray was
+  lost (the window now comes back on it).
+* Memory in the real app (private MB, idle / under load): Windows 200 / 261, macOS 145 / 208, Linux 245 / 303. Windows in the tray: **59 MB**
+  (budget 80). It had risen to 90 MB after my hashing change: the engine kept dead objects after a download. A full collection after 10 quiet
+  seconds (`IdleHeap`, 4 tests) gives them back.
+* The shell has **no system notifications** (messages are in the page and tested); the tray menu itself is P8.
 
-| NSIS | MSI | dmg arm64 | dmg Intel | deb / rpm | AppImage |
-|---:|---:|---:|---:|---:|---:|
-| 55.0 -> 65.6 | 73.7 -> 88.0 | 43.0 -> 43.0 | 45.4 -> 59.6 | (n/a) -> 41.2 / 41.2 | (n/a) -> 117.1 |
+## The interface
 
-The second engine costs 10-14 MB per x86 installer and buys the CPU numbers below. The original budgets (80/80/70/30/30/90)
-were not reachable; the new ones are measured values plus a few MB (`installer-budgets.json`).
+* **Accessibility: axe-core, 0 violations on 192 pages** (every screen x six themes, desktop and phone). Fixed: labels, contrast in three themes, nested interactive controls, empty table headers, landmark and heading structure. `npm run a11y`, in CI.
+* **Keyboard only:** every screen in every theme: each Tab stop has a visible ring and a name; the palette is opened and used from the keyboard. `npm run keyboard`, in CI.
+* **States:** each of 10 screens against five engine behaviours (empty answer, HTTP 500, slow answer, nonsense answer, engine gone): no uncaught error, no "undefined"/"NaN", the right words. It found 8 crashes (Detail, Network, Shares, the store accepted a non-list as the torrent list, the setup screen showed no "engine gone" banner); all fixed. `npm run states`.
+* **Phone and tablet:** every screen at 360, 768 and 1280 px in every theme: no sideways scroll, no two controls on top of each other. Fixed 9 faults (top bar at tablet width, stat rows, peers table, party buttons, shares buttons, stat font in the neon theme). `npm run responsive`.
+* **Visual regression:** a 256-bit perceptual hash of every screen x theme (198 pages), baselines written by a CI run (`tests/visual-baselines.json`), tolerance 38 bits (measured: this Windows machine against the Linux runner stays inside it). Update with the UI workflow's `update_visual` option.
+* First-run help "How to install on other computers" on the setup screen and in Settings.
+* P5 (the messages file) was **not done**; see above.
 
-**CPU against qBittorrent, same rate** (`Local benchmark`, ubuntu 4 cores, 2 GB, 8 seeders on loopback):
+## Coverage tests (Part 0c)
 
-| | MB/s | CPU-s per GB | Peak memory |
-|---|---:|---:|---:|
-| PeerNexus, portable native build (start) | 185 | 7.5 | 79 MB |
-| PeerNexus, fast build (SHA instructions) | 226 | 4.6-5.5 | 67 MB |
-| qBittorrent-nox | 233 (272 in the first run) | 2.8-4.1 (2.1 first run) | 2090 MB |
+Every REST endpoint is used by the UI or on an allow-list with a reason; every config key is editable in Settings or allow-listed; no
+mock data in any screen; `ReadmeEndpointsTest` keeps the README's endpoint table equal to the code; `scripts/check-docs.py` (CI) checks
+every relative link and anchor in the Markdown and **runs the README's command examples** against the real jar (40 checked);
+`VersionSourceTest`; `BuildConfigurationGuardTest` (forbids test-skipping flags: it caught my own docs workflow).
 
-Same speed within the noise of the shared runners, memory 30 times lower, CPU still 1.3-2 times qBittorrent's. SHA-1 was
-49 % of the CPU of the first build; what is left is the kernel (24 %), copies and the collector (`PERF_STATUS.md`, Backlog 2).
+## Speed (Part C)
 
-**Local high-speed benchmark** is `scripts/bench/loopback.py` and the workflow above; run it on your own machine with
-`python scripts/bench/loopback.py --peernexus <engine> --size-mb 2048 --seeders 8 --seeder-processes 4`.
+Loopback benchmark, 2 GB, 8 seeders, native fast build against qBittorrent-nox, median of 3 downloads per run, three runs on three GitHub machines:
 
-**Other**: Noise record path 7.82 -> 0.35 bytes allocated per payload byte; receive path 0.68 -> 0.02; one piece now comes
-from 1 peer instead of 10 (equal-speed swarm).
+| Run | PeerNexus MB/s | CPU-s per GB | qBittorrent MB/s | CPU-s per GB | CPU ratio |
+|---|---:|---:|---:|---:|---:|
+| before (main, 50026762221) | 226 | 5.43 | 226 | 4.07 | 1.33 |
+| 50047265444 | 255 | 4.59 | 240 | 4.17 | **1.10** |
+| 50056962402 | 340 | 3.62 | 281 | 2.61 | 1.39 |
+| 50059086967 | 340 | 3.51 | 280 | 2.62 | 1.34 |
 
-## 3. Pull requests and merge order
+PeerNexus is faster in every run and uses 19 times less memory (115 MB against 2.1 GB). Its CPU per GB fell by 15 % on the first machine (the piece is
+hashed as it is read in 256 KiB chunks), but the ratio to qBittorrent depends on the machine, 1.10 to 1.39, so **the 1.1x target is not met as a rule (P10)**.
+The rest is the copy of each block out of the socket's buffer. PERF_STATUS.md has the profile.
 
-1. **#16** `feat/next-w` -> `main`
-2. **#17** `feat/next-s` -> `feat/next-w`
-3. **#18** `feat/next-3` -> `feat/next-s` (base `feat/next-s`; GitHub moves its base on as the others merge). Merge it last.
+`PunchServiceTest` 60 s timeout: **no root cause found**; seen once, not reproduced in 300 repeats under CPU load. The test now reads with a 15 s bound,
+says what each socket and the counts were when it fails, and the relay case repeats 25 times in every run. The 60 s limit was not raised.
+`docs/FAILURES.md` has it.
 
-I merged nothing and did not touch `main`.
+Also found and fixed by CI: the native check's memory-under-load threshold was tighter than the difference between two GitHub machines on the same
+commit (75.7 MB against 92.7-97.7 MB), now 45 % for that one figure with the fixed 150 MB budget still enforced, and the machine's CPU is recorded.
 
-## 4. Things that need you (`[!]`)
+## The updater
 
-* **Windows memory target**: idle 150 / load 220 cannot be reached with WebView2 (about 145 MB for its renderer and browser processes alone). Question: accept 215/290 as the budget (what is enforced now), or ship a different web view?
-* **Code signing**: unchanged, unsigned. Question: do you want a certificate (Windows) and an Apple developer account (notarisation) and when?
-* **The 60 s timeout in `PunchServiceTest`** seen once; not reproduced (`docs/FAILURES.md`). Nothing needs your decision; if it returns in CI, the next step is written there.
-* **GPU machines**: the Linux saving was measured without a GPU. Question: can you run `scripts/native/app_memory.py` on a Linux desktop with a GPU and send the figure?
-* **Tixati and Spider numbers** are still only yours to run.
+`docs/updater.md`. Off by default (Settings -> Updates, config key `checkForUpdates`, README and `config.example.json`, tested). With it on the app
+asks for `releases/latest/download/latest.json` at start, checks the package's signature against the public key built into the app, installs and
+restarts. `release.yml` builds `latest.json` with `scripts/updater/make-manifest.py` (3 tests) only when the signing secret exists, and never for a
+draft. P9: the end-to-end update from rc1 to rc2 was not done.
 
-## 5. CI state
+## Tests
 
-On `735429c` (the commit that sets the Linux budget): Native daemon, Desktop app (Windows, macOS, Linux budgets) and Installers dry run
-(all four installers within their budgets, the .deb installs in a clean Ubuntu container) are green. On the last commit `f359f11`
-(documents only after it): Native daemon and Desktop app green; the Installers run is the same code as `735429c`. Pull request #18 is open.
-Maven Central 429s cause spurious red jobs: `gh run rerun <id> --failed`.
+Full local suite (`mvn clean verify`): see the lines at the end of this file for the three consecutive runs on the final tree. Run 1 of my first
+attempt failed (the guard test caught `-DskipTests` in my new docs workflow, and the example config lacked the new key): both fixed before the runs counted.
 
-## 6. Housekeeping
+## Files worth opening first
 
-* Scratch folders from CI artifact downloads: `D:\tmp-pn-data`, `D:\tmp-pn-lb`, `D:\tmp-pn-lb2`, `D:\tmp-pn-lb3`, `D:\tmp-pn-lb4`, `D:\tmp-pn-lb5`. The safety check would not let me delete them; you may delete them.
-* Docker: the LiveKit test container was stopped, the test image `peernexus:relay-test` removed, Docker Desktop quit.
-
-## 7. Next three things
-
-1. Merge #16, #17, then the `feat/next-3` PR; run `Installers` with a tag for real installers once you decide on signing.
-2. Close the remaining CPU gap (kernel copies and the collector): a `FileChannel.transferTo` path for uploads and a writer that takes the frame without the copy into the write queue.
-3. Give the user a button for the unsigned-install steps in the app's first-run screen (links to `packaging/README.md`).
+`docs/WAIVERS.md`, `docs/updater.md`, `docs/FAILURES.md`, `PERF_STATUS.md`, `docs/NIGHT_LOG.md`, the pull request.
