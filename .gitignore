@@ -102,3 +102,6 @@ docs/bench/runs/**/*.jfr
 __pycache__/
 
 !packaging/testdata/sample.mkv
+
+# made by deploy/relay/install.sh (secrets)
+deploy/relay/generated/

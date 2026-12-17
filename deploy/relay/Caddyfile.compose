@@ -4,4 +4,6 @@ relay.example.org {
     reverse_proxy /relay relay:8443
     # call credentials: the relay makes a TURN credential for a room when asked (only this path, not /metrics)
     reverse_proxy /turn/* relay:7701
+    # a token for the call server (only when the relay has one)
+    reverse_proxy /livekit/* relay:7701
 }
