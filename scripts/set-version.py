@@ -40,7 +40,7 @@ def main():
         write(path("VERSION"), version + "\n")
     else:
         version = read(path("VERSION")).strip()
-    if not re.fullmatch(r"\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?", version):
+    if not re.fullmatch(r"\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?", version):
         raise SystemExit("not a version: " + version)
 
     p = path("pom.xml")

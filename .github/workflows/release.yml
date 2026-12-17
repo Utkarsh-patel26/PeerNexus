@@ -76,7 +76,7 @@ jobs:
         run: npm ci && npm run build:guest
 
       - name: Set Maven version
-        run: mvn versions:set -DnewVersion=${{ steps.version.outputs.version }} -B -q
+        run: python scripts/set-version.py "${{ steps.version.outputs.version }}"   # VERSION, pom, UI and shell agree (VersionSourceTest)
 
       - name: Build and test
         run: mvn clean verify -B

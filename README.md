@@ -372,6 +372,7 @@ curl http://localhost:8080/api/stats
 | `POST` | `/api/shares/{hash}/pause` | Stop serving, keep the share |
 | `POST` | `/api/shares/{hash}/resume` | Serve again |
 | `PUT` | `/api/shares/{hash}/terms` | Set when it stops: `{"expiresAt": "...", "maxCopies": 3}` |
+| `POST` | `/api/shares/{hash}/export` | Write the `.torrent` of a public share to `{"target": "..."}` (below `sharedRoots`; 409 if the file exists or the share is private) |
 | `GET` | `/api/player` | What the player is doing: state, position, duration, buffering with its percentage, the downloaded ranges and the audio and subtitle tracks |
 | `POST` | `/api/player/play` | Play a file of a download: `{"hash": "...", "file": 0}`; the answer is at once, the state says when it plays or why it could not |
 | `POST` | `/api/player/pause` | Pause |

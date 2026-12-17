@@ -29,7 +29,7 @@ class VersionSourceTest {
 
     @Test
     void theVersionFileHoldsAVersion() throws IOException {
-        assertThat(version()).matches("\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.]+)?");
+        assertThat(version()).matches("\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.-]+)?");
     }
 
     @Test
