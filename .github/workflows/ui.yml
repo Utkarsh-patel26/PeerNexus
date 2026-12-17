@@ -46,7 +46,7 @@ jobs:
       # The budget is 3 % of one core on a laptop-class computer (this repository's measurements: Sakura Dusk 0.9 %, Neon 1.2 %).
       # GitHub's runner has no GPU and a slow shared CPU: the same page measures 2.5 to 3.5 % there (3.3, 3.3 and 3.5 % for
       # Sakura Dusk on three runs, 2.3 % before the new screens), so the runner's limit is 4.5 %. Run `npm run perf` locally for the 3 %.
-      - name: Performance budget (idle CPU at effects 70: at most 4.5 % of one core on this runner, 3 % on a laptop, every theme)
+      - name: "Performance budget (idle CPU at effects 70, at most 4.5 % of one core on this runner and 3 % on a laptop, every theme)"
         env:
           PERF_BUDGET: "4.5"
         run: npm run perf
