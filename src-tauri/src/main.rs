@@ -72,6 +72,16 @@ fn open_window(app: &AppHandle, password: &str) -> tauri::Result<()> {
         "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --in-process-gpu --renderer-process-limit=1 \
          --disable-background-networking --disable-extensions --no-pings --disable-component-update",
     );
+    // the shell check in CI drives the real window through the web view's debugging port; a test-only variable, like
+    // PEERNEXUS_PASSWORD, and never set by a person
+    #[cfg(windows)]
+    let builder = match std::env::var("PEERNEXUS_DEBUG_PORT") {
+        Ok(port) if port.chars().all(|c| c.is_ascii_digit()) && !port.is_empty() => builder.additional_browser_args(&format!(
+            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --in-process-gpu --renderer-process-limit=1 \
+             --disable-background-networking --disable-extensions --no-pings --disable-component-update --remote-debugging-port={port}"
+        )),
+        _ => builder,
+    };
     let window = builder.build()?;
     #[cfg(windows)]
     low_memory(&window);

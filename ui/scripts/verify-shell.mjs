@@ -20,7 +20,7 @@ if (process.platform !== 'win32') { console.log('shell: the web view of this sys
 
 const data = mkdtempSync(join(tmpdir(), 'pn-shell-'));
 const PORT = 9333;
-const env = { ...process.env, PEERNEXUS_DATA_DIR: data, PEERNEXUS_PASSWORD: 'shelle2e', WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}`, WEBVIEW2_USER_DATA_FOLDER: join(data, 'webview') };
+const env = { ...process.env, PEERNEXUS_DATA_DIR: data, PEERNEXUS_PASSWORD: 'shelle2e', PEERNEXUS_DEBUG_PORT: String(PORT), WEBVIEW2_USER_DATA_FOLDER: join(data, 'webview') };
 const MAGNET = 'magnet:?xt=urn:btih:3a2f9c20b7e41d5586c9a0f3e1b2d4c7a98e5f1a&dn=Shell+E2E';
 const steps = [];
 const failures = [];
