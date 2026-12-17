@@ -92,7 +92,7 @@
   <Panel title="What you share">
     <table class="fixed shares">
       <colgroup><col /><col style="width:96px" /><col style="width:110px" /><col style="width:130px" /><col style="width:150px" /></colgroup>
-      <thead><tr><th>Name</th><th class="num">Size</th><th class="num">Upload</th><th>State</th><th></th></tr></thead>
+      <thead><tr><th>Name</th><th class="num">Size</th><th class="num">Upload</th><th>State</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
       <tbody>
         {#each app.shares as s (s.id)}
           <tr class:sel={s.id === current?.id} class="link" onclick={() => (selected = s.id)}>

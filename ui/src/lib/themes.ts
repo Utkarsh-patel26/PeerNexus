@@ -92,7 +92,7 @@ export const themes: Theme[] = [
     fonts: fonts('Fraunces', SERIF, 'Figtree'), radius: '14px', border: '1px',
     colors: {
       bg: '#e6f0fa', surface: '#fbfdff', surface2: '#d9e7f5', text: '#13223e', textMuted: '#455878',
-      accent: '#2a5fd1', accent2: '#e0793f', onAccent: '#ffffff', success: '#16765a', warning: '#8a5a00',
+      accent: '#2a5fd1', accent2: '#b0500c', onAccent: '#ffffff', success: '#16765a', warning: '#8a5a00',
       danger: '#bf2740', line: '#b0c4de', lineStrong: '#6580ab'
     }
   },

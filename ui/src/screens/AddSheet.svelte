@@ -105,7 +105,7 @@
 
 <div class="scrim">
   <div class="sheet" role="dialog" aria-modal="true" aria-label="Add torrent">
-    <header class="sheet-head"><h2>{step === 'source' ? 'Add torrent' : 'Choose files'}</h2><button class="btn small ghost" aria-label="Close" onclick={cancel}><Icon name="x" size={14} /></button></header>
+    <div class="sheet-head"><h2>{step === 'source' ? 'Add torrent' : 'Choose files'}</h2><button class="btn small ghost" aria-label="Close" onclick={cancel}><Icon name="x" size={14} /></button></div>
 
     {#if step === 'source'}
       <div class="tabs" role="tablist">{#each sources as s}<button role="tab" aria-selected={source === s} onclick={() => (source = s)}>{s}</button>{/each}</div>
@@ -142,7 +142,7 @@
       <h3>Choose files <span class="muted">· {on.filter(Boolean).length} of {detail.files.length} selected · {bytes(picked)}</span></h3>
       <table class="fixed files-pick">
         <colgroup><col style="width:36px" /><col /><col style="width:92px" /><col style="width:130px" /></colgroup>
-        <thead><tr><th></th><th>File</th><th class="num">Size</th><th>Priority</th></tr></thead>
+        <thead><tr><th><span class="visually-hidden">Include</span></th><th>File</th><th class="num">Size</th><th>Priority</th></tr></thead>
         <tbody>
           {#each detail.files as f, i}
             <tr><td><input type="checkbox" bind:checked={on[i]} aria-label={`Download ${f.path}`} /></td>

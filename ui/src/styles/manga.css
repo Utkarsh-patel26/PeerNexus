@@ -77,3 +77,5 @@
 [data-style='panel'] .panel > header .chip-btn { color: #fff; border-color: #fff; }
 [data-style='panel'] .panel > header .chip-btn.on { background: #ffd84a; color: #111; border-color: #ffd84a; }
 [data-style='panel'] .status { font-size: 13px; letter-spacing: 0; padding-inline: 8px; }
+/* muted text on the black panel headers: the page's muted ink is for the paper, not for black */
+[data-style='panel'] .panel > header .muted { color: #cfcabd; }

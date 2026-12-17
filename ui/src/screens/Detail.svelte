@@ -118,7 +118,7 @@
             {#each peerList as p (p.address)}
               <tr><td class="mono"><span class="tname" title={p.address}>{p.address}</span></td><td><span class="tname">{p.client}</span></td><td class="mono" title="S seeder, C choking you, U unchoked, I interested">{flags(p)}</td>
                 <td class="num">{rate(p.downloadRate)}</td><td class="num">{rate(p.uploadRate)}</td><td><Chip tone={p.via === 'TCP' ? 'info' : 'warn'}>{p.via}</Chip></td>
-                <td><span class="row"><button class="btn small" aria-label={`Disconnect ${p.address}`} onclick={() => dropPeer(p.address)}>Drop</button><button class="btn small ghost" aria-label={`Ban ${p.address.replace(/:\d+$/, '')}`} onclick={() => banPeer(p.address)}>Ban</button></span></td></tr>
+                <td><span class="row"><button class="btn small" aria-label={`Drop ${p.address}`} onclick={() => dropPeer(p.address)}>Drop</button><button class="btn small ghost" aria-label={`Ban ${p.address.replace(/:\d+$/, '')}`} onclick={() => banPeer(p.address)}>Ban</button></span></td></tr>
             {:else}<tr><td colspan="7" class="muted">No peers connected right now.</td></tr>{/each}
           </tbody>
         </table>

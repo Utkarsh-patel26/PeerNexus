@@ -43,8 +43,8 @@
 
 <div class="grid cols-player">
   <Panel class="player-panel">
-    <div class="screen" role="img" aria-label={idle ? 'Nothing is playing' : `Playing ${p?.file} in ${p?.backend}`}>
-      <svg viewBox="0 0 640 360" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <div class="screen">
+      <svg viewBox="0 0 640 360" preserveAspectRatio="xMidYMid slice" role="img" aria-label={idle ? 'Nothing is playing' : `Playing ${p?.file} in ${p?.backend}`}>
         <defs><linearGradient id="vidSky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--accent)" stop-opacity="0.45" /><stop offset="1" stop-color="var(--accent2)" stop-opacity="0.3" /></linearGradient></defs>
         <rect width="640" height="360" fill="url(#vidSky)" /><circle cx="470" cy="130" r="54" fill="var(--text)" opacity="0.8" />
         <path d="M0,300 L120,200 L210,270 L330,160 L460,280 L560,210 L640,290 V360 H0Z" fill="var(--bg)" opacity="0.88" />

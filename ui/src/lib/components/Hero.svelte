@@ -67,9 +67,9 @@
         <circle cx="820" cy="52" r="26" fill="#fff6e6" opacity="0.9" />
       </svg>
     {:else}
-      <pre class="ascii">{`┌─ link ────────────────┐
-│ peers  ███████░░░     │
-│ dht    ok  312 nodes  │
+      <pre class="ascii" aria-hidden="true">{`┌─ peernexus ───────────┐
+│ ███████░░░░░░░░░░░░░░ │
+│ ░░░░░░░░░░░░░░░░░░░░░ │
 └───────────────────────┘`}</pre>
     {/if}
   </div>
