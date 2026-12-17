@@ -151,8 +151,10 @@ jobs:
           $setup = Get-ChildItem installers/*-setup.exe | Select-Object -First 1
           $install = Start-Process $setup.FullName -ArgumentList "/S" -Wait -PassThru
           if ($install.ExitCode -ne 0) { throw "the setup exited with $($install.ExitCode)" }
-          $dir = Get-ChildItem "$env:LOCALAPPDATA\PeerNexus", "$env:ProgramFiles\PeerNexus" -Directory -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $dir) { $dir = Get-Item "$env:LOCALAPPDATA\PeerNexus" }
+          # the per-user setup installs under %LOCALAPPDATA%\PeerNexus, a per-machine one under Program Files
+          $dir = @("$env:LOCALAPPDATA\PeerNexus", "$env:ProgramFiles\PeerNexus") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $dir) { throw "the setup installed nothing under LOCALAPPDATA or Program Files" }
+          $dir = Get-Item $dir
           Get-ChildItem $dir.FullName -Recurse -File | Select-Object -First 40 -ExpandProperty FullName
           $engine = Get-ChildItem $dir.FullName -Filter peernexus.exe -Recurse | Select-Object -First 1
           if (-not $engine) { throw "the engine (peernexus.exe) was not installed" }
