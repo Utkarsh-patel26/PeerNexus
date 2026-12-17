@@ -15,6 +15,7 @@ Needs Python 3.9+ and `pip install psutil`. Writes `loopback.json` (all runs) an
 """
 import argparse
 import hashlib
+import http.cookiejar
 import json
 import mmap
 import multiprocessing
@@ -106,24 +107,34 @@ def run_peernexus(args, torrent, workdir, size):
 class Qbit:
     def __init__(self, port):
         self.base = f"http://127.0.0.1:{port}"
+        self.cookies = http.cookiejar.CookieJar()
+        self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.cookies))
+
+    def login(self, password):
+        """qBittorrent 4/5 prints a one-time password for `admin` when none is set; the cookie it gives is kept."""
+        body = urllib.parse.urlencode({"username": "admin", "password": password}).encode()
+        request = urllib.request.Request(self.base + "/api/v2/auth/login", data=body, headers={"Referer": self.base})
+        with self.opener.open(request, timeout=10) as answer:
+            if answer.read().strip() != b"Ok.":
+                raise OSError("qBittorrent refused the login")
 
     def call(self, path, data=None):
         body = urllib.parse.urlencode(data).encode() if data is not None else None
         request = urllib.request.Request(self.base + path, data=body, headers={"Referer": self.base})
-        with urllib.request.urlopen(request, timeout=10) as answer:
+        with self.opener.open(request, timeout=10) as answer:
             return answer.read()
 
     def add(self, torrent, save):
         boundary = "----bench"
         with open(torrent, "rb") as f:
             payload = f.read()
-        parts = [("savepath", save), ("paused", "false"), ("skip_checking", "true")]
+        parts = [("savepath", save), ("paused", "false")]
         body = b""
         for k, v in parts:
             body += f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
         body += f'--{boundary}\r\nContent-Disposition: form-data; name="torrents"; filename="t.torrent"\r\nContent-Type: application/x-bittorrent\r\n\r\n'.encode() + payload + f"\r\n--{boundary}--\r\n".encode()
         request = urllib.request.Request(self.base + "/api/v2/torrents/add", data=body, headers={"Content-Type": f"multipart/form-data; boundary={boundary}", "Referer": self.base})
-        urllib.request.urlopen(request, timeout=20).read()
+        self.opener.open(request, timeout=20).read()
 
     def info(self):
         return json.loads(self.call("/api/v2/torrents/info"))
@@ -146,8 +157,15 @@ def run_qbit(args, torrent, workdir, size):
                             stdout=open(os.path.join(workdir, "qb.log"), "wb"), stderr=subprocess.STDOUT)
     qb = Qbit(port)
     try:
+        logged_in = False
         for _ in range(100):
             try:
+                if not logged_in:
+                    log = open(os.path.join(workdir, "qb.log"), errors="replace").read()
+                    marker = "temporary password is provided for this session: "
+                    if marker in log:
+                        qb.login(log.split(marker, 1)[1].split()[0])
+                        logged_in = True
                 qb.call("/api/v2/app/version")
                 break
             except OSError:

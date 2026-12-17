@@ -50,6 +50,7 @@ jobs:
           sh scripts/native/build.sh "$CP" native-out
       - name: Download the same file with both
         run: |
+          set -o pipefail
           nproc; free -m | head -2
           python scripts/bench/loopback.py --peernexus native-out/peernexus --qbittorrent "$(command -v qbittorrent-nox)" \
             --size-mb 2048 --seeders 8 --seeder-processes 4 --runs 3 --out loopback.json | tee loopback.txt
