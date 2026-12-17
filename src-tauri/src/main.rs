@@ -29,6 +29,30 @@ fn openable(argument: &str) -> bool {
     lower.starts_with("peernexus:") || lower.starts_with("magnet:") || lower.ends_with(".torrent")
 }
 
+/// Which engine to start. The installers for x86-64 carry two builds of the same engine: `peernexus-sha`, made for CPUs
+/// that have the SHA instructions (it checks every piece of a download several times faster), and `peernexus`, which runs
+/// on any x86-64 CPU. The CPU is asked here, so the fast one never starts where it would stop with an illegal instruction.
+/// Where there is only one (the Arm build is the fast one already: every Apple silicon chip has the instructions) this
+/// is just "peernexus".
+fn engine_name(app: &AppHandle) -> &'static str {
+    #[cfg(target_arch = "x86_64")]
+    {
+        let capable = std::arch::is_x86_feature_detected!("sha")
+            && std::arch::is_x86_feature_detected!("sse4.2")
+            && std::arch::is_x86_feature_detected!("ssse3");
+        // a sidecar sits beside the shell's own executable (without its target triple in the name)
+        let beside = std::env::current_exe().ok().and_then(|exe| {
+            let name = if cfg!(windows) { "peernexus-sha.exe" } else { "peernexus-sha" };
+            exe.parent().map(|dir| dir.join(name))
+        });
+        if capable && beside.map(|path| path.exists()).unwrap_or(false) {
+            return "peernexus-sha";
+        }
+    }
+    let _ = app;
+    "peernexus"
+}
+
 /// The password of this run, kept to give the page when the window is made again after it was closed to the tray.
 struct Password(String);
 
@@ -160,7 +184,7 @@ fn main() {
             };
             let mut sidecar = app
                 .shell()
-                .sidecar("peernexus")
+                .sidecar(engine_name(app.handle()))
                 .expect("the peernexus sidecar is declared in tauri.conf.json")
                 .env("PEERNEXUS_PASSWORD", &password);
             // the players and the converter that the installer carries; the Linux packages use the system's

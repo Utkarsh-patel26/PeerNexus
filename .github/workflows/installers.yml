@@ -102,9 +102,21 @@ jobs:
           print(os.pathsep.join(["target/classes"] + jars))
           PY
           )
-          sh scripts/native/build.sh "$CP" native-out
+          ext="${{ matrix.label == 'windows' && '.exe' || '' }}"
           mkdir -p src-tauri/binaries
-          cp "native-out/${{ matrix.exe }}" "src-tauri/binaries/peernexus-${{ matrix.triple }}${{ matrix.label == 'windows' && '.exe' || '' }}"
+          if [ "${{ matrix.label }}" = macos ]; then
+            # Apple silicon: every chip has the SHA instructions, so the fast build is the only build
+            NATIVE_FLAVOUR=fast sh scripts/native/build.sh "$CP" native-out
+          else
+            sh scripts/native/build.sh "$CP" native-out
+          fi
+          cp "native-out/${{ matrix.exe }}" "src-tauri/binaries/peernexus-${{ matrix.triple }}$ext"
+          if [ "${{ matrix.label }}" != macos ]; then
+            # x86-64: a second build for the CPUs that have the SHA instructions; the shell picks one at start
+            NATIVE_FLAVOUR=fast sh scripts/native/build.sh "$CP" native-sha
+            cp "native-sha/${{ matrix.exe }}" "src-tauri/binaries/peernexus-sha-${{ matrix.triple }}$ext"
+            echo 'EXTERNAL_BIN=,"bundle":{"externalBin":["binaries/peernexus","binaries/peernexus-sha"]}' >> "$GITHUB_ENV"
+          fi
 
       - name: Minimal FFmpeg (built from source, cached by its pinned versions)
         uses: ./.github/actions/ffmpeg
@@ -125,7 +137,7 @@ jobs:
           numeric="${version%%-*}"   # the .msi and macOS want numbers only
           # Git for Windows has its own /usr/bin/link (the file linker) that comes before the compiler's link.exe in bash
           if [ "${{ runner.os }}" = "Windows" ]; then rm -f /usr/bin/link.exe; fi
-          npx --yes @tauri-apps/cli@2 build --bundles ${{ matrix.bundles }} --config "{\"version\":\"$numeric\"}"
+          npx --yes @tauri-apps/cli@2 build --bundles ${{ matrix.bundles }} --config "{\"version\":\"$numeric\"${EXTERNAL_BIN:-}}"
           mkdir -p installers
           find src-tauri/target/release/bundle -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.dmg' -o -name '*.msi' -o -name '*-setup.exe' \) ! -name 'linuxdeploy*' -exec cp -v {} installers/ \;
           ls -la installers
