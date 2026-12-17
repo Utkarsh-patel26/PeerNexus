@@ -118,6 +118,8 @@ jobs:
         run: |
           version="${{ inputs.version }}"
           numeric="${version%%-*}"   # the .msi and macOS want numbers only
+          # Git for Windows has its own /usr/bin/link (the file linker) that comes before the compiler's link.exe in bash
+          if [ "${{ runner.os }}" = "Windows" ]; then rm -f /usr/bin/link.exe; fi
           npx --yes @tauri-apps/cli@2 build --bundles ${{ matrix.bundles }} --config "{\"version\":\"$numeric\"}"
           mkdir -p installers
           find src-tauri/target/release/bundle -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.dmg' -o -name '*.msi' -o -name '*-setup.exe' \) -exec cp -v {} installers/ \;
