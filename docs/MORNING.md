@@ -1,6 +1,6 @@
 # Morning report: long run 2, 2026-12-17 10:11 IST to about 15:00 IST (prompt `docs/prompts/next-2.md`)
 
-Branch `feat/next-3` (branched from `feat/next-s`), 70 commits, all by you as sole author (no co-author lines: the check
+Branch `feat/next-3` (branched from `feat/next-s`), 66 commits on top of `feat/next-s`, all by you as sole author (no co-author lines: the check
 `git log main..HEAD --format=%B | grep -ci "co-authored\|generated with"` prints 0). The queue is `docs/QUEUE.md`, the
 log `docs/NIGHT_LOG.md`, failures with reproductions `docs/FAILURES.md`. The previous report is `docs/MORNING-run1.md`.
 
@@ -61,7 +61,7 @@ from 1 peer instead of 10 (equal-speed swarm).
 
 1. **#16** `feat/next-w` -> `main`
 2. **#17** `feat/next-s` -> `feat/next-w`
-3. **The PR of `feat/next-3`** (base `feat/next-s`; GitHub moves its base on as the others merge). Merge it last.
+3. **#18** `feat/next-3` -> `feat/next-s` (base `feat/next-s`; GitHub moves its base on as the others merge). Merge it last.
 
 I merged nothing and did not touch `main`.
 
@@ -75,8 +75,9 @@ I merged nothing and did not touch `main`.
 
 ## 5. CI state
 
-See `gh run list --branch feat/next-3`. At the time of writing: Native daemon, Desktop app and Installers dry run green on
-the commits before the last one; the last push is running (the notes in `docs/NIGHT_LOG.md` have the last checked state).
+On `735429c` (the commit that sets the Linux budget): Native daemon, Desktop app (Windows, macOS, Linux budgets) and Installers dry run
+(all four installers within their budgets, the .deb installs in a clean Ubuntu container) are green. On the last commit `f359f11`
+(documents only after it): Native daemon and Desktop app green; the Installers run is the same code as `735429c`. Pull request #18 is open.
 Maven Central 429s cause spurious red jobs: `gh run rerun <id> --failed`.
 
 ## 6. Housekeeping
