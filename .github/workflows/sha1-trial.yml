@@ -4,6 +4,9 @@ name: SHA-1 trial
 
 on:
   workflow_dispatch:
+  push:
+    branches: [feat/next-3]
+    paths: [".github/workflows/sha1-trial.yml", "scripts/native/trial/**"]
 
 permissions:
   contents: read
