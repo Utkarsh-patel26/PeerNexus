@@ -1,0 +1,16 @@
+# LiveKit for the tests with network namespaces (scripts/netns, ui/scripts/e2e-netns.mjs): it runs in the main namespace,
+# where the computers of the test reach it at 10.200.0.1.
+port: 7880
+rtc:
+  tcp_port: 7881
+  udp_port: 7882
+  use_external_ip: false
+  node_ip: 10.200.0.1
+  # only the interface of the test network: with more, the answers to a client may leave from the socket of another one
+  interfaces:
+    includes:
+      - pnwan
+keys:
+  peernexus: "livekit-test-secret-of-at-least-32-characters"
+logging:
+  level: info
