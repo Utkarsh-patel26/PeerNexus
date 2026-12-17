@@ -60,9 +60,9 @@ Written from the code and the tests. Legend: ✅ implemented and tested, ⚠️ 
 
 ## Open items
 
-- The GUI window and the JavaFX fallback have not been run by anyone: no screen and no JavaFX media stack here. Try them by hand (below).
+- The JavaFX player window and the JavaFX fallback have not been run by anyone and will not be: the JavaFX GUI is replaced by the new UI, whose player screen (`ui/src/screens/Player.svelte`) drives the same engine endpoints (`PlayerController`); that screen has no browser test of its own yet.
 - Embedding in the PeerNexus window (`--wid`) is not implemented (skipped on request).
-- macOS has two installers, one per architecture; the Intel mpv is 0.39.0, older than the Apple-silicon 0.40.0 (the site has no newer Intel build). Neither installer was built here (no macOS); the first CI run of the installers workflow is the test.
+- macOS has two installers, one per architecture; the Intel mpv is 0.39.0, older than the Apple-silicon 0.40.0 (the site has no newer Intel build). Both installers are built by the installers workflow (dry run 50007492054: dmg 43.0 MB arm64, 59.6 MB Intel); a movie has not been played with the Intel build by a person.
 - The seek position estimate is linear in the file size (bytes proportional to time); a variable bitrate file may be off by some seconds, so after a seek the first data is the nearest guess and mpv's own reads (which also go through the stream server and are prioritised) correct it.
 - `peernexus play` plays one file at a time and ends when the player closes.
 - Mutants were run on the player core, not on the GUI.

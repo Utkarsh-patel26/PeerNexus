@@ -41,7 +41,7 @@ Audit taken at commit `deb5b66`.
 
 ## 2. The headline capability today
 
-**It does not work, and cannot be run by two processes.** There is no way to create a share or receive a link from a process: `Cli` has no `share` or `get` command (only `id` exists), the REST API has no `/api/shares` and `POST /api/torrents` does not take `link`, and the GUI has no share dialog or "Open link". `ShareService` is reachable only through `AppServices.shares()` in tests. Receiving a link also cannot work in principle yet: a magnet session only learns peers from trackers and the DHT (`TorrentSession.loadMagnetLink`), and nothing dials the `a=` / `x.pe` addresses of a link. Paths that work today: none. LAN candidate, direct, DHT record, relay: all not implemented. (Session-to-session transfer of an N2 share by info hash works in tests only through the existing `.torrent` path.)
+**It works between two processes.** `peernexus share [--private] <file-or-folder>` creates a share and prints the link, `peernexus get <link> [output-dir] [--files]` and `peernexus play <link|hash|file>` receive it, the REST API has `/api/shares` (list, create, get, and the rest of the routes in `RestRouter`), and the app's screens (Shares, Add) use them. A receiver finds the sender through the signed record and `SenderLocator`, dials the addresses of the link, and goes up the connection ladder (direct, hole punched, relayed) with Noise on private shares; the end-to-end tests are `PrivateShareIntegrationTest`, `ConnectionLadderIntegrationTest` and `ShareResumeIntegrationTest`. (This paragraph said the opposite when the status file was first written, before N11 to N14 were wired; the history of that is in the table below.)
 
 ## 3. Weak-test check (break the code on purpose)
 
