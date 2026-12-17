@@ -11,11 +11,15 @@ final class PartyMessages {
   static final int PONG = 97;
   static final int SOURCE = 98;
   static final int TIMELINE = 99;
-  static final int BUFFERING = 100;
+  /**
+   * A member tells the host that it waits for data. (Was 100, which is also the room's call signalling; the room delivers
+   * every message to every feature, so the numbers of two features must never meet: see PartyTypesTest.)
+   */
+  static final int BUFFERING = 108;
   /** The host tells one member that it may (or may no longer) control playback: one byte. */
-  static final int GRANT = 101;
+  static final int GRANT = 109;
   /** A member the host allowed asks for a command: the action and one number. */
-  static final int CONTROL = 102;
+  static final int CONTROL = 110;
 
   /** A member suggests a video for the queue (to the host): a {@link Source}. */
   static final int QUEUE_ADD = 103;
