@@ -44,6 +44,7 @@ async function api(d, method, path, body) {
   if (!json.success) throw new Error(`${path}: ${json.error ?? res.status}`);
   return json.data ?? json;
 }
+async function waitUntil(test, ms = 15000) { const end = Date.now() + ms; while (Date.now() < end) { if (await test()) return true; await sleep(300); } return false; }
 async function waitRelay() { for (let i = 0; i < 120; i++) { try { if ((await fetch(`http://127.0.0.1:${BASE + 91}/healthz`)).status === 200) return true; } catch { /* not yet */ } await sleep(500); } return false; }
 async function waitUp(d) { for (let i = 0; i < 120; i++) { try { if ((await fetch(`http://127.0.0.1:${d.port}/health`)).status === 200) return true; } catch { /* not yet */ } await sleep(500); } return false; }
 
@@ -147,6 +148,17 @@ try {
     check(await pages[0].locator(`[data-testid=call-tile][data-name="${NAMES[1]}"] [data-testid=flag-muted]`).waitFor({ timeout: 15000 }).then(() => true, () => false), `and ${NAMES[1]}'s microphone shows as off to the host`);
     check(await pages[1].getByTestId('toggle-mic').getAttribute('aria-pressed') === 'true', `${NAMES[1]} can unmute again (the button is there, nothing is forced)`);
     check(await pages[1].getByTestId('ask-mute').count() === 0 && await pages[1].getByTestId('lock-room').count() === 0, 'a guest has no moderation buttons');
+
+    // letting one person control playback, and taking it back
+    const controls = (page) => api(daemons[page], 'GET', `/api/rooms/${room.id}/watch`).then((w) => w.canControl === true, () => false);
+    check(!(await controls(1)), `${NAMES[1]} cannot control playback before the host allows it`);
+    await bea.getByTestId('toggle-control').click();
+    check(await bea.getByText('controls playback').waitFor({ timeout: 15000 }).then(() => true, () => false), `the host's list says ${NAMES[1]} controls playback`);
+    check(await waitUntil(() => controls(1)), `${NAMES[1]}'s engine reports it may control playback`);
+    check(!(await controls(2)), `${NAMES[2]} still may not`);
+    await bea.getByTestId('toggle-control').click();
+    check(await bea.getByText('controls playback').waitFor({ state: 'detached', timeout: 15000 }).then(() => true, () => false), 'taking control back clears the label');
+    check(await waitUntil(async () => !(await controls(1))), `${NAMES[1]}'s engine reports it may not any more`);
 
     await pages[0].getByTestId('lock-room').click();
     check(await pages[0].waitForFunction(() => document.querySelector('[data-testid=lock-room]')?.getAttribute('aria-pressed') === 'true', null, { timeout: 10000 }).then(() => true, () => false), 'the host locks the room (the button shows it)');

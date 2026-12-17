@@ -344,9 +344,11 @@ class WatchPartySimTest {
         Party party = new Party().ready();
         party.host.party.allowControl(party.ann.id, true);
         party.world.run(1_000);
+        assertThat(party.host.party.controllerIds()).containsExactly(com.example.jtorrent.util.Base32.encode(party.ann.id));
         party.host.party.allowControl(party.ann.id, false);
         party.world.run(1_000);
 
+        assertThat(party.host.party.controllerIds()).isEmpty();
         assertThat(party.ann.party.canControl()).isFalse();
         assertThatThrownBy(() -> party.ann.party.play()).isInstanceOf(RoomException.class);
         // ann sends a play on her own anyway: the host no longer lists her

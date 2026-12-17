@@ -119,7 +119,7 @@ public final class WatchParty implements AutoCloseable {
   private final List<Runnable> cancels = new ArrayList<>();
   private final Set<String> buffering = new HashSet<>();
   /** The members (node ids in hex) the host let control playback; the host's memory only, like the lock of a room. */
-  private final Set<String> controllers = new HashSet<>();
+  private final Set<String> controllers = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
   // touched on the scheduler's thread only
   private final List<Timeline> timelines = new ArrayList<>(List.of(Timeline.initial()));
@@ -256,6 +256,11 @@ public final class WatchParty implements AutoCloseable {
         channel.toMember(nodeId, PartyMessages.GRANT, PartyMessages.grant(allowed));
       }
     });
+  }
+
+  /** @return the members the host allowed to control playback, as the text form of their node ids (empty on a guest) */
+  public List<String> controllerIds() {
+    return controllers.stream().map(hex -> com.example.jtorrent.util.Base32.encode(HexFormat.of().parseHex(hex))).sorted().toList();
   }
 
   /** @return whether this node may play, pause, seek and change the speed: the host, or a member the host allowed */

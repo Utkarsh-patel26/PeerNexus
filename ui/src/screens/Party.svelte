@@ -9,7 +9,7 @@
   import { clock } from '../lib/fmt';
   import type { Room } from '../lib/engine/types';
 
-  interface Watch { host: boolean; playing: boolean; positionMs: number; speed: number; synced: boolean; clockOffsetMs: number; policy: string; [k: string]: unknown }
+  interface Watch { host: boolean; playing: boolean; positionMs: number; speed: number; synced: boolean; clockOffsetMs: number; policy: string; canControl?: boolean; controllers?: string[]; [k: string]: unknown }
   let watch = $state<Watch | null>(null);
   let say = $state('');
   let name = $state('');
@@ -80,9 +80,9 @@
         {#each room.members as m (m.nodeId)}
           <div class="tile" class:behind={!m.present}>
             <div class="avatar" aria-hidden="true">{initials(m.name)}</div>
-            <div class="tile-meta"><span class="tname" title={m.name}>{m.name}{m.me ? ' (you)' : ''}</span><span class="mono muted">{m.host ? 'host' : 'guest'}</span></div>
+            <div class="tile-meta"><span class="tname" title={m.name}>{m.name}{m.me ? ' (you)' : ''}</span><span class="mono muted">{m.host ? 'host' : 'guest'}{watch?.controllers?.includes(m.nodeId) ? ' · controls playback' : ''}</span></div>
             <Chip tone={m.present ? 'ok' : 'warn'}>{m.present ? 'here' : 'away'}</Chip>
-            {#if room.host && !m.me}<div class="row"><button class="btn" data-testid="ask-mute" disabled={!m.present} onclick={() => moderate('mute', m.nodeId)}>Ask to mute</button><button class="btn" data-testid="remove-member" onclick={() => removeMember(m)}>Remove</button></div>{/if}
+            {#if room.host && !m.me}<div class="row"><button class="btn" data-testid="toggle-control" aria-pressed={!!watch?.controllers?.includes(m.nodeId)} disabled={!m.present} onclick={() => moderate(watch?.controllers?.includes(m.nodeId) ? 'revoke-control' : 'allow-control', m.nodeId)}>{watch?.controllers?.includes(m.nodeId) ? 'Take back control' : 'Let them control'}</button><button class="btn" data-testid="ask-mute" disabled={!m.present} onclick={() => moderate('mute', m.nodeId)}>Ask to mute</button><button class="btn" data-testid="remove-member" onclick={() => removeMember(m)}>Remove</button></div>{/if}
           </div>
         {/each}
       </div>
@@ -92,8 +92,9 @@
         {#if watch}
           <div class="row spread wrap"><span class="tname grow">{String(watch.title ?? watch.file ?? 'Attached video')}</span><span class="mono">{clock(watch.positionMs)}</span></div>
           <div class="row wrap">
+            {#if !watch.canControl}<span class="muted" data-testid="no-control">The host controls play and pause. They can let you.</span>{:else}
             {#if watch.playing}<button class="btn" onclick={() => cmd('pause')}><Icon name="pause" size={14} /> Pause for everyone</button>{:else}<button class="btn" onclick={() => cmd('play')}><Icon name="play" size={14} /> Play for everyone</button>{/if}
-            <button class="btn" onclick={() => cmd('seek', { positionMs: watch?.positionMs ?? 0 })}>Resync everyone</button>
+            <button class="btn" onclick={() => cmd('seek', { positionMs: watch?.positionMs ?? 0 })}>Resync everyone</button>{/if}
             <Chip>{watch.speed}×</Chip><Chip>{watch.policy.toLowerCase()} controls</Chip>
           </div>
         {:else if room.host}
