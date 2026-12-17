@@ -61,7 +61,15 @@ jobs:
           sudo apt-get install -y linux-tools-common linux-tools-generic linux-tools-$(uname -r) || sudo apt-get install -y linux-tools-generic
           PERF=$(ls /usr/lib/linux-tools/*/perf 2>/dev/null | head -1); PERF=${PERF:-perf}
           sudo sysctl kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0 || true
-          printf '#!/bin/sh\nexec %s record -F 499 -g -o "%s/perf.data" -- "%s" "$@"\n' "$PERF" "$PWD" "$PWD/native-out/peernexus" > perf-wrap.sh
+          # the same engine again, with its function names kept (the release build strips them), so that perf can name them
+          CP=$(python - <<'PY'
+          import os
+          jars = [p for p in open("native-cp.txt").read().strip().split(os.pathsep) if "javafx" not in p.lower()]
+          print(os.pathsep.join(["target/classes"] + jars))
+          PY
+          )
+          NATIVE_IMAGE_EXTRA="-g -H:-DeleteLocalSymbols" sh scripts/native/build.sh "$CP" native-prof
+          printf '#!/bin/sh\nexec %s record -F 499 -g -o "%s/perf.data" -- "%s" "$@"\n' "$PERF" "$PWD" "$PWD/native-prof/peernexus" > perf-wrap.sh
           chmod +x perf-wrap.sh
           python scripts/bench/loopback.py --peernexus ./perf-wrap.sh --size-mb 1024 --seeders 8 --seeder-processes 4 --runs 1 --out perf-run.json | head -1
           "$PERF" report -i perf.data --stdio --no-children --sort sym --percent-limit 0.7 2>/dev/null | grep -v '^#' | grep -v '^$' | grep -E '^ +[0-9.]+%' | head -60 | tee perf-top.txt

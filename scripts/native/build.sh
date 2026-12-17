@@ -16,6 +16,7 @@ command -v native-image >/dev/null 2>&1 || NI=native-image.cmd
   --enable-url-protocols=http,https \
   -R:MaxHeapSize=160m \
   -R:MaxNewSize=24m \
+  ${NATIVE_IMAGE_EXTRA:-} \
   -cp "$INPUT" \
   -o "$OUT/peernexus" \
   com.example.jtorrent.Main
