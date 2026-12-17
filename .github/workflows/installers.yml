@@ -30,8 +30,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, label: linux, triple: x86_64-unknown-linux-gnu, exe: peernexus, bundles: "deb,rpm,appimage", pattern: "installers/*.deb\ninstallers/*.rpm\ninstallers/*.AppImage" }
-          - { os: windows-latest, label: windows, triple: x86_64-pc-windows-msvc, exe: peernexus.exe, bundles: "nsis,msi", pattern: "installers/*.exe\ninstallers/*.msi" }
+          - { os: ubuntu-latest, label: linux, triple: x86_64-unknown-linux-gnu, exe: peernexus, bundles: "deb,rpm,appimage", pattern: "installers/*.deb\ninstallers/*.rpm\ninstallers/*.AppImage\ninstallers/*.tar.gz" }
+          - { os: windows-latest, label: windows, triple: x86_64-pc-windows-msvc, exe: peernexus.exe, bundles: "nsis,msi", pattern: "installers/*.exe\ninstallers/*.msi\ninstallers/*.zip" }
           - { os: macos-latest, label: macos, triple: aarch64-apple-darwin, exe: peernexus, bundles: "dmg", pattern: "installers/*.dmg" }
           - { os: macos-15-intel, label: macos-intel, triple: x86_64-apple-darwin, exe: peernexus, bundles: "dmg", pattern: "installers/*.dmg" }
     steps:
@@ -147,6 +147,24 @@ jobs:
         shell: bash
         run: python packaging/check_sizes.py installers --label ${{ matrix.label }} --out installer-sizes.json
 
+      # A folder to unpack anywhere and run, without installing: the package's own layout (the shell finds the interface and
+      # the tools relative to itself), checked by unpacking it somewhere else and starting its engine there.
+      - name: Portable archive of the Linux package, unpacked and run elsewhere
+        if: matrix.label == 'linux'
+        shell: bash
+        run: |
+          deb="$(ls installers/*.deb | head -1)"
+          work="$(mktemp -d)"
+          dpkg-deb -x "$deb" "$work/PeerNexus"
+          archive="installers/PeerNexus_${{ inputs.version }}_linux-x86_64-portable.tar.gz"
+          tar -C "$work" -czf "$archive" PeerNexus
+          mkdir "$work/elsewhere"
+          tar -C "$work/elsewhere" -xzf "$archive"
+          engine="$(find "$work/elsewhere" -type f -name peernexus -perm -u+x | grep '/bin/' | head -1)"
+          ui="$(dirname "$(find "$work/elsewhere" -name index.html -path '*ui*' | head -1)")"
+          python packaging/smoke.py --engine "$engine" --ui-dir "$ui" --version "${{ inputs.version }}"
+          ls -la installers
+
       - name: Check the macOS app (link schemes, .torrent, the engine and the tools inside)
         if: startsWith(matrix.label, 'macos')
         shell: bash
@@ -211,6 +229,21 @@ jobs:
           $again = Start-Process $setup.FullName -ArgumentList "/S" -Wait -PassThru
           if ($again.ExitCode -ne 0) { throw "the setup over the installed copy exited with $($again.ExitCode)" }
           if ((Get-Content "$data\upgrade-marker.txt") -ne "kept") { throw "an upgrade lost the user's data" }
+          # the portable zip is that folder without the uninstaller, unpacked somewhere else and run there
+          $stage = Join-Path $env:RUNNER_TEMP "PeerNexus"
+          if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+          Copy-Item $dir.FullName $stage -Recurse
+          Get-ChildItem $stage -Filter "uninstall*.exe" | Remove-Item -Force
+          $zip = "installers/PeerNexus_${{ inputs.version }}_windows-x86_64-portable.zip"
+          Compress-Archive -Path $stage -DestinationPath $zip -Force
+          $elsewhere = Join-Path $env:RUNNER_TEMP "elsewhere"
+          if (Test-Path $elsewhere) { Remove-Item $elsewhere -Recurse -Force }
+          Expand-Archive $zip -DestinationPath $elsewhere
+          $pengine = Get-ChildItem $elsewhere -Filter peernexus.exe -Recurse | Select-Object -First 1
+          $pui = (Get-ChildItem $elsewhere -Filter index.html -Recurse | Select-Object -First 1).DirectoryName
+          python packaging/smoke.py --engine $pengine.FullName --ui-dir $pui --version "${{ inputs.version }}"
+          if ($LASTEXITCODE -ne 0) { throw "the portable copy failed the smoke test" }
+          Get-Item $zip | Select-Object Name, Length
           # uninstall: the folder and the link schemes go, the user's data stays
           $uninstaller = Get-ChildItem $dir.FullName -Filter "uninstall*.exe" | Select-Object -First 1
           if (-not $uninstaller) { throw "no uninstaller was installed" }
