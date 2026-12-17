@@ -107,7 +107,8 @@ public class TorrentSession implements PeerControl, TransferView {
   private final java.util.concurrent.atomic.AtomicInteger verificationFailures =
       new java.util.concurrent.atomic.AtomicInteger();
   /** Peers turned away because a connection limit was reached; retried when a slot frees up. */
-  private final java.util.Queue<InetSocketAddress> deferredPeers = new java.util.concurrent.ConcurrentLinkedQueue<>();
+  private final ExternalAddress externalAddress = new ExternalAddress();
+  private final DialQueue deferredPeers = new DialQueue(externalAddress::get, this::priorityPort);
   private BlockRequestTracker requestTracker;
   private IPBanlistManager banlist;
   private TransferStats transferStats;
@@ -1254,6 +1255,7 @@ public class TorrentSession implements PeerControl, TransferView {
             && remote.getAddress() != null) {
           state.listenAddress = new InetSocketAddress(remote.getAddress(), port.intValue());
         }
+        externalAddress.vote(handshake.get("yourip"));
         learnNodeId(peer, remote, state, handshake.get(com.example.jtorrent.peer.ExtendedMessage.NODE_ID_KEY));
       } else if (extended.getExtensionId() == LOCAL_METADATA_ID) {
         answerMetadataRequest(peer, state, extended);
@@ -3206,6 +3208,11 @@ public class TorrentSession implements PeerControl, TransferView {
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
     }
+  }
+
+  /** The port this node is dialled at, for the canonical priority of a peer (BEP 40). */
+  private int priorityPort() {
+    return config.getPort() > 0 ? config.getPort() : 6881;
   }
 
   private void deferPeer(InetSocketAddress peerAddress) {
