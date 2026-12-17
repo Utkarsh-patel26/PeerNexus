@@ -14,14 +14,18 @@ What each carries (and what the build checks, `.github/workflows/installers.yml`
 * the engine (sidecar) and the interface (`ui` folder);
 * mpv: Windows and macOS (pinned in `mpv-sources.txt`, checked against its sha256); the Linux packages depend on the
   system's `mpv` instead (no pinned build for Linux);
-* FFmpeg: where one is pinned in `ffmpeg-sources.txt` (Windows, Linux, macOS Intel). **Apple silicon has none bundled yet**:
-  the app then finds an FFmpeg on the PATH (Homebrew) or in `PEERNEXUS_FFMPEG`; it is only needed to share a film that the
-  browser cannot play itself;
+* FFmpeg: **built from source in CI, not downloaded**: `build-ffmpeg.sh` makes a minimal LGPL-2.1 program for each system
+  (Windows x64, Linux x64, macOS Apple silicon and Intel) from the sources pinned, with their sha256, in
+  `ffmpeg-build-sources.txt`, and `check-ffmpeg.sh` verifies it (no GPL or non-free part, and it turns the sample movie into
+  a playable MP4). It has only what the watch party uses: the common demuxers and decoders, scaling, the MP4 muxer, AAC, the
+  hardware H.264 encoders of the system (NVENC, Quick Sync, AMF, VideoToolbox) and OpenH264 as the software fallback. The
+  build is cached by the hash of the script and the source list (`.github/actions/ffmpeg`), so a release does not rebuild
+  it. Where the app has none it finds an FFmpeg on the PATH or in `PEERNEXUS_FFMPEG`; it is only needed to share a film that
+  the browser cannot play itself;
 * one running copy: starting the app again (or clicking a link) hands the link to the open one and brings its window forward;
 * a tray icon: closing the window leaves the app running (downloads and seeding go on), the tray menu has Open and Quit.
 
-`packaging/fetch-tools.sh src-tauri/tools` fetches mpv and FFmpeg for the system it runs on; `extract_member.py` takes the
-program out of the archive. mpv and FFmpeg stay separate programs in their own folders (GPL): PeerNexus never links them.
+`packaging/fetch-tools.sh src-tauri/tools` fetches mpv and FFmpeg for the system it runs on; mpv and FFmpeg stay separate programs in their own folders (GPL): PeerNexus never links them.
 The installers are **not code-signed** (a decision for this personal project, see below). Windows SmartScreen and macOS
 Gatekeeper warn on first start.
 

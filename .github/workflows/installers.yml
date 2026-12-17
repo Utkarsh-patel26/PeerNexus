@@ -4,8 +4,8 @@
 # (installers-dry-run.yml), so that the same jobs are tried on every change to the packaging before a release depends
 # on them.
 #   Windows: .exe (NSIS, per user) and .msi   macOS: .dmg for Apple silicon and for Intel   Linux: .deb, .rpm, .AppImage
-# Each carries: the native engine, the interface, mpv (Windows, macOS) and FFmpeg (where one is pinned in
-# packaging/ffmpeg-sources.txt), the peernexus:// and magnet: link schemes and .torrent files, one running copy, a tray.
+# Each carries: the native engine, the interface, mpv (Windows, macOS) and a minimal LGPL FFmpeg built from source
+# (packaging/build-ffmpeg.sh, cached by version), the peernexus:// and magnet: link schemes and .torrent files, one running copy, a tray.
 # =============================================================================
 
 name: Installers
@@ -106,9 +106,14 @@ jobs:
           mkdir -p src-tauri/binaries
           cp "native-out/${{ matrix.exe }}" "src-tauri/binaries/peernexus-${{ matrix.triple }}${{ matrix.label == 'windows' && '.exe' || '' }}"
 
-      - name: Fetch mpv and FFmpeg (pinned, checked against their sha256)
+      - name: Minimal FFmpeg (built from source, cached by its pinned versions)
+        uses: ./.github/actions/ffmpeg
+        with:
+          out: ffmpeg-out
+
+      - name: Fetch mpv (pinned, checked against its sha256) and lay out the tools
         shell: bash
-        run: bash packaging/fetch-tools.sh src-tauri/tools
+        run: FFMPEG_DIR=ffmpeg-out bash packaging/fetch-tools.sh src-tauri/tools
 
       - name: Build the installers
         shell: bash
