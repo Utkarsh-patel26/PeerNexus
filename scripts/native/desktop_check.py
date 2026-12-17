@@ -291,6 +291,10 @@ def main():
             if close_window_to_tray(app.pid) == 0:
                 problems.append("no window to close to the tray")
             time.sleep(12)
+            _, _, _, early = sample(family(root, started_at), primed)
+            result["tray_private_after_12s_mb"] = round(early, 1)
+            # the engine gives the memory of a finished transfer back after 10 quiet seconds (IdleHeap, checked every 5 s)
+            time.sleep(18)
             rss, _, names, private = sample(family(root, started_at), primed)
             result["tray_rss_mb"] = round(rss, 1)
             result["tray_private_mb"] = round(private, 1)
