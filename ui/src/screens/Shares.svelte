@@ -28,6 +28,13 @@
     busy = false;
     if (made) { withLink[made.id] = made; selected = made.id; path = ''; app.toast('done', `Sharing ${made.name}`); await load(); }
   }
+  let copies = $state('');
+  let until = $state('');
+  $effect(() => { const s = current; copies = s && s.maxCopies ? String(s.maxCopies) : ''; until = s?.expiresAt ? s.expiresAt.slice(0, 16) : ''; });
+  async function saveTerms(s: Share) {
+    const body = { maxCopies: copies ? Number(copies) : 0, expiresAt: until ? `${until}:00Z` : null };
+    if (await app.act('Terms', () => app.client.put(`/api/shares/${s.id}/terms`, body))) { app.toast('done', 'Terms saved'); await load(); }
+  }
   async function copy(text: string) {
     try { await navigator.clipboard.writeText(text); app.toast('done', 'Link copied'); } catch { app.toast('error', 'Copying is blocked here; select the link and copy it by hand'); }
   }
@@ -57,7 +64,12 @@
             <div class="stack">
               <button class="btn primary" onclick={() => copy(link(current))}>Copy link</button>
               {#if current.webLink}<button class="btn" onclick={() => copy(current.webLink ?? '')}>Copy web link</button>{/if}
-              <span class="muted">Anyone with this link can download until you stop sharing.</span>
+              <span class="muted">Anyone with this link can download until you stop sharing, or until one of these ends it:</span>
+              <div class="row wrap">
+                <label for="terms-copies">Copies</label><input id="terms-copies" class="input" style="width:90px" inputmode="numeric" placeholder="no limit" bind:value={copies} />
+                <label for="terms-until">Until (UTC)</label><input id="terms-until" class="input" type="datetime-local" bind:value={until} />
+                <button class="btn small" onclick={() => saveTerms(current)}>Save terms</button>
+              </div>
             </div>
           </div>
         {:else}<p class="muted" style="margin:0">The link is shown when a share is created; stop and share again to get a new one.</p>{/if}

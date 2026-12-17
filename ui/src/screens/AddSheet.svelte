@@ -7,7 +7,7 @@
   import type { Detail, Priority } from '../lib/engine/types';
 
   let { link = '' }: { link?: string } = $props();
-  const sources = ['Magnet or link', 'Torrent file'] as const;
+  const sources = ['Magnet or link', 'Torrent file', 'Create torrent'] as const;
   let source = $state<(typeof sources)[number]>(app.pendingFile ? 'Torrent file' : 'Magnet or link');
   let text = $state('');
   let file = $state<File | null>(app.pendingFile);
@@ -18,6 +18,12 @@
   let on = $state<boolean[]>([]);
   let prio = $state<Priority[]>([]);
   let busy = $state(false);
+  let makeSource = $state('');
+  let makeOutput = $state('');
+  let makeTrackers = $state('');
+  let makeComment = $state('');
+  let makePrivate = $state(false);
+  let made = $state('');
   let error = $state('');
   const parsed = $derived(text.trim() ? parseLink(text) : null);
   const picked = $derived(detail ? detail.files.filter((_, i) => on[i]).reduce((s, f) => s + f.size, 0) : 0);
@@ -33,6 +39,19 @@
     let bin = '';
     for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
     return btoa(bin);
+  }
+
+  async function create() {
+    error = ''; made = '';
+    if (!makeSource.trim() || !makeOutput.trim()) { error = 'Give the file or folder to wrap and where to save the .torrent'; return; }
+    busy = true;
+    try {
+      const res = await app.client.post<{ infoHash: string; path: string }>('/api/torrents/create', {
+        source: makeSource.trim(), output: makeOutput.trim(), trackers: makeTrackers.split('\n').map((t) => t.trim()).filter(Boolean),
+        comment: makeComment, private: makePrivate });
+      made = res.path;
+      app.toast('done', `Torrent created: ${shortHash(res.infoHash)}`);
+    } catch (e) { error = (e as Error).message; } finally { busy = false; }
   }
 
   async function next() {
@@ -97,15 +116,23 @@
           <div class="row wrap"><Chip tone="info">{parsed.kind === 'magnet' ? 'Magnet link' : parsed.kind === 'peernexus' ? 'PeerNexus share' : '.torrent address'}</Chip>
             {#if parsed.kind === 'magnet'}<span class="tname" title={parsed.name ?? ''}>{parsed.name ?? shortHash(parsed.hash)}</span>{/if}</div>
         {/if}
+      {:else if source === 'Create torrent'}
+        <div class="field-row"><label for="mk-src">File or folder</label><input id="mk-src" class="input" bind:value={makeSource} placeholder="D:\Videos\Holiday" /></div>
+        <div class="field-row"><label for="mk-out">Save the .torrent as</label><input id="mk-out" class="input" bind:value={makeOutput} placeholder="D:\Videos\Holiday.torrent" /></div>
+        <div class="field-row"><label for="mk-tr">Trackers (one per line)</label><textarea id="mk-tr" class="input" rows="3" bind:value={makeTrackers}></textarea></div>
+        <div class="field-row"><label for="mk-cm">Comment</label><input id="mk-cm" class="input" bind:value={makeComment} /></div>
+        <div class="row"><button class="switch" class:on={makePrivate} role="switch" aria-checked={makePrivate} aria-label="Private torrent" onclick={() => (makePrivate = !makePrivate)}></button><div><b>Private</b> <span class="muted">no DHT, no peer exchange</span></div></div>
+        {#if made}<p class="muted" role="status">Saved to <span class="mono">{made}</span></p>{/if}
       {:else}
         <label class="drop"><Icon name="down" size={26} />
           <div>{#if file}<b>{file.name}</b><div class="muted">{bytes(file.size)}</div>{:else}<b>Choose a .torrent file</b><div class="muted">or drop one anywhere in this window</div>{/if}</div>
           <input type="file" accept=".torrent,application/x-bittorrent" class="visually-hidden" onchange={(e) => (file = e.currentTarget.files?.[0] ?? null)} /></label>
       {/if}
-      <div class="field-row"><label for="dest">Save to</label><input id="dest" class="input" bind:value={dest} placeholder="The default download folder" /></div>
+      {#if source !== 'Create torrent'}<div class="field-row"><label for="dest">Save to</label><input id="dest" class="input" bind:value={dest} placeholder="The default download folder" /></div>{/if}
       {#if error}<p class="err" role="alert">{error}</p>{/if}
       <footer class="sheet-foot"><button class="btn" onclick={cancel}>Cancel</button>
-        <button class="btn primary" disabled={busy || (source === 'Torrent file' ? !file : !parsed)} onclick={next}><Icon name="files" size={16} /> {busy ? 'Reading…' : 'Choose files'}</button></footer>
+        {#if source === 'Create torrent'}<button class="btn primary" disabled={busy} onclick={create}><Icon name="files" size={16} /> {busy ? 'Hashing…' : 'Create the .torrent'}</button>
+        {:else}<button class="btn primary" disabled={busy || (source === 'Torrent file' ? !file : !parsed)} onclick={next}><Icon name="files" size={16} /> {busy ? 'Reading…' : 'Choose files'}</button>{/if}</footer>
     {:else if !detail}
       <div class="waiting" role="status"><Icon name="refresh" size={22} /> Asking peers for the file list… <span class="muted">{shortHash(hash)}</span></div>
       {#if error}<p class="err" role="alert">{error}</p>{/if}

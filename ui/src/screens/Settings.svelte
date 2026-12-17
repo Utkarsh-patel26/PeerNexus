@@ -31,6 +31,12 @@
     }
     busy = false;
   }
+  let blocklistPath = $state('');
+  async function importBlocklist() {
+    if (!blocklistPath.trim()) { app.toast('error', 'Type the path of a blocklist file'); return; }
+    const res = await app.act('Import blocklist', () => app.client.post<{ entries: number; message: string }>('/api/blocklist', { path: blocklistPath.trim() }));
+    if (res) { app.toast('done', res.message || `${res.entries} entries`); blocklistPath = ''; }
+  }
   const num = (k: string) => ({ value: String(form[k] ?? ''), oninput: (e: Event) => (form[k] = (e.currentTarget as HTMLInputElement).value) });
   const flip = (k: string) => (form[k] = !form[k]);
 </script>
@@ -80,6 +86,12 @@
     </Panel>
   </div>
 {/if}
+
+<Panel title="Blocklist">
+  <div class="field"><div><b>Import a blocklist</b><div class="hint">a text file of address ranges (PeerGuardian or one range per line); connections from them are refused</div></div>
+    <input class="input" aria-label="Blocklist file" placeholder="D:\lists\level1.txt" bind:value={blocklistPath} />
+    <button class="btn" onclick={importBlocklist}>Import</button></div>
+</Panel>
 
 <Panel title="Appearance">
   <div class="field"><div><b>Effects</b><div class="hint">backdrop art, rain, petals, transitions. 0 turns every animation off; your system's reduced-motion setting does the same.</div></div>

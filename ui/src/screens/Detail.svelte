@@ -40,6 +40,7 @@
   const running = $derived(t ? t.state === 'DOWNLOADING' || (t.state === 'COMPLETED' && detail?.running) : false);
 
   const toggle = () => app.act(running ? 'Pause' : 'Resume', () => app.client.post(`/api/torrents/${id}/${running ? 'stop' : 'start'}`));
+  const move = (where: 'top' | 'up' | 'down' | 'bottom') => app.act('Queue', async () => { await app.client.post(`/api/torrents/${id}/queue`, { move: where }); await app.refresh(); });
   async function remove() {
     if (!confirm(`Remove “${title}” from the list? The files stay on disk.`)) return;
     if (await app.act('Remove', () => app.client.del(`/api/torrents/${id}`))) { app.toast('info', `Removed ${title}`); location.hash = back; }
@@ -150,7 +151,8 @@
             <tr><td class="muted">Fingerprint</td><td class="mono"><span class="tname" title={id}>{id}</span></td></tr>
             <tr><td class="muted">Downloaded</td><td class="mono">{bytes(t?.downloaded ?? 0)} of {bytes(t?.size ?? 0)}</td></tr>
             <tr><td class="muted">Uploaded</td><td class="mono">{bytes(t?.uploaded ?? 0)}</td></tr>
-            <tr><td class="muted">Queue</td><td class="mono">#{t?.queuePosition ?? '—'}</td></tr>
+            <tr><td class="muted">Queue</td><td class="mono">#{t?.queuePosition ?? '—'}
+              <span class="row" role="group" aria-label="Move in the queue"><button class="btn small ghost" onclick={() => move('top')}>Top</button><button class="btn small ghost" onclick={() => move('up')}>Up</button><button class="btn small ghost" onclick={() => move('down')}>Down</button><button class="btn small ghost" onclick={() => move('bottom')}>Bottom</button></span></td></tr>
             <tr><td class="muted">Trackers</td><td class="mono">{detail ? `${detail.trackers.filter((x) => x.state === 'WORKING').length} of ${detail.trackers.length} working` : '—'}</td></tr>
           </tbody></table>
         </Panel>
