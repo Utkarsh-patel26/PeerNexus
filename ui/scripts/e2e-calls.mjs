@@ -189,7 +189,7 @@ try {
     const sees = (page) => page.getByTestId('replay').getByText('👍').first().waitFor({ timeout: 15000 }).then(() => true, () => false);
     check(await sees(pages[0]), `${NAMES[0]} sees ${NAMES[1]}'s reaction at its moment`);
     check(await waitUntil(async () => (await api(daemons[2], 'GET', `/api/rooms/${room.id}/watch`)).reactions?.length === 1), `${NAMES[2]}'s engine keeps it for later`);
-    await pages[2].reload();
+    await pages[2].reload({ waitUntil: 'domcontentloaded', timeout: 30000 * patience });
     check(await sees(pages[2]), `${NAMES[2]}, coming to the page afterwards, sees the reaction again at the same moment`);
 
     await pages[0].getByTestId('lock-room').click();
