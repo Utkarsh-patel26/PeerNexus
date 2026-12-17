@@ -184,6 +184,51 @@ public class DiskManager implements AutoCloseable {
     }
   }
 
+  /** Size of the pieces of data hashed at a time: small enough to stay in the processor's cache. */
+  private static final int DIGEST_CHUNK = 256 * 1024;
+
+  private static final ThreadLocal<byte[]> DIGEST_BUFFER = ThreadLocal.withInitial(() -> new byte[DIGEST_CHUNK]);
+
+  /**
+   * The SHA-1 of a piece, hashed as it is read in chunks of 256 KiB into a buffer the thread keeps: no array the size of
+   * the piece is made for every piece (a few MiB each, which the collector would have to copy and the system to zero),
+   * and the data is hashed while it is still in the processor's cache. A piece that is in the cache is hashed from there.
+   *
+   * @param pieceIndex the piece index
+   * @param length the length of the piece
+   * @return the 20-byte SHA-1
+   * @throws IOException if the read fails
+   */
+  public byte[] pieceDigest(int pieceIndex, int length) throws IOException {
+    java.security.MessageDigest digest;
+    try {
+      digest = java.security.MessageDigest.getInstance("SHA-1");
+    } catch (java.security.NoSuchAlgorithmException e) {
+      throw new IllegalStateException("SHA-1 is not available", e);
+    }
+    if (cache != null) {
+      byte[] cached = cache.get(pieceIndex);
+      if (cached != null) {
+        return digest.digest(cached);
+      }
+    }
+    byte[] chunk = DIGEST_BUFFER.get();
+    lock.readLock().lock();
+    try {
+      long globalOffset = (long) pieceIndex * pieceLength;
+      int done = 0;
+      while (done < length) {
+        int n = Math.min(chunk.length, length - done);
+        readAtGlobalOffset(globalOffset + done, chunk, 0, n);
+        digest.update(chunk, 0, n);
+        done += n;
+      }
+    } finally {
+      lock.readLock().unlock();
+    }
+    return digest.digest();
+  }
+
   /**
    * Read a block from disk.
    *
@@ -260,7 +305,13 @@ public class DiskManager implements AutoCloseable {
    */
   private byte[] readAtGlobalOffset(long globalOffset, int length) throws IOException {
     byte[] result = new byte[length];
-    int resultOffset = 0;
+    readAtGlobalOffset(globalOffset, result, 0, length);
+    return result;
+  }
+
+  /** Fills {@code result[from, from + length)} from the torrent's bytes at the global offset (zeros where not written). */
+  private void readAtGlobalOffset(long globalOffset, byte[] result, int from, int length) throws IOException {
+    int resultOffset = from;
     int remaining = length;
     long currentGlobalOffset = globalOffset;
 
@@ -312,7 +363,9 @@ public class DiskManager implements AutoCloseable {
       }
     }
 
-    return result;
+    if (remaining > 0) {
+      java.util.Arrays.fill(result, resultOffset, resultOffset + remaining, (byte) 0); // past the last file: zeros
+    }
   }
 
   /**
