@@ -23,6 +23,20 @@ public final class HeadlessServer {
     private volatile boolean running = false;
     private boolean openBrowser;
     private com.example.jtorrent.cli.InstanceHandoff handoff;
+    private java.util.concurrent.ScheduledExecutorService idleHeapTimer;
+
+    /** Gives the memory of a finished transfer back (see {@link com.example.jtorrent.util.IdleHeap}). */
+    private void startIdleHeap() {
+        com.example.jtorrent.util.IdleHeap idleHeap = new com.example.jtorrent.util.IdleHeap(System::nanoTime, System::gc);
+        com.example.jtorrent.events.EventBus.getInstance().subscribe(com.example.jtorrent.events.TransferStatsEvent.class,
+                event -> idleHeap.rate(event.getDownloadRate() + event.getUploadRate()));
+        idleHeapTimer = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread thread = new Thread(r, "idle-heap");
+            thread.setDaemon(true);
+            return thread;
+        });
+        idleHeapTimer.scheduleWithFixedDelay(idleHeap::tick, 5, 5, java.util.concurrent.TimeUnit.SECONDS);
+    }
 
     public HeadlessServer(Config config) {
         this(config, new ConfigStore(ConfigStore.DEFAULT_FILE));
@@ -108,6 +122,7 @@ public final class HeadlessServer {
         webServer.setStreamEndpoint(new StreamEndpoint(streaming, sessionManager::getSession));
         sessionManager.startListening();
         webServer.start();
+        startIdleHeap();
 
         logger.info("Headless server started");
         logger.info("REST API: http://localhost:%d/api", config.getWebPort());
@@ -180,6 +195,9 @@ public final class HeadlessServer {
         }
 
         running = false;
+        if (idleHeapTimer != null) {
+            idleHeapTimer.shutdownNow();
+        }
         if (handoff != null) {
             handoff.close();
         }
