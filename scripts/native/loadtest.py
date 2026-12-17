@@ -93,11 +93,16 @@ class Seeders:
             self.ports.append(server.sockets[0].getsockname()[1])
 
 
-def serve_tracker(ports, tracker_port):
-    compact = b"".join(socket.inet_aton("127.0.0.1") + struct.pack(">H", p) for p in ports)
+def serve_tracker(ports):
+    """Bind the tracker on a port of the OS's choosing and answer announces with whatever `ports` holds by then.
+
+    The tracker is bound before the seeders: choosing its port first and binding it later let one of 200 seeders
+    take that same port in between ("Address already in use" on a CI runner).
+    """
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
+            compact = b"".join(socket.inet_aton("127.0.0.1") + struct.pack(">H", p) for p in ports)
             body = bencode({"interval": 1800, "complete": len(ports), "incomplete": 0, "peers": compact})
             self.send_response(200)
             self.send_header("Content-Length", str(len(body)))
@@ -107,7 +112,7 @@ def serve_tracker(ports, tracker_port):
         def log_message(self, *args):
             pass
 
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", tracker_port), Handler)
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
 
@@ -144,7 +149,8 @@ def main():
     work = tempfile.mkdtemp(prefix="pn-load-")
     data = os.urandom(args.size_mb * 1024 * 1024)
     hashes = b"".join(hashlib.sha1(data[i:i + PIECE]).digest() for i in range(0, len(data), PIECE))
-    tracker_port = free_port()
+    tracker = serve_tracker(seeders_ports := [])
+    tracker_port = tracker.server_address[1]
     info = {"name": "payload.bin", "length": len(data), "piece length": PIECE, "pieces": hashes}
     info_hash = hashlib.sha1(bencode(info)).digest()
     torrent = os.path.join(work, "payload.torrent")
@@ -163,7 +169,7 @@ def main():
 
     threading.Thread(target=run_loop, daemon=True).start()
     started.wait(30)
-    serve_tracker(seeders.ports, tracker_port)
+    seeders_ports.extend(seeders.ports)
 
     out = os.path.join(work, "out")
     os.makedirs(out)
