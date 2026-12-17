@@ -25,12 +25,24 @@ public final class RelayConfig {
   java.util.List<String> turnUrls = java.util.List.of();
   int turnTtlSeconds = 3600;
   String liveKitUrl = "";
+  java.nio.file.Path guestDirectory;
   String liveKitKey = "";
   String liveKitSecret = "";
   int liveKitTtlSeconds = 600;
 
   public static RelayConfig defaults() {
     return new RelayConfig();
+  }
+
+  /**
+   * Where the page that browsers open from a room link (https://relay/r/...) is, when it is not the one inside the jar.
+   *
+   * @param directory a folder with index.html and the files it loads, or null for the page in the jar
+   * @return this
+   */
+  public RelayConfig guestDirectory(java.nio.file.Path directory) {
+    this.guestDirectory = directory;
+    return this;
   }
 
   /**

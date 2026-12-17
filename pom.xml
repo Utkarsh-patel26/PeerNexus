@@ -87,6 +87,12 @@
                     <exclude>build.properties</exclude>
                 </excludes>
             </resource>
+            <!-- the page a browser opens from a room link (npm run build:guest in ui/); the relay serves it. Absent: no page. -->
+            <resource>
+                <directory>ui/dist-guest</directory>
+                <targetPath>guest</targetPath>
+                <filtering>false</filtering>
+            </resource>
         </resources>
         <plugins>
             <!-- Compiler Plugin -->

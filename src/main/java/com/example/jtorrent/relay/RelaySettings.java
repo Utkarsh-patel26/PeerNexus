@@ -24,7 +24,7 @@ public final class RelaySettings {
       "webSocketPort", "tlsKeystore", "tlsKeystorePassword", "trustForwardedFor", "nodeKbps", "globalKbps",
       "sessionMb", "maxSessionsPerNode", "maxSessionsGlobal", "idleSeconds", "registrationsPerIpPerMinute",
       "connectsPerIpPerMinute", "queueFrames", "turnSecret", "turnUrls", "turnTtlSeconds", "liveKitUrl", "liveKitKey",
-      "liveKitSecret");
+      "liveKitSecret", "guestDirectory");
 
   private static final String PREFIX = "PEERNEXUS_RELAY_";
 
@@ -94,6 +94,7 @@ public final class RelaySettings {
     String liveKitUrl = "";
     String liveKitKey = "";
     String liveKitSecret = "";
+    String guestDirectory = "";
     for (Map.Entry<String, String> entry : values.entrySet()) {
       String name = entry.getKey();
       String text = entry.getValue();
@@ -124,6 +125,7 @@ public final class RelaySettings {
         case "liveKitUrl" -> liveKitUrl = text;
         case "liveKitKey" -> liveKitKey = text;
         case "liveKitSecret" -> liveKitSecret = text;
+        case "guestDirectory" -> guestDirectory = text;
         default -> throw new IllegalArgumentException("Unknown relay setting \"" + name + "\" " + where);
       }
     }
@@ -148,6 +150,7 @@ public final class RelaySettings {
       throw new IllegalArgumentException("The relay setting liveKitSecret must be at least 32 characters");
     }
     config.liveKit(liveKitUrl, liveKitKey, liveKitSecret, 600);
+    config.guestDirectory(guestDirectory.isEmpty() ? null : Path.of(guestDirectory));
     return config;
   }
 

@@ -105,3 +105,4 @@ __pycache__/
 
 # made by deploy/relay/install.sh (secrets)
 deploy/relay/generated/
+ui/dist-guest/

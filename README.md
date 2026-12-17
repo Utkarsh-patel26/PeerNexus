@@ -901,6 +901,7 @@ it.
 | `turnUrls` | `PEERNEXUS_RELAY_TURN_URLS` | none | comma-separated `turn:`/`turns:` addresses of that server, for example `turn:turn.example.org:3478,turns:turn.example.org:5349` |
 | `turnTtlSeconds` | `PEERNEXUS_RELAY_TURN_TTL_SECONDS` | 3600 | how long a credential works (60 to 86400) |
 | `liveKitUrl`, `liveKitKey`, `liveKitSecret` | `PEERNEXUS_RELAY_LIVE_KIT_URL`, `..._KEY`, `..._SECRET` | none | a LiveKit server for calls with many people: the `ws://`/`wss://` address browsers use, and the API key and secret (32 characters or more) it shares with the relay; the relay hands each room member a token for `GET /livekit/<room>/<node>` |
+| `guestDirectory` | `PEERNEXUS_RELAY_GUEST_DIRECTORY` | the page in the jar | the folder of the page that browsers open from a room link (`https://<relay>/r/<room>#...`): `guest.html` and the files it loads; the page speaks the room's protocol itself, the relay only serves it |
 
 A node that asks to be connected to another one that is unknown, offline or unwilling always gets the same
 "unavailable" answer, so the relay cannot be used to find out who is online or what they share. When the relay stops
