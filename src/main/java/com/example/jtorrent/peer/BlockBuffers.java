@@ -67,11 +67,11 @@ public final class BlockBuffers {
   // ---- direct buffers: the block is read from the socket into a buffer outside the heap, and written to the file from
   // the same buffer, so no array is made and no copy is done between the two
 
-  private static final boolean DIRECT = ENABLED && !"off".equalsIgnoreCase(System.getenv("PEERNEXUS_DIRECT_RECEIVE"));
+  private static final boolean DIRECT = ENABLED && "on".equalsIgnoreCase(System.getenv("PEERNEXUS_DIRECT_RECEIVE"));
   private static final ConcurrentLinkedQueue<ByteBuffer> FREE_DIRECT = new ConcurrentLinkedQueue<>();
   private static final AtomicInteger FREE_DIRECT_COUNT = new AtomicInteger();
 
-  /** Whether blocks are received into direct buffers (off with the environment variable PEERNEXUS_DIRECT_RECEIVE=off). */
+  /** Whether blocks are received into direct buffers (only with the environment variable PEERNEXUS_DIRECT_RECEIVE=on: measured, it costs more CPU than it saves, see PERF_STATUS.md). */
   public static boolean directEnabled() {
     return DIRECT;
   }

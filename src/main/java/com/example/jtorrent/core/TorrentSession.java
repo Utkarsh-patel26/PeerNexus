@@ -1807,7 +1807,7 @@ public class TorrentSession implements PeerControl, TransferView {
     String mode = config.getTransport();
     List<java.util.function.Supplier<java.net.Socket>> list = new ArrayList<>();
     if (!"utp".equals(mode)) {
-      // TCP; a socket that can be read into direct buffers unless that is switched off (PEERNEXUS_DIRECT_RECEIVE=off)
+      // TCP; a socket that can be read into direct buffers when that is switched on (PEERNEXUS_DIRECT_RECEIVE=on)
       list.add(com.example.jtorrent.peer.BlockBuffers.directEnabled() ? com.example.jtorrent.net.NioTcpSocket::new
           : java.net.Socket::new);
     }

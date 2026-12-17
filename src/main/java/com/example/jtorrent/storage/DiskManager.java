@@ -39,8 +39,8 @@ public class DiskManager implements AutoCloseable {
     }
   }
 
-  /** Blocks and pieces move through direct buffers (PEERNEXUS_DIRECT_RECEIVE=off turns that off). */
-  private static final boolean DIRECT = !"off".equalsIgnoreCase(System.getenv("PEERNEXUS_DIRECT_RECEIVE"));
+  /** Blocks and pieces move through direct buffers (PEERNEXUS_DIRECT_RECEIVE=on turns that on; it is off by default, see PERF_STATUS.md). */
+  private static final boolean DIRECT = "on".equalsIgnoreCase(System.getenv("PEERNEXUS_DIRECT_RECEIVE"));
   private static final byte[] ZEROS = new byte[8192];
 
   // in order of use, the least recently used first; guarded by the monitor of this object
@@ -274,7 +274,7 @@ public class DiskManager implements AutoCloseable {
   /** Buffers not in use; at most this many are kept, so a hundred reader threads do not each keep a quarter of a megabyte. */
   private static final int DIGEST_BUFFERS_KEPT = 4;
 
-  /** The arrays of the way it was done before direct buffers (kept for PEERNEXUS_DIRECT_RECEIVE=off). */
+  /** The arrays of the way it was done before direct buffers (what runs unless PEERNEXUS_DIRECT_RECEIVE=on). */
   private static final java.util.concurrent.ConcurrentLinkedQueue<byte[]> ARRAY_BUFFERS =
       new java.util.concurrent.ConcurrentLinkedQueue<>();
   private static final java.util.concurrent.ConcurrentLinkedQueue<ByteBuffer> DIGEST_BUFFERS =

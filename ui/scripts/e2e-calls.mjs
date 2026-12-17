@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync, openSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { launchBrowser, mediaPermissions, browserName } from './browsers.mjs';
+import { launchBrowser, mediaPermissions, browserName, patience } from './browsers.mjs';
 import { root } from './lib.mjs';
 
 const jar = process.env.PEERNEXUS_JAR;
@@ -140,9 +140,9 @@ try {
   check(chatOk, 'chat reaches everyone during the call');
 
   // the last one leaves the call: the others lose that tile, the rest stay
-  await pages[N - 1].getByTestId('leave-call').click();
+  await pages[N - 1].getByTestId('leave-call').click({ timeout: 30000 * patience });
   let gone = true;
-  for (let i = 0; i < N - 1; i++) gone = gone && await pages[i].waitForFunction((n) => ![...document.querySelectorAll('[data-testid=call-tile]')].some((t) => t.dataset.name === n), NAMES[N - 1], { timeout: 15000 }).then(() => true, () => false);
+  for (let i = 0; i < N - 1; i++) gone = gone && await pages[i].waitForFunction((n) => ![...document.querySelectorAll('[data-testid=call-tile]')].some((t) => t.dataset.name === n), NAMES[N - 1], { timeout: 15000 * patience, polling: 250 }).then(() => true, () => false);
   check(gone, `${NAMES[N - 1]} disappears from the others after leaving the call`);
 
   // the host's powers: ask someone to mute, lock the room, remove someone

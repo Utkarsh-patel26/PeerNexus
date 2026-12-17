@@ -193,3 +193,27 @@ PeerNexus is faster (21 % more MB/s) and uses 19 times less memory (115 MB again
 rule. P10: the rest of the gap is the copy of every received block from the socket's direct buffer into its array
 (`copyLongsBackward`, 9.4 % on the faster machine) and the managed heap's page work; closing it means hashing and writing
 from direct buffers, a rewrite of the receive path that I will not start in a run that ends at a release candidate.
+
+### P10: the direct-buffer receive path (run 4), measured and not kept as the default
+
+The receive path was rewritten so that a block goes from the socket into a pooled direct buffer, from there to its file
+(positional `FileChannel.write`) and into SHA-1 (`MessageDigest.update(ByteBuffer)`) with no array between
+(`NioTcpSocket`, `Message.ofDirectFrame`, `DiskManager.writeBlock(ByteBuffer)`). Same machine, same job, 2 GB over loopback
+(Local benchmark workflow, run 50176916058, Xeon Platinum 8573C, 4 cores):
+
+| Build | MB/s | CPU-s/GB | system CPU-s | ratio to qBittorrent (2.67) |
+|---|---|---|---|---|
+| Direct receive on (the rewrite) | 291 | 4.75 | 3.91 | 1.78 |
+| Direct receive off (blocks through arrays, the way it was) | 291 | 3.73 | 2.47 | 1.40 |
+| qBittorrent | 281 | 2.67 | 2.37 | 1.00 |
+
+The copy is gone, and the rewrite is still dearer: a non-blocking channel that finds the socket empty costs a read that
+returns nothing, a `select` and a second read, where the blocking stream of the old path waits inside one call. Over
+loopback the data arrives in small pieces, so that happens many times per block (system CPU 3.9 s against 2.5 s). A
+blocking channel would avoid it but has no read timeout, which the connections need. The code stays (tested:
+`NioTcpSocketTest`, `DirectMessageTest`, `DiskManagerDirectTest`, the Maven tests run with it on) and is switched on with
+`PEERNEXUS_DIRECT_RECEIVE=on`; the default is the faster measured path. Where the CPU goes (perf, native build): 16 %
+SHA-1 (`sha1ImplCompress`; the protocol needs it), 41 % in the kernel (socket copy `_copy_to_iter`, wake-ups
+`finish_task_switch`, `_raw_spin_unlock_irqrestore`, page clearing), about 2 % in the remaining copies. Median reached by the
+default build: **1.40 times** qBittorrent (3.73 against 2.67 CPU-s/GB) at the same speed and 19 times less memory; proposed
+waiver P10 stands with that number.

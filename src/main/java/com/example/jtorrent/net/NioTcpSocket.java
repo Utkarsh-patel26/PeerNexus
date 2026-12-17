@@ -67,7 +67,6 @@ public final class NioTcpSocket extends Socket {
       // the connect waits as long as a plain socket's does (blocking, with the timeout), then the channel goes non-blocking
       opened.socket().connect(address, timeout);
       opened.configureBlocking(false);
-      opened.setOption(StandardSocketOptions.TCP_NODELAY, true);
     } catch (IOException | RuntimeException e) {
       try {
         opened.close();

@@ -32,3 +32,7 @@ export async function launchBrowser() {
 export function mediaPermissions() {
   return browserName === 'firefox' ? [] : ['camera', 'microphone'];
 }
+
+/** The waits of the call tests are longer in the engines Playwright brings: on a CI machine with two cores three of them
+ *  decoding and encoding video leave a window little time for its own page. */
+export const patience = browserName === 'chromium' ? 1 : 3;
