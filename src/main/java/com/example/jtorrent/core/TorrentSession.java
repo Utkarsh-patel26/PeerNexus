@@ -3879,6 +3879,7 @@ public class TorrentSession implements PeerControl, TransferView {
       if (pieceManager.getPieceState(pieceIndex) == PieceState.COMPLETE || pieceManager.hasBlock(pieceIndex, begin)
           || (writer != null && writer.isPending(pieceIndex, begin))) {
         duplicateBlocks.incrementAndGet();
+        msg.release();
         return;
       }
       pieceContributors.computeIfAbsent(pieceIndex, k -> ConcurrentHashMap.newKeySet()).add(from);
@@ -3888,14 +3889,24 @@ public class TorrentSession implements PeerControl, TransferView {
 
     // Written behind this thread: it goes back to reading from the network. It waits here only when the disk is so far
     // behind that the queue is full. (Not under the piece lock: the writer's completion takes that lock.)
-    if (writer != null && writer.submit(pieceIndex, begin, payload, start + 8, size - 8,
-        failure -> blockWritten(pieceIndex, begin, failure))) {
+    // the array goes back to be used again once the block is on disk
+    if (writer != null && writer.submit(pieceIndex, begin, payload, start + 8, size - 8, failure -> {
+      try {
+        blockWritten(pieceIndex, begin, failure);
+      } finally {
+        msg.release();
+      }
+    })) {
       return;
     }
-    if (diskManager != null) {
-      diskManager.writeBlock(pieceIndex, begin, payload, start + 8, size - 8);
+    try {
+      if (diskManager != null) {
+        diskManager.writeBlock(pieceIndex, begin, payload, start + 8, size - 8);
+      }
+      blockWritten(pieceIndex, begin, null);
+    } finally {
+      msg.release();
     }
-    blockWritten(pieceIndex, begin, null);
   }
 
   /** A block is on disk (or could not be written): mark it, and give a finished piece to the hash workers. */

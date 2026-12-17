@@ -25,6 +25,8 @@ public class Message {
   private final int type;
   private final byte[] payload;
   private final int offset; // the payload is payload[offset..]: a message can sit in the frame it was read into
+  private final boolean pooled; // the frame came from BlockBuffers and goes back there with release()
+  private final java.util.concurrent.atomic.AtomicBoolean released = new java.util.concurrent.atomic.AtomicBoolean();
 
   /**
    * Create a message with no payload (CHOKE, UNCHOKE, INTERESTED, NOT_INTERESTED).
@@ -35,6 +37,7 @@ public class Message {
     this.type = type;
     this.payload = new byte[0];
     this.offset = 0;
+    this.pooled = false;
   }
 
   /**
@@ -47,12 +50,14 @@ public class Message {
     this.type = type;
     this.payload = payload != null ? payload.clone() : new byte[0];
     this.offset = 0;
+    this.pooled = false;
   }
 
-  private Message(int type, byte[] payload, int offset, boolean owned) {
+  private Message(int type, byte[] payload, int offset, boolean pooled) {
     this.type = type;
     this.payload = payload;
     this.offset = offset;
+    this.pooled = pooled;
   }
 
   /**
@@ -63,7 +68,39 @@ public class Message {
    * @return the message
    */
   public static Message ofFrame(byte[] frame) {
-    return new Message(frame[0] & 0xFF, frame, 1, true);
+    return new Message(frame[0] & 0xFF, frame, 1, false);
+  }
+
+  /**
+   * An array to read a frame of the given length into: one that was used before when the length is that of a 16 KiB
+   * block. Make the message from it with {@link #ofPooledFrame(byte[])}.
+   *
+   * @param length the frame length
+   * @return an array of that length
+   */
+  public static byte[] newFrame(int length) {
+    return BlockBuffers.acquire(length);
+  }
+
+  /**
+   * Like {@link #ofFrame(byte[])} for an array from {@link #newFrame(int)}: when the message has been dealt with (the
+   * block is on disk), {@link #release()} gives the array back to be used again.
+   *
+   * @param frame the type byte followed by the payload
+   * @return the message
+   */
+  public static Message ofPooledFrame(byte[] frame) {
+    return new Message(frame[0] & 0xFF, frame, 1, BlockBuffers.pooled(frame.length));
+  }
+
+  /**
+   * Say that nothing will read this message's bytes any more, so the array can be reused. Calling it again, or on a
+   * message that was not read into a pooled array, does nothing. After this the bytes must not be read.
+   */
+  public void release() {
+    if (pooled && released.compareAndSet(false, true)) {
+      BlockBuffers.release(payload);
+    }
   }
 
   /** The number of payload bytes. */

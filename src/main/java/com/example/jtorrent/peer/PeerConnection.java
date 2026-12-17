@@ -668,10 +668,10 @@ public class PeerConnection implements AutoCloseable {
 
       // Read the type and the payload in one call (a relayed stream is slow per call) into the array the message will
       // sit in: the block is not copied again
-      byte[] frame = new byte[length];
+      byte[] frame = Message.newFrame(length);
       readFullyWithBandwidth(frame, 0, length);
 
-      Message message = Message.ofFrame(frame);
+      Message message = Message.ofPooledFrame(frame);
 
       // Update state based on message type
       switch (message.type()) {

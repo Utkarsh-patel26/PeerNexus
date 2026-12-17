@@ -32,6 +32,17 @@ class ReceiveAllocationTest {
 
     @Test
     void aReceivedBlockIsAllocatedOnceNotOnceForTheMessageBufferAndAgainForThePayload() throws Exception {
+        double perByte = measure(false);
+        assertThat(perByte).as("bytes allocated per received payload byte").isLessThan(1.2);
+    }
+
+    @Test
+    void aBlockThatIsGivenBackWhenItsBytesAreWrittenIsNotAllocatedAgain() throws Exception {
+        double perByte = measure(true);
+        assertThat(perByte).as("bytes allocated per received payload byte when each frame is given back").isLessThan(0.15);
+    }
+
+    private double measure(boolean giveBack) throws Exception {
         try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
             CompletableFuture<PeerConnection> accepted = CompletableFuture.supplyAsync(() -> {
                 try {
@@ -68,13 +79,16 @@ class ReceiveAllocationTest {
                 Message received = receiver.receive();
                 assertThat(received.type()).isEqualTo(Message.PIECE);
                 payload += BLOCK;
+                if (giveBack) {
+                    received.release();
+                }
             }
             long allocated = allocatedByThisThread() - before;
             sending.get(20, TimeUnit.SECONDS);
 
             double perByte = (double) allocated / payload;
-            System.out.printf("receive path: %.2f bytes allocated per payload byte%n", perByte);
-            assertThat(perByte).as("bytes allocated per received payload byte").isLessThan(1.2);
+            System.out.printf("receive path (frames given back: %b): %.2f bytes allocated per payload byte%n", giveBack, perByte);
+            return perByte;
         }
     }
 }
