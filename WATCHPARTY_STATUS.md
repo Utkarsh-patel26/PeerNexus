@@ -21,7 +21,7 @@ Written from the code and the tests. Legend: ✅ implemented and tested. Branch 
 | W2 buffering policy (pause the room, or the laggard catches up) | ✅ | `WatchPartySimTest` (both policies) |
 | Only the host steers | ✅ | `onlyTheHostSteersAndAMemberCannotSpeakForTheHost`; mutant killed |
 | Real mpv member | ✅ locally and in CI | `WatchPartyRealMpvIT`; the `player-real-mpv` job runs `**/*RealMpv*IT.java` and passed on PR #10 (run 49475936521) |
-| Wiring: REST `/api/rooms/{id}/watch…`, `SessionBackend`, `WatchPartyService` | ⚠️ | REST routes and README rows are tested for existence; the path from a REST call to a real download streaming in a real room is not covered by one test |
+| Wiring: REST `/api/rooms/{id}/watch…`, `SessionBackend`, `WatchPartyService` | ⚠️ proposed waiver P6 | REST routes and README rows are tested for existence; the path from a REST call to a real download streaming in a real room is not covered by one test |
 
 ## Measured sync spread (target: within 150 ms of the host)
 
