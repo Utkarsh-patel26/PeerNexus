@@ -138,7 +138,9 @@ def main():
     pieces = b"".join(hashlib.sha1(payload[i:i + loadtest.PIECE]).digest() for i in range(0, len(payload), loadtest.PIECE))
     info = {"name": "payload.bin", "length": len(payload), "piece length": loadtest.PIECE, "pieces": pieces}
     info_hash = hashlib.sha1(loadtest.bencode(info)).digest()
-    tracker_port = loadtest.free_port()
+    tracker_ports = []
+    tracker = loadtest.serve_tracker(tracker_ports)  # bound first: a seeder could otherwise take the port
+    tracker_port = tracker.server_address[1]
     torrent = os.path.join(work, "payload.torrent")
     with open(torrent, "wb") as f:
         f.write(loadtest.bencode({"announce": f"http://127.0.0.1:{tracker_port}/announce", "info": info}))
@@ -155,7 +157,7 @@ def main():
 
     threading.Thread(target=run_loop, daemon=True).start()
     ready.wait(30)
-    loadtest.serve_tracker(seeders.ports, tracker_port)
+    tracker_ports.extend(seeders.ports)
 
     with socket.socket() as probe:  # something else on the port would answer for the app, and the numbers would be its
         if probe.connect_ex(("127.0.0.1", PORT)) == 0:
