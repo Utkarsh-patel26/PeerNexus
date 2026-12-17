@@ -10,13 +10,13 @@ five processes count the same system DLLs five times) and **private** (memory on
 
 | | Windows | macOS (Apple silicon) | Linux (WebKitGTK, Xvfb, no GPU) |
 |---|---:|---:|---:|
-| Idle, window open, private | **193 to 200 MB** | **144 MB** | 548 MB |
-| During a download from 100 seeders, private | **266 to 271 MB** | **174 to 183 MB** | 605 MB |
+| Idle, window open, private | **193 to 200 MB** | **144 MB** | 548 MB, **249 MB** with the DMA-BUF renderer off |
+| During a download from 100 seeders, private | **266 to 271 MB** | **174 to 183 MB** | 605 MB, **314 MB** with it off |
 | Closed to the tray, private | **43 to 48 MB** | n/a | n/a |
 | Idle, resident (before any work, first measurement) | 418 MB | 324 MB | 895 MB |
 | Idle, resident (now) | 368 MB | 309 MB | 885 MB |
 | Target of this work | idle 150, load 220, tray 80 | idle 150, load 220 | none was set |
-| Budget now enforced | idle 215, load 290, tray 80 | idle 150, load 220 | idle 620, load 690 |
+| Budget now enforced | idle 215, load 290, tray 80 | idle 150, load 220 | idle 290, load 360 |
 | Met | tray yes; idle and load **no** | **yes** | n/a |
 
 ## Who holds it (idle, private MB)
