@@ -140,11 +140,11 @@ try {
   check(chatOk, 'chat reaches everyone during the call');
 
   // the last one leaves the call: the others lose that tile, the rest stay
-  // WebKit on a busy runner never finds the button "stable" (it is re-laid-out by the video tiles all the time):
-  // there the click is sent to the button itself
+  // WebKit on a busy runner never finds the button "stable" or attached for long (the tiles around it are laid out all
+  // the time): there it is found and clicked in the same turn of the page
   const leave = pages[N - 1].getByTestId('leave-call');
   if (browserName === 'chromium') await leave.click({ timeout: 30000 });
-  else await leave.dispatchEvent('click', {}, { timeout: 30000 * patience });
+  else await pages[N - 1].waitForFunction(() => { const b = document.querySelector('[data-testid=leave-call]'); if (!b) return false; b.click(); return true; }, undefined, { timeout: 30000 * patience, polling: 100 });
   let gone = true;
   for (let i = 0; i < N - 1; i++) gone = gone && await pages[i].waitForFunction((n) => ![...document.querySelectorAll('[data-testid=call-tile]')].some((t) => t.dataset.name === n), NAMES[N - 1], { timeout: 15000 * patience, polling: 250 }).then(() => true, () => false);
   check(gone, `${NAMES[N - 1]} disappears from the others after leaving the call`);
