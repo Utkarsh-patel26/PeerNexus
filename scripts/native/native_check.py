@@ -188,12 +188,16 @@ def main():
 
     if not share_and_get(binary, work):
         problems.append("a shared file did not arrive intact through share and get")
-    loaded = load(binary)
-    result["load_rss_mb"] = loaded["peak_rss_mb"]
-    result["load_peers_connected"] = loaded["peers_connected"]
-    result["load_seconds"] = loaded["seconds"]
-    if not loaded["identical"] or loaded["peers_connected"] < 150:
-        problems.append(f"the 200-seeder download failed: {loaded}")
+    # Three downloads and the median, like the start and idle figures: one run on a shared CI machine ranged from 79 to 116 MB
+    # (when the garbage collector happens to run) on the same binary
+    runs = [load(binary) for _ in range(3)]
+    result["load_rss_mb"] = round(statistics.median(r["peak_rss_mb"] for r in runs), 1)
+    result["load_rss_mb_runs"] = [r["peak_rss_mb"] for r in runs]
+    result["load_peers_connected"] = min(r["peers_connected"] for r in runs)
+    result["load_seconds"] = round(statistics.median(r["seconds"] for r in runs), 1)
+    for loaded in runs:
+        if not loaded["identical"] or loaded["peers_connected"] < 150:
+            problems.append(f"the 200-seeder download failed: {loaded}")
 
     budgets = json.load(open(BUDGETS))
     for key, limit in budgets.items():
