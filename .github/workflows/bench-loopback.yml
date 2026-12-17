@@ -1,0 +1,65 @@
+# The client's own ceiling: the native PeerNexus and qBittorrent download the same 2 GB file from seeders on one machine's
+# loopback (scripts/bench/loopback.py), so the network cannot be the limit. Reports the time, the rate and the CPU seconds
+# each used. Informational: the numbers go in the job summary and an artifact, and in PERF_STATUS.md by hand.
+name: Local benchmark
+
+on:
+  push:
+    paths:
+      - "scripts/bench/loopback.py"
+      - "scripts/native/loadtest.py"
+      - ".github/workflows/bench-loopback.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bench-loopback-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  loopback:
+    name: Loopback (linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: graalvm/setup-graalvm@v1
+        with:
+          java-version: "21"
+          distribution: graalvm-community
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          cache: maven
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install psutil
+      - name: Install qBittorrent (no interface)
+        run: sudo apt-get update && sudo apt-get install -y qbittorrent-nox && qbittorrent-nox --version
+      - run: mvn -B -q compile
+      - name: Build the native executable
+        run: |
+          mvn -B -q dependency:build-classpath -Dmdep.outputFile=native-cp.txt -Dmdep.includeScope=runtime
+          CP=$(python - <<'PY'
+          import os
+          jars = [p for p in open("native-cp.txt").read().strip().split(os.pathsep) if "javafx" not in p.lower()]
+          print(os.pathsep.join(["target/classes"] + jars))
+          PY
+          )
+          sh scripts/native/build.sh "$CP" native-out
+      - name: Download the same file with both
+        run: |
+          nproc; free -m | head -2
+          python scripts/bench/loopback.py --peernexus native-out/peernexus --qbittorrent "$(command -v qbittorrent-nox)" \
+            --size-mb 2048 --seeders 8 --seeder-processes 4 --runs 3 --out loopback.json | tee loopback.txt
+      - name: Summary
+        if: always()
+        run: |
+          echo '### Local benchmark (loopback, 2 GB, 8 seeders)' >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"; tail -40 loopback.txt >> "$GITHUB_STEP_SUMMARY"; echo '```' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: loopback-result
+          path: loopback.json
