@@ -82,7 +82,7 @@ measured 200 and 271), with the tray figure (43 to 48 against 80) the user sees 
 **macOS** is at target (144 against 150; 174 to 183 against 220): WKWebView shares most of its engine with the system.
 **Linux** has no target because WebKitGTK in a virtual display without a GPU draws everything in software and keeps a
 large surface per view (the web process alone is 450 MB private in CI); on a real desktop with a GPU the figure is probably
-lower, but nobody has measured it, so the 620/690 budget is only a guard against growth, not a promise.
+lower, but nobody has measured it. The figures above were taken before the DMA-BUF renderer was turned off; the section on the trials below has the new ones.
 
 ### Linux: the WebKitGTK trials (run 50010549548, Xvfb, no GPU)
 
@@ -100,5 +100,5 @@ Kept: `WEBKIT_DISABLE_DMABUF_RENDERER=1`, set by the shell on Linux unless the u
 `src-tauri/src/main.rs`): it is the smallest change that gets the whole saving (the JIT and the compositing settings cost
 speed for the same figure). **What was not measured:** a computer with a GPU. Software GL is what makes the DMA-BUF
 renderer expensive on the runner, so the saving on a real desktop may be smaller; the setting is also the one the
-WebKitGTK bug reports tell people to use against blank windows with some drivers, so it is not risky. The Linux budget
-(620/690) is lowered in `desktop-budgets.json` after the next Desktop app run shows the new figure.
+WebKitGTK bug reports tell people to use against blank windows with some drivers, so it is not risky. **Result in CI with the setting in the shell** (run on `e36b441`): idle 249 MB private (was 549), under load 314 MB (was 610);
+the Linux budget is now 290 / 360 instead of 620 / 690 (a run's noise above the figures).

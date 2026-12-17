@@ -1,5 +1,5 @@
 {
-  "linux": { "idle_rss_mb": 1100, "load_rss_mb": 1200, "idle_cpu_pct": 5, "idle_private_mb": 620, "load_private_mb": 690 },
+  "linux": { "idle_rss_mb": 1100, "load_rss_mb": 1200, "idle_cpu_pct": 5, "idle_private_mb": 290, "load_private_mb": 360 },
   "macos": { "idle_rss_mb": 450, "load_rss_mb": 550, "idle_cpu_pct": 5, "idle_private_mb": 150, "load_private_mb": 220 },
   "windows": { "idle_rss_mb": 600, "load_rss_mb": 800, "idle_cpu_pct": 5, "idle_private_mb": 215, "load_private_mb": 290, "tray_private_mb": 80 }
 }
