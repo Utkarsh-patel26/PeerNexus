@@ -60,6 +60,10 @@ jobs:
           echo "--- the plain build (any x86-64 CPU)" | tee -a loopback.txt
           python scripts/bench/loopback.py --peernexus native-out/peernexus \
             --size-mb 2048 --seeders 8 --seeder-processes 4 --runs 2 --out loopback-plain.json | tee -a loopback.txt
+          # ... and the fast build with whole-piece affinity switched off, for the difference that makes
+          echo "--- whole-piece affinity off" | tee -a loopback.txt
+          PEERNEXUS_PIECE_AFFINITY=off python scripts/bench/loopback.py --peernexus native-fast/peernexus \
+            --size-mb 2048 --seeders 8 --seeder-processes 4 --runs 2 --out loopback-noaffinity.json | tee -a loopback.txt
       # Where the native engine's CPU goes: perf over one 1 GB download (user and kernel, by function)
       - name: Profile the native engine
         continue-on-error: true
@@ -93,5 +97,6 @@ jobs:
           path: |
             loopback.json
             loopback-plain.json
+            loopback-noaffinity.json
             perf-top.txt
             perf-dso.txt
