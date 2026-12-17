@@ -60,7 +60,7 @@ def family_cpu_and_peak(proc, stop, out):
     """Sample a process and its children every 0.1 s until `stop` (or until the process ends): the CPU seconds are the last
     readings of each process while it was alive, the peak is the largest resident total seen. A process that ends between
     two readings loses at most 0.1 s of its CPU time."""
-    peak, cpu_of = 0, {}
+    peak, cpu_of, sys_of = 0, {}, {}
     while not stop.is_set():
         try:
             family = [proc] + proc.children(recursive=True)
@@ -71,6 +71,7 @@ def family_cpu_and_peak(proc, stop, out):
             try:
                 t = p.cpu_times()
                 cpu_of[p.pid] = t.user + t.system
+                sys_of[p.pid] = t.system
                 rss += p.memory_info().rss
             except psutil.Error:
                 pass
@@ -78,7 +79,7 @@ def family_cpu_and_peak(proc, stop, out):
         if not proc.is_running():
             break
         time.sleep(0.1)
-    out["cpu_s"], out["peak_mb"] = sum(cpu_of.values()), peak / 1048576
+    out["cpu_s"], out["peak_mb"], out["system_s"] = sum(cpu_of.values()), peak / 1048576, sum(sys_of.values())
 
 
 def run_peernexus(args, torrent, workdir, size):
@@ -87,7 +88,7 @@ def run_peernexus(args, torrent, workdir, size):
     config = os.path.join(workdir, "pn.json")
     with open(config, "w") as f:
         json.dump({"port": loadtest.free_port(), "dhtEnabled": False, "upnpEnabled": False, "stateDirectory": os.path.join(workdir, "pn-state")}, f)
-    command = ([args.java, "-jar", args.jar] if args.jar else [args.peernexus]) + ["download", torrent, out_dir, "-c", config]
+    command = ([args.java, *args.java_args.split(), "-jar", args.jar] if args.jar else [args.peernexus]) + ["download", torrent, out_dir, "-c", config]
     begin = time.time()
     proc = subprocess.Popen(command, cwd=workdir, stdout=open(os.path.join(workdir, "pn.log"), "wb"), stderr=subprocess.STDOUT)
     stop, usage = threading.Event(), {}
@@ -202,6 +203,7 @@ def main():
     ap.add_argument("--peernexus", help="the native executable")
     ap.add_argument("--jar", help="run the jar with java instead (a JVM comparison)")
     ap.add_argument("--java", default="java")
+    ap.add_argument("--java-args", default="", help="options for the JVM of a --jar run, e.g. a flight recording")
     ap.add_argument("--qbittorrent", help="qbittorrent-nox")
     ap.add_argument("--size-mb", type=int, default=2048)
     ap.add_argument("--seeders", type=int, default=8)
@@ -271,7 +273,7 @@ def main():
     for name in ("peernexus", "qbittorrent"):
         rows = [r for r in results if r["client"] == name and r["ok"]]
         if rows:
-            summary[name] = {k: round(statistics.median(r[k] for r in rows), 2) for k in ("seconds", "mb_per_s", "cpu_s", "cpu_s_per_gb", "cpu_pct", "peak_mb")}
+            summary[name] = {k: round(statistics.median(r[k] for r in rows), 2) for k in ("seconds", "mb_per_s", "cpu_s", "system_s", "cpu_s_per_gb", "cpu_pct", "peak_mb")}
     print(json.dumps({"size_mb": args.size_mb, "seeders": args.seeders, "median": summary}, indent=2))
     with open(args.out, "w") as f:
         json.dump({"size_mb": args.size_mb, "seeders": args.seeders, "runs": results, "median": summary}, f, indent=2)
