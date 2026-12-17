@@ -954,8 +954,9 @@ public final class TorrentSessionManager {
             throw new IllegalArgumentException("Invalid magnet link");
         }
         int end = magnet.indexOf('&', start);
-        if (end < 0)
+        if (end < 0) {
             end = magnet.length();
+        }
         return magnet.substring(start, end).toLowerCase();
     }
 }

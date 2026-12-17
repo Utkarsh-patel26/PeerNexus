@@ -208,10 +208,12 @@ public class DiskCache {
 
         @Override
         public boolean equals(Object obj) {
-            if (this == obj)
+            if (this == obj) {
                 return true;
-            if (!(obj instanceof CacheKey))
+            }
+            if (!(obj instanceof CacheKey)) {
                 return false;
+            }
             CacheKey other = (CacheKey) obj;
             return pieceIndex == other.pieceIndex;
         }

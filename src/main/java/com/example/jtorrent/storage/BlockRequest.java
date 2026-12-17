@@ -99,10 +99,12 @@ public class BlockRequest {
 
     @Override
     public boolean equals(Object obj) {
-        if (this == obj)
+        if (this == obj) {
             return true;
-        if (!(obj instanceof BlockRequest))
+        }
+        if (!(obj instanceof BlockRequest)) {
             return false;
+        }
         BlockRequest other = (BlockRequest) obj;
         return pieceIndex == other.pieceIndex && offset == other.offset;
     }

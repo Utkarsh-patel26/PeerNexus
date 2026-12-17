@@ -17,7 +17,6 @@ import com.example.jtorrent.persistence.DownloadState;
 import com.example.jtorrent.support.RawWebSocketClient;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;

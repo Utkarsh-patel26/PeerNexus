@@ -132,8 +132,9 @@ public class UPnPManager {
      * Fetch the control URL from the gateway description.
      */
     private boolean fetchControlUrl() {
-        if (gatewayLocation == null)
+        if (gatewayLocation == null) {
             return false;
+        }
 
         try {
             URL url = URI.create(gatewayLocation).toURL();

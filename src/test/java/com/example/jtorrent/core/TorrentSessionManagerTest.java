@@ -2,16 +2,11 @@ package com.example.jtorrent.core;
 
 import com.example.jtorrent.config.Config;
 import com.example.jtorrent.events.EventBus;
-import com.example.jtorrent.events.TorrentAddedEvent;
-import com.example.jtorrent.events.TorrentRemovedEvent;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
-import org.mockito.MockedStatic;
 
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collection;
-import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;

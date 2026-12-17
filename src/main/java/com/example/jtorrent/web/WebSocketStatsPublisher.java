@@ -200,13 +200,15 @@ public class WebSocketStatsPublisher {
     private String handshakeResponse(Socket socket) throws IOException {
         byte[] buffer = new byte[4096];
         int read = socket.getInputStream().read(buffer);
-        if (read <= 0)
+        if (read <= 0) {
             return null;
+        }
 
         String request = new String(buffer, 0, read, StandardCharsets.UTF_8);
         String key = extractWebSocketKey(request);
-        if (key == null)
+        if (key == null) {
             return null;
+        }
 
         // a page from another site may not read what this computer downloads
         if (!Origins.sameHost(header(request, "origin"), header(request, "host"))) {
@@ -357,8 +359,9 @@ public class WebSocketStatsPublisher {
     }
 
     private static String bytesToHex(byte[] bytes) {
-        if (bytes == null)
+        if (bytes == null) {
             return "";
+        }
         StringBuilder sb = new StringBuilder();
         for (byte b : bytes) {
             sb.append(String.format("%02x", b));
@@ -392,8 +395,9 @@ public class WebSocketStatsPublisher {
                 byte[] buffer = new byte[8192];
                 while (!socket.isClosed()) {
                     int read = socket.getInputStream().read(buffer);
-                    if (read <= 0)
+                    if (read <= 0) {
                         break;
+                    }
                     String message = decodeFrame(buffer, read);
                     if (message != null) {
                         onMessage.accept(message);
@@ -407,8 +411,9 @@ public class WebSocketStatsPublisher {
         }
 
         private String decodeFrame(byte[] buffer, int length) {
-            if (length < 2)
+            if (length < 2) {
                 return null;
+            }
             int payloadLength = buffer[1] & 0x7F;
             int maskStart = 2;
 

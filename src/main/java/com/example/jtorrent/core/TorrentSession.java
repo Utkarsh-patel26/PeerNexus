@@ -22,15 +22,10 @@ import com.example.jtorrent.storage.PieceManager;
 import com.example.jtorrent.storage.PieceState;
 import com.example.jtorrent.storage.PieceVerifier;
 import com.example.jtorrent.util.FormatUtils;
-import com.example.jtorrent.tracker.AnnounceRequest;
-import com.example.jtorrent.tracker.AnnounceResponse;
-import com.example.jtorrent.tracker.HttpTrackerClient;
 import com.example.jtorrent.tracker.PeerEndpoint;
-import com.example.jtorrent.tracker.UdpTrackerClient;
 import com.example.jtorrent.ui.DownloadTui;
 import java.io.IOException;
 import java.net.InetSocketAddress;
-import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URI;
 import java.util.Comparator;
@@ -2947,8 +2942,9 @@ public class TorrentSession implements PeerControl, TransferView {
       while (running.get() && peer.isConnected()) {
         try {
           Message msg = peer.receive();
-          if (msg == null)
+          if (msg == null) {
             continue;
+          }
 
           switch (msg.type()) {
             case Message.INTERESTED:
@@ -3861,15 +3857,17 @@ public class TorrentSession implements PeerControl, TransferView {
     byte[] payload = msg.payloadArray(); // the bytes as they were read: the block is not copied
     int start = msg.payloadOffset();
     int size = payload.length - start;
-    if (size < 8)
+    if (size < 8) {
       return;
+    }
 
     java.nio.ByteBuffer buf = java.nio.ByteBuffer.wrap(payload, start, size);
     int index = buf.getInt();
     int begin = buf.getInt();
 
-    if (index != pieceIndex)
+    if (index != pieceIndex) {
       return;
+    }
 
     java.util.concurrent.locks.ReentrantLock lock = pieceLocks.computeIfAbsent(pieceIndex,
         k -> new java.util.concurrent.locks.ReentrantLock());
