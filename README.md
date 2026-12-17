@@ -197,6 +197,12 @@ Network Ports:
 
 > The interface is a web page, so any machine with a browser can use it; a server needs no display at all.
 
+### Installing the desktop app (unsigned builds)
+
+The installers are not code-signed. **Windows:** SmartScreen says "Windows protected your PC": **More info > Run anyway**.
+**macOS:** right-click the app > **Open** (or `xattr -dr com.apple.quarantine /Applications/PeerNexus.app`). Linux needs
+nothing. Details in `packaging/README.md`.
+
 ---
 
 ## Quick Start
