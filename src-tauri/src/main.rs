@@ -212,7 +212,10 @@ fn main() {
                 .shell()
                 .sidecar(engine_name(app.handle()))
                 .expect("the peernexus sidecar is declared in tauri.conf.json")
-                .env("PEERNEXUS_PASSWORD", &password);
+                .env("PEERNEXUS_PASSWORD", &password)
+                // the daemon's relative folders (./state, ./downloads) are the app's data folder, the same place the links are
+                // handed over from (`peernexus get` runs there): a link finds the running daemon by the state folder
+                .current_dir(&data);
             // the players and the converter that the installer carries; the Linux packages use the system's
             let (mpv, ffmpeg) = if cfg!(target_os = "macos") {
                 (bundled(app.handle(), "tools/mpv/mpv.app/Contents/MacOS/mpv"), bundled(app.handle(), "tools/ffmpeg/ffmpeg"))
