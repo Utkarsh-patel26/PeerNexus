@@ -16,6 +16,7 @@ import argparse
 import hashlib
 import json
 import os
+import platform
 import re
 import socket
 import statistics
@@ -31,6 +32,11 @@ BASELINE = os.environ.get("NATIVE_BASELINE", os.path.join(ROOT, "docs", "native"
 REGRESSION = 1.20
 # a figure this small moves by more than 20% from one run to the next, so it is compared from this floor
 FLOORS = {"startup_ms": 100}
+# Memory under load differs from one GitHub runner to the next with the same binary: the same commit measured 75.7 MB on one
+# runner and 92.7 to 97.7 MB (three runs each, tight within a run) on another (runs 50047265754 and 50053526156 of this
+# repository). That is the runner's hardware, not the code, so the memory under load may move by 45 % from the baseline;
+# its fixed budget (150 MB) is what catches a real leak. Everything else keeps 20 %.
+TOLERANCE = {"load_rss_mb": 1.45}
 
 
 def free_port():
@@ -182,7 +188,12 @@ def main():
         starts.append(startup)
         if idle is not None:
             idles.append(idle)
-    result = {"os": args.os, "size_mb": round(os.path.getsize(binary) / 1048576, 1),
+    cpu = ""
+    try:
+        cpu = next((l.split(":", 1)[1].strip() for l in open("/proc/cpuinfo") if l.startswith("model name")), "")
+    except OSError:
+        pass
+    result = {"cpu": cpu or platform.processor(), "os": args.os, "size_mb": round(os.path.getsize(binary) / 1048576, 1),
               "startup_ms": round(statistics.median(starts)),
               "idle_rss_mb": round(statistics.median(idles), 1) if idles else None}
 
@@ -208,8 +219,9 @@ def main():
     for key, base in baseline.items():
         value = result.get(key)
         base = max(base, FLOORS.get(key, 0))
-        if value is not None and base and value > base * REGRESSION:
-            problems.append(f"{key} = {value} is more than 20% worse than the baseline {base}")
+        allowed = TOLERANCE.get(key, REGRESSION)
+        if value is not None and base and value > base * allowed:
+            problems.append(f"{key} = {value} is more than {round((allowed - 1) * 100)}% worse than the baseline {base}")
     result["problems"] = problems
     with open(args.out, "w") as f:
         json.dump(result, f, indent=2)

@@ -18,6 +18,7 @@
     "a11y": "node scripts/verify-a11y.mjs",
     "keyboard": "node scripts/verify-keyboard.mjs",
     "states": "node scripts/verify-states.mjs",
+    "responsive": "node scripts/verify-responsive.mjs",
     "visual": "node scripts/verify-visual.mjs",
     "clips": "node scripts/clips.mjs",
     "perf": "node scripts/perf.mjs",

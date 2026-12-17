@@ -294,6 +294,14 @@ def main():
             rss, _, names, private = sample(family(root, started_at), primed)
             result["tray_rss_mb"] = round(rss, 1)
             result["tray_private_mb"] = round(private, 1)
+            tray_parts = {}
+            for process in family(root, started_at):  # what is left in the tray, by role: the engine, the shell, anything of the web view
+                try:
+                    role = app_memory.kind(process)
+                    tray_parts[role] = tray_parts.get(role, 0) + private_bytes(process) / 1048576
+                except psutil.Error:
+                    pass
+            result["tray_private_breakdown_mb"] = {k: round(v, 1) for k, v in sorted(tray_parts.items(), key=lambda kv: -kv[1])}
             if any("webview" in n.lower() for n in names):
                 problems.append(f"the web view still runs after the window was closed to the tray: {sorted(set(names))}")
     except BaseException:
