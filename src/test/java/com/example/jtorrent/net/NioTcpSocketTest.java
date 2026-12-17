@@ -2,6 +2,7 @@ package com.example.jtorrent.net;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
 
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -12,6 +13,7 @@ import java.net.Socket;
 import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.nio.ByteBuffer;
+import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
@@ -113,7 +115,7 @@ class NioTcpSocketTest {
                 return e;
             }
         });
-        Thread.sleep(300);
+        await().pollDelay(Duration.ofMillis(300)).atMost(Duration.ofSeconds(5)).until(() -> !reader.isDone());
         client.close();
         assertThat(reader.get(5, TimeUnit.SECONDS)).isInstanceOf(SocketException.class);
         assertThat(client.isClosed()).isTrue();
@@ -136,7 +138,8 @@ class NioTcpSocketTest {
         int read = 0;
         while (read < got.length) {
             if (read == 0) {
-                Thread.sleep(400); // let the writer fill the buffers and wait
+                // let the writer fill the buffers and wait
+                await().pollDelay(Duration.ofMillis(400)).atMost(Duration.ofSeconds(5)).until(() -> !writer.isDone());
             }
             int n = in.read(got, read, Math.min(65536, got.length - read));
             assertThat(n).isPositive();
