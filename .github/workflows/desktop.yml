@@ -109,7 +109,7 @@ jobs:
       # The shell as a person meets it, in the real app and its real web view (WebView2 debugging port): the window, one running
       # copy, a link handed to it, closing to the tray, and the window coming back on a link.
       - name: The shell in the real app (Windows)
-        if: matrix.name == 'windows'
+        if: always() && matrix.name == 'windows'
         shell: bash
         working-directory: ui
         run: node scripts/verify-shell.mjs --app "../src-tauri/target/release/${{ matrix.app }}"
