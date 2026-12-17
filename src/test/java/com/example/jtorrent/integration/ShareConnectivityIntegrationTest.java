@@ -66,7 +66,7 @@ import static com.example.jtorrent.support.nat.NetworkPositions.home;
 class ShareConnectivityIntegrationTest {
 
     private static final int PORT = 6881;
-    private static final long SIZE = 4L * 1024 * 1024;
+    private static final long SIZE = 1024L * 1024; // 1 MB: the path is what is tested, and a block is asked for once per round trip over the simulated links
 
     @TempDir
     Path tempDir;

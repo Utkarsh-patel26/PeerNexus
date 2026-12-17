@@ -18,15 +18,15 @@ Open PRs: none. `main` is at 9b261e0 (merge of #15).
 
 `origin/feat/speed` has one commit that main lacks, the merge commit of #12 (919f693); both its parents are in main, so there is no content to bring over.
 
-## Working branch
-`feat/next`, created from `main` (Item 0 needed no merging: watch-party, speed, light and ui were already one line inside main).
+## Open pull requests (updated 2026-12-17 07:10 IST)
+| PR | Branch -> base | What |
+|---|---|---|
+| #16 | `feat/next-w` -> `main` | Part W: calls, call server, movie stream, moderation, subtitles |
+| #17 | `feat/next-s` -> `feat/next-w` | Parts S, L, R, I and the backlog work done after them (35 commits on top of #16) |
 
-## Merge order for the work on feat/next
-Each Part is pushed on its own branch stacked on the one before, so each PR is small:
-1. `feat/next` (Item 0, queue files) -> main
-2. `feat/next-w` (Part W) -> after 1
-3. `feat/next-s` (Part S) -> after 2
-4. `feat/next-l` (Part L) -> after 3
-5. `feat/next-r`, `feat/next-i`, `feat/next-u` likewise
+**Merge order: #16 first, then #17.** #17 is stacked on #16 (GitHub moves its base to `main` when #16 is merged).
+The Parts were planned as separate stacked branches (`-s`, `-l`, `-r`, `-i`, `-u`); in the end they all landed on
+`feat/next-s`, because each was small and they touch the same CI files. One PR to read, in the order of the commits.
 
-(The list is kept current in docs/NIGHT_LOG.md as branches are pushed.)
+Known on #16 alone (fixed in #17): the "Native (linux)" size check, because the Linux baseline is updated in #17; the UI
+"Performance budget" step, whose limit on the CI runner is set in #17.

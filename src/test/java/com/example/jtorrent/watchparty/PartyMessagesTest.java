@@ -83,4 +83,16 @@ class PartyMessagesTest {
             }
         }).doesNotThrowAnyException();
     }
+
+    @Test
+    void aControlCommandAndAGrantRoundTripAndWrongOnesAreRefused() {
+        PartyMessages.Control seek = PartyMessages.readControl(PartyMessages.control(PartyMessages.ACTION_SEEK, 90_000));
+
+        assertThat(seek).isEqualTo(new PartyMessages.Control(PartyMessages.ACTION_SEEK, 90_000));
+        assertThat(PartyMessages.readControl(PartyMessages.control(9, 1))).as("unknown action").isNull();
+        assertThat(PartyMessages.readControl(new byte[3])).as("too short").isNull();
+        assertThat(PartyMessages.readGrant(PartyMessages.grant(true))).isTrue();
+        assertThat(PartyMessages.readGrant(PartyMessages.grant(false))).isFalse();
+        assertThat(PartyMessages.readGrant(new byte[2])).isNull();
+    }
 }

@@ -40,6 +40,28 @@ class RoomControllerModerationTest {
     }
 
     @Test
+    void allowingAndTakingBackTheControlsGoToThePartyWithTheDecodedNode() {
+        com.example.jtorrent.watchparty.WatchPartyService parties = mock(com.example.jtorrent.watchparty.WatchPartyService.class);
+        com.example.jtorrent.watchparty.WatchParty party = mock(com.example.jtorrent.watchparty.WatchParty.class);
+        AppServices services = mock(AppServices.class);
+        org.mockito.Mockito.when(services.rooms()).thenReturn(rooms);
+        org.mockito.Mockito.when(services.watchParties()).thenReturn(parties);
+        org.mockito.Mockito.when(parties.party("r")).thenReturn(party);
+        RoomController own = new RoomController(services);
+        byte[] node = new byte[32];
+        node[0] = 7;
+        String text = com.example.jtorrent.util.Base32.encode(node);
+
+        own.moderate("r", "{\"action\":\"allow-control\",\"nodeId\":\"" + text + "\"}");
+        own.moderate("r", "{\"action\":\"revoke-control\",\"nodeId\":\"" + text + "\"}");
+
+        verify(party).allowControl(node, true);
+        verify(party).allowControl(node, false);
+        assertThatThrownBy(() -> own.moderate("r", "{\"action\":\"allow-control\"}"))
+                .isInstanceOf(HttpStatusException.class).hasMessageContaining("nodeId");
+    }
+
+    @Test
     void aMissingOrUnknownActionOrNodeIsABadRequest() {
         assertThatThrownBy(() -> controller.moderate("r", "{}")).isInstanceOf(HttpStatusException.class)
                 .extracting(e -> ((HttpStatusException) e).status()).isEqualTo(400);

@@ -118,6 +118,8 @@ public final class WatchParty implements AutoCloseable {
   private final ClockSync sync = new ClockSync();
   private final List<Runnable> cancels = new ArrayList<>();
   private final Set<String> buffering = new HashSet<>();
+  /** The members (node ids in hex) the host let control playback; the host's memory only, like the lock of a room. */
+  private final Set<String> controllers = new HashSet<>();
 
   // touched on the scheduler's thread only
   private final List<Timeline> timelines = new ArrayList<>(List.of(Timeline.initial()));
@@ -132,6 +134,7 @@ public final class WatchParty implements AutoCloseable {
   private volatile Timeline latest = Timeline.initial();
   private volatile long offset;
   private volatile boolean closed;
+  private volatile boolean mayControl;
   private volatile java.util.function.Consumer<java.util.Map<String, Object>> listener = change -> { };
 
   /**
@@ -235,9 +238,48 @@ public final class WatchParty implements AutoCloseable {
     });
   }
 
+  /**
+   * Let a member control playback (play, pause, seek, speed), or take that back. Only the host decides; what the host
+   * attaches and the waiting policy stay the host's.
+   *
+   * @param nodeId the member
+   * @param allowed whether it may
+   */
+  public void allowControl(byte[] nodeId, boolean allowed) {
+    requireHost();
+    if (Arrays.equals(nodeId, channel.myNodeId())) {
+      return;
+    }
+    post(() -> {
+      String key = HexFormat.of().formatHex(nodeId);
+      if (allowed ? controllers.add(key) : controllers.remove(key)) {
+        channel.toMember(nodeId, PartyMessages.GRANT, PartyMessages.grant(allowed));
+      }
+    });
+  }
+
+  /** @return whether this node may play, pause, seek and change the speed: the host, or a member the host allowed */
+  public boolean canControl() {
+    return channel.isHost() || mayControl;
+  }
+
+  /** A member the host allowed sends its command to the host, which carries it out for everybody. */
+  private boolean forwarded(int action, long argument) {
+    if (channel.isHost()) {
+      return false;
+    }
+    if (!mayControl) {
+      throw new RoomException("Only the host, or somebody the host allowed, controls playback");
+    }
+    channel.toHost(PartyMessages.CONTROL, PartyMessages.control(action, argument));
+    return true;
+  }
+
   /** Start or go on playing, a moment from now. */
   public void play() {
-    requireHost();
+    if (forwarded(PartyMessages.ACTION_PLAY, 0)) {
+      return;
+    }
     post(() -> {
       autoPaused = false;
       Timeline from = newest();
@@ -247,7 +289,9 @@ public final class WatchParty implements AutoCloseable {
 
   /** Pause, a moment from now. */
   public void pause() {
-    requireHost();
+    if (forwarded(PartyMessages.ACTION_PAUSE, 0)) {
+      return;
+    }
     post(() -> {
       autoPaused = false;
       Timeline from = newest();
@@ -261,7 +305,9 @@ public final class WatchParty implements AutoCloseable {
    * @param positionMillis where to
    */
   public void seek(long positionMillis) {
-    requireHost();
+    if (forwarded(PartyMessages.ACTION_SEEK, Math.max(0, positionMillis))) {
+      return;
+    }
     post(() -> {
       Timeline from = newest();
       issue(from.playing(), Math.max(0, positionMillis), from.speed());
@@ -274,9 +320,11 @@ public final class WatchParty implements AutoCloseable {
    * @param speed 0.25 to 4
    */
   public void speed(double speed) {
-    requireHost();
     if (!(speed >= 0.25 && speed <= 4.0)) {
       throw new RoomException("The speed must be between 0.25 and 4");
+    }
+    if (forwarded(PartyMessages.ACTION_SPEED, Math.round(speed * 1000))) {
+      return;
     }
     post(() -> {
       Timeline from = newest();
@@ -426,13 +474,44 @@ public final class WatchParty implements AutoCloseable {
           setBuffering(HexFormat.of().formatHex(sender), waiting);
         }
       }
+      case PartyMessages.GRANT -> {
+        Boolean allowed = PartyMessages.readGrant(body);
+        if (!channel.isHost() && fromHost && direct && allowed != null && allowed != mayControl) {
+          mayControl = allowed;
+          changed("control", java.util.Map.of("allowed", allowed));
+        }
+      }
+      case PartyMessages.CONTROL -> {
+        PartyMessages.Control command = PartyMessages.readControl(body);
+        if (channel.isHost() && direct && command != null && controllers.contains(HexFormat.of().formatHex(sender))) {
+          carryOut(command);
+        }
+      }
       default -> LOG.debug("The watch party ignored a message of type %s", type);
+    }
+  }
+
+  /** The host does what a member it allowed asked for, the same as if the host had asked. */
+  private void carryOut(PartyMessages.Control command) {
+    switch (command.action()) {
+      case PartyMessages.ACTION_PLAY -> play();
+      case PartyMessages.ACTION_PAUSE -> pause();
+      case PartyMessages.ACTION_SEEK -> seek(command.argument());
+      default -> {
+        double speed = command.argument() / 1000.0;
+        if (speed >= 0.25 && speed <= 4.0) {
+          speed(speed);
+        }
+      }
     }
   }
 
   private void onMemberReady(byte[] nodeId) {
     if (!channel.isHost() || Arrays.equals(nodeId, channel.myNodeId())) {
       return;
+    }
+    if (controllers.contains(HexFormat.of().formatHex(nodeId))) {
+      channel.toMember(nodeId, PartyMessages.GRANT, PartyMessages.grant(true));
     }
     if (source != null) {
       channel.toMember(nodeId, PartyMessages.SOURCE, PartyMessages.source(source));
@@ -447,6 +526,11 @@ public final class WatchParty implements AutoCloseable {
     offset = 0;
     wasSynced = false;
     buffering.clear();
+    controllers.clear(); // the new host starts with nobody allowed
+    if (mayControl) {
+      mayControl = false;
+      changed("control", java.util.Map.of("allowed", false));
+    }
     forceNext = true;
     if (iAmHost) {
       // the lines are in the old host's time; they are this node's own time from now on

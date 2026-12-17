@@ -315,4 +315,73 @@ class WatchPartySimTest {
         return new long[] {party.host.player.positionMillis(), party.ann.player.positionMillis(),
             party.ben.player.positionMillis(), party.ann.party.clockOffsetMillis()};
     }
+
+    @Test
+    void aMemberTheHostAllowedCanPauseAndSeekForEveryoneAndAnotherMemberStillCannot() {
+        Party party = new Party().ready();
+        party.host.party.play();
+        party.world.run(3_000);
+        assertThat(party.ann.party.canControl()).isFalse();
+
+        party.host.party.allowControl(party.ann.id, true);
+        party.world.run(1_000);
+        assertThat(party.ann.party.canControl()).isTrue();
+        party.ann.party.pause();
+        party.world.run(2_000);
+        party.ann.party.seek(60_000);
+        party.world.run(2_000);
+
+        for (Node node : party.world.nodes) {
+            assertThat(node.player.state()).as(node.name).isEqualTo(PlayerState.PAUSED);
+            assertThat(node.player.positionMillis()).as(node.name).isBetween(59_850L, 60_150L);
+        }
+        assertThat(party.ben.party.canControl()).isFalse();
+        assertThatThrownBy(() -> party.ben.party.pause()).isInstanceOf(RoomException.class);
+    }
+
+    @Test
+    void whenTheHostTakesTheControlsBackTheMemberCannotUseThemAndAFakedCommandIsIgnored() {
+        Party party = new Party().ready();
+        party.host.party.allowControl(party.ann.id, true);
+        party.world.run(1_000);
+        party.host.party.allowControl(party.ann.id, false);
+        party.world.run(1_000);
+
+        assertThat(party.ann.party.canControl()).isFalse();
+        assertThatThrownBy(() -> party.ann.party.play()).isInstanceOf(RoomException.class);
+        // ann sends a play on her own anyway: the host no longer lists her
+        party.ann.toHost(PartyMessages.CONTROL, PartyMessages.control(PartyMessages.ACTION_PLAY, 0));
+        party.world.run(3_000);
+        for (Node node : party.world.nodes) {
+            assertThat(node.player.state()).as(node.name).isEqualTo(PlayerState.PAUSED);
+        }
+    }
+
+    @Test
+    void aMemberWhoWasNeverAllowedCannotSendACommandByHand() {
+        Party party = new Party().ready();
+
+        party.ben.toHost(PartyMessages.CONTROL, PartyMessages.control(PartyMessages.ACTION_PLAY, 0));
+        party.world.run(3_000);
+
+        assertThat(party.host.player.state()).isEqualTo(PlayerState.PAUSED);
+    }
+
+    @Test
+    void theControlsAreGivenAgainToAMemberWhoComesBackAndEndWhenTheHostChanges() {
+        Party party = new Party().ready();
+        party.host.party.allowControl(party.ann.id, true);
+        party.world.run(1_000);
+
+        party.host.announceMember(party.ann);
+        party.world.run(1_000);
+        assertThat(party.ann.party.canControl()).isTrue();
+
+        party.ben.makeHost();
+        party.world.nodes.forEach(Node::announceHost);
+        party.world.run(2_000);
+
+        assertThat(party.ann.party.canControl()).as("the new host starts with nobody allowed").isFalse();
+        assertThat(party.ben.party.canControl()).isTrue();
+    }
 }

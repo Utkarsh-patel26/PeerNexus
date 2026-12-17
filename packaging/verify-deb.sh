@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Installs a .deb into a clean container and checks what a user would rely on:
-#   1. the package installs, and `peernexus --version` runs from the packaged runtime (no Java installed)
-#   2. the desktop entry names peernexus:// as a link scheme, and the launcher it runs exists
-#   3. after update-desktop-database, the system's mime cache maps peernexus links to that entry
-#   4. a second start given a link hands it to the running one (see InstanceHandoff) or, with none, does not hang
+#   1. the package installs (its dependencies come from the distribution), and the engine it carries runs
+#      (`peernexus --version`, a native executable: no Java in the container)
+#   2. the desktop entry names peernexus:// and magnet: as link schemes and .torrent as a file type, and what it runs exists
+#   3. after update-desktop-database, the system's mime cache maps those links and files to that entry
+#   4. the interface and FFmpeg are in the package
 # Usage: packaging/verify-deb.sh <file.deb> [image]
 set -euo pipefail
 
@@ -19,25 +20,28 @@ docker run --rm -v "$deb:/tmp/peernexus.deb:ro" "$image" bash -euxo pipefail -c 
   mkdir -p /usr/share/applications /usr/share/desktop-directories /etc/xdg/menus/applications-merged
   apt-get install -y -qq /tmp/peernexus.deb
 
-  launcher=$(dpkg -L peernexus | grep "/bin/PeerNexus$" | head -1)
-  test -x "$launcher"
-  version=$("$launcher" --version)
+  package=$(dpkg-deb -f /tmp/peernexus.deb Package)
+  dpkg -L "$package"
+
+  engine=$(dpkg -L "$package" | grep "/bin/peernexus$" | head -1)
+  test -x "$engine"
+  version=$("$engine" --version)
   echo "$version"
   echo "$version" | grep -q "^PeerNexus [0-9]"
 
-  desktop=$(dpkg -L peernexus | grep "\.desktop$" | head -1)
+  desktop=$(dpkg -L "$package" | grep "\.desktop$" | head -1)
   test -f "$desktop"
   grep -q "x-scheme-handler/peernexus" "$desktop"
-  grep -q "^Exec=.*%u" "$desktop"
+  grep -q "x-scheme-handler/magnet" "$desktop"
+  grep -q "application/x-bittorrent" "$desktop"
+  grep -q "^Exec=.*%[uUfF]" "$desktop"
   desktop-file-validate "$desktop" || true
   # the desktop database is what the system consults for "which program opens this link"
-  cp "$desktop" /usr/share/applications/
+  case "$desktop" in /usr/share/applications/*) ;; *) cp "$desktop" /usr/share/applications/ ;; esac  # the package may put it there itself
   update-desktop-database /usr/share/applications
   grep "x-scheme-handler/peernexus=" /usr/share/applications/mimeinfo.cache | grep -q "$(basename "$desktop")"
+  grep "x-scheme-handler/magnet=" /usr/share/applications/mimeinfo.cache | grep -q "$(basename "$desktop")"
 
-  # a bare link with no application running must come back (it falls back to a command-line download that fails
-  # to reach anyone) rather than hang or crash the launcher
-  timeout 60 "$launcher" "peernexus://s/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" >/tmp/out.txt 2>&1 || true
-  cat /tmp/out.txt
-  ! grep -qi "Exception in thread\|UnsatisfiedLinkError\|Could not find or load main class" /tmp/out.txt
+  dpkg -L "$package" | grep -q "/ui/index.html$"
+  dpkg -L "$package" | grep -q "/tools/ffmpeg/ffmpeg$"
 '

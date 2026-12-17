@@ -16,6 +16,8 @@ public class BlockRequestTracker {
     private static final int MAX_REQUESTS_PER_PEER = 25;
     private static final int MAX_TOTAL_REQUESTS = 200;
 
+    private static final long SCAN_EVERY_MS = 250;
+    private long lastScan = Long.MIN_VALUE;
     private final java.util.function.LongSupplier requestTimeoutMs;
     private volatile int maxPerPeer = MAX_REQUESTS_PER_PEER;
     private volatile int maxTotal = MAX_TOTAL_REQUESTS;
@@ -217,8 +219,14 @@ public class BlockRequestTracker {
      * @return list of stale requests
      */
     public synchronized List<BlockRequest> getStaleRequests() {
-        long timeout = requestTimeoutMs.getAsLong();
         long now = clock.getAsLong();
+        // Going through every outstanding request on each tick of the scheduler was a fifth of the CPU of a busy
+        // download; a timeout is seconds, so looking a few times a second finds the same requests.
+        if (lastScan != Long.MIN_VALUE && now >= lastScan && now - lastScan < SCAN_EVERY_MS) {
+            return new ArrayList<>();
+        }
+        lastScan = now;
+        long timeout = requestTimeoutMs.getAsLong();
         java.util.function.ToLongFunction<InetSocketAddress> perPeer = peerTimeout;
         List<BlockRequest> stale = new ArrayList<>();
         for (List<BlockRequest> mine : byPeer.values()) {

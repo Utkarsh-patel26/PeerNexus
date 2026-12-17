@@ -1,0 +1,114 @@
+# =============================================================================
+# Desktop app: build the Tauri shell with the native engine beside it on Windows, macOS and Linux, start it the way a
+# user does, and measure the memory and CPU of the whole app (shell, web view, engine) at idle and during a download.
+# Fails over the budgets in docs/native/desktop-budgets.json, or when a figure is more than 20% worse than the
+# baseline of its operating system in docs/native/desktop-baseline.json (scripts/native/desktop_check.py).
+# =============================================================================
+
+name: Desktop app
+
+on:
+  push:
+    branches: [main, develop, 'feat/**']
+    paths: ['src-tauri/**', 'ui/**', 'scripts/native/**', 'docs/native/**', '.github/workflows/desktop.yml']
+  pull_request:
+    branches: [main, develop]
+    paths: ['src-tauri/**', 'ui/**', 'scripts/native/**', 'docs/native/**', '.github/workflows/desktop.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    name: Desktop (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux, runner: ubuntu-latest, triple: x86_64-unknown-linux-gnu, exe: peernexus, app: peernexus-shell }
+          - { name: macos, runner: macos-latest, triple: aarch64-apple-darwin, exe: peernexus, app: peernexus-shell }
+          - { name: windows, runner: windows-latest, triple: x86_64-pc-windows-msvc, exe: peernexus.exe, app: peernexus-shell.exe }
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up GraalVM
+        uses: graalvm/setup-graalvm@v1
+        with:
+          java-version: "21"
+          distribution: graalvm-community
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          cache: maven
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: The web view's libraries and a display (Linux)
+        if: matrix.name == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libsoup-3.0-dev libayatana-appindicator3-dev patchelf xvfb dbus-x11
+
+      - name: Compile the classes
+        run: mvn -B -q compile
+
+      - name: Build the native engine
+        shell: bash
+        run: |
+          mvn -B -q dependency:build-classpath -Dmdep.outputFile=native-cp.txt -Dmdep.includeScope=runtime
+          CP=$(python - <<'PY'
+          import os
+          jars = [p for p in open("native-cp.txt").read().strip().split(os.pathsep) if "javafx" not in p.lower()]
+          print(os.pathsep.join(["target/classes"] + jars))
+          PY
+          )
+          sh scripts/native/build.sh "$CP" native-out
+          mkdir -p src-tauri/binaries
+          cp "native-out/${{ matrix.exe }}" "src-tauri/binaries/peernexus-${{ matrix.triple }}${{ matrix.name == 'windows' && '.exe' || '' }}"
+
+      - name: Build the interface
+        working-directory: ui
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build the shell
+        working-directory: src-tauri
+        run: cargo build --release
+
+      - name: Measure the whole app
+        shell: bash
+        run: |
+          python -m pip install psutil
+          APP="src-tauri/target/release/${{ matrix.app }}"
+          if [ "${{ matrix.name }}" = "linux" ]; then
+            xvfb-run -a dbus-run-session -- python scripts/native/desktop_check.py --app "$APP" --os linux --out desktop-result.json
+          else
+            python scripts/native/desktop_check.py --app "$APP" --os ${{ matrix.name }} --out desktop-result.json
+          fi
+
+      - name: Keep the figures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.name }}
+          path: desktop-result.json

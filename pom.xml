@@ -24,6 +24,7 @@
         <!-- Surefire runs the unit tests; failsafe runs the classes below, so no class runs twice and none is left out.
              The stress profile (-Pstress) runs the *StressTest classes instead of the *IntegrationTest ones. -->
         <it.includes>**/*IntegrationTest.java</it.includes>
+        <it.forks>1</it.forks>
     </properties>
 
     <dependencies>
@@ -124,7 +125,8 @@
                 <version>3.2.5</version>
                 <configuration>
                     <forkedProcessTimeoutInSeconds>1800</forkedProcessTimeoutInSeconds>
-                    <forkCount>1</forkCount>
+                    <!-- more than one JVM only when asked for with -Dit.forks=2: see docs/TEST_SPEED.md (two JVMs made two timing-based tests fail once under a full build) -->
+                    <forkCount>${it.forks}</forkCount>
                     <reuseForks>true</reuseForks>
                     <argLine>@{argLine} -Xmx1536m</argLine>
                     <includes>

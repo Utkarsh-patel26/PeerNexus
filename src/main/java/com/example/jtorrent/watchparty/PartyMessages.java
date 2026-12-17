@@ -11,6 +11,15 @@ final class PartyMessages {
   static final int SOURCE = 98;
   static final int TIMELINE = 99;
   static final int BUFFERING = 100;
+  /** The host tells one member that it may (or may no longer) control playback: one byte. */
+  static final int GRANT = 101;
+  /** A member the host allowed asks for a command: the action and one number. */
+  static final int CONTROL = 102;
+
+  static final int ACTION_PLAY = 1;
+  static final int ACTION_PAUSE = 2;
+  static final int ACTION_SEEK = 3;
+  static final int ACTION_SPEED = 4;
 
   static final int MAX_LOCATOR_BYTES = 2000;
   static final int MAX_TITLE_BYTES = 120;
@@ -96,6 +105,33 @@ final class PartyMessages {
       return null;
     }
     return new State(new Timeline(seq, playing, position, at, speed), BufferingPolicy.values()[policy]);
+  }
+
+  /** A command from a member the host allowed: what to do and its argument (a position in ms, or the speed times 1000). */
+  record Control(int action, long argument) {
+  }
+
+  static byte[] control(int action, long argument) {
+    return ByteBuffer.allocate(9).put((byte) action).putLong(argument).array();
+  }
+
+  static Control readControl(byte[] body) {
+    if (body.length != 9) {
+      return null;
+    }
+    ByteBuffer in = ByteBuffer.wrap(body);
+    int action = in.get();
+    long argument = in.getLong();
+    boolean known = action >= ACTION_PLAY && action <= ACTION_SPEED;
+    return known ? new Control(action, argument) : null;
+  }
+
+  static byte[] grant(boolean allowed) {
+    return new byte[] {(byte) (allowed ? 1 : 0)};
+  }
+
+  static Boolean readGrant(byte[] body) {
+    return body.length == 1 ? body[0] != 0 : null;
   }
 
   static byte[] buffering(boolean waiting) {

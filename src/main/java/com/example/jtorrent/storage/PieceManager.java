@@ -546,17 +546,28 @@ public class PieceManager {
     }
   }
 
+  private static final int RAREST_WINDOW = 2048;
+
   /** The candidate that the fewest peers have (the lowest index among equals), or -1. */
   private int rarestOf(BitSet candidates) {
     lock.readLock().lock();
     try {
       int rarestPiece = -1;
       int lowestAvailability = Integer.MAX_VALUE;
+      int looked = 0;
       for (int i = candidates.nextSetBit(0); i >= 0 && i < pieceCount; i = candidates.nextSetBit(i + 1)) {
         int availability = pieceAvailability[i];
         if (availability < lowestAvailability) {
           lowestAvailability = availability;
           rarestPiece = i;
+          if (availability <= 1) {
+            break; // nothing is rarer than a piece one peer has
+          }
+        }
+        // A choice is made for every request; going through tens of thousands of pieces each time was the biggest
+        // use of CPU in a download. The rarest among the next few thousand is as good for the swarm.
+        if (++looked >= RAREST_WINDOW) {
+          break;
         }
       }
       return rarestPiece;

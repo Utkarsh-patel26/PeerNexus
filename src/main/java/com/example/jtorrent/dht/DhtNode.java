@@ -28,6 +28,7 @@ public class DhtNode implements AutoCloseable {
   private static final int ALPHA = 3; // Parallel lookup count
   private static final int MAX_PACKET_SIZE = 8192;
   private static final long REFRESH_CHECK_MILLIS = 60_000;
+  private static final long BOOTSTRAP_GRACE_MILLIS = 500;
 
   // Fallback bootstrap nodes (public DHT routers)
   private static final List<String> FALLBACK_BOOTSTRAP_NODES = List.of(
@@ -238,17 +239,26 @@ public class DhtNode implements AutoCloseable {
    * @return list of fallback bootstrap node addresses
    */
   public static List<InetSocketAddress> getFallbackBootstrapNodes() {
-    List<InetSocketAddress> nodes = new ArrayList<>();
+    // the names are looked up together: a slow answer from the resolver for one must not hold up the others
+    List<CompletableFuture<InetSocketAddress>> lookups = new ArrayList<>();
     for (String nodeStr : FALLBACK_BOOTSTRAP_NODES) {
-      try {
-        String[] parts = nodeStr.split(":");
-        if (parts.length == 2) {
-          String host = parts[0];
-          int port = Integer.parseInt(parts[1]);
-          nodes.add(new InetSocketAddress(host, port));
+      CompletableFuture<InetSocketAddress> lookup = new CompletableFuture<>();
+      Thread.ofVirtual().name("dht-resolve").start(() -> {
+        try {
+          String[] parts = nodeStr.split(":");
+          lookup.complete(parts.length == 2 ? new InetSocketAddress(parts[0], Integer.parseInt(parts[1])) : null);
+        } catch (Exception e) {
+          LOGGER.warn("Failed to parse fallback node: %s", nodeStr);
+          lookup.complete(null);
         }
-      } catch (Exception e) {
-        LOGGER.warn("Failed to parse fallback node: %s", nodeStr);
+      });
+      lookups.add(lookup);
+    }
+    List<InetSocketAddress> nodes = new ArrayList<>();
+    for (CompletableFuture<InetSocketAddress> lookup : lookups) {
+      InetSocketAddress node = lookup.join();
+      if (node != null) {
+        nodes.add(node);
       }
     }
     return nodes;
@@ -345,15 +355,45 @@ public class DhtNode implements AutoCloseable {
     }
   }
 
+  /**
+   * Ask every node at once and return as soon as one has answered (the others go on answering, or timing out, in the
+   * background and join the table if they do). Asking one after the other made a dead router at the front of the list
+   * cost its whole timeout before the next was tried: on a cold start that was most of ten seconds without a peer.
+   */
   private int pingAll(List<InetSocketAddress> nodes) {
-    int answered = 0;
+    if (nodes.isEmpty()) {
+      return 0;
+    }
+    java.util.concurrent.atomic.AtomicInteger answered = new java.util.concurrent.atomic.AtomicInteger();
+    java.util.concurrent.atomic.AtomicInteger left = new java.util.concurrent.atomic.AtomicInteger(nodes.size());
+    CompletableFuture<Void> done = new CompletableFuture<>();
+    CompletableFuture<Void> allAnswered = new CompletableFuture<>();
     for (InetSocketAddress node : nodes) {
-      if (ping(node)) {
-        answered++;
-        LOGGER.info("Successfully contacted bootstrap node: %s", node);
+      Thread.ofVirtual().name("dht-bootstrap-ping").start(() -> {
+        if (ping(node)) {
+          answered.incrementAndGet();
+          LOGGER.info("Successfully contacted bootstrap node: %s", node);
+          done.complete(null);
+        }
+        if (left.decrementAndGet() == 0) {
+          done.complete(null);
+          allAnswered.complete(null);
+        }
+      });
+    }
+    done.join();
+    if (answered.get() > 0 && left.get() > 0) {
+      // the routers that are alive answer within a few hundred milliseconds: the lookup that follows starts with all of
+      // them in the table instead of the one that was quickest (a table of one gave lookups that found next to nothing)
+      try {
+        allAnswered.get(BOOTSTRAP_GRACE_MILLIS, TimeUnit.MILLISECONDS);
+      } catch (java.util.concurrent.TimeoutException | java.util.concurrent.ExecutionException e) {
+        // the rest were slow or dead: go on with the ones that answered
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
       }
     }
-    return answered;
+    return answered.get();
   }
 
   /**
