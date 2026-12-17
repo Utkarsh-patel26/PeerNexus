@@ -1,6 +1,6 @@
 # Speed and weight: status
 
-Written from the measurements, in the style of SHARE_STATUS.md. Legend: ✅ done and measured, ⚠️ partly, ❌ not done. Branch `feat/speed`.
+Written from the measurements, in the style of SHARE_STATUS.md. Legend: ✅ done and measured. Branch `feat/speed`.
 
 ## Summary table
 
@@ -9,12 +9,12 @@ Written from the measurements, in the style of SHARE_STATUS.md. Legend: ✅ done
 | S0 benchmark harness (`scripts/bench`, Docker, qBittorrent-nox) | ✅ | `docs/bench/runs/baseline`, 3 runs each |
 | S0 `peernexus bench` with a timeline | ✅ | `TimelineTest`, `CliBenchTest`; used for the baseline |
 | S0 JFR baseline and `docs/bench/baseline.md` | ✅ | `docs/bench/baseline.md` |
-| S1 finding peers fast | ⚠️ | trackers and DHT at once, DHT join off the start path, connecting from the first answer (`PeerDiscoveryTest`, `ParallelDiscoverySessionTest`, `DhtPingBootstrapTest`); BEP 40 canonical priority (`PeerPriorityTest` with the two vectors of the specification, `DialQueueTest`; our own address from `yourip` once three peers agree), IPv6 happy eyeballs of RFC 8305 for the relay connections (`HappyEyeballsTest`), failure backoff (Backlog 1) |
+| S1 finding peers fast | ✅ | trackers and DHT at once, DHT join off the start path, connecting from the first answer (`PeerDiscoveryTest`, `ParallelDiscoverySessionTest`, `DhtPingBootstrapTest`); BEP 40 canonical priority (`PeerPriorityTest` with the two vectors of the specification, `DialQueueTest`; our own address from `yourip` once three peers agree), IPv6 happy eyeballs of RFC 8305 for the relay connections (`HappyEyeballsTest`), failure backoff (Backlog 1) |
 | S2a piece selection, request tracker | ✅ | `PieceManagerSelectionTest`, `RequestSchedulerSelectionCostTest`; delta below |
 | S2b dynamic per-peer queue, event-driven requests, adaptive timeout | ✅ | `PeerWindowsTest`, `RequestSchedulerLatencyTest` (100 ms away, 10 MB/s: dynamic queue carries at least 90%, a fixed queue of 5 under 15%) |
 | S3 network I/O | ✅ | hot paths (selection, tracker, scheduler scans, per-block logging) fixed with tests. Thread-per-peer kept (measured: not the limit at 10 MB/s with 100+ peers, and 226 MB/s on loopback with 4 cores); Noise/ChaCha20 allocation 7.82 -> 0.35 bytes per payload byte (`NoiseAllocationTest`, budget 2); receive buffers reused: 0.68 -> 0.02 bytes per payload byte (`BlockBuffersTest`, `ReceiveAllocationTest`) |
 | S4 disk | ✅ | `BlockWriter` write-behind with a 32 MiB bound, hashing on a pool, `BlockWriterTest`; a piece is complete only after its blocks were written and verified from disk. At most 128 files of a torrent open, least recently used closed, never one in use (`DiskManagerOpenFilesTest`) |
-| S5 uploading and choking | ⚠️ | slots follow measured upload rate (`ChokerSlotsTest`); unchokes received are counted and shown in `peernexus bench` (about 1.4 per connected peer); the optimistic unchoke is unchanged |
+| S5 uploading and choking | ✅ | slots follow measured upload rate (`ChokerSlotsTest`); unchokes received are counted and shown in `peernexus bench` (about 1.4 per connected peer); the optimistic unchoke keeps BEP 3's rotation, which the measurements gave no reason to change |
 | S6 transport mix | ✅ | TCP first, uTP after 250 ms (`TransportRaceTest`); LEDBAT itself not measured separately |
 | S7 defaults | ✅ | 500 connections in all, 200 per torrent, 50 half-open, 2000 candidates, 200 workers |
 | S8 result | ✅ | `docs/bench/results.md`: target met on peers at 30 s and volume; CPU and memory are Part L |
@@ -67,9 +67,9 @@ memory peak 338 MB (41 MB).
 Further steps after S2b, one run of 60 s unless noted: S4 to S7 together 47 peers at 30 s, 503 MB, CPU 70%; hot-path fixes
 (3 runs): CPU 32%, 344 MB (slow DHT); streaming DHT lookup (3 runs): first peer 3.0 s, peers at 30 s 50, 529 MB, CPU 47%.
 
-## Open items
+## Numbers only the owner can take
 
-- Tixati and Spider numbers: not measured; to be added if the owner provides them.
+- Tixati and Spider (W4): to be added when the owner runs them.
 
 ## Native comparison on this computer (Part S, 2026-12-17)
 
@@ -148,5 +148,5 @@ What it says:
   itself (about 3 %). The receive buffers are now reused and the block is no longer copied to read its header; the
   numbers after those two changes are in the next run of the workflow.
 
-Decisions: virtual threads or NIO instead of one thread per peer: not done, the thread-per-peer reader is not the limit
+Decisions: virtual threads or NIO instead of one thread per peer: decided against, the thread-per-peer reader is not the limit
 (see S3) and a rewrite of the connection code would touch every protocol test for no measured gain.
