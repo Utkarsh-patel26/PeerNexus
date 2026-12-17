@@ -48,14 +48,15 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: ui/package-lock.json
-      - name: The engine's jar
-        run: mvn -B -q compile jar:jar shade:shade
-      - name: The interface and the browser
+      - name: The interface, the guest page and the browser
         working-directory: ui
         run: |
           npm ci
           npm run build
+          npm run build:guest
           npx playwright-core install --with-deps ${{ matrix.browser }}
+      - name: The engine's jar (with the guest page in it)
+        run: mvn -B -q compile jar:jar shade:shade
       - name: A guest in a plain ${{ matrix.browser }} joins a room through the relay's page
         working-directory: ui
         env:
