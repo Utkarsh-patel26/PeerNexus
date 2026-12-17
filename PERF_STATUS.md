@@ -107,3 +107,10 @@ Result: peers at 30 s and at 5 s and time to first peer are better than qBittorr
 noise of the link (9.19 against 9.29 MB/s at 120 s), the volume in 120 s is 5 % lower because the first 30 s of
 qBittorrent were faster in one run (10.97 MB/s). CPU is still twice qBittorrent's and memory twice: with the JIT gone
 (the native image) the figures are in `docs/native/baseline.json` (idle 30 MB, 200 seeders 80 MB), which is Part L.
+
+## Backlog 1: speed items measured one at a time (2026-12-17)
+
+| Item | Measured | Decision |
+|---|---|---|
+| Failed-peer backoff (an address that did not answer is left alone 30 s, doubling to 30 min) | one 120 s run, lean flags: 2224 dials for 1231 addresses, 740 addresses that never answered with 1328 dials; before: 1921 for 1060, 614 and 1100. The failures (`connect-fail`) are 752 for 740 dead addresses, so a dead address was already dialled once, not again and again: the second "try" in the timeline is a candidate that was held back at the connection limit and mark `connect-try` before the slot is reserved | **dropped** (no effect on the dials that fail, so not kept as code). The timeline mark counts held-back candidates as tries; the figure "connect attempts" in the summary is therefore an upper bound |
+| Rate in that run | first peer 1.6 s, peers at 30 s 42, 8.91 MB/s at 30 s, 9.75 MB/s at 120 s, 1050 MB in 120 s, RSS 32 MB (the JVM's own figure for the process list is in `peernexus-1-proc.csv`) | the link's ceiling, as before |
