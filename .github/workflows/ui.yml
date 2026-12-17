@@ -43,9 +43,9 @@ jobs:
         run: npm run build
       - name: Layout checks in a real browser (one-line names, no sideways scroll, fonts, QR)
         run: npm run verify
-      - name: Accessibility (axe-core on every screen in every theme at desktop and phone widths: 0 violations)
+      - name: "Accessibility (axe-core on every screen in every theme at desktop and phone widths, 0 violations)"
         run: npm run a11y
-      - name: Keyboard only (a visible ring and a name on every Tab stop, the palette from the keyboard)
+      - name: "Keyboard only (a visible ring and a name on every Tab stop, the palette from the keyboard)"
         run: npm run keyboard
       # The budget is 3 % of one core on a laptop-class computer (this repository's measurements: Sakura Dusk 0.9 %, Neon 1.2 %).
       # GitHub's runner has no GPU and a slow shared CPU: the same page measures 2.5 to 3.5 % there (3.3, 3.3 and 3.5 % for

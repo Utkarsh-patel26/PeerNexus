@@ -169,7 +169,7 @@ jobs:
           cp -R "$app" /Applications/
           hdiutil detach "$mount_point" -quiet
           xattr -cr /Applications/PeerNexus.app
-          xattr -p com.apple.quarantine /Applications/PeerNexus.app 2>&1 | grep -q "No such xattr" || { echo "the quarantine flag is still set"; exit 1; }
+          if xattr -l /Applications/PeerNexus.app | grep -q quarantine; then echo "the quarantine flag is still set"; xattr -l /Applications/PeerNexus.app; exit 1; fi
           /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f /Applications/PeerNexus.app
           /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -dump | grep -i -A30 "PeerNexus.app" | grep -qi "peernexus:" || { echo "LaunchServices does not list the peernexus: scheme"; exit 1; }
           python packaging/smoke.py --engine /Applications/PeerNexus.app/Contents/MacOS/peernexus --ui-dir /Applications/PeerNexus.app/Contents/Resources/ui --version "${{ inputs.version }}"
