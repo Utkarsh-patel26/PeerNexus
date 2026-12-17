@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync, openSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { chromium } from 'playwright-core';
+import { launchBrowser, mediaPermissions, browserName } from './browsers.mjs';
 import { root } from './lib.mjs';
 
 const jar = process.env.PEERNEXUS_JAR;
@@ -67,11 +67,11 @@ try {
     const ice = await api(daemons[1], 'GET', `/api/rooms/${room.id}/ice`);
     check(ice.iceServers.length === 1 && ice.iceServers[0].urls.includes(process.env.E2E_TURN_URL), 'the engine hands the page the TURN server of the room\'s relay');
   }
-  const args = ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required'];
-  browser = await chromium.launch({ channel: process.env.E2E_CHANNEL ?? 'msedge', headless: true, args }).catch(() => chromium.launch({ channel: 'chrome', headless: true, args }));
+  browser = await launchBrowser();
+  console.log(`browser: ${browserName}`);
   const pages = [];
   for (const d of daemons) {
-    const ctx = await browser.newContext({ permissions: ['camera', 'microphone'], viewport: { width: 1280, height: 900 } });
+    const ctx = await browser.newContext({ permissions: mediaPermissions(), viewport: { width: 1280, height: 900 } });
     const page = await ctx.newPage();
     page.on('console', (m) => { if (['error', 'warning'].includes(m.type()) || (process.env.DEBUG_CALLS && m.type() === 'debug')) console.log(`  [${d.name}] console ${m.type()}: ${m.text()}`); });
     page.on('pageerror', (e) => console.log(`  [${d.name}] page error: ${e.message}`));
