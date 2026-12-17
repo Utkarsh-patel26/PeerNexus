@@ -22,8 +22,25 @@ What each carries (and what the build checks, `.github/workflows/installers.yml`
 
 `packaging/fetch-tools.sh src-tauri/tools` fetches mpv and FFmpeg for the system it runs on; `extract_member.py` takes the
 program out of the archive. mpv and FFmpeg stay separate programs in their own folders (GPL): PeerNexus never links them.
-The installers are **not code-signed**: Windows SmartScreen and macOS Gatekeeper warn on first start until you sign them
-with your own certificates.
+The installers are **not code-signed** (a decision for this personal project, see below). Windows SmartScreen and macOS
+Gatekeeper warn on first start.
+
+## Installing the unsigned builds
+
+* **Windows** (`.exe` NSIS or `.msi`): SmartScreen shows "Windows protected your PC". Click **More info**, then **Run anyway**.
+* **macOS** (`.dmg`): drag PeerNexus to Applications. The first time, **right-click the app > Open > Open** (a double click
+  only offers "Move to Bin"). If macOS says the app is damaged, remove the download quarantine mark and open it again:
+  `xattr -dr com.apple.quarantine /Applications/PeerNexus.app`
+* **Linux**: `sudo apt install ./peernexus_*.deb` (or `sudo dnf install ./peernexus-*.rpm`), or `chmod +x PeerNexus*.AppImage`
+  and run it. Nothing is signed there and nothing warns.
+
+### Signing later (off now)
+
+Nothing in CI signs today. When a certificate exists, add these repository secrets and the build signs by itself, as the
+Tauri bundler reads them from the environment: Windows `TAURI_SIGNING_PRIVATE_KEY` (updater) or a certificate thumbprint in
+`tauri.conf.json` under `bundle.windows.certificateThumbprint`; macOS `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`,
+`APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID` (signing and notarisation). With none of them set the
+bundler skips signing, which is what the dry run does.
 
 ## One running application
 
