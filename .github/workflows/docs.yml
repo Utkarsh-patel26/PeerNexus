@@ -1,0 +1,37 @@
+# The documentation checked against the repository and the program: every relative link and #heading resolves, every
+# command and flag in the README's examples is one the program's --help lists, and the offline examples are run.
+name: Docs
+
+on:
+  push:
+    paths:
+      - "**/*.md"
+      - "scripts/check-docs.py"
+      - ".github/workflows/docs.yml"
+      - "src/main/java/com/example/jtorrent/cli/**"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  docs:
+    name: Links and README commands
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: mvn -B -q -DskipTests package
+      - run: python scripts/check-docs.py --jar target/peernexus.jar

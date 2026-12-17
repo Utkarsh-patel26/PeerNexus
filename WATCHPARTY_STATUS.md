@@ -13,7 +13,7 @@ Written from the code and the tests. Legend: ✅ implemented and tested. Branch 
 | End-to-end encryption between members | ✅ | `RoomCodecTest` (AES-256-GCM with room id, sender and counter as associated data, Ed25519 signature inside); a wrong key is refused (`RoomTest`); the relay sees only Noise |
 | Replay protection | ✅ | `aJoinMessageThatIsRecordedAndSentAgainIsNotAnswered`; mutant (counter check off) killed |
 | Reconnects and host hand-off to the longest-present member | ✅ | `RoomTest`: graceful hand-off, host crash, the next in line gone too |
-| CLI `peernexus room create \| join \| say` | ✅ | `CliRoomIntegrationTest` (3). Leaving is `/leave` or end of input in the session (the CLI runs in one process, so a separate `room leave` would have nothing to leave); from outside, REST `DELETE /api/rooms/{id}` |
+| CLI `peernexus room create \| join \| say` | ✅ | `CliRoomIntegrationTest` (3). Leaving is `/leave` or end of input in the session; `peernexus room leave <link|id>` makes the running program (`serve`) leave a room (`CliRoomLeaveTest`), and REST `DELETE /api/rooms/{id}` does the same |
 | REST and WebSocket events | ✅ | `ReadmeEndpointsTest` (README rows equal the router's routes), `RoomActivityEvent` broadcast as `{"type":"room",…}` |
 | W2 clock offset (several samples, median) | ✅ | `ClockSyncTest` (8): median of the best half of 16 samples, within 30 ms for 50 to 200 ms delays |
 | W2 host commands with a scheduled start | ✅ | `WatchPartySimTest`: play, pause, seek, speed carry a start time 600 ms ahead on the host's clock |
