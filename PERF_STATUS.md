@@ -175,3 +175,21 @@ each received block from the socket's direct buffer to its array; avoiding it me
 buffers, which is a rewrite of the receive path, left as it is).
 The plain build is slower because it has no SHA instructions (9.2 CPU-s per GB); the installers carry both engines and
 the shell starts the fast one where the processor has them.
+
+### Three runs, three different runners (the 3 x benchmark of Part C)
+
+The same commit family on three runs of the same job (each is the median of 3 downloads inside the run). GitHub gives a
+different machine each time, and the ratio moves with it:
+
+| Run | PeerNexus MB/s | PeerNexus CPU-s/GB | qBittorrent MB/s | qBittorrent CPU-s/GB | CPU ratio |
+|---|---:|---:|---:|---:|---:|
+| 50047265444 | 255 | 4.59 | 240 | 4.17 | **1.10** |
+| 50056962402 | 340 | 3.62 | 281 | 2.61 | **1.39** |
+| 50059086967 | 340 | 3.51 | 280 | 2.62 | **1.34** |
+| **Median of the three runs** | **340** | **3.62** | **281** | **2.62** | **1.34** |
+
+PeerNexus is faster (21 % more MB/s) and uses 19 times less memory (115 MB against 2.1 GB) in every run; its CPU per GB is
+1.10 to 1.39 times qBittorrent's depending on the machine, so the 1.1 times target holds on one machine of three and not as a
+rule. P10: the rest of the gap is the copy of every received block from the socket's direct buffer into its array
+(`copyLongsBackward`, 9.4 % on the faster machine) and the managed heap's page work; closing it means hashing and writing
+from direct buffers, a rewrite of the receive path that I will not start in a run that ends at a release candidate.
