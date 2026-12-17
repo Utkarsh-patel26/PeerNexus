@@ -19,6 +19,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import socket
 import statistics
 import subprocess
@@ -83,10 +84,26 @@ def private_bytes(process):
     """Memory only this process uses (unique set size): what a task manager's memory column is closest to. The
     resident set counts every shared system library again for each of the web view's processes (about 100 MB of
     the Windows figure), so it is reported too but is not what the budgets of the lightweight targets are set on."""
+    if sys.platform == "darwin":  # the other users of the web view's services are not readable by psutil: ask `footprint`
+        footprint = macos_footprint(process.pid)
+        if footprint is not None:
+            return footprint
     try:
         return process.memory_full_info().uss
     except (psutil.AccessDenied, AttributeError):
         return process.memory_info().rss  # cannot be read on this system: the resident set, an upper bound
+
+
+def macos_footprint(pid):
+    """The physical footprint (what Activity Monitor's Memory column shows) in bytes, or None when `footprint` cannot say."""
+    try:
+        said = subprocess.run(["footprint", "-p", str(pid)], capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    match = re.search(r"[Ff]ootprint:\s*([\d.]+)\s*([KMG]?B)", said)
+    if not match:
+        return None
+    return float(match.group(1)) * {"B": 1, "KB": 1024, "MB": 1048576, "GB": 1073741824}[match.group(2)]
 
 
 def sample(processes, primed):
