@@ -21,7 +21,22 @@ public class DiskManager implements AutoCloseable {
   private final int pieceLength;
   private final int pieceCount;
   private final long totalLength;
-  private final Map<String, RandomAccessFile> openFiles;
+  /** How many files of one torrent are held open at once; the least recently used one is closed to open another. */
+  public static final int DEFAULT_MAX_OPEN_FILES = 128;
+
+  /** An open file and how many threads are using it right now (a file in use is never the one closed). */
+  private static final class OpenFile {
+    final RandomAccessFile raf;
+    int users;
+
+    OpenFile(RandomAccessFile raf) {
+      this.raf = raf;
+    }
+  }
+
+  // in order of use, the least recently used first; guarded by the monitor of this object
+  private final Map<String, OpenFile> openFiles;
+  private final int maxOpenFiles;
   private final ReadWriteLock lock = new ReentrantReadWriteLock();
   private final DiskCache cache;
   private volatile boolean closed;
@@ -36,12 +51,20 @@ public class DiskManager implements AutoCloseable {
       Path baseDir, List<FileEntry> files, int pieceLength, int pieceCount, long totalLength,
       DiskCache cache)
       throws IOException {
+    this(baseDir, files, pieceLength, pieceCount, totalLength, cache, DEFAULT_MAX_OPEN_FILES);
+  }
+
+  public DiskManager(
+      Path baseDir, List<FileEntry> files, int pieceLength, int pieceCount, long totalLength,
+      DiskCache cache, int maxOpenFiles)
+      throws IOException {
+    this.maxOpenFiles = Math.max(1, maxOpenFiles);
     this.baseDir = baseDir;
     this.files = files;
     this.pieceLength = pieceLength;
     this.pieceCount = pieceCount;
     this.totalLength = totalLength;
-    this.openFiles = new java.util.concurrent.ConcurrentHashMap<>();
+    this.openFiles = new java.util.LinkedHashMap<>(16, 0.75f, true);
     this.cache = cache;
 
     // Create base directory
@@ -202,9 +225,13 @@ public class DiskManager implements AutoCloseable {
         long offsetInFile = currentGlobalOffset - fileStartOffset;
         int bytesToWrite = (int) Math.min(remaining, fileEndOffset - currentGlobalOffset);
 
-        RandomAccessFile raf = getOrOpenFile(file);
-        raf.seek(offsetInFile);
-        raf.write(data, dataOffset, bytesToWrite);
+        OpenFile open = acquire(file);
+        try {
+          open.raf.seek(offsetInFile);
+          open.raf.write(data, dataOffset, bytesToWrite);
+        } finally {
+          release(open);
+        }
 
         dataOffset += bytesToWrite;
         remaining -= bytesToWrite;
@@ -246,19 +273,24 @@ public class DiskManager implements AutoCloseable {
         long offsetInFile = currentGlobalOffset - fileStartOffset;
         int bytesToRead = (int) Math.min(remaining, fileEndOffset - currentGlobalOffset);
 
-        RandomAccessFile raf = getOrOpenFile(file);
+        OpenFile open = acquire(file);
+        RandomAccessFile raf = open.raf;
         // readers share the file under the read lock: the seek and the read must not be split by another upload
         // thread's seek (a positional channel read would do, but an interrupted reader closes a channel for all)
         int bytesRead = 0;
-        synchronized (raf) {
-          raf.seek(offsetInFile);
-          while (bytesRead < bytesToRead) {
-            int n = raf.read(result, resultOffset + bytesRead, bytesToRead - bytesRead);
-            if (n < 0) {
-              break; // past the end of what is written so far
+        try {
+          synchronized (raf) {
+            raf.seek(offsetInFile);
+            while (bytesRead < bytesToRead) {
+              int n = raf.read(result, resultOffset + bytesRead, bytesToRead - bytesRead);
+              if (n < 0) {
+                break; // past the end of what is written so far
+              }
+              bytesRead += n;
             }
-            bytesRead += n;
           }
+        } finally {
+          release(open);
         }
 
         if (bytesRead < bytesToRead) {
@@ -290,18 +322,47 @@ public class DiskManager implements AutoCloseable {
    * @return the RandomAccessFile
    * @throws IOException if open fails
    */
-  private synchronized RandomAccessFile getOrOpenFile(FileEntry file) throws IOException {
+  private synchronized OpenFile acquire(FileEntry file) throws IOException {
     if (closed) {
       throw new IOException("The disk manager is closed: " + file.path());
     }
     String pathKey = file.path();
-    RandomAccessFile raf = openFiles.get(pathKey);
-    if (raf == null) {
+    OpenFile open = openFiles.get(pathKey);
+    if (open == null) {
       Path filePath = locate(file);
-      raf = new RandomAccessFile(filePath.toFile(), "rw");
-      openFiles.put(pathKey, raf);
+      open = new OpenFile(new RandomAccessFile(filePath.toFile(), "rw"));
+      openFiles.put(pathKey, open);
+      open.users++; // before the others are closed: the file just opened is in use, so it is not the one closed
+      closeLeastRecentlyUsed();
+    } else {
+      open.users++;
     }
-    return raf;
+    return open;
+  }
+
+  private synchronized void release(OpenFile open) {
+    open.users--;
+  }
+
+  /** Close files, the one used longest ago first, until no more than the limit are open (files in use stay). */
+  private void closeLeastRecentlyUsed() {
+    java.util.Iterator<OpenFile> oldest = openFiles.values().iterator();
+    while (openFiles.size() > maxOpenFiles && oldest.hasNext()) {
+      OpenFile candidate = oldest.next();
+      if (candidate.users == 0) {
+        try {
+          candidate.raf.close();
+        } catch (IOException e) {
+          // nothing more can be done with a file that does not close
+        }
+        oldest.remove();
+      }
+    }
+  }
+
+  /** How many files are open now (for tests). */
+  synchronized int openFileCount() {
+    return openFiles.size();
   }
 
   /**
@@ -351,14 +412,16 @@ public class DiskManager implements AutoCloseable {
   public void close() throws IOException {
     lock.writeLock().lock();
     try {
-      for (RandomAccessFile raf : openFiles.values()) {
-        try {
-          raf.close();
-        } catch (IOException e) {
-          // Ignore close errors
+      synchronized (this) {
+        for (OpenFile open : openFiles.values()) {
+          try {
+            open.raf.close();
+          } catch (IOException e) {
+            // Ignore close errors
+          }
         }
+        openFiles.clear();
       }
-      openFiles.clear();
     } finally {
       lock.writeLock().unlock();
     }
