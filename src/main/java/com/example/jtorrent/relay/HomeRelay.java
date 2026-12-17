@@ -3,7 +3,6 @@ package com.example.jtorrent.relay;
 import com.example.jtorrent.identity.NodeIdentity;
 import com.example.jtorrent.logging.Logger;
 import java.io.IOException;
-import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -305,8 +304,7 @@ public final class HomeRelay implements AutoCloseable {
 
   private static long tcpConnectTime(RelayEndpoint endpoint) {
     long start = System.nanoTime();
-    try (Socket socket = new Socket()) {
-      socket.connect(new InetSocketAddress(endpoint.host(), endpoint.port()), PROBE_TIMEOUT_MILLIS);
+    try (Socket socket = com.example.jtorrent.net.HappyEyeballs.connect(endpoint.host(), endpoint.port(), PROBE_TIMEOUT_MILLIS)) {
       return Math.max(System.nanoTime() - start, 1);
     } catch (IOException e) {
       return Long.MAX_VALUE;
