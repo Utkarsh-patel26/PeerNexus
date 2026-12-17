@@ -65,7 +65,7 @@ everything it started (summed, so shared pages count once per process: an upper 
 |---|---|---|---|---|---|
 | macOS (WKWebView) | 324 MB | 176 MB | 114 MB | 35 MB | 418 MB |
 | Linux (WebKitGTK under Xvfb, software rendering) | 895 MB | 653 MB | 197 MB | 45 MB | 972 MB |
-| Windows (WebView2) | not yet measured on CI; a local run with the JVM stand-in sidecar showed web view 358 MB, shell 25 MB | | | | |
+| Windows (WebView2) | 418 MB | 349 MB | 31 MB | 31 MB | 489 MB |
 
 The engine is small on every system (35 to 45 MB idle); what the user's computer pays for is the operating system's web
 view, which this app does not control. The Linux figure is inflated by the headless display's software rendering.
