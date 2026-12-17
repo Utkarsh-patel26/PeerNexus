@@ -31,6 +31,8 @@ RUN --mount=type=cache,target=/root/.m2/repository \
 
 # -- Source compilation ------------------------------------------------------
 COPY src ./src
+# the build checks the style (checkstyle) from this file
+COPY config ./config
 # the guest page goes into the jar (pom.xml copies ui/dist-guest to guest/)
 COPY --from=guest /ui/dist-guest ./ui/dist-guest
 RUN --mount=type=cache,target=/root/.m2/repository \
