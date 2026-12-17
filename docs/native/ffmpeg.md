@@ -47,7 +47,7 @@ pinned is the input, not the output. The release notes of a tagged release name 
 
 * FFmpeg stays a **separate program** that PeerNexus starts as a process; it is never linked into PeerNexus.
 * The source of the exact build is `packaging/build-ffmpeg.sh` plus the pinned tarballs above; a user can rebuild it.
-* Third-party notices for FFmpeg (LGPL-2.1) and OpenH264 (BSD-2-Clause) go in the installer's licence folder with the notices of mpv (GPL, also a separate program). That folder is not written yet: it is item 3 in the "next" list of `docs/MORNING.md`.
+* Third-party notices for FFmpeg (LGPL-2.1), OpenH264 (BSD-2-Clause) and mpv (GPL, also a separate program) are in `packaging/licenses/THIRD_PARTY_NOTICES.md`, which the installer carries in its `licenses` folder (a Tauri resource).
 
 ## One thing a lawyer should read: H.264 patents
 
