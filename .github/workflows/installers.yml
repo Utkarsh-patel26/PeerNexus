@@ -164,7 +164,16 @@ jobs:
           grep -q '^PeerNexus' "$RUNNER_TEMP/version.txt"
           test -f "$app/Contents/Resources/ui/index.html"
           test -x "$app/Contents/Resources/tools/mpv/mpv.app/Contents/MacOS/mpv"
+          # what a user does: drag the app to Applications, clear the quarantine of the unsigned download, open it
+          rm -rf /Applications/PeerNexus.app
+          cp -R "$app" /Applications/
           hdiutil detach "$mount_point" -quiet
+          xattr -cr /Applications/PeerNexus.app
+          xattr -p com.apple.quarantine /Applications/PeerNexus.app 2>&1 | grep -q "No such xattr" || { echo "the quarantine flag is still set"; exit 1; }
+          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f /Applications/PeerNexus.app
+          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -dump | grep -i -A30 "PeerNexus.app" | grep -qi "peernexus:" || { echo "LaunchServices does not list the peernexus: scheme"; exit 1; }
+          python packaging/smoke.py --engine /Applications/PeerNexus.app/Contents/MacOS/peernexus --ui-dir /Applications/PeerNexus.app/Contents/Resources/ui --version "${{ inputs.version }}"
+          rm -rf /Applications/PeerNexus.app
 
       - name: Install the Windows setup and check what it put there
         if: matrix.label == 'windows'
@@ -189,6 +198,48 @@ jobs:
           $key = "HKCU:\Software\Classes\peernexus"
           if (-not (Test-Path $key)) { throw "the peernexus:// scheme was not registered by the setup" }
           reg query HKCU\Software\Classes\peernexus\shell\open\command /ve
+          if (-not (Test-Path "HKCU:\Software\Classes\magnet")) { throw "the magnet: scheme was not registered by the setup" }
+          reg query HKCU\Software\Classes\magnet\shell\open\command /ve
+          # the engine as the app starts it: health, version, interface, password
+          $ui = (Get-ChildItem $dir.FullName -Filter index.html -Recurse | Select-Object -First 1).DirectoryName
+          python packaging/smoke.py --engine $engine.FullName --ui-dir $ui --version "${{ inputs.version }}"
+          if ($LASTEXITCODE -ne 0) { throw "the installed engine failed the smoke test" }
+          # an upgrade over the installed copy (same installer again) keeps what the app keeps outside its folder
+          $data = "$env:APPDATA\dev.peernexus.app"
+          New-Item -ItemType Directory -Force $data | Out-Null
+          Set-Content "$data\upgrade-marker.txt" "kept"
+          $again = Start-Process $setup.FullName -ArgumentList "/S" -Wait -PassThru
+          if ($again.ExitCode -ne 0) { throw "the setup over the installed copy exited with $($again.ExitCode)" }
+          if ((Get-Content "$data\upgrade-marker.txt") -ne "kept") { throw "an upgrade lost the user's data" }
+          # uninstall: the folder and the link schemes go, the user's data stays
+          $uninstaller = Get-ChildItem $dir.FullName -Filter "uninstall*.exe" | Select-Object -First 1
+          if (-not $uninstaller) { throw "no uninstaller was installed" }
+          $un = Start-Process $uninstaller.FullName -ArgumentList "/S" -Wait -PassThru
+          if ($un.ExitCode -ne 0) { throw "the uninstaller exited with $($un.ExitCode)" }
+          Start-Sleep -Seconds 5
+          if (Get-ChildItem $dir.FullName -Filter peernexus.exe -Recurse -ErrorAction SilentlyContinue) { throw "the engine is still there after uninstalling" }
+          if (Test-Path "HKCU:\Software\Classes\peernexus") { throw "the peernexus:// scheme is still registered after uninstalling" }
+          if (-not (Test-Path "$data\upgrade-marker.txt")) { throw "uninstalling removed the user's data" }
+
+      - name: Install the Windows MSI and check what it put there
+        if: matrix.label == 'windows'
+        shell: pwsh
+        run: |
+          $msi = Get-ChildItem installers/*.msi | Select-Object -First 1
+          $install = Start-Process msiexec.exe -ArgumentList "/i `"$($msi.FullName)`" /qn /norestart /l*v msi-install.log" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { Get-Content msi-install.log -Tail 60; throw "msiexec /i exited with $($install.ExitCode)" }
+          $dir = @("$env:ProgramFiles\PeerNexus", "${env:ProgramFiles(x86)}\PeerNexus", "$env:LOCALAPPDATA\PeerNexus") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $dir) { throw "the MSI installed nothing under Program Files or LOCALAPPDATA" }
+          $engine = Get-ChildItem $dir -Filter peernexus.exe -Recurse | Select-Object -First 1
+          if (-not $engine) { throw "the engine (peernexus.exe) was not installed by the MSI" }
+          $ui = (Get-ChildItem $dir -Filter index.html -Recurse | Select-Object -First 1).DirectoryName
+          python packaging/smoke.py --engine $engine.FullName --ui-dir $ui --version "${{ inputs.version }}"
+          if ($LASTEXITCODE -ne 0) { throw "the engine installed by the MSI failed the smoke test" }
+          $schemes = @("HKLM:\Software\Classes\peernexus", "HKCU:\Software\Classes\peernexus", "HKLM:\Software\Classes\magnet", "HKCU:\Software\Classes\magnet")
+          Write-Host "link schemes registered:" ($schemes | Where-Object { Test-Path $_ })
+          $un = Start-Process msiexec.exe -ArgumentList "/x `"$($msi.FullName)`" /qn /norestart" -Wait -PassThru
+          if ($un.ExitCode -ne 0) { throw "msiexec /x exited with $($un.ExitCode)" }
+          if (Get-ChildItem $dir -Filter peernexus.exe -Recurse -ErrorAction SilentlyContinue) { throw "the engine is still there after the MSI was removed" }
 
       - name: Upload the installer
         uses: actions/upload-artifact@v4
@@ -216,3 +267,51 @@ jobs:
       - name: Install it in a clean Ubuntu and check it
         # the artifact keeps the folders of the files (it holds installer-sizes.json too), so the .deb is looked for
         run: bash packaging/verify-deb.sh "$(find installers -name '*.deb' | head -1)" ubuntu:24.04
+
+      - name: Run the installed engine of the .deb in the container (health, version, interface, password)
+        run: |
+          deb="$(find installers -name '*.deb' | head -1)"
+          docker run --rm -v "$PWD:/src:ro" -v "$(cd "$(dirname "$deb")" && pwd)/$(basename "$deb"):/tmp/peernexus.deb:ro" ubuntu:24.04 bash -euxo pipefail -c '
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -qq
+            mkdir -p /usr/share/applications /usr/share/desktop-directories /etc/xdg/menus/applications-merged
+            apt-get install -y -qq --no-install-recommends python3 xdg-utils >/dev/null
+            apt-get install -y -qq /tmp/peernexus.deb
+            package=$(dpkg-deb -f /tmp/peernexus.deb Package)
+            engine=$(dpkg -L "$package" | grep "/bin/peernexus$" | head -1)
+            ui=$(dirname "$(dpkg -L "$package" | grep "/ui/index.html$" | head -1)")
+            python3 /src/packaging/smoke.py --engine "$engine" --ui-dir "$ui" --version "${{ inputs.version }}"
+            apt-get remove -y -qq "$package"
+            test ! -e "$engine"
+            ! dpkg -s "$package" 2>/dev/null | grep -q "Status: install ok installed"
+          '
+
+      - name: Install the .rpm in a clean Fedora, run it, remove it
+        run: |
+          rpm="$(find installers -name '*.rpm' | head -1)"
+          docker run --rm -v "$PWD:/src:ro" -v "$(cd "$(dirname "$rpm")" && pwd)/$(basename "$rpm"):/tmp/peernexus.rpm:ro" fedora:40 bash -euxo pipefail -c '
+            dnf install -y -q python3 /tmp/peernexus.rpm
+            package=$(rpm -qp --qf "%{NAME}" /tmp/peernexus.rpm)
+            engine=$(rpm -ql "$package" | grep "/bin/peernexus$" | head -1)
+            ui=$(dirname "$(rpm -ql "$package" | grep "/ui/index.html$" | head -1)")
+            desktop=$(rpm -ql "$package" | grep "\.desktop$" | head -1)
+            grep -q "x-scheme-handler/peernexus" "$desktop"
+            grep -q "x-scheme-handler/magnet" "$desktop"
+            python3 /src/packaging/smoke.py --engine "$engine" --ui-dir "$ui" --version "${{ inputs.version }}"
+            dnf remove -y -q "$package"
+            test ! -e "$engine"
+          '
+
+      - name: Run the AppImage (extracted, headless) and check its desktop entry
+        run: |
+          image="$(find installers -name '*.AppImage' | head -1)"
+          chmod +x "$image"
+          work="$(mktemp -d)"
+          (cd "$work" && "$OLDPWD/$image" --appimage-extract >/dev/null)
+          root="$work/squashfs-root"
+          desktop="$(find "$root" -maxdepth 2 -name '*.desktop' | head -1)"
+          grep -q "x-scheme-handler/peernexus" "$desktop"
+          grep -q "x-scheme-handler/magnet" "$desktop"
+          engine="$(find "$root" -type f -name 'peernexus' -perm -u+x | grep -v '/lib/' | head -1)"
+          ui="$(dirname "$(find "$root" -name index.html -path '*ui*' | head -1)")"
+          python3 packaging/smoke.py --engine "$engine" --ui-dir "$ui" --version "${{ inputs.version }}"
