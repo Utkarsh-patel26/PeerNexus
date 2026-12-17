@@ -83,3 +83,22 @@ measured 200 and 271), with the tray figure (43 to 48 against 80) the user sees 
 **Linux** has no target because WebKitGTK in a virtual display without a GPU draws everything in software and keeps a
 large surface per view (the web process alone is 450 MB private in CI); on a real desktop with a GPU the figure is probably
 lower, but nobody has measured it, so the 620/690 budget is only a guard against growth, not a promise.
+
+### Linux: the WebKitGTK trials (run 50010549548, Xvfb, no GPU)
+
+The same app, started fresh for each setting, private memory of every process, total in MB:
+
+| Setting | Total | Browser (web) process |
+|---|---|---|
+| as shipped (twice) | 528 / 520 | 426 / 430 |
+| `WEBKIT_DISABLE_COMPOSITING_MODE=1` | 259 | 163 |
+| `WEBKIT_DISABLE_DMABUF_RENDERER=1` | **241.5** | 163 |
+| cairo only (compositing off, X11) | 259 | 163 |
+| JavaScriptCore without the JIT, one web process | 250 | 153 |
+
+Kept: `WEBKIT_DISABLE_DMABUF_RENDERER=1`, set by the shell on Linux unless the user has set it (`lean_web_view` in
+`src-tauri/src/main.rs`): it is the smallest change that gets the whole saving (the JIT and the compositing settings cost
+speed for the same figure). **What was not measured:** a computer with a GPU. Software GL is what makes the DMA-BUF
+renderer expensive on the runner, so the saving on a real desktop may be smaller; the setting is also the one the
+WebKitGTK bug reports tell people to use against blank windows with some drivers, so it is not risky. The Linux budget
+(620/690) is lowered in `desktop-budgets.json` after the next Desktop app run shows the new figure.

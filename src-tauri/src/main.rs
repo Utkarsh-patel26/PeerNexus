@@ -148,7 +148,22 @@ fn bundled(app: &AppHandle, relative: &str) -> Option<String> {
     path.exists().then(|| plain(&path))
 }
 
+/// Linux: WebKitGTK's DMA-BUF renderer keeps the page's buffers in the web process and the browser process twice over. The
+/// memory trials of the desktop check (docs/native/app-memory.md) measured the app at 524 MB private as shipped and 242 MB
+/// with this renderer off, on a runner with software GL; a computer with a GPU was not measured. A value the user has set
+/// stays.
+#[cfg(target_os = "linux")]
+fn lean_web_view() {
+    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn lean_web_view() {}
+
 fn main() {
+    lean_web_view();
     let app = tauri::Builder::default()
         // first: a second start of the app ends here and gives its arguments (the links) to the first
         .plugin(tauri_plugin_single_instance::init(|app, arguments, _cwd| {
