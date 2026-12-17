@@ -82,7 +82,12 @@ try {
     pages.push(page);
   }
   check(true, 'every browser shows the room with a Join the call button');
-  for (const page of pages) await page.getByTestId('join-call').click();
+  // one after the other, each in front: Firefox keeps the camera request of a window that is not in front waiting
+  for (const page of pages) {
+    await page.bringToFront();
+    await page.getByTestId('join-call').click();
+    await page.locator('[data-testid=call-tile]').first().waitFor({ timeout: 30000 }).catch(() => {});
+  }
 
   // everyone sees N-1 other tiles with live video (a video element with a playing stream of non-zero size)
   async function allSeeAll(label) {
