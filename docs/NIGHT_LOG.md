@@ -52,3 +52,4 @@ One line per commit, push or decision (IST).
 - 13:45 Part D: whole-piece affinity (10 peers per piece -> 1), the block is no longer copied to read its header, isComplete scans only missing pieces. Loopback benchmark: fast build 226 MB/s at 5.5 CPU-s/GB against qBittorrent 233 MB/s at 2.8-4.1.
 - 13:55 CI found that affinity stalled the last pieces at 98 % (Desktop app job, Linux): fixed and tested (`docs/FAILURES.md`).
 - 14:00 Installer sizes with two engines: MSI 88 MB, deb/rpm 41, AppImage 117: budgets reset to measured values with the reasons (`docs/native/installers.md`). Receive buffers reused (0.68 -> 0.02 bytes per payload byte).
+- 17:40 (IST) run 3 (to-100.md): status files 73 -> 8 open items; VERSION/CHANGELOG/set-version; release workflow (manual run = draft); installer smoke tests per format; axe-core 0 violations over 192 pages; keyboard check. Pushed `feat/final`.
