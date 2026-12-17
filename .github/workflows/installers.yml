@@ -127,8 +127,13 @@ jobs:
           if [ "${{ runner.os }}" = "Windows" ]; then rm -f /usr/bin/link.exe; fi
           npx --yes @tauri-apps/cli@2 build --bundles ${{ matrix.bundles }} --config "{\"version\":\"$numeric\"}"
           mkdir -p installers
-          find src-tauri/target/release/bundle -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.dmg' -o -name '*.msi' -o -name '*-setup.exe' \) -exec cp -v {} installers/ \;
+          find src-tauri/target/release/bundle -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.dmg' -o -name '*.msi' -o -name '*-setup.exe' \) ! -name 'linuxdeploy*' -exec cp -v {} installers/ \;
           ls -la installers
+
+      # Each kind of installer has a size it may not pass (docs/native/installer-budgets.json); the sizes go in the job summary
+      - name: Check the installer sizes
+        shell: bash
+        run: python packaging/check_sizes.py installers --label ${{ matrix.label }} --out installer-sizes.json
 
       - name: Check the macOS app (link schemes, .torrent, the engine and the tools inside)
         if: startsWith(matrix.label, 'macos')
@@ -177,7 +182,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: installer-${{ matrix.label }}
-          path: ${{ matrix.pattern }}
+          path: |
+            ${{ matrix.pattern }}
+            installer-sizes.json
           if-no-files-found: error
 
   verify-deb:
