@@ -1,8 +1,11 @@
 # =============================================================================
-# Release Pipeline — Triggered by version tags (v*)
+# Release Pipeline — Triggered by version tags (v*), or by hand on any branch
 # =============================================================================
-# Creates a GitHub Release with the fat JAR attached and pushes a versioned
-# Docker image to GitHub Container Registry.
+# A version tag creates a GitHub Release (notes from CHANGELOG.md) with the fat
+# JAR, the installers and SHA256SUMS attached, and pushes a versioned Docker
+# image to GitHub Container Registry.
+# "Run workflow" on any branch builds the same things but only creates a DRAFT
+# release named v<version>-draft and pushes no Docker image: nothing public.
 # =============================================================================
 
 name: Release
@@ -11,6 +14,12 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to build (draft release only), for example 1.0.0-rc1. Empty: the file VERSION plus -draft"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -30,13 +39,23 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
+      draft: ${{ steps.version.outputs.draft }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Extract version from tag
+      - name: Work out the version (the tag, or for a manual run the input or VERSION plus -draft)
         id: version
-        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+        run: |
+          if [ "${{ github.event_name }}" = workflow_dispatch ]; then
+            v="${{ inputs.version }}"
+            if [ -z "$v" ]; then v="$(tr -d '[:space:]' < VERSION)-draft"; fi
+            echo "version=$v" >> "$GITHUB_OUTPUT"
+            echo "draft=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+            echo "draft=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Set up JDK ${{ env.JAVA_VERSION }}
         uses: actions/setup-java@v4
@@ -121,19 +140,31 @@ jobs:
           path: installers
           merge-multiple: true
 
+      - uses: actions/checkout@v4
+        with:
+          path: source
+
+      - name: Release notes from CHANGELOG.md
+        run: python source/scripts/release-notes.py "${{ needs.build.outputs.version }}" > notes.md
+
+      - name: Checksums of everything that is attached
+        run: |
+          mkdir -p assets
+          cp peernexus.jar bom.xml bom.json assets/
+          find installers -type f ! -name 'installer-sizes.json' -exec cp {} assets/ \;
+          (cd assets && sha256sum * > SHA256SUMS && cat SHA256SUMS)
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_name }}
-          name: Release ${{ needs.build.outputs.version }}
-          draft: false
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          generate_release_notes: true
-          files: |
-            peernexus.jar
-            bom.xml
-            bom.json
-            installers/*
+          # a manual run makes a draft under its own tag name; the tag is made when the draft is published
+          tag_name: ${{ needs.build.outputs.draft == 'true' && format('v{0}', needs.build.outputs.version) || github.ref_name }}
+          target_commitish: ${{ github.sha }}
+          name: ${{ needs.build.outputs.draft == 'true' && format('v{0} (draft)', needs.build.outputs.version) || format('Release {0}', needs.build.outputs.version) }}
+          draft: ${{ needs.build.outputs.draft == 'true' }}
+          prerelease: ${{ contains(needs.build.outputs.version, '-') }}
+          body_path: notes.md
+          files: assets/*
 
   # ---------------------------------------------------------------------------
   # 2b. Installers (and the check that the .deb installs): shared with the dry run, see installers.yml
@@ -152,6 +183,7 @@ jobs:
     name: Publish Docker Image
     runs-on: ubuntu-latest
     needs: build
+    if: needs.build.outputs.draft != 'true' 
     steps:
       - name: Use a lower-case image name
         run: echo "IMAGE_NAME=${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
