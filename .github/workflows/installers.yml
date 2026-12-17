@@ -214,4 +214,5 @@ jobs:
           path: installers
 
       - name: Install it in a clean Ubuntu and check it
-        run: bash packaging/verify-deb.sh installers/*.deb ubuntu:24.04
+        # the artifact keeps the folders of the files (it holds installer-sizes.json too), so the .deb is looked for
+        run: bash packaging/verify-deb.sh "$(find installers -name '*.deb' | head -1)" ubuntu:24.04
