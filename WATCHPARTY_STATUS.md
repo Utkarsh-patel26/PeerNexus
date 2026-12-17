@@ -58,7 +58,7 @@ The ranges are from two runs of the loopback test. The 0 ms values after a pause
 - Rooms need a relay that has an http(s) or ws(s) address; a tcp-only relay cannot be named in a link. Members of one room must share one relay.
 - If two groups of members lose each other at the same moment, each can elect its own host (split brain). No merge is done.
 - The host is the creator; a crashed host is replaced by the longest-present member after a short retry window.
-- No window for rooms (the GUI is being replaced); no voice or video.
+- No JavaFX window for rooms (the GUI is being replaced); rooms, calls (voice and video, up to 4 by direct links, more through the SFU), the movie and the browser guest are in the new web interface.
 - Real mpv in CI: the first run is the one above (spread 0 ms at every check; mpv reports positions in 40 ms steps, so 0 means both stood on the same frame).
 
 ## Calls (W3): video and voice between 2 to 4 members, in the web UI
