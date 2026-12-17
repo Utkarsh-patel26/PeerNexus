@@ -35,6 +35,7 @@ import psutil
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
+import app_memory  # noqa: E402  (tells the web view's processes apart)
 import loadtest  # noqa: E402  (the seeders and the tracker of the engine's own load test)
 
 BUDGETS = os.path.join(ROOT, "docs", "native", "desktop-budgets.json")
@@ -245,6 +246,14 @@ def main():
             except psutil.Error:
                 pass
         result["idle_breakdown_mb"] = {k: round(v, 1) for k, v in sorted(parts.items(), key=lambda kv: -kv[1])}
+        by_kind = {}
+        for process in family(root, started_at):  # private memory by the role of each process (the web view's browser, renderer, gpu...)
+            try:
+                role = app_memory.kind(process)
+                by_kind[role] = by_kind.get(role, 0) + private_bytes(process) / 1048576
+            except psutil.Error:
+                pass
+        result["idle_private_breakdown_mb"] = {k: round(v, 1) for k, v in sorted(by_kind.items(), key=lambda kv: -kv[1])}
         if len(names) < 2:
             problems.append(f"only {names} ran: the web view did not start")
 
