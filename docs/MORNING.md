@@ -18,6 +18,8 @@ tagged or published. The draft release exists as a draft only.
 
 On the pull request, the check named **CodeQL** shows red: it reports one new "high" alert, `java/potentially-weak-cryptographic-algorithm` for SHA-1 in `DiskManager.pieceDigest`. BitTorrent requires SHA-1 for pieces, and `main` already has open alerts of the same kind (`CipherState`, `Cli`, ...). I did not dismiss it (that is a change to your repository's security records): dismiss it as "won't fix" in *Security -> Code scanning* if you agree. The CodeQL *analysis* job itself passes.
 
+**One CI job is red and I did not fix it:** `ci.yml` -> Package Artifact -> `e2e-movie.mjs`, last line ("and the viewers see that one too": after a Matroska file is made playable by FFmpeg and shared, the viewers do not get the picture). It fails the same way on `main` before this branch (run 50026762322), so it is not new; details and the next step are in `docs/FAILURES.md`. Everything else in that job, and every other workflow, is green on the last commit (the 3-4 browser call step failed once on the pull request and passed on re-run; it now keeps the daemons' logs).
+
 Also: `LICENSE` says "PeerNexus contributors": put your own name in it if you want. The scratch folders `D:\tmp-pn-data`,
 `D:\tmp-pn-lb`, `D:\tmp-pn-lb2` ... `lb7`, `D:\tmp-pn-smoke` can be deleted (I was not allowed to delete them).
 Docker Desktop is quit.
