@@ -27,7 +27,7 @@
     ],
     "linux": {
       "deb": { "depends": ["mpv", "ffmpeg"] },
-      "rpm": { "depends": ["mpv", "ffmpeg"] }
+      "rpm": { "depends": [] }
     },
     "macOS": { "minimumSystemVersion": "11.0" },
     "windows": { "nsis": { "installMode": "currentUser" } }
