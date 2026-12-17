@@ -42,7 +42,7 @@ class HostMovie {
       this.info = reply.movie;
       this.title = reply.movie.name;
       calls.announceMovie(reply.movie.name); // everyone's page moves to the call server
-      if (!(await calls.whenOnServer())) throw new Error('this room\'s relay has no call server, so a movie cannot be sent to the others');
+      if (!(await calls.whenServer())) throw new Error('this room\'s relay has no call server, so a movie cannot be sent to the others');
       this.transcoded = false;
       await this.play(reply.movie.url);
       this.sharing = true;
@@ -62,7 +62,7 @@ class HostMovie {
     try {
       if (!navigator.mediaDevices?.getDisplayMedia) throw new Error('this browser cannot share a screen; use a recent Chrome, Edge or Firefox');
       calls.announceMovie('Screen share'); // everyone's page moves to the call server
-      if (!(await calls.whenOnServer())) throw new Error('this room\'s relay has no call server, so a screen cannot be sent to the others');
+      if (!(await calls.whenServer())) throw new Error('this room\'s relay has no call server, so a screen cannot be sent to the others');
       const stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: true });
       this.captured = stream;
       this.title = 'Screen share';
@@ -72,8 +72,7 @@ class HostMovie {
       await el.play().catch(() => {});
       // the browser's own "stop sharing" button ends the track
       stream.getVideoTracks()[0]?.addEventListener('ended', () => { void this.stop(); });
-      await calls.server?.publishMovie(stream);
-      stream.addEventListener('addtrack', (e) => { void calls.server?.addMovieTrack((e as MediaStreamTrackEvent).track); });
+      await this.publish(stream);
       this.sharing = true;
     } catch (e) {
       this.error = (e as DOMException).name === 'NotAllowedError' ? 'Sharing was not allowed. Choose a screen or window in the browser\'s box.' : (e as Error).message;
@@ -122,8 +121,27 @@ class HostMovie {
       if (settings.height === el.videoHeight && settings.width === el.videoWidth) break;
       await new Promise((r) => setTimeout(r, 100));
     }
-    await calls.server?.publishMovie(stream);
-    stream.addEventListener('addtrack', (e) => { void calls.server?.addMovieTrack((e as MediaStreamTrackEvent).track); });
+    await this.publish(stream);
+  }
+
+  /** Where what is shown now was published; when the call connects to the server anew, it is published again there. */
+  private published: unknown = null;
+  private unwatch: (() => void) | null = null;
+
+  /** Send the stream through the call's server as it is now (waiting for one), and again whenever the call gets a new server. */
+  private async publish(stream: MediaStream) {
+    const sfu = await calls.whenServer();
+    if (!sfu) throw new Error('the call has no connection to the server to send the movie through');
+    await sfu.publishMovie(stream);
+    this.published = sfu;
+    stream.addEventListener('addtrack', (e) => { void (this.published as { addMovieTrack(t: MediaStreamTrack): Promise<void> } | null)?.addMovieTrack((e as MediaStreamTrackEvent).track); });
+    this.unwatch?.();
+    this.unwatch = calls.onServer((next) => {
+      // the server the movie went through was let go and another one came: the picture and the sound go there as well
+      if (this.captured !== stream || this.published === next) return;
+      this.published = next;
+      void next.publishMovie(stream).catch((e) => { this.error = `The movie could not be sent again after the call moved: ${(e as Error).message}`; });
+    });
   }
 
   /** Jump to a place: a file the browser plays itself seeks; a made stream starts again from there. */
@@ -154,7 +172,9 @@ class HostMovie {
   }
 
   async stop() {
-    try { await calls.server?.unpublishMovie(); } catch { /* the server may be gone already */ }
+    this.unwatch?.(); this.unwatch = null;
+    try { await (this.published as { unpublishMovie(): Promise<void> } | null ?? calls.server)?.unpublishMovie(); } catch { /* the server may be gone already */ }
+    this.published = null;
     this.captured?.getTracks().forEach((t) => t.stop());
     if (this.video) { this.video.pause(); this.video.srcObject = null; this.video.muted = false; this.video.removeAttribute('src'); this.video.load(); }
     this.captured = null;

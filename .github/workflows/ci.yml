@@ -247,6 +247,16 @@ jobs:
           npm run e2e:movie
           docker compose -f ../deploy/relay/docker-compose.livekit-test.yml down
 
+      - name: A movie shared, stopped and another shared in the same call, five times (the viewers see the one that plays now)
+        working-directory: ui
+        env:
+          PEERNEXUS_JAR: ${{ github.workspace }}/target/peernexus.jar
+        run: |
+          sudo apt-get install -y ffmpeg
+          docker compose -f ../deploy/relay/docker-compose.livekit-test.yml up -d
+          npm run e2e:reshare
+          docker compose -f ../deploy/relay/docker-compose.livekit-test.yml down
+
       - name: Generate SBOM
         run: mvn cyclonedx:makeAggregateBom -B -q
 
