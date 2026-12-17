@@ -37,7 +37,7 @@ docker run --rm -v "$deb:/tmp/peernexus.deb:ro" "$image" bash -euxo pipefail -c 
   grep -q "^Exec=.*%[uUfF]" "$desktop"
   desktop-file-validate "$desktop" || true
   # the desktop database is what the system consults for "which program opens this link"
-  cp "$desktop" /usr/share/applications/
+  case "$desktop" in /usr/share/applications/*) ;; *) cp "$desktop" /usr/share/applications/ ;; esac  # the package may put it there itself
   update-desktop-database /usr/share/applications
   grep "x-scheme-handler/peernexus=" /usr/share/applications/mimeinfo.cache | grep -q "$(basename "$desktop")"
   grep "x-scheme-handler/magnet=" /usr/share/applications/mimeinfo.cache | grep -q "$(basename "$desktop")"
