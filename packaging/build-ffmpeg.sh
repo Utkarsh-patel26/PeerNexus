@@ -29,6 +29,7 @@ esac
 work="${FFMPEG_WORK:-$(mktemp -d)}"
 prefix="$work/prefix"
 mkdir -p "$work/src" "$prefix" "$out"
+out="$(cd "$out" && pwd)"  # absolute: the build changes directory
 export PKG_CONFIG_PATH="$prefix/lib/pkgconfig:$prefix/lib64/pkgconfig:${PKG_CONFIG_PATH:-}"
 
 fetch() { # name -> extracted folder (printed)
@@ -61,9 +62,12 @@ fi
 # Quick Sync (Windows, Linux): the oneVPL dispatcher, which finds the Intel runtime at run time
 if [ "$system" = windows ] || [ "$system" = linux ]; then
   dir="$(fetch libvpl)"
+  vpl_flags=()
+  # MinGW: the dispatcher defines wcscpy_s as a macro before windows.h brings in stralign.h, which uses the real one
+  [ "$system" = windows ] && vpl_flags=(-DCMAKE_CXX_FLAGS="-include windows.h")
   cmake -S "$dir" -B "$work/vpl-build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" \
     -DBUILD_SHARED_LIBS=OFF -DBUILD_TOOLS=OFF -DBUILD_EXAMPLES=OFF -DBUILD_TESTS=OFF -DBUILD_PREVIEW=OFF \
-    -DINSTALL_EXAMPLE_CODE=OFF -DBUILD_EXPERIMENTAL=OFF -DCMAKE_INSTALL_LIBDIR=lib
+    -DINSTALL_EXAMPLE_CODE=OFF -DBUILD_EXPERIMENTAL=OFF -DCMAKE_INSTALL_LIBDIR=lib ${vpl_flags[@]+"${vpl_flags[@]}"}
   cmake --build "$work/vpl-build" -j "$jobs"
   cmake --install "$work/vpl-build"
   configure_extra+=(--enable-libvpl --enable-encoder=h264_qsv)
@@ -95,15 +99,18 @@ filters=scale,format,aformat,aresample,anull,null,fps,setpts,asetpts,buffer,buff
 
 ldflags=()
 [ "$system" = windows ] && ldflags=(--extra-ldflags="-static -static-libgcc")
-[ "$system" = linux ] && ldflags=(--extra-ldflags="-static-libgcc")
+[ "$system" = linux ] && ldflags=(--extra-ldflags="-static-libgcc" --extra-libs="-lstdc++ -ldl -lpthread")
 mkdir -p "$work/ffbuild"
 cd "$work/ffbuild"
-"$ffdir/configure" --prefix="$work/ffinstall" --pkg-config-flags=--static \
+if ! "$ffdir/configure" --prefix="$work/ffinstall" --pkg-config-flags=--static \
   --disable-everything --disable-autodetect --disable-doc --disable-debug --disable-network --disable-ffplay --disable-ffprobe \
   --enable-ffmpeg --enable-avfilter --enable-swscale --enable-swresample \
   --enable-protocol=file,pipe --enable-demuxer="$demuxers" --enable-decoder="$decoders" --enable-parser="$parsers" \
   --enable-bsf="$bsfs" --enable-muxer=mp4,null --enable-encoder=aac --enable-filter="$filters" \
-  ${ldflags[@]+"${ldflags[@]}"} ${configure_extra[@]+"${configure_extra[@]}"}
+  ${ldflags[@]+"${ldflags[@]}"} ${configure_extra[@]+"${configure_extra[@]}"}; then
+  tail -80 ffbuild/config.log >&2
+  exit 1
+fi
 make -j "$jobs"
 strip "ffmpeg$exe" 2>/dev/null || true
 cp "ffmpeg$exe" "$out/ffmpeg$exe"
