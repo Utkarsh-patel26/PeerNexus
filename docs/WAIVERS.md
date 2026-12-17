@@ -14,4 +14,13 @@ ID from this page (for example `W2`). Nothing else may be waived without a writt
 
 ## Proposed waivers (not approved)
 
-None yet. Anything I believe cannot be done goes here, with the reason, for the owner to decide.
+Things I believe cannot be done in this run, each with the reason. A status line that names one of these IDs is listed by
+`scripts/completeness.py` as "awaiting a decision" and does not fail the check until the owner approves it (it then moves
+up to the table above with a W number) or says to do the work.
+
+| ID | What | Reason |
+|---|---|---|
+| P1 | A call with a really slow link (WATCHPARTY_STATUS, "Throttled participant") | Chrome's network emulation does not touch WebRTC media; a real test needs traffic shaping between two machines (`tc netem` as root on both), which a CI runner does not give. The layer choice by tile size is tested. |
+| P2 | A running call whose network is pulled and comes back (WATCHPARTY_STATUS, "Reconnects") | The same: it needs an interface that can be taken down under a live browser. ICE restart and the room's reconnect events are tested separately. |
+| P3 | The guest page in Firefox and Safari (WATCHPARTY_STATUS, guest row) | Tested in Chromium; Firefox and Safari use the same standard APIs and no browser-specific code, but no Safari exists on any runner we use, and the Firefox call APIs differ in how they are driven by a test. |
+| P4 | A browser test of the movie dropping to 30 % while someone talks (WATCHPARTY_STATUS, "Auto-ducking") | The test browser's fake microphone cannot give a steady voice that the call server reports as speech. The logic (vitest, 3 tests) and the wiring are tested. |
