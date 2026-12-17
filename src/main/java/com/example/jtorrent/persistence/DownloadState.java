@@ -179,8 +179,9 @@ public class DownloadState {
     if (filePriorities != null) {
       StringBuilder fpStr = new StringBuilder();
       for (int fp : filePriorities) {
-        if (fpStr.length() > 0)
+        if (fpStr.length() > 0) {
           fpStr.append(",");
+        }
         fpStr.append(fp);
       }
       state.put("filePriorities", fpStr.toString());

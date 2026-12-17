@@ -45,6 +45,8 @@ public class EventBus {
      * @param handler   the event handler
      * @param <T>       event type
      */
+    // the handler takes events of T or a supertype, and is only ever called with an event whose class is eventType (publish looks the handlers up by the event's class), so the cast cannot fail
+    @SuppressWarnings("unchecked")
     public <T extends TorrentEvent> void subscribe(Class<T> eventType, Consumer<? super T> handler) {
         subscribers.computeIfAbsent(eventType, k -> new CopyOnWriteArrayList<>())
                 .add((Consumer<? extends TorrentEvent>) handler);

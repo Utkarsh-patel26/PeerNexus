@@ -36,6 +36,7 @@ public final class NoiseChannel {
   public static final int MAX_RECORD = 65535;
   private static final int TAG = 16;
   private static final int MAX_DATA = MAX_RECORD - TAG - 1;
+  private static final byte[] NO_DATA = new byte[0];
   private static final byte DATA = 0;
   private static final byte REKEY = 1;
   private static final byte[] PROLOGUE = "peernexus-noise-v1".getBytes(StandardCharsets.US_ASCII);
@@ -274,7 +275,10 @@ public final class NoiseChannel {
     private final DataInputStream in;
     private final CipherState cipher;
     private final Stats stats;
+    // two arrays that grow to the biggest record seen and are used for every record after it
+    private byte[] record = new byte[0];
     private byte[] buffer = new byte[0];
+    private int limit;
     private int position;
     private boolean ended;
 
@@ -285,7 +289,7 @@ public final class NoiseChannel {
     }
 
     private boolean fill() throws IOException {
-      while (position >= buffer.length) {
+      while (position >= limit) {
         if (ended) {
           return false;
         }
@@ -296,25 +300,32 @@ public final class NoiseChannel {
           ended = true;
           return false;
         }
-        byte[] record = new byte[length];
-        in.readFully(record);
-        byte[] plain;
+        if (record.length < length) {
+          record = new byte[length];
+          buffer = new byte[length];
+        }
+        in.readFully(record, 0, length);
+        int plain;
         synchronized (cipher) {
           try {
-            plain = cipher.decryptWithAd(new byte[0], record);
+            plain = cipher.decryptWithAd(NO_DATA, record, 0, length, buffer, 0);
           } catch (javax.crypto.AEADBadTagException e) {
+            limit = 0;
+            position = 0;
             throw new IOException("An encrypted record was altered or forged", e);
           }
-          if (plain.length == 0 || plain[0] != DATA && plain[0] != REKEY) {
+          if (plain == 0 || buffer[0] != DATA && buffer[0] != REKEY) {
             throw new IOException("Unknown record type");
           }
-          if (plain[0] == REKEY) {
+          if (buffer[0] == REKEY) {
             cipher.rekey();
             stats.receiveRekeys++;
+            limit = 0;
+            position = 0;
             continue;
           }
         }
-        buffer = plain;
+        limit = plain;
         position = 1;
       }
       return true;
@@ -336,7 +347,7 @@ public final class NoiseChannel {
       if (!fill()) {
         return -1;
       }
-      int n = Math.min(len, buffer.length - position);
+      int n = Math.min(len, limit - position);
       System.arraycopy(buffer, position, b, off, n);
       position += n;
       return n;
@@ -344,7 +355,7 @@ public final class NoiseChannel {
 
     @Override
     public int available() {
-      return Math.max(0, buffer.length - position);
+      return Math.max(0, limit - position);
     }
 
     @Override
@@ -360,7 +371,11 @@ public final class NoiseChannel {
     private final CipherState cipher;
     private final Options options;
     private final Stats stats;
-    private final ByteArrayOutputStream pending = new ByteArrayOutputStream();
+    // The record being filled (its first byte is the record type) and the bytes that go on the wire (length, the
+    // encrypted record): both are allocated once, as large as the biggest record can be.
+    private final byte[] plain = new byte[1 + MAX_DATA];
+    private final byte[] wire = new byte[(2 + 1 + MAX_DATA + 16) + (2 + 1 + 16)];
+    private int filled = 1;
     private long bytesWithKey;
     private long keySince;
 
@@ -374,47 +389,65 @@ public final class NoiseChannel {
 
     @Override
     public synchronized void write(int b) throws IOException {
-      pending.write(b);
-      if (pending.size() >= BUFFER) {
+      plain[filled++] = (byte) b;
+      if (filled > BUFFER) {
         drain();
       }
     }
 
     @Override
     public synchronized void write(byte[] b, int off, int len) throws IOException {
-      pending.write(b, off, len);
-      if (pending.size() >= BUFFER) {
+      while (len > 0) {
+        int n = Math.min(len, plain.length - filled);
+        System.arraycopy(b, off, plain, filled, n);
+        filled += n;
+        off += n;
+        len -= n;
+        if (filled == plain.length) {
+          drain();
+        }
+      }
+      if (filled > BUFFER) {
         drain();
       }
     }
 
     @Override
     public synchronized void flush() throws IOException {
-      drain();
+      if (filled > 1) {
+        drain();
+      }
       out.flush();
     }
 
     private void drain() throws IOException {
-      byte[] data = pending.toByteArray();
-      pending.reset();
-      ByteArrayOutputStream wire = new ByteArrayOutputStream(data.length + 64);
-      for (int from = 0; from < data.length; from += MAX_DATA) {
-        int to = Math.min(data.length, from + MAX_DATA);
-        byte[] plain = new byte[to - from + 1];
-        plain[0] = DATA;
-        System.arraycopy(data, from, plain, 1, to - from);
-        writeFrame(wire, cipher.encryptWithAd(new byte[0], plain));
-        bytesWithKey += plain.length;
-        long now = options.clock().getAsLong();
-        if (bytesWithKey >= options.rekeyBytes() || now - keySince >= options.rekeyMillis()) {
-          writeFrame(wire, cipher.encryptWithAd(new byte[0], new byte[] {REKEY}));
-          cipher.rekey();
-          stats.sendRekeys++;
-          bytesWithKey = 0;
-          keySince = now;
-        }
+      plain[0] = DATA;
+      send(filled);
+      filled = 1;
+    }
+
+    /** Encrypt the first {@code length} bytes of {@code plain} as one record and write it. */
+    private void send(int length) throws IOException {
+      int sealed = cipher.encryptWithAd(NO_DATA, plain, 0, length, wire, 2);
+      wire[0] = (byte) (sealed >>> 8);
+      wire[1] = (byte) sealed;
+      bytesWithKey += length;
+      long now = options.clock().getAsLong();
+      if (bytesWithKey >= options.rekeyBytes() || now - keySince >= options.rekeyMillis()) {
+        // the key change goes in the same write as the record before it
+        int rekeyAt = 2 + sealed;
+        plain[0] = REKEY;
+        int rekeyed = cipher.encryptWithAd(NO_DATA, plain, 0, 1, wire, rekeyAt + 2);
+        wire[rekeyAt] = (byte) (rekeyed >>> 8);
+        wire[rekeyAt + 1] = (byte) rekeyed;
+        cipher.rekey();
+        stats.sendRekeys++;
+        bytesWithKey = 0;
+        keySince = now;
+        out.write(wire, 0, rekeyAt + 2 + rekeyed);
+      } else {
+        out.write(wire, 0, 2 + sealed);
       }
-      out.write(wire.toByteArray());
     }
 
     @Override

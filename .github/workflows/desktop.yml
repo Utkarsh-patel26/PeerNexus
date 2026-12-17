@@ -106,6 +106,20 @@ jobs:
             python scripts/native/desktop_check.py --app "$APP" --os ${{ matrix.name }} --out desktop-result.json
           fi
 
+      # Informational: which web view flags lower the private memory, measured here because the figure of a CI runner
+      # (no graphics card) is not the one of a laptop. Never fails the job.
+      - name: Try web view settings (Windows, Linux)
+        if: always() && matrix.name != 'macos'
+        continue-on-error: true
+        shell: bash
+        run: |
+          APP="src-tauri/target/release/${{ matrix.app }}"
+          if [ "${{ matrix.name }}" = "linux" ]; then
+            xvfb-run -a dbus-run-session -- python scripts/native/memory_trials.py --app "$APP" --os linux
+          else
+            python scripts/native/memory_trials.py --app "$APP"
+          fi
+
       - name: Keep the figures
         if: always()
         uses: actions/upload-artifact@v4

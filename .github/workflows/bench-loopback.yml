@@ -1,0 +1,102 @@
+# The client's own ceiling: the native PeerNexus and qBittorrent download the same 2 GB file from seeders on one machine's
+# loopback (scripts/bench/loopback.py), so the network cannot be the limit. Reports the time, the rate and the CPU seconds
+# each used. Informational: the numbers go in the job summary and an artifact, and in PERF_STATUS.md by hand.
+name: Local benchmark
+
+on:
+  push:
+    paths:
+      - "scripts/bench/loopback.py"
+      - "scripts/native/loadtest.py"
+      - ".github/workflows/bench-loopback.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bench-loopback-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  loopback:
+    name: Loopback (linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: graalvm/setup-graalvm@v1
+        with:
+          java-version: "21"
+          distribution: graalvm-community
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          cache: maven
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install psutil
+      - name: Install qBittorrent (no interface)
+        run: sudo apt-get update && sudo apt-get install -y qbittorrent-nox && qbittorrent-nox --version
+      - run: mvn -B -q compile
+      - name: Build the native executable
+        run: |
+          mvn -B -q dependency:build-classpath -Dmdep.outputFile=native-cp.txt -Dmdep.includeScope=runtime
+          CP=$(python - <<'PY'
+          import os
+          jars = [p for p in open("native-cp.txt").read().strip().split(os.pathsep) if "javafx" not in p.lower()]
+          print(os.pathsep.join(["target/classes"] + jars))
+          PY
+          )
+          sh scripts/native/build.sh "$CP" native-out
+          NATIVE_FLAVOUR=fast sh scripts/native/build.sh "$CP" native-fast
+      - name: Download the same file with both
+        run: |
+          set -o pipefail
+          nproc; free -m | head -2
+          # the build for CPUs with the SHA instructions (what the installers give such a machine) against qBittorrent ...
+          python scripts/bench/loopback.py --peernexus native-fast/peernexus --qbittorrent "$(command -v qbittorrent-nox)" \
+            --size-mb 2048 --seeders 8 --seeder-processes 4 --runs 3 --out loopback.json | tee loopback.txt
+          # ... and the build that runs on any x86-64 CPU, for the difference
+          echo "--- the plain build (any x86-64 CPU)" | tee -a loopback.txt
+          python scripts/bench/loopback.py --peernexus native-out/peernexus \
+            --size-mb 2048 --seeders 8 --seeder-processes 4 --runs 2 --out loopback-plain.json | tee -a loopback.txt
+          # ... and the fast build with whole-piece affinity switched off, for the difference that makes
+          echo "--- whole-piece affinity off" | tee -a loopback.txt
+          PEERNEXUS_PIECE_AFFINITY=off python scripts/bench/loopback.py --peernexus native-fast/peernexus \
+            --size-mb 2048 --seeders 8 --seeder-processes 4 --runs 2 --out loopback-noaffinity.json | tee -a loopback.txt
+      # Where the native engine's CPU goes: perf over one 1 GB download (user and kernel, by function)
+      - name: Profile the native engine
+        continue-on-error: true
+        run: |
+          sudo apt-get install -y linux-tools-common linux-tools-generic linux-tools-$(uname -r) || sudo apt-get install -y linux-tools-generic
+          PERF=$(ls /usr/lib/linux-tools/*/perf 2>/dev/null | head -1); PERF=${PERF:-perf}
+          sudo sysctl kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0 || true
+          # the same engine again, with its function names kept (the release build strips them), so that perf can name them
+          CP=$(python - <<'PY'
+          import os
+          jars = [p for p in open("native-cp.txt").read().strip().split(os.pathsep) if "javafx" not in p.lower()]
+          print(os.pathsep.join(["target/classes"] + jars))
+          PY
+          )
+          NATIVE_FLAVOUR=fast NATIVE_IMAGE_EXTRA="-g -H:-DeleteLocalSymbols" sh scripts/native/build.sh "$CP" native-prof
+          printf '#!/bin/sh\nexec %s record -F 499 -g -o "%s/perf.data" -- "%s" "$@"\n' "$PERF" "$PWD" "$PWD/native-prof/peernexus" > perf-wrap.sh
+          chmod +x perf-wrap.sh
+          python scripts/bench/loopback.py --peernexus ./perf-wrap.sh --size-mb 1024 --seeders 8 --seeder-processes 4 --runs 1 --out perf-run.json | head -1
+          "$PERF" report -i perf.data --stdio --no-children --sort sym --percent-limit 0.7 2>/dev/null | grep -v '^#' | grep -v '^$' | grep -E '^ +[0-9.]+%' | head -60 | tee perf-top.txt
+          "$PERF" report -i perf.data --stdio --no-children --sort dso --percent-limit 1 2>/dev/null | grep -E '^ +[0-9.]+%' | tee perf-dso.txt
+      - name: Summary
+        if: always()
+        run: |
+          echo '### Local benchmark (loopback, 2 GB, 8 seeders)' >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"; tail -40 loopback.txt >> "$GITHUB_STEP_SUMMARY"; echo '```' >> "$GITHUB_STEP_SUMMARY"
+          echo '### Where the native engine spends its CPU (perf)' >> "$GITHUB_STEP_SUMMARY"; echo '```' >> "$GITHUB_STEP_SUMMARY"; cat perf-dso.txt perf-top.txt >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true; echo '```' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: loopback-result
+          path: |
+            loopback.json
+            loopback-plain.json
+            loopback-noaffinity.json
+            perf-top.txt
+            perf-dso.txt

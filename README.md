@@ -197,6 +197,12 @@ Network Ports:
 
 > The interface is a web page, so any machine with a browser can use it; a server needs no display at all.
 
+### Installing the desktop app (unsigned builds)
+
+The installers are not code-signed. **Windows:** SmartScreen says "Windows protected your PC": **More info > Run anyway**.
+**macOS:** right-click the app > **Open** (or `xattr -dr com.apple.quarantine /Applications/PeerNexus.app`). Linux needs
+nothing. Details in `packaging/README.md`.
+
 ---
 
 ## Quick Start
@@ -398,6 +404,11 @@ curl http://localhost:8080/api/stats
 | `POST` | `/api/rooms/{id}/watch/seek` | Everyone goes to a position: `{"positionMs": 600000}` (host only) |
 | `POST` | `/api/rooms/{id}/watch/speed` | Everyone plays at a speed: `{"speed": 1.25}` (host only) |
 | `POST` | `/api/rooms/{id}/watch/policy` | What the room does when somebody waits for data: `{"policy": "PAUSE_ROOM"}` or `"LAGGARD_CATCHES_UP"` (host only) |
+| `POST` | `/api/rooms/{id}/watch/react` | React at the moment of the video (anybody in the room): `{"emoji": "😂"}`; whoever watches this video in this room later sees it at the same moment (the list is `reactions` in the watch state; kept while the room lasts) |
+| `POST` | `/api/rooms/{id}/queue` | Suggest a video for the room's queue (anybody in the room): `{"locator": "peernexus://s/...", "file": 0, "title": "Movie"}`; the suggester's vote goes with it; at most 12 videos |
+| `POST` | `/api/rooms/{id}/queue/{item}/vote` | Vote for a queued video, or take the vote back with `{"on": false}` (anybody in the room) |
+| `POST` | `/api/rooms/{id}/queue/next` | Play the top voted video now: it is attached to the room and leaves the queue (host only; it also happens by itself when a video ends) |
+| `DELETE` | `/api/rooms/{id}/queue/{item}` | Take a video out of the queue (host only) |
 | `GET` | `/api/network` | How this computer can be reached (NAT, addresses, relay, what to expect); kept for a minute |
 | `POST` | `/api/network/check` | Run that check again now |
 | `GET` | `/api/metrics` | Counters, gauges and histograms; Prometheus text with `Accept: text/plain` |
@@ -744,6 +755,16 @@ sent to the relay that serves the page. Then it shows the chat: type a line to s
 own joins through the relay named in the link. Making a room needs a relay with a web address (`ws://` or `wss://`)
 under `relays` in the settings, because a raw TCP relay cannot be named in a link.
 
+**Joining from a browser, with nothing installed.** The web link opens a page that the relay itself serves
+(`https://<relay>/r/<id>`): enter a name and you are a guest in the room, in the browser: members, chat, reactions, the
+call (camera and microphone) and the video or screen the host shares, with its subtitles. The page does the encrypted
+connection and the signed, sealed room messages itself (code in `ui/src/guest/`, built by `npm run build:guest` and
+included in the jar and in the relay's Docker image), so the room key, which is after the `#`, never reaches the relay,
+and no file is downloaded to the guest's computer. Calls and shared videos need the relay's call server (LiveKit, see
+`deploy/relay/`): the apps move the call there as soon as a guest is in it. Without one the guest still has chat,
+reactions and members, and the page says why there is no video. Tested in Chromium; Firefox and Safari use the same
+standard browser APIs but are not part of the tests yet.
+
 **Privacy.** Every message is sealed with the room key (AES-256-GCM) that is in the link, and signed with the sender's
 node key, so the host and the relay can neither read a message nor write one in somebody's name; a member who knows the
 key still cannot speak for another member. The connection to the host is a second layer: the same Noise handshake as
@@ -890,6 +911,7 @@ it.
 | `turnUrls` | `PEERNEXUS_RELAY_TURN_URLS` | none | comma-separated `turn:`/`turns:` addresses of that server, for example `turn:turn.example.org:3478,turns:turn.example.org:5349` |
 | `turnTtlSeconds` | `PEERNEXUS_RELAY_TURN_TTL_SECONDS` | 3600 | how long a credential works (60 to 86400) |
 | `liveKitUrl`, `liveKitKey`, `liveKitSecret` | `PEERNEXUS_RELAY_LIVE_KIT_URL`, `..._KEY`, `..._SECRET` | none | a LiveKit server for calls with many people: the `ws://`/`wss://` address browsers use, and the API key and secret (32 characters or more) it shares with the relay; the relay hands each room member a token for `GET /livekit/<room>/<node>` |
+| `guestDirectory` | `PEERNEXUS_RELAY_GUEST_DIRECTORY` | the page in the jar | the folder of the page that browsers open from a room link (`https://<relay>/r/<room>#...`): `guest.html` and the files it loads; the page speaks the room's protocol itself, the relay only serves it |
 
 A node that asks to be connected to another one that is unknown, offline or unwilling always gets the same
 "unavailable" answer, so the relay cannot be used to find out who is online or what they share. When the relay stops

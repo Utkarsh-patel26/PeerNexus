@@ -1,7 +1,6 @@
 package com.example.jtorrent.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 import com.example.jtorrent.player.PlayerFactory;

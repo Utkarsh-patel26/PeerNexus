@@ -18,7 +18,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-public class TorrentSessionManager {
+public final class TorrentSessionManager {
 
     private static final Logger logger = Logger.getLogger(TorrentSessionManager.class);
 
@@ -954,8 +954,9 @@ public class TorrentSessionManager {
             throw new IllegalArgumentException("Invalid magnet link");
         }
         int end = magnet.indexOf('&', start);
-        if (end < 0)
+        if (end < 0) {
             end = magnet.length();
+        }
         return magnet.substring(start, end).toLowerCase();
     }
 }

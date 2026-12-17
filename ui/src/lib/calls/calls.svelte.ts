@@ -166,7 +166,8 @@ class Calls {
   private async rethink() {
     if (this.switching || !this.mesh || !this.inCall) return;
     const size = this.mesh.size;
-    const wantServer = size > MESH_MAX || !!this.mesh.movie; // a shared movie always goes through the server
+    // a shared movie, and a guest in a browser, always go through the server
+    const wantServer = size > MESH_MAX || !!this.mesh.movie || this.mesh.hasServerOnly;
     if (this.mode === 'mesh' && wantServer && !this.sfuMissing) {
       this.switching = true;
       try {
@@ -185,7 +186,7 @@ class Calls {
         this.error = `Could not move the call to the server (${(e as Error).message}); staying with direct connections.`;
         this.sfu?.disconnect(); this.sfu = null;
       } finally { this.switching = false; this.refresh(); }
-    } else if (this.mode === 'sfu' && size <= SHRINK_TO && !this.mesh.movie) {
+    } else if (this.mode === 'sfu' && size <= SHRINK_TO && !this.mesh.movie && !this.mesh.hasServerOnly) {
       this.switching = true;
       try {
         this.mesh.setLinks(true);

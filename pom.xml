@@ -87,6 +87,12 @@
                     <exclude>build.properties</exclude>
                 </excludes>
             </resource>
+            <!-- the page a browser opens from a room link (npm run build:guest in ui/); the relay serves it. Absent: no page. -->
+            <resource>
+                <directory>ui/dist-guest</directory>
+                <targetPath>guest</targetPath>
+                <filtering>false</filtering>
+            </resource>
         </resources>
         <plugins>
             <!-- Compiler Plugin -->
@@ -98,6 +104,14 @@
                     <source>21</source>
                     <target>21</target>
                     <release>21</release>
+                    <!-- every lint on, and a warning fails the build; "try" is left out because a try-with-resources
+                         variable that is never used in the body is how a scope guard is written here (a lock, a temporary
+                         folder), and "processing" because no annotation processor runs -->
+                    <showWarnings>true</showWarnings>
+                    <failOnWarning>true</failOnWarning>
+                    <compilerArgs>
+                        <arg>-Xlint:all,-try,-processing</arg>
+                    </compilerArgs>
                 </configuration>
             </plugin>
 
@@ -198,10 +212,11 @@
                 <artifactId>maven-checkstyle-plugin</artifactId>
                 <version>3.3.1</version>
                 <configuration>
-                    <configLocation>google_checks.xml</configLocation>
+                    <configLocation>config/checkstyle.xml</configLocation>
+                    <includeTestSourceDirectory>true</includeTestSourceDirectory>
                     <consoleOutput>true</consoleOutput>
-                    <failsOnError>false</failsOnError>
-                    <failOnViolation>false</failOnViolation>
+                    <failsOnError>true</failsOnError>
+                    <failOnViolation>true</failOnViolation>
                     <violationSeverity>warning</violationSeverity>
                 </configuration>
                 <executions>

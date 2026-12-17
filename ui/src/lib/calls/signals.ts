@@ -1,7 +1,7 @@
 /** What call members say to each other over the room channel (end to end encrypted by the engine). */
 export type SignalMessage =
   /** `reply`: an answer to someone's hello, which is not answered again */
-  | { k: 'hello'; name: string; muted: boolean; cameraOff: boolean; reply?: boolean }
+  | { k: 'hello'; name: string; muted: boolean; cameraOff: boolean; reply?: boolean; server?: boolean }
   | { k: 'desc'; description: RTCSessionDescriptionInit }
   | { k: 'cand'; candidates: RTCIceCandidateInit[] }
   | { k: 'state'; muted: boolean; cameraOff: boolean }
@@ -20,7 +20,7 @@ export function decodeSignal(text: string): SignalMessage | null {
   if (typeof value !== 'object' || value === null) return null;
   const m = value as Record<string, unknown>;
   switch (m.k) {
-    case 'hello': return typeof m.name === 'string' ? { k: 'hello', name: m.name.slice(0, 40), muted: m.muted === true, cameraOff: m.cameraOff === true, ...(m.reply === true ? { reply: true } : {}) } : null;
+    case 'hello': return typeof m.name === 'string' ? { k: 'hello', name: m.name.slice(0, 40), muted: m.muted === true, cameraOff: m.cameraOff === true, ...(m.reply === true ? { reply: true } : {}), ...(m.server === true ? { server: true } : {}) } : null;
     case 'desc': {
       const d = m.description as { type?: unknown; sdp?: unknown } | undefined;
       return d && (d.type === 'offer' || d.type === 'answer' || d.type === 'pranswer' || d.type === 'rollback') && (typeof d.sdp === 'string' || d.sdp === undefined)

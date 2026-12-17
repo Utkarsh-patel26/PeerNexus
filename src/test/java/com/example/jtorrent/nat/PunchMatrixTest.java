@@ -29,7 +29,6 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Function;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -163,13 +162,13 @@ class PunchMatrixTest {
         TcpDialer dialer = node.dialer();
         CandidateGatherer gatherer = new CandidateGatherer(() -> List.of(), () -> PORT,
                 () -> Reflexive.discover(port, relayUdp, Duration.ofSeconds(3)), Optional::empty);
-        List<Candidate>[] cached = new List[1];
+        java.util.concurrent.atomic.AtomicReference<List<Candidate>> cached = new java.util.concurrent.atomic.AtomicReference<>();
         return new PunchService(() -> udp ? port : null, () -> udp ? 0 : PORT, () -> {
             synchronized (cached) {
-                if (cached[0] == null) {
-                    cached[0] = gatherer.gather();
+                if (cached.get() == null) {
+                    cached.set(gatherer.gather());
                 }
-                return cached[0];
+                return cached.get();
             }
         }, System::nanoTime, new Random(5), PUNCH_TIME, dialer);
     }

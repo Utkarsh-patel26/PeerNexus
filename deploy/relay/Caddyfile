@@ -5,4 +5,9 @@ relay.example.org {
     reverse_proxy /relay 127.0.0.1:8443
     # call credentials (only when the relay has a TURN server)
     reverse_proxy /turn/* 127.0.0.1:7701
+    # a token for the call server (only when the relay has one)
+    reverse_proxy /livekit/* 127.0.0.1:7701
+    # the page a browser opens from a room link (https://<this name>/r/<room>#...) and its files
+    reverse_proxy /r/* 127.0.0.1:7701
+    reverse_proxy /guest/* 127.0.0.1:7701
 }

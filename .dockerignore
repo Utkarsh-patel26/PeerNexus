@@ -63,3 +63,10 @@ docker-compose.preview.yml
 # Generated reports
 *.exec
 CLEANUP_REPORT.md
+
+# the browser interface: built outside (the Docker image builds only the guest page, from ui/src)
+ui/node_modules/
+ui/dist/
+ui/dist-guest/
+src-tauri/
+target-cli/

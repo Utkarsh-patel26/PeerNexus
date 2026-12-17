@@ -26,7 +26,7 @@ Audit taken at commit `deb5b66`.
 | N12 connection ladder | Done for the paths that exist (relay-carried transfer, background punch and upgrade, fallback, Noise on every discovered peer); the emulator-driven share matrix is open, see below | `a238b4d` |
 | N13 reachability doctor | Done (CLI, REST, GUI menu and status bar) | `79a9004` |
 | N14 My shares | Done (REST, CLI, GUI window) | `034d3f9` |
-| N15 Private shares | Done (sender, receiver, CLI, REST, GUI); Range reads of private files not done | 1124ee3 |
+| N15 Private shares | Done (sender, receiver, CLI, REST, GUI; Range reads of private files and a tampered chunk downloaded again, hardening items 3a and 3b) | 1124ee3, a27593c, dcb50ae |
 | N16 performance | Done: numbers in SHARE_REPORT.md; two bottlenecks found and fixed (10 s unchoke wait, 5 ms pause per block). Open: flat 30 s retry of a failed punch | dc143e0 |
 | Installer pipeline | Written, NOT run: release workflow builds .deb/.rpm (Linux), .msi (Windows), .dmg (macOS) with a bundled runtime, each system building its own jar; a job installs the .deb in an Ubuntu container and checks `--version` and the desktop-database mapping of `peernexus://`; single-instance hand-off (`InstanceHandoff`, tested). The workflow and `build-installer.sh` could only be exercised for `jpackage --type app-image` here (no Docker, no WiX, no Linux or macOS); Windows and macOS installers do not register the `peernexus://` scheme (documented in `packaging/README.md`); installers are unsigned | 616388d |
 | N17 docs and relay deploy files | Done: README "Share files with anyone" and relay sections, `deploy/relay/` compose, systemd unit, env example, hardening checklist; release-build relays (`ReleaseConfig`, `PEERNEXUS_RELAYS`). The compose file, unit and Caddyfile.compose were not run (no Docker or systemd here) | 515c25f |
@@ -41,7 +41,7 @@ Audit taken at commit `deb5b66`.
 
 ## 2. The headline capability today
 
-**It does not work, and cannot be run by two processes.** There is no way to create a share or receive a link from a process: `Cli` has no `share` or `get` command (only `id` exists), the REST API has no `/api/shares` and `POST /api/torrents` does not take `link`, and the GUI has no share dialog or "Open link". `ShareService` is reachable only through `AppServices.shares()` in tests. Receiving a link also cannot work in principle yet: a magnet session only learns peers from trackers and the DHT (`TorrentSession.loadMagnetLink`), and nothing dials the `a=` / `x.pe` addresses of a link. Paths that work today: none. LAN candidate, direct, DHT record, relay: all not implemented. (Session-to-session transfer of an N2 share by info hash works in tests only through the existing `.torrent` path.)
+**It works between two processes.** `peernexus share [--private] <file-or-folder>` creates a share and prints the link, `peernexus get <link> [output-dir] [--files]` and `peernexus play <link|hash|file>` receive it, the REST API has `/api/shares` (list, create, get, and the rest of the routes in `RestRouter`), and the app's screens (Shares, Add) use them. A receiver finds the sender through the signed record and `SenderLocator`, dials the addresses of the link, and goes up the connection ladder (direct, hole punched, relayed) with Noise on private shares; the end-to-end tests are `PrivateShareIntegrationTest`, `ConnectionLadderIntegrationTest` and `ShareResumeIntegrationTest`. (This paragraph said the opposite when the status file was first written, before N11 to N14 were wired; the history of that is in the table below.)
 
 ## 3. Weak-test check (break the code on purpose)
 
@@ -128,7 +128,7 @@ All mutants were reverted; the tree was clean afterwards.
 - ✅ Put/get round trip across a 30-node loopback DHT joined in a chain (`DhtMutableItemsTest`); a forged signature is rejected on the wire and nothing is stored; a lower sequence number never overwrites a higher one (by every node, and answered with 302); a reader verifies every reply, so a node that answers with a forged item and sequence 999 is not believed (mutant: skipping the check failed it).
 - ✅ The sender publishes its home relay (then its other configured relays) as a record under its NodeId with the salt `pnx1` (`SenderRecord`: at most 4 relays and 8 addresses, 1000 bytes, hostile input refused or cut). `RecordPublisher` republishes every 30 minutes and in the background whenever the home relay connects, which includes every move to another relay and every re-registration after a network change; the sequence number follows the clock but always moves forward, and goes past a higher one found in the DHT after a clock step back (`RecordPublisherTest`, `AppServicesRelayTest`).
 - ✅ A recipient whose link names a stale relay finds the sender's current relay in the DHT and gets an open session to the sender through it (`SenderLocatorTest`: dead link relay, a link relay where the sender is not registered, none working gives "could not be reached"; mutant: no DHT fallback failed 2 tests).
-- ⚠️ `SenderLocator` is not yet what a receive session uses to find its peers: until the connection ladder (N12) wires it in, `get <link>` still dials the link's direct addresses only. Address candidates in the record stay empty until N7 supplies them.
+- ✅ `SenderLocator` is what a receive session uses to find the sender: `SenderPaths.through` takes it in `AppServices` and in `Cli` (connection ladder, N12; `ConnectionLadderIntegrationTest`).
 - ⚠️ The node that publishes is a separate DHT node on a free UDP port bootstrapped from the configured `dhtBootstrapNodes` (the existing setting), because each torrent session owns its own DHT node.
 
 ### N7 LSD and direct dial (`discovery/LsdMessage`, `LocalServiceDiscovery`, `MulticastLsdTransport`; `TorrentSessionManager`, `TorrentSession`)
@@ -204,10 +204,10 @@ All mutants were reverted; the tree was clean afterwards.
 - Tests: `ConnectionLadderIntegrationTest` (3: relay-only link transfers byte-identically over Noise with every path event `relay`; the transfer starts on the relay, the punch is released after 1 MB, the path becomes `punched`, the relay is dropped within 5 s, the output is identical and every piece completes exactly once; the direct connection is cut and the relay takes over and finishes), `UnreachableSenderIntegrationTest`, `NoiseEverywhereIntegrationTest` (4), `CliShareGetIntegrationTest` (2), `RelaySocketTest` (5), `PathKindTest` (4), `PeerRowPresenterTest` (via).
 - Mutants killed: relay never dropped after the upgrade (needed the 5 s bound: with 30 s it survived because the relay peer idled out), no background upgrade, no fallback, never reconnecting over Noise (2 tests), reconnecting an inbound peer too, shared-range edge of `PathKind`, relay not winning over punched, relay read timeout ignored. A mutant that removed an explicit Noise-fallback redial survived because the periodic rediscovery redials anyway, so that code was removed.
 - ➡️ **Open:**
-  - The emulator-driven `ShareConnectivityIntegrationTest` matrix (a share-level transfer through every NAT pair, both sides on carrier-grade NAT through the relay, relay restart mid-transfer, the sender's network changing mid-transfer, three recipients swarming) is **not done**: the sessions still dial through `java.net` sockets and the punch through `UdpPort`, so running them over `NatNetwork` needs the session's `DatagramLink`/`TcpDialer` seams threaded through `TorrentSession`. The punch itself is covered per NAT pair by `PunchMatrixTest` and the ladder by the loopback tests above.
-  - A sender that is *not* the dialling side sees a punched inbound connection as `direct`, not `punched` (it cannot tell).
-  - `get` on the command line looks for the sender's DHT record only in the application and server (the command line has no DHT node of its own yet); it uses the link's relays.
-  - Metadata-only connections (the BEP 9 fetch of a plain magnet) stay plaintext; the data connections are Noise.
+  - (closed, hardening item 3g) The emulator-driven `ShareConnectivityIntegrationTest` matrix runs 10 sender x recipient pairs.
+  - (closed, hardening item 3c) A punched inbound connection shows as `punched` (`PunchedInboundPathTest`).
+  - (closed, hardening item 3d) `get` on the command line looks up the sender's DHT record (`CliGetRecordLookupTest`).
+  - (closed, hardening item 3e) The metadata fetch goes over Noise too (`MetadataOverNoiseTest`).
   - Privacy: a node tells every peer of a public (non-private) torrent its NodeId, so a peer can recognise the same node across swarms. The NodeId is not a secret (it is in every link the node makes).
   - `docs/first-real-test.md` is written against what exists; the `doctor` command it mentions is N13.
 
@@ -226,7 +226,7 @@ All mutants were reverted; the tree was clean afterwards.
 - Tests: `ShareStatsTest` (4), `ShareLifecycleTest` (7), `ShareEndpointTest` (6, real headless server), `SharesPresenterTest` (3).
 - Mutants killed: root check without the prefix test, expiry off by one, max copies off by one, copy detection by cardinality, restore starting paused shares, resume allowed for changed content.
 - Test stability (found while verifying N14, fixed in the same commit): `ConnectionLadderIntegrationTest` now turns local discovery off (peers found on this machine's LAN made the relay-only run slow and non-deterministic); `PexSessionTest` fired B's exchange round in the same poll in which it asserted that A knew only B, and its nodes took one another for PeerNexus nodes to reconnect over Noise (one shared state folder, one identity); `CliDoctorIntegrationTest` retries when its port number is taken. `NatNetworkTest.twoHostsBehindPortRestrictedRoutersThatConnectToEachOtherAtOnceGetOneConnection` timed out once in a full run (not seen again in 4 isolated runs and 3 full runs): open.
-- ➡️ Open: "finished" is counted from the peer's bitfield at the 60 s check, so a recipient that finishes and leaves within a minute is missed (the limit then stops later than asked); no GUI test (JavaFX dialog has no TestFX test); the GUI cannot set limits yet (REST only); private shares are N15.
+- ✅ The GUI can set limits (hardening item 3f). ➡️ Open: "finished" is counted from the peer's bitfield at the 60 s check, so a recipient that finishes and leaves within a minute is missed (the limit then stops later than asked); the JavaFX dialog has no TestFX test (and gets none: the GUI is being replaced).
 
 ### N15 Private shares (`share/PrivateCipher`, `PrivateShareFiles`; `ShareReceiver.decrypt`)
 
@@ -235,16 +235,16 @@ All mutants were reverted; the tree was clean afterwards.
 - ✅ Receiving: on completion the content is decrypted (every chunk checked before its bytes are written, written beside the destination and moved in place; an existing name is never overwritten: `name (1).ext`), the torrent is removed from the list and the encrypted copy deleted. A wrong key says "The key is wrong or the data was changed" and leaves no plaintext; a link without the key to a private share says so (`ShareReceiver.outcome`). A hostile manifest (the sender holds the key, so can write any) cannot name `..`, absolute, drive or control-character paths.
 - Tests: `PrivateCipherTest` (9), `PrivateShareFilesTest` (11), `PrivateShareIntegrationTest` (6, real sessions: byte-identical folder with nested/unicode/empty files, no plaintext or name at the sender or in the torrent, wrong key, missing key, key in no log line (hex, base64, base32 forms) and no DHT lookup, private from the first moment), one more in `ShareLifecycleTest`.
 - Mutants killed: last-chunk flag dropped, nonce not per chunk, one key for every file, `..` allowed in a name, file size check removed, DHT lookup before metadata, key left out of the link, receiver not private before metadata. (The plaintext length check after decrypting was removed: unreachable, the ciphertext length fixes the plaintext length.)
-- ➡️ Open: Range reads / streaming of a private file (the stream endpoint serves the encrypted file; it needs a chunk-aligned decrypting reader and is not done); a tampered chunk is detected and reported but not re-downloaded (a piece that passes the torrent hash is the sender's own data, so this needs an in-place recheck of the pieces of the failing file; not done); the decryption starts when the status turns COMPLETED in this run, so a restart between the end of the download and the decryption leaves the encrypted copy (not decrypted until re-added); a private share keeps a second copy of the data on the sender's disk.
+- ✅ Closed in the hardening pass (items 3a, 3b): Range reads of a private file (`PrivateRangeReader`, `PrivateStreamingTest`) and a tampered chunk is downloaded again (`ShareRepair`; a restart between the end of the download and the decryption decrypts, `PrivateShareIntegrationTest`). ➡️ Open: a private share keeps a second copy of the data on the sender's disk.
 
 ### N16 to N18 and the installer pipeline
 Every bullet of these items is ❌ (nothing is implemented). The bullet lists are the spec's own; Phase 2 ticks them one by one in this file.
 
 ## 5. Open items carried over
-1. No installer pipeline; the URI scheme files are not installed by anything.
+1. (done) The installer pipeline builds .exe, .msi, .dmg (two), .deb, .rpm and .AppImage (`.github/workflows/installers.yml`) and registers the link schemes.
 2. (done in N4a)
 3. Empty folders cannot exist in a v1 torrent.
-4. A magnet session ignores `x.pe` addresses and uses public trackers.
+4. (done in hardening item 3d/3e) A magnet session ignores `x.pe` addresses and uses public trackers; share links use the sender's record and relays, and the metadata fetch goes over Noise.
 
 ## 6. Prioritised task list for Phase 2
 

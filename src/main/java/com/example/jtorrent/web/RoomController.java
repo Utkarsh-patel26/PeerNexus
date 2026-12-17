@@ -356,6 +356,104 @@ public class RoomController {
   }
 
   /**
+   * React at the moment of the video (anybody in the room): everyone who watches this video in this room later sees it again
+   * at that moment.
+   *
+   * @param id the room's id
+   * @param body {@code {"emoji": "😂"}}
+   * @return JSON envelope
+   */
+  public String reactAtMoment(String id, String body) {
+    String emoji = text(JsonResponse.parse(body), "emoji");
+    if (emoji == null) {
+      throw new HttpStatusException(400, "\"emoji\" is required");
+    }
+    return guarded(() -> {
+      services.watchParties().party(id).react(emoji);
+      return JsonResponse.success(Map.of("reacted", true));
+    });
+  }
+
+  /**
+   * Suggest a video for the room's queue (anybody in the room).
+   *
+   * @param id the room's id
+   * @param body {@code {"locator": "peernexus://...", "file": 0, "title": "Movie"}}
+   * @return JSON envelope
+   */
+  public String queueAdd(String id, String body) {
+    Map<String, Object> request = JsonResponse.parse(body);
+    String locator = text(request, "locator");
+    if (locator == null) {
+      throw new HttpStatusException(400, "\"locator\" is required");
+    }
+    int file = 0;
+    if (request.get("file") != null) {
+      if (!(request.get("file") instanceof Number number) || number.intValue() < 0) {
+        throw new HttpStatusException(400, "\"file\" must be the number of a file");
+      }
+      file = number.intValue();
+    }
+    int index = file;
+    String title = text(request, "title");
+    return guarded(() -> {
+      services.watchParties().party(id).queueAdd(locator, index, title);
+      return JsonResponse.success(Map.of("suggested", true));
+    });
+  }
+
+  /**
+   * Vote for a queued video or take the vote back (anybody in the room).
+   *
+   * @param id the room's id
+   * @param item the queued video's number
+   * @param body {@code {"on": true}} (the default) or {@code {"on": false}}
+   * @return JSON envelope
+   */
+  public String queueVote(String id, String item, String body) {
+    Map<String, Object> request = body == null || body.isBlank() ? Map.of() : JsonResponse.parse(body);
+    boolean on = !Boolean.FALSE.equals(request.get("on"));
+    long number = itemNumber(item);
+    return guarded(() -> {
+      services.watchParties().party(id).queueVote(number, on);
+      return JsonResponse.success(Map.of("voted", on));
+    });
+  }
+
+  /**
+   * Take a video out of the queue (the host only).
+   *
+   * @param id the room's id
+   * @param item the queued video's number
+   * @return JSON envelope
+   */
+  public String queueRemove(String id, String item) {
+    long number = itemNumber(item);
+    return guarded(() -> {
+      services.watchParties().party(id).queueRemove(number);
+      return JsonResponse.success(Map.of("removed", number));
+    });
+  }
+
+  /**
+   * Play the top voted video of the queue now (the host only).
+   *
+   * @param id the room's id
+   * @return JSON envelope; {@code played} is false when the queue is empty
+   */
+  public String queueNext(String id) {
+    return guarded(() -> JsonResponse.success(Map.of("played", services.watchParties().party(id).playNext())));
+  }
+
+  private static long itemNumber(String item) {
+    try {
+      return Long.parseLong(item);
+    } catch (NumberFormatException e) {
+      throw new HttpStatusException(400, "The queued video's number must be a whole number");
+    }
+  }
+
+  /**
    * Give a command to the room's playback (the host only).
    *
    * @param id the room's id

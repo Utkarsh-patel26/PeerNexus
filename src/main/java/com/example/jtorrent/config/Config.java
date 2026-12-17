@@ -6,7 +6,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -674,15 +673,6 @@ public class Config {
 
   public boolean isEncryptionEnabled() {
     return encryption != com.example.jtorrent.encryption.EncryptionMode.DISABLED;
-  }
-
-  public void setEncryptionEnabled(boolean encryptionEnabled) {
-    this.encryption = encryptionEnabled ? com.example.jtorrent.encryption.EncryptionMode.ENABLED
-        : com.example.jtorrent.encryption.EncryptionMode.DISABLED;
-  }
-
-  public List<String> getTrackerBlacklist() {
-    return new ArrayList<>(trackerBlacklist);
   }
 
   public void setTrackerBlacklist(List<String> trackerBlacklist) {

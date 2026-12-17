@@ -95,4 +95,31 @@ class PartyMessagesTest {
         assertThat(PartyMessages.readGrant(PartyMessages.grant(false))).isFalse();
         assertThat(PartyMessages.readGrant(new byte[2])).isNull();
     }
+
+    @Test
+    void reactionsAndQueuesRoundTripAndMalformedOnesAreRefused() {
+        TimedReactions.Reaction one = PartyMessages.readReact(PartyMessages.react(12_345, "\uD83D\uDE02"));
+        assertThat(one.positionMillis()).isEqualTo(12_345);
+        assertThat(one.emoji()).isEqualTo("\uD83D\uDE02");
+        assertThat(PartyMessages.readReact(new byte[3])).isNull();
+        assertThat(PartyMessages.readReact(PartyMessages.react(-1, "x"))).isNull();
+
+        byte[] sender = new byte[] {1, 2, 3};
+        PartyMessages.Reacted batch = PartyMessages.readReacted(
+            PartyMessages.reacted("magnet:x#0", java.util.List.of(new TimedReactions.Reaction(5, "x", sender))));
+        assertThat(batch.video()).isEqualTo("magnet:x#0");
+        assertThat(batch.reactions()).hasSize(1);
+        assertThat(batch.reactions().get(0).from()).isEqualTo(sender);
+        byte[] truncated = java.util.Arrays.copyOf(PartyMessages.reacted("v", java.util.List.of(one)), 5);
+        assertThat(PartyMessages.readReacted(truncated)).isNull();
+
+        PartyMessages.QueueLine line = new PartyMessages.QueueLine(7, "Film", sender, java.util.List.of(sender, new byte[] {9}));
+        java.util.List<PartyMessages.QueueLine> back = PartyMessages.readQueue(PartyMessages.queue(java.util.List.of(line)));
+        assertThat(back).hasSize(1);
+        assertThat(back.get(0).title()).isEqualTo("Film");
+        assertThat(back.get(0).voters()).hasSize(2);
+        assertThat(PartyMessages.readQueue(new byte[] {2})).isNull();
+        assertThat(PartyMessages.readVote(PartyMessages.vote(4, true))).containsExactly(4, 1);
+        assertThat(PartyMessages.readVote(new byte[2])).isNull();
+    }
 }

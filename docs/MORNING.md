@@ -1,68 +1,92 @@
-# Morning report: overnight run of 2026-12-16 14:46 IST to 2026-12-17 about 08:00 IST
+# Morning report: long run 2, 2026-12-17 10:11 IST to about 15:00 IST (prompt `docs/prompts/next-2.md`)
 
-## 1. What state is everything in
+Branch `feat/next-3` (branched from `feat/next-s`), 66 commits on top of `feat/next-s`, all by you as sole author (no co-author lines: the check
+`git log main..HEAD --format=%B | grep -ci "co-authored\|generated with"` prints 0). The queue is `docs/QUEUE.md`, the
+log `docs/NIGHT_LOG.md`, failures with reproductions `docs/FAILURES.md`. The previous report is `docs/MORNING-run1.md`.
 
-| Part | Status | Where |
-|---|---|---|
-| W watch party (calls, call server, movie stream with quality per person, subtitles, ducking, moderation) | done, PR #16 | `WATCHPARTY_STATUS.md` |
-| S speed (native comparison with qBittorrent, profile, fixes) | done, in PR #17 | `PERF_STATUS.md`, `docs/bench/HOW-TO-COMPARE.md` |
-| L lightweight (native engine budgets, whole-app measurement on 3 systems in CI) | done, in PR #17 | `docs/native/README.md` |
-| R dead code (JavaFX gone, 316 -> 286 classes, 12 -> 6 dependencies) | done, in PR #17 | `UI_STATUS.md` |
-| I installable app (Tauri bundles for 4 runners, mpv and FFmpeg inside, links, single instance, tray) | done, dry run green, **unsigned**, in PR #17 | `packaging/README.md`, `.github/workflows/installers.yml` |
-| U UI | the screens and checks were done before the night; this night only the CI limit of the idle-CPU check was settled | `UI_STATUS.md` |
-| Backlog 1 speed items | one measured and dropped (failed-peer backoff), the rest not started | `PERF_STATUS.md` |
-| Backlog 3 watch-party extras | per-person playback permission done (engine and REST, no button yet) | `WATCHPARTY_STATUS.md` |
-| Backlog 5 test-suite speed | 19:10 -> 15:03 min | `docs/TEST_SPEED.md` |
+## 1. Part by part
 
-Not started: Backlog 1 (buffer pooling, Noise allocation, virtual threads vs NIO, LRU of open files, BEP 40, IPv6 happy eyeballs, whole-piece affinity), Backlog 3 (per-viewer subtitle/audio track, shared queue with voting, timestamped reactions, screen share, browser guest join), Backlog 4 (sharing gaps), Backlog 6.
+| Part | Result | Main commits | Where |
+|---|---|---|---|
+| Decisions | Unsigned install steps in README and `packaging/README.md`, signing CI-ready but off; mpv on Linux: AppImage shows the "install mpv" message, deb/rpm use the system's | e058475, 59d046c, 66b8606 | `docs/native/installers.md` |
+| A lightweight app | Measured per process on three systems; Windows tray 43-48 MB; Linux cut from 549 to 249 MB idle by turning off WebKitGTK's DMA-BUF renderer; Windows and macOS: web view flags tried (8 sets) and none helped | d1108a5, 061355e, e36b441, 735429c | `docs/native/app-memory.md` |
+| B smaller installers | Minimal LGPL FFmpeg built from source on 4 platforms; per-format size checks; budgets set from measurements | 619aa7c, c5aecf0, 66b8606, 2ed4a0e | `docs/native/ffmpeg.md`, `installers.md` |
+| C watch party | Control button, queue with votes, own audio/subtitle, timed reactions, screen share, browser guest page (served by the relay) | 570b0a9, 87729ba, 0db4877, 22a9e06, bc8a878, 6fce587 | `WATCHPARTY_STATUS.md` |
+| D speed | SHA-1 finding and fast engine, Noise allocation, LRU open files, BEP 40, happy eyeballs, whole-piece affinity, block buffer reuse | 8edbf2b, 6e854ea, 5ecb1b8, c448fbd, 37db75e, 94ecb39, de0a250 | `PERF_STATUS.md`, `docs/native/sha1-trial.md` |
+| E code health | `-Xlint:all` with failOnWarning, checkstyle on main and tests, 49 dead methods removed, status files matched to the code | 2ab80ad, 993b838, e128f5a, e8b502c | `SHARE_STATUS.md`, `PLAYER_STATUS.md` |
+| F flakes and architecture | 3 full runs on the tree (2409 tests): run 1 found 2 guard-test failures in my new code (fixed), run 2 one `PunchServiceTest` timeout (not reproduced), run 3 clean; `docs/ARCHITECTURE.md` with Mermaid | c5394ae, db2e11e | `docs/ARCHITECTURE.md`, `docs/FAILURES.md` |
+| Relay | `deploy/relay/install.sh` (tested in an Ubuntu container) and `docs/deploy/oracle-duckdns.md` | e6b07d1 | `docs/deploy/` |
 
-## 2. Pull requests and merge order
+CI on the last commits: see section 5.
 
-1. **#16** `feat/next-w` -> `main` (Part W). Merge first. Its CI shows two red checks that #17 fixes: "Native (linux)" (size baseline) and the UI "Performance budget" (3.3-3.5 % on the CI runner against a 3 % limit; also red on `main` since the last merge).
-2. **#17** `feat/next-s` -> `feat/next-w` (35 commits: Parts S, L, R, I and the extras). Merge second; GitHub moves its base to `main` after #16.
+## 2. Numbers: before and after
 
-## 3. Things that need you (`[!]`)
+**App memory, private MB (CI runners)**
 
-* **Code signing**: the Windows setup and the macOS app are unsigned (Windows shows SmartScreen, macOS needs right-click Open). A Windows code-signing certificate and an Apple developer account (about 99 USD a year, for notarisation) are needed. Question: do you want to buy them, and should the CI use secrets for them?
-* **FFmpeg on macOS Apple silicon**: no pinned download I can verify; that dmg has no FFmpeg (the watch party then plays movies the browser can play, but not the ones FFmpeg converts). Question: which build do you trust (a Homebrew bottle, your own build)? The Intel dmg has it.
-* **mpv on Linux**: the `.deb`/`.rpm` depend on the system's mpv; the AppImage uses the system's mpv. A pinned mpv for Linux is not done.
-* **A public relay, TURN and LiveKit server**: PeerNexus ships no relay address; rooms (and shares between people behind routers) meet through a relay you run. For a party with friends you need a small VM with the relay, and for calls through strict firewalls a TURN server (coturn) and, for more than 4 people, a LiveKit server. The files are in `deploy/relay/` (Docker Compose for the relay, coturn and LiveKit, Caddy, `HARDENING.md`); README "Running a relay". Question: which provider and domain do you want me to write the exact deployment steps for?
-* **Tixati and Spider numbers**: only you can run them; put the figures in `PERF_STATUS.md` ("Open items").
-* **Idle CPU budget on CI**: the UI check allows 4.5 % on GitHub's runner, 3 % is kept for a laptop (`npm run perf`). Tell me if you want the 3 % enforced on the runner too (it would need a lighter Sakura Dusk effect).
+| | Windows | macOS (arm64) | Linux (WebKitGTK, Xvfb) |
+|---|---:|---:|---:|
+| Idle, before (resident, first measurement) | 418 | 324 | 895 |
+| Idle, now (private) | 193-200 | 144 | 249 (was 549 private before the DMA-BUF change) |
+| During a 100-seeder download, now | 266-271 | 174-183 | 314 (was 610) |
+| In the tray, now | 43-48 | n/a | n/a |
+| Target of the brief (idle 150, load 220, tray 80) | **not met** except tray (WebView2's floor is renderer 80 + browser 65) | met | no target set |
 
-## 4. Numbers measured
+**Installer sizes, MB** (before = `e8b6844`, one engine; now = `cebbc05`, two engines on x86-64)
 
-**Download speed against qBittorrent 5.3.1** (same torrent, same link, 120 s; the link's ceiling is about 9-10 MB/s):
+| NSIS | MSI | dmg arm64 | dmg Intel | deb / rpm | AppImage |
+|---:|---:|---:|---:|---:|---:|
+| 55.0 -> 65.6 | 73.7 -> 88.0 | 43.0 -> 43.0 | 45.4 -> 59.6 | (n/a) -> 41.2 / 41.2 | (n/a) -> 117.1 |
 
-| | first peer | peers at 30 s | rate at 120 s | CPU | memory |
-|---|---|---|---|---|---|
-| PeerNexus before the night's fixes | 3.0 s | 35 | 9.8 MB/s at 30 s | 32 % | 365 MB (JVM) |
-| PeerNexus after (lean JVM flags) | 1.6-2.0 s | 42-48 | 9.2-9.75 MB/s | 23 % | 169 MB |
-| qBittorrent | 2.7 s | 44 | 9.29 MB/s | 11 % | 82 MB |
+The second engine costs 10-14 MB per x86 installer and buys the CPU numbers below. The original budgets (80/80/70/30/30/90)
+were not reachable; the new ones are measured values plus a few MB (`installer-budgets.json`).
 
-What it was: stale-request scan and rarest-first were ~45 % of the Java CPU samples; DHT routers were pinged one by one. Fixed with tests. The native engine (no JIT) uses far less: idle 19-30 MB, 200 seeders 80-91 MB, start 8-66 ms (`docs/native/baseline.json`).
+**CPU against qBittorrent, same rate** (`Local benchmark`, ubuntu 4 cores, 2 GB, 8 seeders on loopback):
 
-**Whole desktop app** (shell + web view + engine), idle / during a 100-seeder download, CI: Windows 418 / 489 MB, macOS 324 / 418 MB, Linux 895 / 972 MB (under Xvfb with software rendering; the web view is most of it). Idle CPU 0.4 % on Windows.
+| | MB/s | CPU-s per GB | Peak memory |
+|---|---:|---:|---:|
+| PeerNexus, portable native build (start) | 185 | 7.5 | 79 MB |
+| PeerNexus, fast build (SHA instructions) | 226 | 4.6-5.5 | 67 MB |
+| qBittorrent-nox | 233 (272 in the first run) | 2.8-4.1 (2.1 first run) | 2090 MB |
 
-**Installer sizes** (zipped artifacts of the dry run): Windows (NSIS + MSI, with mpv and FFmpeg) 225 MB, macOS Apple silicon 39 MB (no FFmpeg), macOS Intel 67 MB, Linux (deb + rpm + AppImage, FFmpeg in each) 367 MB.
+Same speed within the noise of the shared runners, memory 30 times lower, CPU still 1.3-2 times qBittorrent's. SHA-1 was
+49 % of the CPU of the first build; what is left is the kernel (24 %), copies and the collector (`PERF_STATUS.md`, Backlog 2).
 
-**Watch-party sync** (target 150 ms): worst 79-113 ms in the simulated and loopback tests, 0-40 ms with a real mpv (`WATCHPARTY_STATUS.md`, "Measured sync spread"). Per-person quality: two people on 640x360 and 1280x720 at the same moment, from the receiver statistics (`e2e-sfu`).
+**Local high-speed benchmark** is `scripts/bench/loopback.py` and the workflow above; run it on your own machine with
+`python scripts/bench/loopback.py --peernexus <engine> --size-mb 2048 --seeders 8 --seeder-processes 4`.
 
-**Tests**: 2350 unit tests and 63 integration tests, 0 failures, 0 skipped (full `mvn clean verify`, 15:03 min); UI layout 2409 checks, 0 failed; Playwright e2e all passed.
+**Other**: Noise record path 7.82 -> 0.35 bytes allocated per payload byte; receive path 0.68 -> 0.02; one piece now comes
+from 1 peer instead of 10 (equal-speed swarm).
 
-## 5. Failures found by the full runs (`docs/FAILURES.md`)
+## 3. Pull requests and merge order
 
-Part W: a stub that slept (guard test) and a free-port flake: both fixed. Two integration JVMs: two timing-based tests failed once in a full build, so the default stayed at one JVM (`-Dit.forks=2` opt-in). CI: `MacOpenUri` crashed the native Linux engine (AWT call on Linux) fixed with a test; Windows desktop app failed to start the engine because of Tauri's `\\?\` paths: fixed; Windows installer, `.deb` and Linux/macOS bundler configuration problems found by the dry run: fixed.
+1. **#16** `feat/next-w` -> `main`
+2. **#17** `feat/next-s` -> `feat/next-w`
+3. **#18** `feat/next-3` -> `feat/next-s` (base `feat/next-s`; GitHub moves its base on as the others merge). Merge it last.
 
-## 6. How to try a 3-person party
+I merged nothing and did not touch `main`.
 
-1. Run a relay (README "Running a relay": one `docker run` on any VM) and put its address in `relays` in each person's `config.json`. Install the app on the other two computers and open it.
-2. On the first: the Party screen -> create a room, copy the invite (`peernexus://room/...`). On the others: Party -> "Join with an invite".
-3. The host picks a movie and presses play; everyone's mpv starts within about 100 ms of each other. The host can allow one person to pause and seek (`POST /api/rooms/{id}/moderate`, `allow-control`; no button in the page yet).
-4. Calls: camera and microphone buttons in the room; for more than 3-4 people run a LiveKit server (see the watch-party status).
+## 4. Things that need you (`[!]`)
+
+* **Windows memory target**: idle 150 / load 220 cannot be reached with WebView2 (about 145 MB for its renderer and browser processes alone). Question: accept 215/290 as the budget (what is enforced now), or ship a different web view?
+* **Code signing**: unchanged, unsigned. Question: do you want a certificate (Windows) and an Apple developer account (notarisation) and when?
+* **The 60 s timeout in `PunchServiceTest`** seen once; not reproduced (`docs/FAILURES.md`). Nothing needs your decision; if it returns in CI, the next step is written there.
+* **GPU machines**: the Linux saving was measured without a GPU. Question: can you run `scripts/native/app_memory.py` on a Linux desktop with a GPU and send the figure?
+* **Tixati and Spider numbers** are still only yours to run.
+
+## 5. CI state
+
+On `735429c` (the commit that sets the Linux budget): Native daemon, Desktop app (Windows, macOS, Linux budgets) and Installers dry run
+(all four installers within their budgets, the .deb installs in a clean Ubuntu container) are green. On the last commit `f359f11`
+(documents only after it): Native daemon and Desktop app green; the Installers run is the same code as `735429c`. Pull request #18 is open.
+Maven Central 429s cause spurious red jobs: `gh run rerun <id> --failed`.
+
+## 6. Housekeeping
+
+* Scratch folders from CI artifact downloads: `D:\tmp-pn-data`, `D:\tmp-pn-lb`, `D:\tmp-pn-lb2`, `D:\tmp-pn-lb3`, `D:\tmp-pn-lb4`, `D:\tmp-pn-lb5`. The safety check would not let me delete them; you may delete them.
+* Docker: the LiveKit test container was stopped, the test image `peernexus:relay-test` removed, Docker Desktop quit.
 
 ## 7. Next three things
 
-1. Merge #16, then #17; delete the stacked branches.
-2. Decide the signing and Apple-silicon FFmpeg questions above, then run `Installers` with a tag for real installers.
-3. A button in the room for "let them control playback", then the shared queue with voting.
+1. Merge #16, #17, then the `feat/next-3` PR; run `Installers` with a tag for real installers once you decide on signing.
+2. Close the remaining CPU gap (kernel copies and the collector): a `FileChannel.transferTo` path for uploads and a writer that takes the frame without the copy into the write queue.
+3. Give the user a button for the unsigned-install steps in the app's first-run screen (links to `packaging/README.md`).

@@ -52,26 +52,6 @@ public class PeerController {
         }
     }
 
-    public String getAllPeers() {
-        try {
-            List<Map<String, Object>> allPeers = sessionManager.getAllSessions().stream()
-                    .flatMap(session -> {
-                        String hash = session.getTorrentFile().infoHashHex();
-                        return session.getActivePeersSnapshot().stream()
-                                .map(peer -> {
-                                    Map<String, Object> json = new java.util.HashMap<>(toJson(peer));
-                                    json.put("torrentHash", hash);
-                                    return json;
-                                });
-                    })
-                    .collect(Collectors.toList());
-
-            return JsonResponse.success(Map.of("count", allPeers.size(), "peers", allPeers));
-        } catch (Exception e) {
-            return JsonResponse.error(e.getMessage());
-        }
-    }
-
     private Map<String, Object> toJson(ActivePeer peer) {
         var conn = peer.getConnection();
         var stats = peer.getStats();

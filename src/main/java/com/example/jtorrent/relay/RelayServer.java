@@ -73,6 +73,7 @@ public final class RelayServer implements AutoCloseable {
   private final AtomicInteger pendingUpgrades = new AtomicInteger();
   private DatagramSocket udp;
   private HttpServer http;
+  private final GuestSite guest;
 
   public RelayServer(RelayConfig config) {
     this(config, System::currentTimeMillis, System::nanoTime);
@@ -80,6 +81,7 @@ public final class RelayServer implements AutoCloseable {
 
   RelayServer(RelayConfig config, LongSupplier millis, LongSupplier nanos) {
     this.config = config;
+    this.guest = new GuestSite(config.guestDirectory);
     this.millis = millis;
     this.nanos = nanos;
     this.globalBucket = new TokenBucket(config.globalBytesPerSecond, burst(config.globalBytesPerSecond), nanos);
@@ -127,6 +129,8 @@ public final class RelayServer implements AutoCloseable {
     http.createContext("/metrics", exchange -> respond(exchange, 200, metricsText()));
     http.createContext("/turn/", this::handleAnswer);
     http.createContext("/livekit/", this::handleAnswer);
+    http.createContext("/r/", this::handleAnswer);
+    http.createContext("/guest/", this::handleAnswer);
     http.start();
     if (config.webSocketPort >= 0) {
       webSocket = openWebSocketPort(bind);
@@ -183,7 +187,10 @@ public final class RelayServer implements AutoCloseable {
   }
 
   /** One answer to a plain GET: status, content type and body. */
-  private record Answer(int status, String type, String body) {
+  private record Answer(int status, String type, String body, String headers) {
+    Answer(int status, String type, String body) {
+      this(status, type, body, "");
+    }
   }
 
   /**
@@ -218,6 +225,12 @@ public final class RelayServer implements AutoCloseable {
       body.put("ttl", config.turnTtlSeconds);
       return new Answer(200, "application/json", com.example.jtorrent.util.Json.write(body));
     }
+    GuestSite.Page page = guest.find(path);
+    if (page != null) {
+      // the page is the same for every room; the room's key is in the part of the link after #, which never reaches here
+      return new Answer(200, page.type(), page.body(), "Content-Security-Policy: " + GuestSite.POLICY
+          + "\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\n");
+    }
     if (path.startsWith("/livekit/")) {
       if (config.liveKitSecret.isEmpty() || config.liveKitUrl.isEmpty()) {
         return new Answer(404, "text/plain", "this relay has no LiveKit server\n");
@@ -251,6 +264,12 @@ public final class RelayServer implements AutoCloseable {
     byte[] bytes = answer.body().getBytes(StandardCharsets.UTF_8);
     exchange.getResponseHeaders().set("Content-Type", answer.type());
     exchange.getResponseHeaders().set("Cache-Control", "no-store");
+    for (String line : answer.headers().split("\r\n")) {
+      int colon = line.indexOf(':');
+      if (colon > 0) {
+        exchange.getResponseHeaders().set(line.substring(0, colon), line.substring(colon + 1).strip());
+      }
+    }
     exchange.sendResponseHeaders(answer.status(), bytes.length);
     try (OutputStream out = exchange.getResponseBody()) {
       out.write(bytes);
@@ -273,7 +292,7 @@ public final class RelayServer implements AutoCloseable {
       default -> "Bad Request";
     };
     return "HTTP/1.1 " + answer.status() + " " + reason + "\r\nContent-Type: " + answer.type()
-        + "\r\nCache-Control: no-store\r\nContent-Length: " + answer.body().getBytes(StandardCharsets.UTF_8).length
+        + "\r\nCache-Control: no-store\r\n" + answer.headers() + "Content-Length: " + answer.body().getBytes(StandardCharsets.UTF_8).length
         + "\r\nConnection: close\r\n\r\n" + answer.body();
   }
 

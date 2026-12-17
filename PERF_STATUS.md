@@ -9,11 +9,11 @@ Written from the measurements, in the style of SHARE_STATUS.md. Legend: ✅ done
 | S0 benchmark harness (`scripts/bench`, Docker, qBittorrent-nox) | ✅ | `docs/bench/runs/baseline`, 3 runs each |
 | S0 `peernexus bench` with a timeline | ✅ | `TimelineTest`, `CliBenchTest`; used for the baseline |
 | S0 JFR baseline and `docs/bench/baseline.md` | ✅ | `docs/bench/baseline.md` |
-| S1 finding peers fast | ⚠️ | trackers and DHT at once, DHT join off the start path, connecting from the first answer (`PeerDiscoveryTest`, `ParallelDiscoverySessionTest`, `DhtPingBootstrapTest`); BEP 40 order, IPv6 happy eyeballs and failure backoff not done |
+| S1 finding peers fast | ⚠️ | trackers and DHT at once, DHT join off the start path, connecting from the first answer (`PeerDiscoveryTest`, `ParallelDiscoverySessionTest`, `DhtPingBootstrapTest`); BEP 40 canonical priority (`PeerPriorityTest` with the two vectors of the specification, `DialQueueTest`; our own address from `yourip` once three peers agree), IPv6 happy eyeballs of RFC 8305 for the relay connections (`HappyEyeballsTest`), failure backoff (Backlog 1) |
 | S2a piece selection, request tracker | ✅ | `PieceManagerSelectionTest`, `RequestSchedulerSelectionCostTest`; delta below |
 | S2b dynamic per-peer queue, event-driven requests, adaptive timeout | ✅ | `PeerWindowsTest`, `RequestSchedulerLatencyTest` (100 ms away, 10 MB/s: dynamic queue carries at least 90%, a fixed queue of 5 under 15%) |
-| S3 network I/O | ⚠️ | hot paths (selection, tracker, scheduler scans, per-block logging) fixed with tests; profiled CPU is now spread thin. Thread-per-peer kept (measured: not the limit at 10 MB/s with 100+ peers); buffer pooling and the Noise/ChaCha20 allocation target (under 2 bytes per payload byte) not done |
-| S4 disk | ✅ | `BlockWriter` write-behind with a 32 MiB bound, hashing on a pool, `BlockWriterTest`; a piece is complete only after its blocks were written and verified from disk. LRU of open files not done |
+| S3 network I/O | ✅ | hot paths (selection, tracker, scheduler scans, per-block logging) fixed with tests. Thread-per-peer kept (measured: not the limit at 10 MB/s with 100+ peers, and 226 MB/s on loopback with 4 cores); Noise/ChaCha20 allocation 7.82 -> 0.35 bytes per payload byte (`NoiseAllocationTest`, budget 2); receive buffers reused: 0.68 -> 0.02 bytes per payload byte (`BlockBuffersTest`, `ReceiveAllocationTest`) |
+| S4 disk | ✅ | `BlockWriter` write-behind with a 32 MiB bound, hashing on a pool, `BlockWriterTest`; a piece is complete only after its blocks were written and verified from disk. At most 128 files of a torrent open, least recently used closed, never one in use (`DiskManagerOpenFilesTest`) |
 | S5 uploading and choking | ⚠️ | slots follow measured upload rate (`ChokerSlotsTest`); unchokes received are counted and shown in `peernexus bench` (about 1.4 per connected peer); the optimistic unchoke is unchanged |
 | S6 transport mix | ✅ | TCP first, uTP after 250 ms (`TransportRaceTest`); LEDBAT itself not measured separately |
 | S7 defaults | ✅ | 500 connections in all, 200 per torrent, 50 half-open, 2000 candidates, 200 workers |
@@ -114,3 +114,39 @@ qBittorrent were faster in one run (10.97 MB/s). CPU is still twice qBittorrent'
 |---|---|---|
 | Failed-peer backoff (an address that did not answer is left alone 30 s, doubling to 30 min) | one 120 s run, lean flags: 2224 dials for 1231 addresses, 740 addresses that never answered with 1328 dials; before: 1921 for 1060, 614 and 1100. The failures (`connect-fail`) are 752 for 740 dead addresses, so a dead address was already dialled once, not again and again: the second "try" in the timeline is a candidate that was held back at the connection limit and mark `connect-try` before the slot is reserved | **dropped** (no effect on the dials that fail, so not kept as code). The timeline mark counts held-back candidates as tries; the figure "connect attempts" in the summary is therefore an upper bound |
 | Rate in that run | first peer 1.6 s, peers at 30 s 42, 8.91 MB/s at 30 s, 9.75 MB/s at 120 s, 1050 MB in 120 s, RSS 32 MB (the JVM's own figure for the process list is in `peernexus-1-proc.csv`) | the link's ceiling, as before |
+
+## Backlog 2: the CPU gap against qBittorrent, on loopback (2026-12-17)
+
+`scripts/bench/loopback.py`, CI workflow "Local benchmark" (ubuntu, 4 cores): 2 GB torrent, 8 seeders in 4 processes on
+loopback, so the network is not the limit. CPU-s per GB is the process's user+system time.
+
+| Step | Speed (MB/s) | CPU-s per GB | Peak memory (MB) |
+|---|---|---|---|
+| Native engine, portable build, start of the work (run 49995934132) | 185 | 7.46 | 79 |
+| qBittorrent-nox 5.x (same run) | 271 | 2.14 | 2065 |
+| Profile of that build (perf, symbolised): `SHA::implCompress0` 42.9 %, `b2iBig64` 5.7 %, kernel 24 %, `PieceManager.isComplete` 1.2 % | | | |
+| Native engine, portable build, later run (shared runner, noisier) | 170 | 9.25-11.06 | 75 |
+| Native engine, **fast build** (`-H:CPUFeatures` with SHA), run 50005 | 226 | 4.6-5.5 | 67 |
+| qBittorrent-nox, same run | 233 | 2.8-4.1 | 2090 |
+| Fast build with whole-piece affinity off (`PEERNEXUS_PIECE_AFFINITY=off`) | 186-204 | 5.7 | 63 |
+
+What it says:
+
+* **SHA-1 was half of the CPU.** The native image is built for a generic CPU, so the JDK's SHA-1 ran as plain Java. The
+  fix is a second engine built with the SHA instructions named; the shell picks it when the CPU has them
+  (`docs/native/sha1-trial.md`, the trial on Linux, Windows and macOS; `docs/native/installers.md` for the size price).
+  Speed went from about 170-185 to 226 MB/s, equal to qBittorrent's 233 within the noise of the runners; the CPU per GB
+  halved.
+* **Whole-piece affinity** (`RequestSchedulerAffinityTest`): with ten equally fast peers a piece of 64 blocks came from
+  9.99 peers before and comes from 1.00 now, at the same number of rounds. On loopback it is worth about 0.2 CPU-s per
+  GB (5.7 -> 5.5): small, but a piece now has one peer to blame and completes sooner. Its first version stalled a
+  download at 98 % (found by the Desktop app CI, `docs/FAILURES.md`) and was fixed with two tests.
+* **Memory is the other side of the table**: 67 MB against 2090 MB (qBittorrent keeps the file cache of the whole
+  torrent in its own process).
+* **What is left of the CPU gap** (4.6-5.5 against 2.8-4.1 CPU-s per GB): the kernel (copies and page faults, 24 %),
+  `UnmanagedMemoryUtil::copy*` (4 %, the block copies of the garbage collector and `Arrays.copyOfRange`), the collector
+  itself (about 3 %). The receive buffers are now reused and the block is no longer copied to read its header; the
+  numbers after those two changes are in the next run of the workflow.
+
+Decisions: virtual threads or NIO instead of one thread per peer: not done, the thread-per-peer reader is not the limit
+(see S3) and a rewrite of the connection code would touch every protocol test for no measured gain.

@@ -1,0 +1,62 @@
+# Trial, not a gate: how fast SHA-1 is in a GraalVM native executable under different build flags. A download hashes every
+# byte once, and the profile of the native engine (bench-loopback.yml) put half of its CPU in the JDK's plain Java SHA-1.
+name: SHA-1 trial
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/next-3]
+    paths: [".github/workflows/sha1-trial.yml", "scripts/native/trial/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  sha1:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: graalvm/setup-graalvm@v1
+        with:
+          java-version: "21"
+          distribution: graalvm-community
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: CPU
+        shell: bash
+        run: |
+          (grep -m1 'model name' /proc/cpuinfo; grep -m1 -o 'sha_ni' /proc/cpuinfo || echo "no sha_ni flag") 2>/dev/null || sysctl -n machdep.cpu.brand_string 2>/dev/null || true
+      - name: What the build knows about CPU features
+        shell: bash
+        run: |
+          NI=native-image; command -v native-image >/dev/null 2>&1 || NI=native-image.cmd
+          "$NI" --list-cpu-features 2>&1 | head -60 || true
+          "$NI" -H:+ListCPUFeatures 2>&1 | head -60 || true
+      - name: Build and run each variant
+        shell: bash
+        run: |
+          cd scripts/native/trial
+          javac Sha1Trial.java
+          NI=native-image; command -v native-image >/dev/null 2>&1 || NI=native-image.cmd
+          try() { # name, then the flags
+            name=$1; shift
+            "$NI" --no-fallback -O2 "$@" -o "sha1-$name" Sha1Trial > "build-$name.log" 2>&1 || { echo "$name: build failed: $(tail -4 build-$name.log | tr '\n' ' ')"; return; }
+            printf '%s: ' "$name"; ./sha1-$name
+          }
+          if [ "$(uname -m)" = x86_64 ]; then
+            try compat -march=compatibility
+            try native -march=native
+            try feat "-H:CPUFeatures=SSE,SSE2,SSE3,SSSE3,SSE4_1,SSE4_2,POPCNT,SHA"
+            try rt -march=compatibility "-H:RuntimeCheckedCPUFeatures=SHA"
+            try rt2 -march=x86-64-v2 "-H:RuntimeCheckedCPUFeatures=SHA"
+          else
+            try compat -march=compatibility
+            try native -march=native
+            try f1 "-H:CPUFeatures=FP,ASIMD,CRC32,LSE,SHA1,SHA2,AES,PMULL"
+            try f2 -march=armv8.1-a "-H:CPUFeatures=SHA1,SHA2"
+            try f3 -march=armv8.1-a+lse "-H:CPUFeatures=SHA1"
+          fi
+          echo "JVM (JIT): "; java Sha1Trial

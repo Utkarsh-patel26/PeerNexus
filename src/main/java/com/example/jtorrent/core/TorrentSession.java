@@ -22,15 +22,10 @@ import com.example.jtorrent.storage.PieceManager;
 import com.example.jtorrent.storage.PieceState;
 import com.example.jtorrent.storage.PieceVerifier;
 import com.example.jtorrent.util.FormatUtils;
-import com.example.jtorrent.tracker.AnnounceRequest;
-import com.example.jtorrent.tracker.AnnounceResponse;
-import com.example.jtorrent.tracker.HttpTrackerClient;
 import com.example.jtorrent.tracker.PeerEndpoint;
-import com.example.jtorrent.tracker.UdpTrackerClient;
 import com.example.jtorrent.ui.DownloadTui;
 import java.io.IOException;
 import java.net.InetSocketAddress;
-import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URI;
 import java.util.Comparator;
@@ -112,7 +107,8 @@ public class TorrentSession implements PeerControl, TransferView {
   private final java.util.concurrent.atomic.AtomicInteger verificationFailures =
       new java.util.concurrent.atomic.AtomicInteger();
   /** Peers turned away because a connection limit was reached; retried when a slot frees up. */
-  private final java.util.Queue<InetSocketAddress> deferredPeers = new java.util.concurrent.ConcurrentLinkedQueue<>();
+  private final ExternalAddress externalAddress = new ExternalAddress();
+  private final DialQueue deferredPeers = new DialQueue(externalAddress::get, this::priorityPort);
   private BlockRequestTracker requestTracker;
   private IPBanlistManager banlist;
   private TransferStats transferStats;
@@ -157,7 +153,6 @@ public class TorrentSession implements PeerControl, TransferView {
 
   /** Peers that completed the handshake and are connected right now (inbound and outbound). */
   private final Set<InetSocketAddress> handshakenPeers = ConcurrentHashMap.newKeySet();
-
 
   /**
    * Create a torrent session.
@@ -404,14 +399,6 @@ public class TorrentSession implements PeerControl, TransferView {
     com.example.jtorrent.perf.Timeline.shared().mark("unchoked-us", peer.toString(), 0);
   }
 
-  /**
-   * How many times a peer has unchoked us (the peer chose to send us data).
-   *
-   * @return count since the session started
-   */
-  public long getUnchokesReceived() {
-    return unchokesReceived.get();
-  }
   private volatile BlockWriter blockWriter;
   private volatile ExecutorService hashPool;
   private volatile List<String> dhtBootstrapUsed = List.of();
@@ -1268,6 +1255,7 @@ public class TorrentSession implements PeerControl, TransferView {
             && remote.getAddress() != null) {
           state.listenAddress = new InetSocketAddress(remote.getAddress(), port.intValue());
         }
+        externalAddress.vote(handshake.get("yourip"));
         learnNodeId(peer, remote, state, handshake.get(com.example.jtorrent.peer.ExtendedMessage.NODE_ID_KEY));
       } else if (extended.getExtensionId() == LOCAL_METADATA_ID) {
         answerMetadataRequest(peer, state, extended);
@@ -2947,8 +2935,9 @@ public class TorrentSession implements PeerControl, TransferView {
       while (running.get() && peer.isConnected()) {
         try {
           Message msg = peer.receive();
-          if (msg == null)
+          if (msg == null) {
             continue;
+          }
 
           switch (msg.type()) {
             case Message.INTERESTED:
@@ -3219,6 +3208,11 @@ public class TorrentSession implements PeerControl, TransferView {
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
     }
+  }
+
+  /** The port this node is dialled at, for the canonical priority of a peer (BEP 40). */
+  private int priorityPort() {
+    return config.getPort() > 0 ? config.getPort() : 6881;
   }
 
   private void deferPeer(InetSocketAddress peerAddress) {
@@ -3607,12 +3601,15 @@ public class TorrentSession implements PeerControl, TransferView {
 
               if (incomingMsg.type() == Message.PIECE) {
                 // SUCCESS! We got a piece block
-                byte[] piecePayload = incomingMsg.payload();
-                if (piecePayload.length >= 8) {
-                  java.nio.ByteBuffer payloadBuf = java.nio.ByteBuffer.wrap(piecePayload);
+                // the two numbers at the front are read where they are: copying the 16 KiB block for that was a copy
+                // per block and the largest allocation of the loop
+                int payloadSize = incomingMsg.payloadArray().length - incomingMsg.payloadOffset();
+                if (payloadSize >= 8) {
+                  java.nio.ByteBuffer payloadBuf = java.nio.ByteBuffer.wrap(incomingMsg.payloadArray(),
+                      incomingMsg.payloadOffset(), payloadSize);
                   int pieceIndex = payloadBuf.getInt();
                   int offset = payloadBuf.getInt();
-                  int blockSize = piecePayload.length - 8;
+                  int blockSize = payloadSize - 8;
 
                   try {
                     // Handle piece data
@@ -3861,15 +3858,17 @@ public class TorrentSession implements PeerControl, TransferView {
     byte[] payload = msg.payloadArray(); // the bytes as they were read: the block is not copied
     int start = msg.payloadOffset();
     int size = payload.length - start;
-    if (size < 8)
+    if (size < 8) {
       return;
+    }
 
     java.nio.ByteBuffer buf = java.nio.ByteBuffer.wrap(payload, start, size);
     int index = buf.getInt();
     int begin = buf.getInt();
 
-    if (index != pieceIndex)
+    if (index != pieceIndex) {
       return;
+    }
 
     java.util.concurrent.locks.ReentrantLock lock = pieceLocks.computeIfAbsent(pieceIndex,
         k -> new java.util.concurrent.locks.ReentrantLock());
@@ -3880,6 +3879,7 @@ public class TorrentSession implements PeerControl, TransferView {
       if (pieceManager.getPieceState(pieceIndex) == PieceState.COMPLETE || pieceManager.hasBlock(pieceIndex, begin)
           || (writer != null && writer.isPending(pieceIndex, begin))) {
         duplicateBlocks.incrementAndGet();
+        msg.release();
         return;
       }
       pieceContributors.computeIfAbsent(pieceIndex, k -> ConcurrentHashMap.newKeySet()).add(from);
@@ -3889,14 +3889,24 @@ public class TorrentSession implements PeerControl, TransferView {
 
     // Written behind this thread: it goes back to reading from the network. It waits here only when the disk is so far
     // behind that the queue is full. (Not under the piece lock: the writer's completion takes that lock.)
-    if (writer != null && writer.submit(pieceIndex, begin, payload, start + 8, size - 8,
-        failure -> blockWritten(pieceIndex, begin, failure))) {
+    // the array goes back to be used again once the block is on disk
+    if (writer != null && writer.submit(pieceIndex, begin, payload, start + 8, size - 8, failure -> {
+      try {
+        blockWritten(pieceIndex, begin, failure);
+      } finally {
+        msg.release();
+      }
+    })) {
       return;
     }
-    if (diskManager != null) {
-      diskManager.writeBlock(pieceIndex, begin, payload, start + 8, size - 8);
+    try {
+      if (diskManager != null) {
+        diskManager.writeBlock(pieceIndex, begin, payload, start + 8, size - 8);
+      }
+      blockWritten(pieceIndex, begin, null);
+    } finally {
+      msg.release();
     }
-    blockWritten(pieceIndex, begin, null);
   }
 
   /** A block is on disk (or could not be written): mark it, and give a finished piece to the hash workers. */
@@ -4050,7 +4060,7 @@ public class TorrentSession implements PeerControl, TransferView {
       if (bitset.get(i)) {
         int byteIndex = i / 8;
         int bitIndex = 7 - (i % 8);
-        bytes[byteIndex] |= (1 << bitIndex);
+        bytes[byteIndex] |= (byte) (1 << bitIndex);
       }
     }
     return bytes;
@@ -4184,15 +4194,6 @@ public class TorrentSession implements PeerControl, TransferView {
   }
 
   /**
-   * Where the torrent's files are saved.
-   *
-   * @return the download directory
-   */
-  public Path getOutputDirectory() {
-    return outputDir;
-  }
-
-  /**
    * The folder that directly holds the torrent's files: the output directory, or the root folder inside it.
    *
    * @return the content directory, or the output directory before the session has started
@@ -4209,20 +4210,6 @@ public class TorrentSession implements PeerControl, TransferView {
    */
   public TorrentFile getTorrentFile() {
     return torrentFile;
-  }
-
-  /**
-   * Tracker-reported seeders (from last successful announce).
-   */
-  public int getTrackerSeeders() {
-    return Math.toIntExact(totalSeeders.get());
-  }
-
-  /**
-   * Tracker-reported leechers (from last successful announce).
-   */
-  public int getTrackerLeechers() {
-    return Math.toIntExact(totalLeechers.get());
   }
 
   /**
@@ -4257,13 +4244,6 @@ public class TorrentSession implements PeerControl, TransferView {
   @Override
   public int getConnectedPeerCount() {
     return handshakenPeers.size();
-  }
-
-  /**
-   * Connected peers that appear to be seeders (have all pieces).
-   */
-  public int getConnectedSeederCount() {
-    return Math.toIntExact(connectedSeeders.get());
   }
 
   /**
@@ -4372,84 +4352,6 @@ public class TorrentSession implements PeerControl, TransferView {
   }
 
   /**
-   * Force reannounce to all trackers immediately.
-   * Useful for refreshing peer list.
-   * 
-   * @return number of new peers discovered, or -1 if reannounce failed
-   */
-  public int forceReannounce() {
-    if (torrentFile == null) {
-      logger.warn("Cannot reannounce: torrent metadata not loaded");
-      return -1;
-    }
-
-    // Collect all tracker URLs
-    Set<String> allTrackers = new LinkedHashSet<>();
-
-    // Add primary announce URL
-    if (torrentFile.primaryAnnounce() != null) {
-      allTrackers.add(torrentFile.primaryAnnounce().toString());
-    }
-
-    // Add announce list URLs
-    if (torrentFile.announceList() != null) {
-      for (URI uri : torrentFile.announceList()) {
-        allTrackers.add(uri.toString());
-      }
-    }
-
-    // Add fallback trackers
-    if (fallbackTrackers) {
-      allTrackers.addAll(getFallbackTrackers());
-    }
-
-    if (allTrackers.isEmpty()) {
-      logger.warn("No trackers configured for reannounce");
-      return 0;
-    }
-
-    logger.info("Reannouncing to %d tracker(s)...", allTrackers.size());
-
-    // Thread-safe peer collection
-    Set<InetSocketAddress> newPeers = ConcurrentHashMap.newKeySet();
-
-    // Query all trackers in parallel
-    ExecutorService executor = Executors.newFixedThreadPool(Math.min(allTrackers.size(), 4));
-    List<Future<Void>> futures = new ArrayList<>();
-
-    for (String trackerUrl : allTrackers) {
-      Future<Void> future = executor.submit(() -> {
-        try {
-          List<PeerEndpoint> peers = queryTracker(trackerUrl, true);
-          for (PeerEndpoint peer : peers) {
-            newPeers.add(peer.address());
-          }
-          logger.info("Tracker %s responded with %d peer(s)", trackerUrl, peers.size());
-        } catch (Exception e) {
-          logger.warn("Tracker %s failed: %s", trackerUrl, e.getMessage());
-        }
-        return null;
-      });
-      futures.add(future);
-    }
-
-    // Wait for all tracker queries to complete (with timeout)
-    executor.shutdown();
-    try {
-      executor.awaitTermination(30, TimeUnit.SECONDS);
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-    }
-
-    // Note: New peers discovered will be picked up by the regular peer discovery
-    // loop
-    // when the session is running. We just report how many we found.
-
-    logger.info("Force reannounce complete: found %d unique peer(s)", newPeers.size());
-    return newPeers.size();
-  }
-
-  /**
    * Get the torrent name (from metadata or filename).
    */
   public String getName() {
@@ -4464,21 +4366,6 @@ public class TorrentSession implements PeerControl, TransferView {
       }
     }
     return "Unknown";
-  }
-
-  /**
-   * Get current seed ratio (uploaded / downloaded).
-   */
-  public double getSeedRatio() {
-    if (downloadState == null) {
-      return 0.0;
-    }
-    long downloaded = downloadState.getDownloadedBytes();
-    if (downloaded == 0) {
-      return 0.0;
-    }
-    long uploaded = transferStats != null ? transferStats.getUploadedBytes() : 0;
-    return (double) uploaded / downloaded;
   }
 
   /**

@@ -21,7 +21,7 @@
     "longDescription": "PeerNexus downloads and shares files over BitTorrent, plays them while they download, and runs watch-party rooms.",
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
     "externalBin": ["binaries/peernexus"],
-    "resources": { "../ui/dist": "ui", "tools": "tools" },
+    "resources": { "../ui/dist": "ui", "tools": "tools", "../packaging/licenses": "licenses" },
     "fileAssociations": [
       { "ext": ["torrent"], "name": "BitTorrent file", "mimeType": "application/x-bittorrent", "role": "Viewer" }
     ],

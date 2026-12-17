@@ -41,7 +41,7 @@ interface Link {
 export class CallMesh {
   readonly peers = new Map<string, PeerView>();
   /** Everyone who has said hello and not left, whether or not there is a media link to them (with a SFU there is none) */
-  readonly present = new Map<string, { name: string; muted: boolean; cameraOff: boolean }>();
+  readonly present = new Map<string, { name: string; muted: boolean; cameraOff: boolean; server?: boolean }>();
   private linksOn = true;
   /** What the host shares, if anything (known to everyone through the room channel) */
   movie: { from: string; title: string } | null = null;
@@ -61,13 +61,15 @@ export class CallMesh {
   get inCall() { return this.joined; }
   /** How many are in the call, this member included */
   get size() { return this.present.size + (this.joined ? 1 : 0); }
+  /** Whether someone is in the call who can only be reached through the server (a guest in a browser): the call then goes there */
+  get hasServerOnly() { for (const p of this.present.values()) if (p.server) return true; return false; }
 
   /** With a SFU the media goes through the server: close every link and make no new ones, but keep track of who is in the call. */
   setLinks(on: boolean) {
     this.linksOn = on;
     if (!on) for (const id of [...this.links.keys()]) this.drop(id);
     else {
-      for (const id of this.present.keys()) { const link = this.link(id); link.view.name = this.present.get(id)!.name; }
+      for (const [id, who] of this.present) { if (who.server) continue; const link = this.link(id); link.view.name = who.name; }
       // an offer that came while our links were off was dropped: say again who we are, so that the offering side offers again
       if (this.joined) this.signaller.send('*', { k: 'hello', name: this.name, muted: this.muted, cameraOff: this.cameraOff, reply: true });
     }
@@ -132,13 +134,13 @@ export class CallMesh {
     if (message.k === 'cue') { if (this.movie?.from === from) { this.cue = message.text; this.changed(); } return; }
     if (!this.joined) return; // not in the call: signals are not for us
     if (message.k === 'hello') {
-      this.present.set(from, { name: message.name, muted: message.muted, cameraOff: message.cameraOff });
+      this.present.set(from, { name: message.name, muted: message.muted, cameraOff: message.cameraOff, ...(message.server ? { server: true } : {}) });
       // someone who comes in while a movie is shared must hear of it
       if (this.myMovie !== null && !message.reply) {
         this.signaller.send(from, { k: 'movie', on: true, title: this.myMovie });
         if (this.myCue !== null) this.signaller.send(from, { k: 'cue', text: this.myCue });
       }
-      if (this.linksOn) {
+      if (this.linksOn && !message.server) {
         const link = this.link(from);
         link.view.name = message.name; link.view.muted = message.muted; link.view.cameraOff = message.cameraOff;
         // the link exists but nothing has come of it (our offer, or theirs, was lost while one side had links off): offer again

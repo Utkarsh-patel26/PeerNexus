@@ -76,7 +76,7 @@ try {
   const guest = await api(daemons[1], 'POST', `/api/rooms/${room.id}/movie`, { path: mp4 }).then(() => 'accepted', (e) => e.message);
   check(/host/.test(guest), `a guest cannot share ("${guest}")`);
 
-  const args = [...(process.env.BROWSER_LOG ? ['--enable-logging=stderr', '--v=0'] : []), '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required'];
+  const args = [...(process.env.BROWSER_LOG ? ['--enable-logging=stderr', '--v=0'] : []), '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--auto-select-desktop-capture-source=Entire screen', '--autoplay-policy=no-user-gesture-required'];
   browser = await chromium.launch({ channel: process.env.E2E_CHANNEL ?? 'msedge', headless: true, args }).catch(() => chromium.launch({ channel: 'chrome', headless: true, args }));
   const pages = [];
   for (const d of daemons) {
@@ -120,6 +120,21 @@ try {
   const title = await pages[1].getByTestId('movie-title').innerText();
   check(title === 'Colours.mp4', `the viewers are told what it is ("${title}")`);
 
+  // a guest in a plain browser (no daemon): the relay's own page; it watches through the call server like the apps
+  const gctx = await browser.newContext({ permissions: ['camera', 'microphone'], viewport: { width: 1100, height: 1400 } });
+  const gpage = await gctx.newPage();
+  gpage.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !/404|STUN|TURN|701/.test(m.text())) console.log(`  [Guest] console ${m.type()}: ${m.text().slice(0, 300)}`); });
+  gpage.on('pageerror', (e) => console.log(`  [Guest] page error: ${e.message}`));
+  await gpage.goto(`http://127.0.0.1:${BASE + 92}/r/${room.id}#${room.httpsLink.split('#')[1]}`);
+  await gpage.getByTestId('guest-name').fill('Guest');
+  await gpage.getByTestId('guest-join').click();
+  check(await until(() => live(gpage, '[data-testid=movie-view]'), 60000), 'a guest in a browser sees the movie playing');
+  check((await gpage.getByTestId('movie-title').innerText()) === 'Colours.mp4', 'the guest is told what it is');
+  check(await until(async () => (await mode(pages[0])).startsWith('sfu:4'), 30000), 'the apps count the guest in the call');
+  await gpage.getByTestId('join-call').click();
+  check(await until(async () => (await gpage.locator('[data-testid=call-tile]').count()) >= 1, 30000), 'the guest\'s own camera shows in the guest\'s page');
+  check(await until(() => pages[1].locator('[data-testid=call-tile]').filter({ hasText: 'Guest' }).count().then((n) => n >= 1), 30000), 'the apps see the guest\'s face in the call');
+
   // the delay between the host's picture and a viewer's
   for (const p of pages) await p.evaluate(() => window.__watch('[data-testid=host-movie]'));
   await pages[1].evaluate(() => { window.__seen = []; window.__watch('[data-testid=movie-view]'); });
@@ -148,6 +163,10 @@ try {
   const hidden = await until(async () => (await cueOf(pages[1], 'movie-cue')) === null, 5000);
   const stillShown = await until(async () => (await cueOf(pages[2], 'movie-cue')) !== null, 8000, 100);
   check(hidden && stillShown, `${NAMES[1]} switches the subtitles off for themselves and ${NAMES[2]} still sees them`);
+  check(await until(async () => /^Line \d$/.test((await cueOf(gpage, 'movie-cue')) ?? ''), 15000, 250), 'the guest in the browser sees the subtitle line too');
+  // the guest leaves: the apps stop counting it, and when the movie ends the call can go back to direct connections
+  await gpage.getByTestId('guest-leave').click();
+  check(await until(async () => (await Promise.all(pages.map(async (p) => (await mode(p)) === 'sfu:3'))).every(Boolean), 30000), 'when the guest leaves, the apps count three again');
 
   // quality per person: one takes the low size, the other the high size
   await pages[1].getByTestId('movie-quality').selectOption('low');
@@ -174,6 +193,14 @@ try {
   check(await until(async () => (await Promise.all(pages.map(async (p) => (await mode(p)) === 'mesh:3'))).every(Boolean), 60000), 'and the call goes back to direct connections');
 
   }
+  // a screen (here the fake one of the test browser) shared by the host: the others watch it as they watch a movie
+  await pages[0].getByTestId('screen-share').click();
+  check(await until(async () => (await Promise.all(pages.slice(1).map((p) => p.getByTestId('movie-title').innerText().catch(() => '')))).every((t) => t === 'Screen share'), 40000), 'the others are told a screen is being shared');
+  check(await until(async () => (await live(pages[1], '[data-testid=movie-view]')) && (await live(pages[2], '[data-testid=movie-view]')), 60000), 'both viewers see the shared screen');
+  check(await pages[0].getByTestId('subs-use').count() === 0, 'a shared screen has no subtitle or jump controls');
+  await pages[0].getByTestId('movie-stop').click();
+  check(await until(async () => (await Promise.all(pages.slice(1).map((p) => p.getByTestId('movie-view').count()))).every((n) => n === 0), 20000), 'when the host stops sharing, the pictures go');
+
   // a file the browser cannot play: FFmpeg makes it playable
   await pages[0].getByTestId('movie-path').fill(mkv);
   await pages[0].getByTestId('movie-share').click();

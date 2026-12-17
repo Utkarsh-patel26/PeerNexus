@@ -19,6 +19,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import socket
 import statistics
 import subprocess
@@ -34,6 +35,7 @@ import psutil
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
+import app_memory  # noqa: E402  (tells the web view's processes apart)
 import loadtest  # noqa: E402  (the seeders and the tracker of the engine's own load test)
 
 BUDGETS = os.path.join(ROOT, "docs", "native", "desktop-budgets.json")
@@ -79,12 +81,39 @@ def family(root, started_at):
     return list(found.values())
 
 
+def private_bytes(process):
+    """Memory only this process uses (unique set size): what a task manager's memory column is closest to. The
+    resident set counts every shared system library again for each of the web view's processes (about 100 MB of
+    the Windows figure), so it is reported too but is not what the budgets of the lightweight targets are set on."""
+    if sys.platform == "darwin":  # the other users of the web view's services are not readable by psutil: ask `footprint`
+        footprint = macos_footprint(process.pid)
+        if footprint is not None:
+            return footprint
+    try:
+        return process.memory_full_info().uss
+    except (psutil.AccessDenied, AttributeError):
+        return process.memory_info().rss  # cannot be read on this system: the resident set, an upper bound
+
+
+def macos_footprint(pid):
+    """The physical footprint (what Activity Monitor's Memory column shows) in bytes, or None when `footprint` cannot say."""
+    try:
+        said = subprocess.run(["footprint", "-p", str(pid)], capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    match = re.search(r"[Ff]ootprint:\s*([\d.]+)\s*([KMG]?B)", said)
+    if not match:
+        return None
+    return float(match.group(1)) * {"B": 1, "KB": 1024, "MB": 1048576, "GB": 1073741824}[match.group(2)]
+
+
 def sample(processes, primed):
-    """(resident MB, CPU % of one core since the last call, names) summed over the processes."""
-    rss, cpu, names = 0, 0.0, []
+    """(resident MB, CPU % of one core since the last call, names, private MB) summed over the processes."""
+    rss, cpu, names, private = 0, 0.0, [], 0
     for process in processes:
         try:
             rss += process.memory_info().rss
+            private += private_bytes(process)
             usage = process.cpu_percent(None)  # the first call of a process answers 0.0: it only starts the clock
             if process.pid in primed:
                 cpu += usage
@@ -92,7 +121,27 @@ def sample(processes, primed):
             names.append(process.name())
         except psutil.Error:
             pass
-    return rss / 1048576, cpu, names
+    return rss / 1048576, cpu, names, private / 1048576
+
+
+def close_window_to_tray(pid):
+    """Close the app's window the way the user does (Windows): the app goes on in the tray with no web view."""
+    import ctypes
+    user32 = ctypes.windll.user32
+    handles = []
+
+    @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+    def each(hwnd, _):
+        owner = ctypes.c_ulong()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        if owner.value == pid and user32.IsWindowVisible(hwnd):
+            handles.append(hwnd)
+        return True
+
+    user32.EnumWindows(each, 0)
+    for hwnd in handles:
+        user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
+    return len(handles)
 
 
 def wait_for_engine(app, timeout):
@@ -138,7 +187,9 @@ def main():
     pieces = b"".join(hashlib.sha1(payload[i:i + loadtest.PIECE]).digest() for i in range(0, len(payload), loadtest.PIECE))
     info = {"name": "payload.bin", "length": len(payload), "piece length": loadtest.PIECE, "pieces": pieces}
     info_hash = hashlib.sha1(loadtest.bencode(info)).digest()
-    tracker_port = loadtest.free_port()
+    tracker_ports = []
+    tracker = loadtest.serve_tracker(tracker_ports)  # bound first: a seeder could otherwise take the port
+    tracker_port = tracker.server_address[1]
     torrent = os.path.join(work, "payload.torrent")
     with open(torrent, "wb") as f:
         f.write(loadtest.bencode({"announce": f"http://127.0.0.1:{tracker_port}/announce", "info": info}))
@@ -155,7 +206,7 @@ def main():
 
     threading.Thread(target=run_loop, daemon=True).start()
     ready.wait(30)
-    loadtest.serve_tracker(seeders.ports, tracker_port)
+    tracker_ports.extend(seeders.ports)
 
     with socket.socket() as probe:  # something else on the port would answer for the app, and the numbers would be its
         if probe.connect_ex(("127.0.0.1", PORT)) == 0:
@@ -177,13 +228,15 @@ def main():
         while time.time() < end:  # the window opens and loads the page meanwhile
             sample(family(root, started_at), primed)
             time.sleep(1)
-        rss_readings, cpu_readings, names = [], [], []
+        rss_readings, cpu_readings, names, private_readings = [], [], [], []
         for _ in range(10):
             time.sleep(1)
-            rss, cpu, names = sample(family(root, started_at), primed)
+            rss, cpu, names, private = sample(family(root, started_at), primed)
             rss_readings.append(rss)
             cpu_readings.append(cpu)
+            private_readings.append(private)
         result["idle_rss_mb"] = round(statistics.median(rss_readings), 1)
+        result["idle_private_mb"] = round(statistics.median(private_readings), 1)
         result["idle_cpu_pct"] = round(statistics.mean(cpu_readings), 1)
         result["idle_processes"] = sorted(set(names))
         parts = {}
@@ -193,6 +246,14 @@ def main():
             except psutil.Error:
                 pass
         result["idle_breakdown_mb"] = {k: round(v, 1) for k, v in sorted(parts.items(), key=lambda kv: -kv[1])}
+        by_kind = {}
+        for process in family(root, started_at):  # private memory by the role of each process (the web view's browser, renderer, gpu...)
+            try:
+                role = app_memory.kind(process)
+                by_kind[role] = by_kind.get(role, 0) + private_bytes(process) / 1048576
+            except psutil.Error:
+                pass
+        result["idle_private_breakdown_mb"] = {k: round(v, 1) for k, v in sorted(by_kind.items(), key=lambda kv: -kv[1])}
         if len(names) < 2:
             problems.append(f"only {names} ran: the web view did not start")
 
@@ -201,11 +262,12 @@ def main():
             problems.append(f"adding the download was refused: {added}")
         else:  # an added torrent waits until it is started
             call("POST", f"/api/torrents/{added['data']['hash']}/start")
-        peak, cpu_load, finished_at = 0.0, [], None
+        peak, peak_private, cpu_load, finished_at = 0.0, 0.0, [], None
         begin = time.time()
         while time.time() - begin < args.timeout:
-            rss, cpu, _ = sample(family(root, started_at), primed)
+            rss, cpu, _, private = sample(family(root, started_at), primed)
             peak = max(peak, rss)
+            peak_private = max(peak_private, private)
             cpu_load.append(cpu)
             listing = call("GET", "/api/torrents").get("data") or []
             if listing and all(float(t.get("progress", 0)) >= 99.999 or t.get("state") in ("SEEDING", "COMPLETED") for t in listing):
@@ -215,6 +277,7 @@ def main():
         if finished_at is None:
             result["torrents_at_the_end"] = call("GET", "/api/torrents").get("data")
         result["load_rss_mb"] = round(peak, 1)
+        result["load_private_mb"] = round(peak_private, 1)
         result["load_cpu_pct"] = round(statistics.mean(cpu_load), 1) if cpu_load else None
         result["load_seconds"] = round((finished_at or time.time()) - begin, 1)
         result["peers_connected"] = seeders.connections
@@ -224,6 +287,15 @@ def main():
             problems.append("the download did not finish with the same bytes")
         if seeders.connections < args.peers * 0.75:
             problems.append(f"only {seeders.connections} of {args.peers} seeders were connected to")
+        if args.os == "windows":  # the tray: the window closed, the web view gone, the engine still running
+            if close_window_to_tray(app.pid) == 0:
+                problems.append("no window to close to the tray")
+            time.sleep(12)
+            rss, _, names, private = sample(family(root, started_at), primed)
+            result["tray_rss_mb"] = round(rss, 1)
+            result["tray_private_mb"] = round(private, 1)
+            if any("webview" in n.lower() for n in names):
+                problems.append(f"the web view still runs after the window was closed to the tray: {sorted(set(names))}")
     except BaseException:
         log.flush()
         print("what the app said:", open(os.path.join(work, "app.log"), encoding="utf-8", errors="replace").read()[-4000:],

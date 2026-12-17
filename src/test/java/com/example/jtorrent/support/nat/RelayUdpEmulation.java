@@ -2,7 +2,6 @@ package com.example.jtorrent.support.nat;
 
 import com.example.jtorrent.net.DatagramLink;
 import java.io.IOException;
-import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;

@@ -12,7 +12,7 @@ use std::sync::Mutex;
 
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
@@ -29,11 +29,84 @@ fn openable(argument: &str) -> bool {
     lower.starts_with("peernexus:") || lower.starts_with("magnet:") || lower.ends_with(".torrent")
 }
 
+/// Which engine to start. The installers for x86-64 carry two builds of the same engine: `peernexus-sha`, made for CPUs
+/// that have the SHA instructions (it checks every piece of a download several times faster), and `peernexus`, which runs
+/// on any x86-64 CPU. The CPU is asked here, so the fast one never starts where it would stop with an illegal instruction.
+/// Where there is only one (the Arm build is the fast one already: every Apple silicon chip has the instructions) this
+/// is just "peernexus".
+fn engine_name(app: &AppHandle) -> &'static str {
+    #[cfg(target_arch = "x86_64")]
+    {
+        let capable = std::arch::is_x86_feature_detected!("sha")
+            && std::arch::is_x86_feature_detected!("sse4.2")
+            && std::arch::is_x86_feature_detected!("ssse3");
+        // a sidecar sits beside the shell's own executable (without its target triple in the name)
+        let beside = std::env::current_exe().ok().and_then(|exe| {
+            let name = if cfg!(windows) { "peernexus-sha.exe" } else { "peernexus-sha" };
+            exe.parent().map(|dir| dir.join(name))
+        });
+        if capable && beside.map(|path| path.exists()).unwrap_or(false) {
+            return "peernexus-sha";
+        }
+    }
+    let _ = app;
+    "peernexus"
+}
+
+/// The password of this run, kept to give the page when the window is made again after it was closed to the tray.
+struct Password(String);
+
+/// The window and its web view. The page is the one the daemon serves, so that the page and the API share one origin; it
+/// shows "reconnecting" until the daemon is up. The page keeps its password in sessionStorage: put it there before it runs.
+fn open_window(app: &AppHandle, password: &str) -> tauri::Result<()> {
+    let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External("http://127.0.0.1:8080/".parse().expect("a valid address")))
+        .title("PeerNexus")
+        .inner_size(1280.0, 820.0)
+        .min_inner_size(900.0, 600.0)
+        .initialization_script(format!("try {{ sessionStorage.setItem('peernexus.pw', '{}'); }} catch (e) {{}}", password));
+    // WebView2 (Windows) starts a browser, a GPU, a network, a storage and a renderer process by default. These flags keep
+    // the GPU work in the browser process, give the page one renderer, and switch off what a page of ours never uses
+    // (background networking, extensions, pings); the first one is the default argument of Tauri, kept.
+    #[cfg(windows)]
+    let builder = builder.additional_browser_args(
+        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --in-process-gpu --renderer-process-limit=1 \
+         --disable-background-networking --disable-extensions --no-pings --disable-component-update",
+    );
+    let window = builder.build()?;
+    #[cfg(windows)]
+    low_memory(&window);
+    let _ = window;
+    Ok(())
+}
+
+/// Ask WebView2 to hold less memory (it trims its caches; the page is light, so nothing is noticeable).
+#[cfg(windows)]
+fn low_memory(window: &tauri::WebviewWindow) {
+    let _ = window.with_webview(|webview| unsafe {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW};
+        use windows::core::Interface;
+        if let Ok(core) = webview.controller().CoreWebView2() {
+            if let Ok(core19) = core.cast::<ICoreWebView2_19>() {
+                let _ = core19.SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW);
+            }
+        }
+    });
+}
+
 fn show_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+    } else if let Some(password) = app.try_state::<Password>() {
+        // closed to the tray: the web view (most of the app's memory) is gone, so this makes it again
+        // on its own thread: building a window from the thread that handles an event (a click, a second start) can deadlock on Windows
+        let (app, password) = (app.clone(), password.0.clone());
+        std::thread::spawn(move || {
+            if let Err(e) = open_window(&app, &password) {
+                eprintln!("the window could not be opened: {e}");
+            }
+        });
     }
 }
 
@@ -75,7 +148,22 @@ fn bundled(app: &AppHandle, relative: &str) -> Option<String> {
     path.exists().then(|| plain(&path))
 }
 
+/// Linux: WebKitGTK's DMA-BUF renderer keeps the page's buffers in the web process and the browser process twice over. The
+/// memory trials of the desktop check (docs/native/app-memory.md) measured the app at 524 MB private as shipped and 242 MB
+/// with this renderer off, on a runner with software GL; a computer with a GPU was not measured. A value the user has set
+/// stays.
+#[cfg(target_os = "linux")]
+fn lean_web_view() {
+    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn lean_web_view() {}
+
 fn main() {
+    lean_web_view();
     let app = tauri::Builder::default()
         // first: a second start of the app ends here and gives its arguments (the links) to the first
         .plugin(tauri_plugin_single_instance::init(|app, arguments, _cwd| {
@@ -111,7 +199,7 @@ fn main() {
             };
             let mut sidecar = app
                 .shell()
-                .sidecar("peernexus")
+                .sidecar(engine_name(app.handle()))
                 .expect("the peernexus sidecar is declared in tauri.conf.json")
                 .env("PEERNEXUS_PASSWORD", &password);
             // the players and the converter that the installer carries; the Linux packages use the system's
@@ -162,14 +250,8 @@ fn main() {
             });
             app.manage(Daemon { child: Mutex::new(Some(child)), data });
 
-            // the page the daemon serves, so that the page and the API share one origin; it shows "reconnecting"
-            // until the daemon is up. The page keeps its password in sessionStorage: put it there before the page runs.
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::External("http://127.0.0.1:8080/".parse().expect("a valid address")))
-                .title("PeerNexus")
-                .inner_size(1280.0, 820.0)
-                .min_inner_size(900.0, 600.0)
-                .initialization_script(format!("try {{ sessionStorage.setItem('peernexus.pw', '{}'); }} catch (e) {{}}", password))
-                .build()?;
+            app.manage(Password(password.clone()));
+            open_window(app.handle(), &password)?;
 
             // links that opened this start (Windows and Linux give them as arguments), and, on macOS, the system's own event
             open_links(app.handle(), std::env::args().skip(1).collect());
@@ -215,21 +297,17 @@ fn main() {
             }
             Ok(())
         })
-        .on_window_event(|window, event| {
-            // closing the window leaves the app in the tray, downloading and seeding; with no tray it ends the app
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                if window.app_handle().try_state::<NoTray>().is_none() {
-                    api.prevent_close();
-                    let _ = window.hide();
-                }
-            }
-        })
         .build(tauri::generate_context!())
         .expect("the application builds");
 
     app.run(|app, event| {
-        if let RunEvent::Exit = event {
-            stop_daemon(app);
+        match event {
+            // the last window closed: with a tray the app goes on without a window; the tray's Quit calls exit(0)
+            RunEvent::ExitRequested { api, code, .. } if code.is_none() && app.try_state::<NoTray>().is_none() => {
+                api.prevent_exit();
+            }
+            RunEvent::Exit => stop_daemon(app),
+            _ => {}
         }
     });
 }

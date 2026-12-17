@@ -1,0 +1,56 @@
+name: Minimal FFmpeg
+description: >
+  Builds the minimal LGPL FFmpeg of packaging/build-ffmpeg.sh for this runner (or restores it from the cache, which is
+  keyed by the build script and the pinned sources) and checks it with packaging/check-ffmpeg.sh.
+inputs:
+  out:
+    description: Folder the program is put in (relative to the workspace)
+    default: ffmpeg-out
+outputs:
+  cache-hit:
+    description: "true when the program came from the cache"
+    value: ${{ steps.cache.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - id: cache
+      uses: actions/cache@v4
+      with:
+        path: ${{ inputs.out }}
+        key: ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packaging/build-ffmpeg.sh', 'packaging/check-ffmpeg.sh', 'packaging/ffmpeg-build-sources.txt') }}
+
+    - name: Build tools (Linux)
+      if: steps.cache.outputs.cache-hit != 'true' && runner.os == 'Linux'
+      shell: bash
+      run: sudo apt-get update && sudo apt-get install -y nasm cmake ninja-build pkg-config libva-dev libdrm-dev xz-utils
+
+    - name: Build tools (macOS)
+      if: steps.cache.outputs.cache-hit != 'true' && runner.os == 'macOS'
+      shell: bash
+      run: brew install nasm pkg-config
+
+    - name: Build tools (Windows)
+      if: steps.cache.outputs.cache-hit != 'true' && runner.os == 'Windows'
+      uses: msys2/setup-msys2@v2
+      with:
+        msystem: MINGW64
+        update: false
+        path-type: inherit
+        install: >-
+          make diffutils curl xz tar
+          mingw-w64-x86_64-toolchain mingw-w64-x86_64-nasm mingw-w64-x86_64-pkgconf
+          mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja
+
+    - name: Build FFmpeg from source (Windows)
+      if: steps.cache.outputs.cache-hit != 'true' && runner.os == 'Windows'
+      shell: msys2 {0}
+      run: |
+        bash packaging/build-ffmpeg.sh "${{ inputs.out }}"
+        bash packaging/check-ffmpeg.sh "${{ inputs.out }}/ffmpeg.exe"
+
+    - name: Build FFmpeg from source
+      if: steps.cache.outputs.cache-hit != 'true' && runner.os != 'Windows'
+      shell: bash
+      run: |
+        bash packaging/build-ffmpeg.sh "${{ inputs.out }}"
+        bash packaging/check-ffmpeg.sh "${{ inputs.out }}/ffmpeg"

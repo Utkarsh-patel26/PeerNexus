@@ -242,7 +242,7 @@ class PieceVerifierTest {
         @DisplayName("Verify piece with byte flip")
         void testSingleByteFlip() throws IOException {
             byte[] data = createTestData(0);
-            data[100] ^= 0xFF; // Flip all bits in one byte
+            data[100] ^= (byte) 0xFF; // Flip all bits in one byte
             when(diskManager.readPiece(0, PIECE_SIZE)).thenReturn(data);
             assertFalse(verifier.verifyPiece(0));
         }

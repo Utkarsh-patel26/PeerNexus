@@ -44,6 +44,7 @@ async function api(d, method, path, body) {
   if (!json.success) throw new Error(`${path}: ${json.error ?? res.status}`);
   return json.data ?? json;
 }
+async function waitUntil(test, ms = 15000) { const end = Date.now() + ms; while (Date.now() < end) { if (await test()) return true; await sleep(300); } return false; }
 async function waitRelay() { for (let i = 0; i < 120; i++) { try { if ((await fetch(`http://127.0.0.1:${BASE + 91}/healthz`)).status === 200) return true; } catch { /* not yet */ } await sleep(500); } return false; }
 async function waitUp(d) { for (let i = 0; i < 120; i++) { try { if ((await fetch(`http://127.0.0.1:${d.port}/health`)).status === 200) return true; } catch { /* not yet */ } await sleep(500); } return false; }
 
@@ -147,6 +148,40 @@ try {
     check(await pages[0].locator(`[data-testid=call-tile][data-name="${NAMES[1]}"] [data-testid=flag-muted]`).waitFor({ timeout: 15000 }).then(() => true, () => false), `and ${NAMES[1]}'s microphone shows as off to the host`);
     check(await pages[1].getByTestId('toggle-mic').getAttribute('aria-pressed') === 'true', `${NAMES[1]} can unmute again (the button is there, nothing is forced)`);
     check(await pages[1].getByTestId('ask-mute').count() === 0 && await pages[1].getByTestId('lock-room').count() === 0, 'a guest has no moderation buttons');
+
+    // letting one person control playback, and taking it back
+    const controls = (page) => api(daemons[page], 'GET', `/api/rooms/${room.id}/watch`).then((w) => w.canControl === true, () => false);
+    check(!(await controls(1)), `${NAMES[1]} cannot control playback before the host allows it`);
+    await bea.getByTestId('toggle-control').click();
+    check(await bea.getByText('controls playback').waitFor({ timeout: 15000 }).then(() => true, () => false), `the host's list says ${NAMES[1]} controls playback`);
+    check(await waitUntil(() => controls(1)), `${NAMES[1]}'s engine reports it may control playback`);
+    check(!(await controls(2)), `${NAMES[2]} still may not`);
+    await bea.getByTestId('toggle-control').click();
+    check(await bea.getByText('controls playback').waitFor({ state: 'detached', timeout: 15000 }).then(() => true, () => false), 'taking control back clears the label');
+    check(await waitUntil(async () => !(await controls(1))), `${NAMES[1]}'s engine reports it may not any more`);
+
+    // the queue: a guest suggests, both vote, the host removes
+    const item = (page) => page.getByTestId('queue-item').filter({ hasText: 'Night film' });
+    await pages[1].getByTestId('queue-link').fill('magnet:?xt=urn:btih:' + '1'.repeat(40));
+    await pages[1].getByTestId('queue-title').fill('Night film');
+    await pages[1].getByTestId('queue-add').click();
+    check(await item(pages[0]).getByText(`suggested by ${NAMES[1]}`).waitFor({ timeout: 15000 }).then(() => true, () => false), `${NAMES[0]} sees the video ${NAMES[1]} suggested`);
+    check(await item(pages[1]).getByTestId('queue-vote').getAttribute('aria-pressed') === 'true', `${NAMES[1]}'s own suggestion carries a vote`);
+    await item(pages[0]).getByTestId('queue-vote').click();
+    check(await item(pages[1]).getByText('Voted · 2').waitFor({ timeout: 15000 }).then(() => true, () => false), `both votes show on ${NAMES[1]}'s screen`);
+    check(await item(pages[1]).getByTestId('queue-remove').count() === 0, 'a guest has no remove button for the queue');
+    await item(pages[0]).getByTestId('queue-remove').click();
+    check(await item(pages[1]).waitFor({ state: 'detached', timeout: 15000 }).then(() => true, () => false), `the host removes it and it leaves ${NAMES[1]}'s list`);
+
+    // a reaction at a moment of the video: seen live by the others, and again by someone who comes to the page later
+    await api(daemons[0], 'POST', `/api/rooms/${room.id}/watch`, { locator: 'magnet:?xt=urn:btih:' + '2'.repeat(40), title: 'Reaction film' });
+    await waitUntil(async () => (await api(daemons[1], 'GET', `/api/rooms/${room.id}/watch`).catch(() => ({}))).title === 'Reaction film');
+    await pages[1].getByTestId('react').first().click();
+    const sees = (page) => page.getByTestId('replay').getByText('👍').first().waitFor({ timeout: 15000 }).then(() => true, () => false);
+    check(await sees(pages[0]), `${NAMES[0]} sees ${NAMES[1]}'s reaction at its moment`);
+    check(await waitUntil(async () => (await api(daemons[2], 'GET', `/api/rooms/${room.id}/watch`)).reactions?.length === 1), `${NAMES[2]}'s engine keeps it for later`);
+    await pages[2].reload();
+    check(await sees(pages[2]), `${NAMES[2]}, coming to the page afterwards, sees the reaction again at the same moment`);
 
     await pages[0].getByTestId('lock-room').click();
     check(await pages[0].waitForFunction(() => document.querySelector('[data-testid=lock-room]')?.getAttribute('aria-pressed') === 'true', null, { timeout: 10000 }).then(() => true, () => false), 'the host locks the room (the button shows it)');

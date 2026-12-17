@@ -7,15 +7,24 @@
   import MoviePanel from '../lib/components/MoviePanel.svelte';
   import { app } from '../lib/store.svelte';
   import { clock } from '../lib/fmt';
-  import type { Room } from '../lib/engine/types';
+  import type { Room, PlayerState } from '../lib/engine/types';
 
-  interface Watch { host: boolean; playing: boolean; positionMs: number; speed: number; synced: boolean; clockOffsetMs: number; policy: string; [k: string]: unknown }
+  interface Watch { host: boolean; playing: boolean; positionMs: number; speed: number; synced: boolean; clockOffsetMs: number; policy: string; canControl?: boolean; controllers?: string[]; queue?: QueueItem[]; reactions?: Reaction[]; [k: string]: unknown }
+  interface Reaction { positionMs: number; emoji: string; from: string }
+  interface QueueItem { id: number; title: string; addedBy: string; votes: number; voters: string[]; voted: boolean }
   let watch = $state<Watch | null>(null);
+  /** This person's own player: its audio and subtitle choice is theirs alone and is never sent to the room. */
+  let mine = $state<PlayerState | null>(null);
   let say = $state('');
   let name = $state('');
   let display = $state('');
   let joinLink = $state('');
   let locator = $state('');
+  /** Reactions shown for a moment as the video passes the time they were made (the live ones too). */
+  let replayed = $state<{ key: string; emoji: string; who: string; until: number }[]>([]);
+  let clockBase = { pos: 0, at: 0, playing: false, speed: 1, last: -1, shown: new Set<string>() };
+  let suggestion = $state('');
+  let suggestionTitle = $state('');
   const room = $derived(app.room);
 
   async function load() {
@@ -23,6 +32,7 @@
       const rooms = await app.client.get<Room[]>('/api/rooms');
       app.room = rooms[0] ?? null;
       if (app.room) watch = await app.client.get<Watch>(`/api/rooms/${app.room.id}/watch`).catch(() => null);
+      if (app.room && watch) mine = await app.client.get<PlayerState>('/api/player').catch(() => null);
     } catch { /* banner */ }
   }
   $effect(() => { void load(); const t = setInterval(load, 1500); return () => clearInterval(t); });
@@ -48,6 +58,40 @@
   const removeMember = (m: { nodeId: string; name: string }) => confirm(`Remove ${m.name} from the room? They will not be able to come back.`) && moderate('remove', m.nodeId);
   const react = (emoji: string) => room && app.act('React', () => app.client.post(`/api/rooms/${room.id}/react`, { emoji }));
   const cmd = (what: string, body?: unknown) => room && app.act('Watch party', async () => { await app.client.post(`/api/rooms/${room.id}/watch/${what}`, body ?? {}); await load(); });
+  const pick = (kind: 'audio' | 'subtitle', id: number) => app.act(kind === 'audio' ? 'Audio track' : 'Subtitles', async () => { mine = await app.client.post<PlayerState>(`/api/player/${kind}`, { id }); });
+  const suggest = () => room && app.act('Suggest a video', async () => { await app.client.post(`/api/rooms/${room.id}/queue`, { locator: suggestion.trim(), title: suggestionTitle.trim() || undefined }); suggestion = ''; suggestionTitle = ''; await load(); });
+  const vote = (q: QueueItem) => room && app.act('Vote', async () => { await app.client.post(`/api/rooms/${room.id}/queue/${q.id}/vote`, { on: !q.voted }); await load(); });
+  const dequeue = (q: QueueItem) => room && app.act('Remove from the queue', async () => { await app.client.del(`/api/rooms/${room.id}/queue/${q.id}`); await load(); });
+  const playNext = () => room && app.act('Play next', async () => { await app.client.post(`/api/rooms/${room.id}/queue/next`, {}); await load(); });
+  const adder = (q: QueueItem) => room?.members.find((m) => m.nodeId === q.addedBy)?.name ?? 'someone';
+  const queue = $derived([...(watch?.queue ?? [])].sort((a, b) => b.votes - a.votes || a.id - b.id));
+  const REACTIONS = ['👍', '😂', '😮', '❤️', '🔥'];
+  const reactAtMoment = (emoji: string) => room && app.act('React', async () => { await app.client.post(`/api/rooms/${room.id}/watch/react`, { emoji }); await load(); });
+  $effect(() => {
+    // the playback clock between two polls, and what it passes
+    if (watch) clockBase = { ...clockBase, pos: watch.positionMs, at: performance.now(), playing: watch.playing, speed: watch.speed };
+  });
+  $effect(() => {
+    const timer = setInterval(() => {
+      const now = performance.now();
+      const pos = clockBase.pos + (clockBase.playing ? (now - clockBase.at) * clockBase.speed : 0);
+      if (pos < clockBase.last - 1500) clockBase.shown = new Set(); // a seek back: they play again
+      // the first look starts a moment behind the video, so that what was reacted a second ago is not played again; the
+      // window also starts a little before the last look, so a reaction made at the very moment the video is at shows
+      const from = (clockBase.last < 0 ? pos - 300 : clockBase.last) - 400;
+      clockBase.last = pos;
+      for (const r of watch?.reactions ?? []) {
+        const key = `${r.positionMs}|${r.from}|${r.emoji}`;
+        if (r.positionMs > from && r.positionMs <= pos && !clockBase.shown.has(key)) {
+          clockBase.shown.add(key);
+          const who = room?.members.find((m) => m.nodeId === r.from)?.name ?? '';
+          replayed = [...replayed.filter((x) => x.until > now), { key: key + now, emoji: r.emoji, who, until: now + 3500 }].slice(-8);
+        }
+      }
+      if (replayed.length && replayed.some((x) => x.until <= now)) replayed = replayed.filter((x) => x.until > now);
+    }, 200);
+    return () => clearInterval(timer);
+  });
   const attach = () => room && app.act('Attach', async () => { await app.client.post(`/api/rooms/${room.id}/watch`, { locator: locator.trim() }); locator = ''; await load(); });
   async function copy(text: string) { try { await navigator.clipboard.writeText(text); app.toast('done', 'Invite copied'); } catch { app.toast('error', 'Copying is blocked here; select the invite and copy it by hand'); } }
   const initials = (n: string) => n.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
@@ -80,9 +124,9 @@
         {#each room.members as m (m.nodeId)}
           <div class="tile" class:behind={!m.present}>
             <div class="avatar" aria-hidden="true">{initials(m.name)}</div>
-            <div class="tile-meta"><span class="tname" title={m.name}>{m.name}{m.me ? ' (you)' : ''}</span><span class="mono muted">{m.host ? 'host' : 'guest'}</span></div>
+            <div class="tile-meta"><span class="tname" title={m.name}>{m.name}{m.me ? ' (you)' : ''}</span><span class="mono muted">{m.host ? 'host' : 'guest'}{watch?.controllers?.includes(m.nodeId) ? ' · controls playback' : ''}</span></div>
             <Chip tone={m.present ? 'ok' : 'warn'}>{m.present ? 'here' : 'away'}</Chip>
-            {#if room.host && !m.me}<div class="row"><button class="btn" data-testid="ask-mute" disabled={!m.present} onclick={() => moderate('mute', m.nodeId)}>Ask to mute</button><button class="btn" data-testid="remove-member" onclick={() => removeMember(m)}>Remove</button></div>{/if}
+            {#if room.host && !m.me}<div class="row"><button class="btn" data-testid="toggle-control" aria-pressed={!!watch?.controllers?.includes(m.nodeId)} disabled={!m.present} onclick={() => moderate(watch?.controllers?.includes(m.nodeId) ? 'revoke-control' : 'allow-control', m.nodeId)}>{watch?.controllers?.includes(m.nodeId) ? 'Take back control' : 'Let them control'}</button><button class="btn" data-testid="ask-mute" disabled={!m.present} onclick={() => moderate('mute', m.nodeId)}>Ask to mute</button><button class="btn" data-testid="remove-member" onclick={() => removeMember(m)}>Remove</button></div>{/if}
           </div>
         {/each}
       </div>
@@ -92,14 +136,43 @@
         {#if watch}
           <div class="row spread wrap"><span class="tname grow">{String(watch.title ?? watch.file ?? 'Attached video')}</span><span class="mono">{clock(watch.positionMs)}</span></div>
           <div class="row wrap">
+            {#if !watch.canControl}<span class="muted" data-testid="no-control">The host controls play and pause. They can let you.</span>{:else}
             {#if watch.playing}<button class="btn" onclick={() => cmd('pause')}><Icon name="pause" size={14} /> Pause for everyone</button>{:else}<button class="btn" onclick={() => cmd('play')}><Icon name="play" size={14} /> Play for everyone</button>{/if}
-            <button class="btn" onclick={() => cmd('seek', { positionMs: watch?.positionMs ?? 0 })}>Resync everyone</button>
+            <button class="btn" onclick={() => cmd('seek', { positionMs: watch?.positionMs ?? 0 })}>Resync everyone</button>{/if}
             <Chip>{watch.speed}×</Chip><Chip>{watch.policy.toLowerCase()} controls</Chip>
+          </div>
+          <div class="row wrap" data-testid="reactions">
+            {#each REACTIONS as e}<button class="chip-btn" data-testid="react" aria-label={`React with ${e}`} onclick={() => reactAtMoment(e)}>{e}</button>{/each}
+            <span class="replay" style="display:inline-flex;gap:4px;min-height:1.6em;font-size:1.4rem" data-testid="replay" aria-live="polite">{#each replayed as x (x.key)}<span class="replayed" title={x.who}>{x.emoji}</span>{/each}</span>
+          </div>
+          <div class="row wrap" data-testid="own-tracks">
+            <label class="row" for="own-audio">Your audio</label>
+            <select id="own-audio" class="input" data-testid="own-audio" onchange={(e) => pick('audio', Number(e.currentTarget.value))} disabled={!mine?.audioTracks?.length}>
+              {#each mine?.audioTracks ?? [] as t}<option value={t.id} selected={t.selected}>{t.label}</option>{:else}<option>none yet</option>{/each}</select>
+            <label class="row" for="own-subs">Your subtitles</label>
+            <select id="own-subs" class="input" data-testid="own-subs" onchange={(e) => pick('subtitle', Number(e.currentTarget.value))} disabled={!mine?.subtitleTracks?.length}>
+              <option value="-1">Off</option>{#each mine?.subtitleTracks ?? [] as t}<option value={t.id} selected={t.selected}>{t.label}</option>{/each}</select>
+            <span class="muted">only for you; everyone stays in sync</span>
           </div>
         {:else if room.host}
           <div class="field-row"><label for="loc">Video link</label><input id="loc" class="input" bind:value={locator} placeholder="a magnet link, a share link or a torrent hash" /></div>
           <button class="btn primary" disabled={!locator.trim()} onclick={attach}>Attach to the room</button>
         {:else}<p class="muted" style="margin:0">The host has not chosen a video yet.</p>{/if}
+      </Panel>
+      <Panel title="Up next">
+        <ul class="queue" data-testid="queue" style="list-style:none;margin:0;padding:0;display:grid;gap:6px">
+          {#each queue as q (q.id)}
+            <li class="row spread wrap" data-testid="queue-item">
+              <span class="tname grow" title={q.title}>{q.title} <span class="muted">· suggested by {adder(q)}</span></span>
+              <button class="btn" data-testid="queue-vote" aria-pressed={q.voted} onclick={() => vote(q)}>{q.voted ? 'Voted' : 'Vote'} · {q.votes}</button>
+              {#if room.host}<button class="btn" data-testid="queue-remove" aria-label={`Remove ${q.title} from the queue`} onclick={() => dequeue(q)}>Remove</button>{/if}
+            </li>
+          {:else}<li class="muted">Nothing is queued. Suggest a video below; the most voted plays next.</li>{/each}
+        </ul>
+        {#if room.host && queue.length}<button class="btn primary" data-testid="queue-next" onclick={playNext}>Play the top one now</button>{/if}
+        <div class="field-row"><label for="sg">Suggest a video</label><input id="sg" class="input" data-testid="queue-link" bind:value={suggestion} placeholder="a magnet link, a share link or a torrent hash" /></div>
+        <div class="field-row"><label for="sgt">Its name</label><input id="sgt" class="input" data-testid="queue-title" bind:value={suggestionTitle} placeholder="optional, shown in the list" /></div>
+        <button class="btn" data-testid="queue-add" disabled={!suggestion.trim()} onclick={suggest}>Add to the queue</button>
       </Panel>
     </div>
     <div class="stack">

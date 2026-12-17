@@ -64,6 +64,6 @@ class CliGetTest {
 
     @Test
     void theHelpTextListsTheCommand() {
-        assertThat(cli.usage()).contains("get <link>");
+        assertThat(Cli.usage()).contains("get <link>");
     }
 }

@@ -7,7 +7,6 @@ import static org.mockito.Mockito.never;
 
 import com.example.jtorrent.core.PeerScoring;
 import com.example.jtorrent.peer.PeerConnection;
-import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.AfterEach;

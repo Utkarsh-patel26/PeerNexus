@@ -30,3 +30,6 @@ The Parts were planned as separate stacked branches (`-s`, `-l`, `-r`, `-i`, `-u
 
 Known on #16 alone (fixed in #17): the "Native (linux)" size check, because the Linux baseline is updated in #17; the UI
 "Performance budget" step, whose limit on the CI runner is set in #17.
+
+## Run 2 (2026-12-17 10:11 IST)
+PR #16 and #17 are still open, so `feat/next-3` is branched from `feat/next-s` (tip 442cbea). Merge order is unchanged: #16, then #17, then the PR for `feat/next-3`.

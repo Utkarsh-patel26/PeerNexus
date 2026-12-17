@@ -138,11 +138,12 @@ public final class RelayClient implements AutoCloseable {
   public static RelayClient connect(RelayEndpoint relay, NodeIdentity identity, Incoming incoming,
       javax.net.ssl.SSLContext tls) throws IOException {
     if (!relay.isWebSocket()) {
-      return connect(new InetSocketAddress(relay.host(), relay.port()), identity, incoming);
+      return over(com.example.jtorrent.net.HappyEyeballs.connect(relay.host(), relay.port(), CONNECT_TIMEOUT_MILLIS),
+          identity, incoming);
     }
-    Socket socket = new Socket();
+    // a name with IPv6 and IPv4 addresses: the IPv4 one is tried beside a silent IPv6 one after a moment (RFC 8305)
+    Socket socket = com.example.jtorrent.net.HappyEyeballs.connect(relay.host(), relay.port(), CONNECT_TIMEOUT_MILLIS);
     try {
-      socket.connect(new InetSocketAddress(relay.host(), relay.port()), CONNECT_TIMEOUT_MILLIS);
       socket.setSoTimeout(HANDSHAKE_TIMEOUT_MILLIS);
       Socket carrier = socket;
       if (relay.scheme().equals("wss")) {

@@ -24,6 +24,12 @@ public class RequestScheduler {
     // guarded by reservationLock: every piece that was chosen once (so it is left out of the next choice) and, of
     // those, the ones whose blocks are all requested
     private final java.util.BitSet excluded = new java.util.BitSet();
+    // Whole-piece affinity (guarded by reservationLock): a peer goes on with the piece it is on, and a peer with no piece of
+    // its own starts one rather than take blocks out of another peer's, so a piece comes from one source (it is checked
+    // as soon as its last block is in, and a bad piece has one peer to blame). Switched off by PEERNEXUS_PIECE_AFFINITY=off.
+    private volatile boolean affinity = !"off".equalsIgnoreCase(System.getenv("PEERNEXUS_PIECE_AFFINITY"));
+    private final java.util.Map<Integer, InetSocketAddress> pieceOwner = new java.util.HashMap<>();
+    private final java.util.Map<InetSocketAddress, Integer> ownedPiece = new java.util.HashMap<>();
     private final java.util.BitSet fullyRequested = new java.util.BitSet();
     private final java.util.concurrent.ConcurrentLinkedQueue<Integer> released =
             new java.util.concurrent.ConcurrentLinkedQueue<>();
@@ -92,6 +98,15 @@ public class RequestScheduler {
         this.pendingWrite = pendingWrite;
     }
 
+    /** Switch whole-piece affinity on or off (for the measurement in the tests). */
+    void useAffinity(boolean on) {
+        synchronized (reservationLock) {
+            affinity = on;
+            pieceOwner.clear();
+            ownedPiece.clear();
+        }
+    }
+
     /** Requests to keep outstanding to a peer: what it can carry, or the configured number without measurements. */
     private int queueSizeFor(InetSocketAddress peer) {
         return windows != null ? windows.sizeFor(peer) : Math.max(1, requestQueueSize.getAsInt());
@@ -126,6 +141,9 @@ public class RequestScheduler {
      * @param peer the peer
      */
     public void peerGone(InetSocketAddress peer) {
+        synchronized (reservationLock) {
+            disown(peer);
+        }
         if (windows != null) {
             windows.forget(peer);
         }
@@ -353,24 +371,25 @@ public class RequestScheduler {
                 return block;
             }
         }
+        // the peer goes on with the piece it is on
+        Integer mine = affinity ? ownedPiece.get(peerAddress) : null;
+        if (mine != null) {
+            if (peerBitfield.get(mine) && pieceManager.isWanted(mine)) {
+                BlockInfo block = firstUnrequestedBlock(mine);
+                if (block != null) {
+                    return block;
+                }
+            }
+            disown(peerAddress);
+        }
         // Strict priority: finish a piece that was started before starting another, so pieces complete (and can be
         // verified, shared and streamed) instead of every request opening a new piece. Only pieces that still have a
         // block nobody was asked for are looked at: one whose blocks are all requested leaves this set until a request
         // for it is dropped, so the cost of a choice does not grow with the number of pieces in flight.
-        for (Integer started : startedPieces) {
-            if (!peerBitfield.get(started) || !pieceManager.isWanted(started)) {
-                continue;
-            }
-            BlockInfo block = firstUnrequestedBlock(started);
-            if (block != null) {
-                return block;
-            }
-            startedPieces.remove(started);
-            if (pieceManager.getPieceState(started) == com.example.jtorrent.storage.PieceState.COMPLETE) {
-                excluded.clear(started);
-            } else {
-                fullyRequested.set(started);
-            }
+        // With affinity, a piece that another peer is on is left to it in the first pass and shared in the second one, below.
+        BlockInfo taken = firstBlockOfStartedPiece(peerBitfield, peerAddress, !affinity);
+        if (taken != null) {
+            return taken;
         }
         PieceSelectionStrategy strategy = pieceManager.getRecommendedStrategy();
         // The strategy may pick a piece whose blocks were all asked for already (a random pick, or a piece another
@@ -379,18 +398,70 @@ public class RequestScheduler {
         for (int attempt = 0; attempt < MAX_PIECE_PICKS; attempt++) {
             int pieceIndex = pieceManager.selectPiece(peerBitfield, strategy, excluded);
             if (pieceIndex < 0) {
-                logger.debug("[ISSUE_REQUEST] No suitable piece for peer %s (strategy: %s)", peerAddress, strategy);
-                return null;
+                logger.debug("[ISSUE_REQUEST] No new piece for peer %s (strategy: %s)", peerAddress, strategy);
+                break; // no new piece to start: the pieces other peers are on are shared below
             }
             BlockInfo block = firstUnrequestedBlock(pieceIndex);
             excluded.set(pieceIndex);
             if (block != null) {
                 startedPieces.add(pieceIndex);
+                own(peerAddress, pieceIndex);
                 return block;
             }
             fullyRequested.set(pieceIndex);
         }
+        // nothing new to start: help with a piece another peer is on rather than leave this peer idle
+        return affinity ? firstBlockOfStartedPiece(peerBitfield, peerAddress, true) : null;
+    }
+
+    /** The first block nobody was asked for of a started piece this peer has; with {@code shared}, of any peer's piece too. */
+    private BlockInfo firstBlockOfStartedPiece(java.util.BitSet peerBitfield, InetSocketAddress peerAddress, boolean shared) {
+        for (Integer started : startedPieces) {
+            if (!peerBitfield.get(started) || !pieceManager.isWanted(started)) {
+                continue;
+            }
+            if (!shared && pieceOwner.containsKey(started)) {
+                continue;
+            }
+            BlockInfo block = firstUnrequestedBlock(started);
+            if (block != null) {
+                if (affinity && !pieceOwner.containsKey(started)) {
+                    own(peerAddress, started);
+                }
+                return block;
+            }
+            startedPieces.remove(started);
+            disownPiece(started);
+            if (pieceManager.getPieceState(started) == com.example.jtorrent.storage.PieceState.COMPLETE) {
+                excluded.clear(started);
+            } else {
+                fullyRequested.set(started);
+            }
+        }
         return null;
+    }
+
+    private void own(InetSocketAddress peer, int piece) {
+        if (!affinity) {
+            return;
+        }
+        disown(peer);
+        pieceOwner.put(piece, peer);
+        ownedPiece.put(peer, piece);
+    }
+
+    private void disown(InetSocketAddress peer) {
+        Integer piece = ownedPiece.remove(peer);
+        if (piece != null) {
+            pieceOwner.remove(piece, peer);
+        }
+    }
+
+    private void disownPiece(int piece) {
+        InetSocketAddress peer = pieceOwner.remove(piece);
+        if (peer != null) {
+            ownedPiece.remove(peer, piece);
+        }
     }
 
     /**
@@ -403,6 +474,7 @@ public class RequestScheduler {
             excluded.clear(pieceIndex);
             fullyRequested.clear(pieceIndex);
             startedPieces.remove(pieceIndex);
+            disownPiece(pieceIndex);
         }
     }
 
@@ -412,6 +484,8 @@ public class RequestScheduler {
             excluded.clear();
             fullyRequested.clear();
             startedPieces.clear();
+            pieceOwner.clear();
+            ownedPiece.clear();
         }
         endgame.reset();
     }

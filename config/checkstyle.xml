@@ -1,0 +1,34 @@
+<?xml version="1.0"?>
+<!DOCTYPE module PUBLIC "-//Checkstyle//DTD Checkstyle Configuration 1.3//EN" "https://checkstyle.org/dtds/configuration_1_3.dtd">
+<!--
+  The checks this project holds itself to. They are the ones that find mistakes (an unused import, an if without braces, a
+  catch that swallows an error without saying why, == on strings, a switch that falls through), not the ones about
+  looks. The Google style the build used before also counted indentation and line length: 10 000 warnings about a
+  code base that is written in two indentations, which hid everything else and which nobody read. A formatter is the
+  tool for that, not a build gate. A violation of these fails the build.
+-->
+<module name="Checker">
+  <property name="severity" value="error"/>
+  <property name="fileExtensions" value="java"/>
+  <module name="TreeWalker">
+    <module name="UnusedImports"/>
+    <module name="RedundantImport"/>
+    <module name="NeedBraces"/>
+    <module name="EmptyCatchBlock">
+      <property name="exceptionVariableName" value="expected|ignored|ignore"/>
+      <property name="commentFormat" value="\S"/>
+    </module>
+    <module name="EqualsHashCode"/>
+    <module name="StringLiteralEquality"/>
+    <module name="FallThrough"/>
+    <module name="SimplifyBooleanExpression"/>
+    <module name="SimplifyBooleanReturn"/>
+    <module name="ModifierOrder"/>
+    <module name="RedundantModifier"/>
+    <module name="UpperEll"/>
+    <module name="ArrayTypeStyle"/>
+    <module name="MissingOverride"/>
+    <module name="PackageDeclaration"/>
+    <module name="OneTopLevelClass"/>
+  </module>
+</module>

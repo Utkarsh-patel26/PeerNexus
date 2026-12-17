@@ -55,15 +55,6 @@ public final class Timeline {
   }
 
   /**
-   * Whether anything is being recorded (callers skip building details when it is not).
-   *
-   * @return true while recording
-   */
-  public boolean isEnabled() {
-    return enabled;
-  }
-
-  /**
    * Record that something happened now.
    *
    * @param kind a short name such as {@code tracker-reply} or {@code connect-ok}

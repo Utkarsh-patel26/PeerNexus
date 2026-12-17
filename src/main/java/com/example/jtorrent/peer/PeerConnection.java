@@ -115,15 +115,6 @@ public class PeerConnection implements AutoCloseable {
   }
 
   /**
-   * Remove a message listener.
-   *
-   * @param listener the listener
-   */
-  public void removeListener(MessageListener listener) {
-    listeners.remove(listener);
-  }
-
-  /**
    * Connect to a remote peer.
    *
    * @param address the peer address
@@ -677,10 +668,10 @@ public class PeerConnection implements AutoCloseable {
 
       // Read the type and the payload in one call (a relayed stream is slow per call) into the array the message will
       // sit in: the block is not copied again
-      byte[] frame = new byte[length];
+      byte[] frame = Message.newFrame(length);
       readFullyWithBandwidth(frame, 0, length);
 
-      Message message = Message.ofFrame(frame);
+      Message message = Message.ofPooledFrame(frame);
 
       // Update state based on message type
       switch (message.type()) {
@@ -924,15 +915,6 @@ public class PeerConnection implements AutoCloseable {
   }
 
   /**
-   * Get the total number of pieces in the torrent.
-   *
-   * @return total pieces count
-   */
-  public int getTotalPieces() {
-    return totalPieces;
-  }
-
-  /**
    * Update peer bitfield after receiving a HAVE message.
    *
    * @param pieceIndex  the piece index the peer now has
@@ -962,15 +944,6 @@ public class PeerConnection implements AutoCloseable {
   }
 
   /**
-   * Get the socket ID used for bandwidth tracking.
-   * 
-   * @return socket ID or null
-   */
-  public String getSocketId() {
-    return socketId;
-  }
-
-  /**
    * Get the remote address of the connected peer.
    * 
    * @return the remote socket address, or null if not connected
@@ -983,39 +956,12 @@ public class PeerConnection implements AutoCloseable {
   }
 
   /**
-   * Send a choke message to the peer.
-   * 
-   * @throws IOException if sending fails
-   */
-  public void sendChoke() throws IOException {
-    send(new Message(Message.CHOKE));
-  }
-
-  /**
-   * Send an unchoke message to the peer.
-   * 
-   * @throws IOException if sending fails
-   */
-  public void sendUnchoke() throws IOException {
-    send(new Message(Message.UNCHOKE));
-  }
-
-  /**
    * Send an interested message to the peer.
    * 
    * @throws IOException if sending fails
    */
   public void sendInterested() throws IOException {
     send(new Message(Message.INTERESTED));
-  }
-
-  /**
-   * Send a not interested message to the peer.
-   * 
-   * @throws IOException if sending fails
-   */
-  public void sendNotInterested() throws IOException {
-    send(new Message(Message.NOT_INTERESTED));
   }
 
   /**

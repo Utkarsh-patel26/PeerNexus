@@ -105,13 +105,13 @@ class ShareConnectivityIntegrationTest {
     private PunchService service(NatNetwork.Node node, UdpPort port, InetSocketAddress relayUdp) {
         CandidateGatherer gatherer = new CandidateGatherer(() -> List.of(), () -> PORT,
                 () -> Reflexive.discover(port, relayUdp, Duration.ofSeconds(3)), Optional::empty);
-        List<Candidate>[] cached = new List[1];
+        java.util.concurrent.atomic.AtomicReference<List<Candidate>> cached = new java.util.concurrent.atomic.AtomicReference<>();
         PunchService service = new PunchService(() -> port, () -> 0, () -> {
             synchronized (cached) {
-                if (cached[0] == null) {
-                    cached[0] = gatherer.gather();
+                if (cached.get() == null) {
+                    cached.set(gatherer.gather());
                 }
-                return cached[0];
+                return cached.get();
             }
         }, System::nanoTime, new Random(5), Duration.ofSeconds(8), node.dialer());
         port.utp().onAccept(service::offerInbound);

@@ -3,6 +3,7 @@ package com.example.jtorrent.watchparty;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.PushbackInputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -50,6 +51,9 @@ public final class MovieService implements AutoCloseable {
   private final Supplier<List<Path>> allowedRoots;
   private final Supplier<List<String>> ffmpegCommand;
   private final LongSupplier clock;
+  private final List<List<String>> encoders;
+  /** The encoder that last produced output; tried first next time, so a machine with no graphics card does not retry NVENC for every movie. */
+  private final AtomicReference<List<String>> workingEncoder = new AtomicReference<>();
   private final Map<String, Shared> byToken = new ConcurrentHashMap<>();
   private final Map<String, String> tokenOfRoom = new ConcurrentHashMap<>();
   private final Map<String, String> subtitleOf = new ConcurrentHashMap<>();
@@ -75,9 +79,23 @@ public final class MovieService implements AutoCloseable {
    * @param clock the time in milliseconds since 1970
    */
   public MovieService(Supplier<List<Path>> allowedRoots, Supplier<List<String>> ffmpegCommand, LongSupplier clock) {
+    this(allowedRoots, ffmpegCommand, clock, FfmpegEncoders.forSystem(System.getProperty("os.name", "")));
+  }
+
+  /**
+   * Create the service with its own clock and its own list of encoders (for tests).
+   *
+   * @param allowedRoots the folders a shared video may be in
+   * @param ffmpegCommand the command that starts FFmpeg, or null when there is none
+   * @param clock the time in milliseconds since 1970
+   * @param encoders the video encoders to try, best first (the arguments that choose each)
+   */
+  public MovieService(Supplier<List<Path>> allowedRoots, Supplier<List<String>> ffmpegCommand, LongSupplier clock,
+      List<List<String>> encoders) {
     this.allowedRoots = allowedRoots;
     this.ffmpegCommand = ffmpegCommand;
     this.clock = clock;
+    this.encoders = List.copyOf(encoders);
   }
 
   /**
@@ -247,11 +265,32 @@ public final class MovieService implements AutoCloseable {
       throw new IOException("FFmpeg is not installed, so this video cannot be made playable in the browser. Install "
           + "FFmpeg or put ffmpeg next to the program, or choose an MP4 or WebM file.");
     }
+    List<List<String>> order = new ArrayList<>(encoders);
+    List<String> known = workingEncoder.get();
+    if (known != null && order.remove(known)) {
+      order.add(0, known);
+    }
+    for (List<String> encoder : order) {
+      PushbackInputStream attempt = start(base, shared, startSeconds, encoder);
+      int first = attempt.read();
+      if (first >= 0) {
+        attempt.unread(first);
+        workingEncoder.set(encoder);
+        return attempt;
+      }
+      attempt.close(); // it ended with nothing: this encoder does not work here (no such encoder, no graphics card); try the next
+    }
+    return InputStream.nullInputStream();
+  }
+
+  private PushbackInputStream start(List<String> base, Shared shared, double startSeconds, List<String> encoder)
+      throws IOException {
     List<String> command = new ArrayList<>(base);
     command.addAll(List.of("-hide_banner", "-loglevel", "error", "-nostdin", "-ss",
         String.valueOf(Math.max(0, startSeconds)), "-i", shared.file().toString(), "-map", "0:v:0", "-map", "0:a:0?",
-        "-vf", "scale=-2:'min(1080,ih)'", "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency",
-        "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-ac", "2", "-f", "mp4", "-movflags",
+        "-vf", "scale=-2:'min(1080,ih)'"));
+    command.addAll(encoder);
+    command.addAll(List.of("-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-ac", "2", "-f", "mp4", "-movflags",
         "frag_keyframe+empty_moov+default_base_moof", "pipe:1"));
     Process process = new ProcessBuilder(command).redirectInput(ProcessBuilder.Redirect.from(nullFile())).start();
     running.add(process);
@@ -274,13 +313,13 @@ public final class MovieService implements AutoCloseable {
         running.remove(process);
       }
     });
-    return new FilterInputStream(process.getInputStream()) {
+    return new PushbackInputStream(new FilterInputStream(process.getInputStream()) {
       @Override
       public void close() throws IOException {
         process.destroy();
         super.close();
       }
-    };
+    }, 1);
   }
 
   private static java.io.File nullFile() {

@@ -107,6 +107,10 @@ public final class WatchParty implements AutoCloseable {
 
   private static final Logger LOG = Logger.getLogger("watchparty");
   private static final long PAUSED_TOLERANCE_MILLIS = 100;
+  /** After a video from the queue starts, the next is not taken for this long, whatever the player still says. */
+  private static final long ADVANCE_PAUSE_MILLIS = 5_000;
+  /** A member's reactions are taken at most this often. */
+  private static final long REACTION_GAP_MILLIS = 150;
   private static final int SYNC_BURST = 5;
   private static final long SYNC_BURST_GAP_MILLIS = 80;
 
@@ -119,7 +123,15 @@ public final class WatchParty implements AutoCloseable {
   private final List<Runnable> cancels = new ArrayList<>();
   private final Set<String> buffering = new HashSet<>();
   /** The members (node ids in hex) the host let control playback; the host's memory only, like the lock of a room. */
-  private final Set<String> controllers = new HashSet<>();
+  private final Set<String> controllers = java.util.concurrent.ConcurrentHashMap.newKeySet();
+  /** The host's queue of suggested videos (touched on the scheduler's thread only). */
+  private final WatchQueue queue = new WatchQueue();
+  /** What everybody sees of the queue: the host's own lines, or the last ones the host sent. */
+  private volatile List<PartyMessages.QueueLine> queueShown = List.of();
+  private long lastAdvanceMillis = Long.MIN_VALUE;
+  /** Reactions at moments of videos, for the room's lifetime (what every member keeps; the host's copy is the master). */
+  private final TimedReactions reactions = new TimedReactions();
+  private final java.util.Map<String, Long> lastReactionAt = new java.util.HashMap<>();
 
   // touched on the scheduler's thread only
   private final List<Timeline> timelines = new ArrayList<>(List.of(Timeline.initial()));
@@ -256,6 +268,221 @@ public final class WatchParty implements AutoCloseable {
         channel.toMember(nodeId, PartyMessages.GRANT, PartyMessages.grant(allowed));
       }
     });
+  }
+
+  /**
+   * Suggest a video for the queue. The host's own suggestion goes in at once; a member's goes to the host.
+   *
+   * @param locator a link, magnet or hash
+   * @param fileIndex which file of it
+   * @param title what to show
+   * @throws RoomException if the locator is empty or too long
+   */
+  public void queueAdd(String locator, int fileIndex, String title) {
+    String clean = locator == null ? "" : locator.strip();
+    if (clean.isEmpty() || clean.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > PartyMessages.MAX_LOCATOR_BYTES
+        || fileIndex < 0) {
+      throw new RoomException("Give a link, magnet or hash of a video (at most " + PartyMessages.MAX_LOCATOR_BYTES + " bytes)");
+    }
+    Source suggested = new Source(clean, fileIndex, shortTitle(title, clean));
+    if (!channel.isHost()) {
+      channel.toHost(PartyMessages.QUEUE_ADD, PartyMessages.source(suggested));
+      return;
+    }
+    post(() -> addToQueue(suggested, channel.myNodeId()));
+  }
+
+  /**
+   * React at the moment of the video the room is at now; everyone who watches this video in this room later sees the
+   * reaction at the same moment.
+   *
+   * @param emoji what to send (an emoji, at most {@value PartyMessages#MAX_EMOJI_BYTES} bytes)
+   * @throws RoomException if nothing is attached or the emoji is empty or too long
+   */
+  public void react(String emoji) {
+    String clean = emoji == null ? "" : emoji.strip();
+    int bytes = clean.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+    if (clean.isEmpty() || bytes > PartyMessages.MAX_EMOJI_BYTES) {
+      throw new RoomException("A reaction is one emoji (at most " + PartyMessages.MAX_EMOJI_BYTES + " bytes)");
+    }
+    if (source == null) {
+      throw new RoomException("Nothing is attached to the room yet");
+    }
+    long position = Math.max(0, expectedPositionMillis());
+    if (!channel.isHost()) {
+      channel.toHost(PartyMessages.REACT, PartyMessages.react(position, clean));
+      return;
+    }
+    post(() -> addReaction(new TimedReactions.Reaction(position, clean, channel.myNodeId())));
+  }
+
+  private String videoKey() {
+    Source current = source;
+    return current == null ? null : current.locator() + "#" + current.fileIndex();
+  }
+
+  /** The host keeps a reaction (a member's, rate limited) and tells everybody. */
+  private void addReaction(TimedReactions.Reaction reaction) {
+    String video = videoKey();
+    if (video == null) {
+      return;
+    }
+    String who = HexFormat.of().formatHex(reaction.from());
+    long now = clock.nowMillis();
+    Long last = lastReactionAt.get(who);
+    if (last != null && now - last < REACTION_GAP_MILLIS) {
+      return; // somebody holding a key down must not fill the room's memory
+    }
+    lastReactionAt.put(who, now);
+    synchronized (reactions) {
+      reactions.add(video, reaction);
+    }
+    changed("reaction", java.util.Map.of("emoji", reaction.emoji(), "positionMs", reaction.positionMillis()));
+    channel.toAll(PartyMessages.REACTED, PartyMessages.reacted(video, List.of(reaction)));
+  }
+
+  /** @return the reactions to the video now attached, earliest moment first: position, emoji and sender */
+  public List<java.util.Map<String, Object>> reactionView() {
+    String video = videoKey();
+    List<java.util.Map<String, Object>> view = new ArrayList<>();
+    if (video == null) {
+      return view;
+    }
+    for (TimedReactions.Reaction reaction : reactionsSnapshot(video)) {
+      java.util.Map<String, Object> entry = new java.util.LinkedHashMap<>();
+      entry.put("positionMs", reaction.positionMillis());
+      entry.put("emoji", reaction.emoji());
+      entry.put("from", com.example.jtorrent.util.Base32.encode(reaction.from()));
+      view.add(entry);
+    }
+    return view;
+  }
+
+  private List<TimedReactions.Reaction> reactionsSnapshot(String video) {
+    synchronized (reactions) {
+      return reactions.of(video);
+    }
+  }
+
+  /**
+   * Vote for a queued video, or take the vote back.
+   *
+   * @param id the item's number
+   * @param on whether this node wants it
+   */
+  public void queueVote(long id, boolean on) {
+    if (!channel.isHost()) {
+      channel.toHost(PartyMessages.QUEUE_VOTE, PartyMessages.vote(id, on));
+      return;
+    }
+    post(() -> {
+      if (queue.vote(id, channel.myNodeId(), on)) {
+        publishQueue();
+      }
+    });
+  }
+
+  /**
+   * Take a video out of the queue (host only).
+   *
+   * @param id the item's number
+   * @throws RoomException if this node is not the host
+   */
+  public void queueRemove(long id) {
+    requireHost();
+    post(() -> {
+      if (queue.remove(id)) {
+        publishQueue();
+      }
+    });
+  }
+
+  /**
+   * Play the top voted video of the queue now (host only): it is attached to the room and leaves the queue.
+   *
+   * @return whether there was one
+   * @throws RoomException if this node is not the host
+   */
+  public boolean playNext() {
+    requireHost();
+    if (queueShown.isEmpty()) {
+      return false;
+    }
+    post(this::advance);
+    return true;
+  }
+
+  /** @return the queue as a client shows it: id, title, who suggested it, who voted, and whether this node voted */
+  public List<java.util.Map<String, Object>> queueView() {
+    String me = HexFormat.of().formatHex(channel.myNodeId());
+    List<java.util.Map<String, Object>> view = new ArrayList<>();
+    for (PartyMessages.QueueLine line : queueShown) {
+      java.util.Map<String, Object> entry = new java.util.LinkedHashMap<>();
+      entry.put("id", line.id());
+      entry.put("title", line.title());
+      entry.put("addedBy", com.example.jtorrent.util.Base32.encode(line.addedBy()));
+      entry.put("votes", line.voters().size());
+      entry.put("voters", line.voters().stream().map(com.example.jtorrent.util.Base32::encode).toList());
+      entry.put("voted", line.voters().stream().anyMatch(v -> HexFormat.of().formatHex(v).equals(me)));
+      view.add(entry);
+    }
+    return view;
+  }
+
+  private static String shortTitle(String title, String locator) {
+    String text = title == null || title.isBlank() ? locator : title.strip();
+    byte[] bytes = text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    if (bytes.length <= PartyMessages.MAX_TITLE_BYTES) {
+      return text;
+    }
+    return new String(bytes, 0, PartyMessages.MAX_TITLE_BYTES - 3, java.nio.charset.StandardCharsets.UTF_8) + "...";
+  }
+
+  private void addToQueue(Source suggested, byte[] by) {
+    try {
+      queue.add(suggested, by);
+      publishQueue();
+    } catch (IllegalStateException e) {
+      LOG.debug("A queue suggestion was refused: %s", e.getMessage());
+    }
+  }
+
+  /** The host tells everybody what the queue holds now. */
+  private void publishQueue() {
+    List<PartyMessages.QueueLine> lines = new ArrayList<>();
+    for (WatchQueue.Item item : queue.items()) {
+      List<byte[]> voters = new ArrayList<>();
+      for (String voter : item.voters()) {
+        voters.add(HexFormat.of().parseHex(voter));
+      }
+      lines.add(new PartyMessages.QueueLine(item.id(), item.source().title(), HexFormat.of().parseHex(item.addedBy()), voters));
+    }
+    queueShown = lines;
+    changed("queue", java.util.Map.of("count", lines.size()));
+    channel.toAll(PartyMessages.QUEUE_STATE, PartyMessages.queue(lines));
+  }
+
+  /** On the scheduler's thread: attach the top voted video and take it out of the queue. */
+  private boolean advance() {
+    java.util.Optional<WatchQueue.Item> next = queue.top();
+    if (next.isEmpty()) {
+      return false;
+    }
+    queue.remove(next.get().id());
+    publishQueue();
+    Source attached = next.get().source();
+    source = attached;
+    autoPaused = false;
+    lastAdvanceMillis = clock.nowMillis();
+    changed("source", java.util.Map.of("title", attached.title(), "file", attached.fileIndex()));
+    channel.toAll(PartyMessages.SOURCE, PartyMessages.source(attached));
+    open(attached);
+    return true;
+  }
+
+  /** @return the members the host allowed to control playback, as the text form of their node ids (empty on a guest) */
+  public List<String> controllerIds() {
+    return controllers.stream().map(hex -> com.example.jtorrent.util.Base32.encode(HexFormat.of().parseHex(hex))).sorted().toList();
   }
 
   /** @return whether this node may play, pause, seek and change the speed: the host, or a member the host allowed */
@@ -474,6 +701,42 @@ public final class WatchParty implements AutoCloseable {
           setBuffering(HexFormat.of().formatHex(sender), waiting);
         }
       }
+      case PartyMessages.QUEUE_ADD -> {
+        Source suggested = PartyMessages.readSource(body);
+        if (channel.isHost() && direct && suggested != null) {
+          addToQueue(suggested, sender);
+        }
+      }
+      case PartyMessages.QUEUE_VOTE -> {
+        long[] vote = PartyMessages.readVote(body);
+        if (channel.isHost() && direct && vote != null && queue.vote(vote[0], sender, vote[1] != 0)) {
+          publishQueue();
+        }
+      }
+      case PartyMessages.QUEUE_STATE -> {
+        List<PartyMessages.QueueLine> lines = PartyMessages.readQueue(body);
+        if (!channel.isHost() && fromHost && lines != null) {
+          queueShown = lines;
+          changed("queue", java.util.Map.of("count", lines.size()));
+        }
+      }
+      case PartyMessages.REACT -> {
+        TimedReactions.Reaction reaction = PartyMessages.readReact(body);
+        if (channel.isHost() && direct && reaction != null) {
+          addReaction(new TimedReactions.Reaction(reaction.positionMillis(), reaction.emoji(), sender));
+        }
+      }
+      case PartyMessages.REACTED -> {
+        PartyMessages.Reacted batch = PartyMessages.readReacted(body);
+        if (!channel.isHost() && fromHost && batch != null) {
+          for (TimedReactions.Reaction reaction : batch.reactions()) {
+            synchronized (reactions) {
+              reactions.add(batch.video(), reaction);
+            }
+          }
+          changed("reaction", java.util.Map.of("count", batch.reactions().size()));
+        }
+      }
       case PartyMessages.GRANT -> {
         Boolean allowed = PartyMessages.readGrant(body);
         if (!channel.isHost() && fromHost && direct && allowed != null && allowed != mayControl) {
@@ -516,6 +779,16 @@ public final class WatchParty implements AutoCloseable {
     if (source != null) {
       channel.toMember(nodeId, PartyMessages.SOURCE, PartyMessages.source(source));
     }
+    String video = videoKey();
+    if (video != null) {
+      List<TimedReactions.Reaction> earlier = reactionsSnapshot(video);
+      if (!earlier.isEmpty()) {
+        channel.toMember(nodeId, PartyMessages.REACTED, PartyMessages.reacted(video, earlier));
+      }
+    }
+    if (!queue.isEmpty()) {
+      channel.toMember(nodeId, PartyMessages.QUEUE_STATE, PartyMessages.queue(queueShown));
+    }
     channel.toMember(nodeId, PartyMessages.TIMELINE, PartyMessages.state(newest(), policy));
   }
 
@@ -527,6 +800,11 @@ public final class WatchParty implements AutoCloseable {
     wasSynced = false;
     buffering.clear();
     controllers.clear(); // the new host starts with nobody allowed
+    queue.clear(); // and with an empty queue
+    synchronized (reactions) {
+      reactions.clear(); // and no reactions
+    }
+    queueShown = List.of();
     if (mayControl) {
       mayControl = false;
       changed("control", java.util.Map.of("allowed", false));
@@ -646,6 +924,11 @@ public final class WatchParty implements AutoCloseable {
       return;
     }
     PlayerState state = player.state();
+    if (state == PlayerState.ENDED && channel.isHost() && !queue.isEmpty()
+        && clock.nowMillis() - lastAdvanceMillis > ADVANCE_PAUSE_MILLIS) {
+      advance(); // the video is over: the top voted one plays next
+      return;
+    }
     if (state == PlayerState.IDLE || state == PlayerState.LOADING || state == PlayerState.FAILED
         || state == PlayerState.ENDED) {
       return;

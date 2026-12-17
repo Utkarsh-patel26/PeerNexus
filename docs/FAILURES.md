@@ -16,3 +16,27 @@
 2. `ShareResumeIntegrationTest.aSenderThatGoesOfflineAndComesBackIsPickedUpAgainAndNothingVerifiedIsFetchedTwice`: timeout after 2 min (the class takes 49 s alone).
 
 Reproduce: `mvn clean verify -Dbuild.dir=target-cli -Dit.forks=2`. Both pass alone (`-Dit.test='ShareResumeIntegrationTest,ConnectionLadderIntegrationTest'`, 3:16 min) and the 63 integration tests passed twice together on two JVMs without the unit tests before them. Cause: not found; only the full build with two JVMs failed, so the default is back to one JVM (`it.forks` = 1). A first guess, the removed failed-peer backoff, was not it (the files were not in the tree that failed).
+
+## Whole-piece affinity stalled a download at 98 % (found by the Desktop app CI, fixed)
+
+- Seen: Desktop app job on `cebbc05`, Linux: the 256 MiB download stopped at 263 667 712 of 268 435 456 bytes with 20 peers and a rate of 0 ("the download did not finish with the same bytes").
+- Cause: in `RequestScheduler.nextRegularBlock` the loop that asks the piece strategy for a new piece returned null as soon as there was no new piece, before the new second pass that lets a peer take blocks of a piece another peer is on. With the last pieces all owned by peers that had asked for all their blocks (or gone quiet), the other peers were given nothing.
+- Fix: the loop `break`s instead, so the shared pass runs. Tests: `RequestSchedulerAffinityTest.whenThePeerThatOwnsTheLastPieceGoesSilentTheOthersFinishIt` and `...whenTheOwnerIsStillThereButHasAskedForAllItsBlocksAnotherPeerHelpsWithTheRest`.
+- Why the unit tests of the first version did not see it: all ten peers were equally fast, so no piece was ever left to a peer that had stopped. Reproduce: `mvn test -Dtest=RequestSchedulerAffinityTest`.
+
+## Maven Central 429 (infrastructure, not a defect)
+
+- Several CI jobs (Desktop, Native, Installers Linux) failed while downloading dependencies with HTTP 429 from Maven Central. Reproduce: none, it depends on the runner's address; `gh run rerun <id> --failed` passes.
+
+## Full suite on `2ed4a0e` (run 1 of Part F, 2409 tests, 2 failed, both my own new code)
+
+1. `NoSkippedTestsGuardTest`: `HappyEyeballsTest` used `Thread.sleep` twice. Fixed: the wait is a timed `await` on a latch nobody opens.
+2. `NoPlaceholdersGuardTest`: a comment in `RequestScheduler` said "for now". Reworded.
+
+Reproduce: `mvn test -Dtest='NoSkippedTestsGuardTest,NoPlaceholdersGuardTest'`. The two guards exist to catch exactly this; the targeted runs of the new tests did not include them, so the full run is where they were found.
+
+## Full suite run 2 of Part F (2409 tests, 1 error): `PunchServiceTest.aUdpPunchOverTheRelayYieldsAUtpConnectionThatCarriesBytesBothWays`
+
+- Seen once: timeout after 60 s with the test thread in `InputStream.readNBytes` (`PunchServiceTest.java:82`), the bytes written on the initiator's uTP socket never arrived on the acceptor's. The punch itself had succeeded (both sockets were returned).
+- Not reproduced: passes in run 1 of the same tree, 3 isolated runs, and 4 isolated runs with six busy-loop processes on the machine (`mvn test -Dtest=PunchServiceTest`). It touches neither the code of this branch's changes (the relay dial with happy eyeballs is not on this path: the test uses loopback UDP) nor a shared port.
+- Open: a uTP data packet sent right after the connection is accepted should be retransmitted after the first RTO (1 s, `UtpConnection.INITIAL_RTO_MICROS`) and arrive; 60 s without it means either the acceptor's connection dropped the packet and the retransmission timer did not fire, or a timer thread was stalled. Next step if it returns: run with `UtpConnection` state logging on the failing run. Not marked as fixed, and the 60 s limit was not raised.

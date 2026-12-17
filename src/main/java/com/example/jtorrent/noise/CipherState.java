@@ -13,6 +13,11 @@ public final class CipherState {
 
   private byte[] key;
   private long nonce;
+  // The cipher object and the key spec are made once per key and used again for every record: a new Cipher for each
+  // record cost a provider look-up and a key set-up (and several objects) on top of the encryption itself.
+  private Cipher cached;
+  private SecretKeySpec keySpec;
+  private final byte[] iv = new byte[12];
 
   /** No key yet: encryption passes data through. */
   public CipherState() {
@@ -21,6 +26,7 @@ public final class CipherState {
   void initializeKey(byte[] newKey) {
     this.key = newKey == null ? null : newKey.clone();
     this.nonce = 0;
+    this.keySpec = null;
   }
 
   /**
@@ -86,6 +92,80 @@ public final class CipherState {
   public void rekey() {
     byte[] next = run(Cipher.ENCRYPT_MODE, key, MAX_NONCE, new byte[0], new byte[32]);
     key = java.util.Arrays.copyOf(next, 32);
+    keySpec = null;
+  }
+
+  /**
+   * Encrypt a part of an array into another, with no allocation but the cipher's own small objects.
+   *
+   * @param ad the associated data (empty for a record)
+   * @param in the plaintext
+   * @param inOffset where it starts
+   * @param length how long it is
+   * @param out where the ciphertext (the plaintext's length plus 16) goes
+   * @param outOffset where in {@code out}
+   * @return the number of bytes written
+   */
+  public synchronized int encryptWithAd(byte[] ad, byte[] in, int inOffset, int length, byte[] out, int outOffset) {
+    if (key == null) {
+      System.arraycopy(in, inOffset, out, outOffset, length);
+      return length;
+    }
+    checkNonce();
+    try {
+      int written = prepare(Cipher.ENCRYPT_MODE, ad).doFinal(in, inOffset, length, out, outOffset);
+      nonce++;
+      return written;
+    } catch (GeneralSecurityException e) {
+      throw new IllegalStateException("ChaCha20-Poly1305 failed", e);
+    }
+  }
+
+  /**
+   * Decrypt a part of an array into another.
+   *
+   * @param ad the associated data (empty for a record)
+   * @param in the ciphertext with its tag
+   * @param inOffset where it starts
+   * @param length how long it is
+   * @param out where the plaintext goes
+   * @param outOffset where in {@code out}
+   * @return the number of bytes written
+   * @throws AEADBadTagException if the record was altered
+   */
+  public synchronized int decryptWithAd(byte[] ad, byte[] in, int inOffset, int length, byte[] out, int outOffset)
+      throws AEADBadTagException {
+    if (key == null) {
+      System.arraycopy(in, inOffset, out, outOffset, length);
+      return length;
+    }
+    checkNonce();
+    try {
+      int written = prepare(Cipher.DECRYPT_MODE, ad).doFinal(in, inOffset, length, out, outOffset);
+      nonce++;
+      return written;
+    } catch (AEADBadTagException e) {
+      throw e;
+    } catch (GeneralSecurityException e) {
+      throw new AEADBadTagException("Could not decrypt: " + e.getMessage());
+    }
+  }
+
+  private Cipher prepare(int mode, byte[] ad) throws GeneralSecurityException {
+    if (cached == null) {
+      cached = Cipher.getInstance("ChaCha20-Poly1305");
+    }
+    if (keySpec == null) {
+      keySpec = new SecretKeySpec(key, "ChaCha20");
+    }
+    for (int i = 0; i < 8; i++) {
+      iv[4 + i] = (byte) (nonce >>> (8 * i));
+    }
+    cached.init(mode, keySpec, new IvParameterSpec(iv));
+    if (ad.length > 0) {
+      cached.updateAAD(ad);
+    }
+    return cached;
   }
 
   private void checkNonce() {

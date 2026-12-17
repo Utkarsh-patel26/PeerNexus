@@ -67,16 +67,8 @@ public class ActivePeer {
         deprioritized = false;
     }
 
-    public int getConsecutiveFailures() {
-        return consecutiveFailures;
-    }
-
     public void setLastRequestTime(long time) {
         this.lastRequestTime = time;
-    }
-
-    public long getLastRequestTime() {
-        return lastRequestTime;
     }
 
     public double getDownloadRate() {

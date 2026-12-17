@@ -1,0 +1,54 @@
+# The minimal LGPL FFmpeg, built from source on each system the installers cover (packaging/build-ffmpeg.sh), checked
+# (LGPL, the watch party's command makes a playable MP4) and kept as an artifact with its sha256 and size. The installers
+# use the same composite action, so a build here warms the cache they restore.
+name: FFmpeg
+
+on:
+  push:
+    paths:
+      - "packaging/build-ffmpeg.sh"
+      - "packaging/check-ffmpeg.sh"
+      - "packaging/ffmpeg-build-sources.txt"
+      - "packaging/testdata/**"
+      - ".github/actions/ffmpeg/**"
+      - ".github/workflows/ffmpeg.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ffmpeg-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ffmpeg:
+    name: FFmpeg (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, label: linux }
+          - { os: windows-latest, label: windows }
+          - { os: macos-latest, label: macos-arm64 }
+          - { os: macos-15-intel, label: macos-x86_64 }
+    steps:
+      - uses: actions/checkout@v4
+      - id: build
+        uses: ./.github/actions/ffmpeg
+        with:
+          out: ffmpeg-out
+      - name: Size and sha256
+        shell: bash
+        run: |
+          f=ffmpeg-out/ffmpeg; [ -f "$f.exe" ] && f="$f.exe"
+          echo "ffmpeg (${{ matrix.label }}): $(stat -c %s "$f" 2>/dev/null || stat -f %z "$f") bytes, cache hit: ${{ steps.build.outputs.cache-hit }}"
+          (sha256sum "$f" 2>/dev/null || shasum -a 256 "$f")
+          cat ffmpeg-out/BUILDINFO.txt | head -12
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ffmpeg-${{ matrix.label }}
+          path: ffmpeg-out
+          retention-days: 30

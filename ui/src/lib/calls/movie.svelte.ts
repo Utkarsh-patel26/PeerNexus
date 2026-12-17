@@ -10,6 +10,8 @@ class HostMovie {
   busy = $state(false);
   title = $state('');
   transcoded = $state(false);
+  /** What is sent is a screen or a window, not a file. */
+  screen = $state(false);
   error = $state<string | null>(null);
   /** The line on screen now (shown over the host's own video, and sent to the room) */
   cue = $state<string | null>(null);
@@ -46,6 +48,35 @@ class HostMovie {
       this.sharing = true;
     } catch (e) {
       this.error = (e as Error).message;
+      await this.stop();
+    } finally { this.busy = false; }
+  }
+
+  /**
+   * Send a screen, a window or a browser tab to the room, with the sound of it where the system gives that (Chrome and Edge:
+   * the sound of a tab, or of the whole system on Windows and ChromeOS; Firefox and Safari send the picture only).
+   * It goes through the call server like a movie, so the others watch it the same way.
+   */
+  async shareScreen(roomId: string) {
+    this.error = null; this.busy = true; this.roomId = roomId;
+    try {
+      if (!navigator.mediaDevices?.getDisplayMedia) throw new Error('this browser cannot share a screen; use a recent Chrome, Edge or Firefox');
+      calls.announceMovie('Screen share'); // everyone's page moves to the call server
+      if (!(await calls.whenOnServer())) throw new Error('this room\'s relay has no call server, so a screen cannot be sent to the others');
+      const stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: true });
+      this.captured = stream;
+      this.title = 'Screen share';
+      this.screen = true;
+      const el = this.element();
+      el.srcObject = stream; el.muted = true; // muted here: the sound of the screen would play into itself
+      await el.play().catch(() => {});
+      // the browser's own "stop sharing" button ends the track
+      stream.getVideoTracks()[0]?.addEventListener('ended', () => { void this.stop(); });
+      await calls.server?.publishMovie(stream);
+      stream.addEventListener('addtrack', (e) => { void calls.server?.addMovieTrack((e as MediaStreamTrackEvent).track); });
+      this.sharing = true;
+    } catch (e) {
+      this.error = (e as DOMException).name === 'NotAllowedError' ? 'Sharing was not allowed. Choose a screen or window in the browser\'s box.' : (e as Error).message;
       await this.stop();
     } finally { this.busy = false; }
   }
@@ -124,13 +155,14 @@ class HostMovie {
 
   async stop() {
     try { await calls.server?.unpublishMovie(); } catch { /* the server may be gone already */ }
-    if (this.video) { this.video.pause(); this.video.removeAttribute('src'); this.video.load(); }
+    this.captured?.getTracks().forEach((t) => t.stop());
+    if (this.video) { this.video.pause(); this.video.srcObject = null; this.video.muted = false; this.video.removeAttribute('src'); this.video.load(); }
     this.captured = null;
     calls.announceMovie(null);
     if (this.roomId) await app.client.del(`/api/rooms/${this.roomId}/movie`).catch(() => {});
     if (this.cueTimer) { clearInterval(this.cueTimer); this.cueTimer = null; }
     this.cues = []; this.cue = null; this.offset = 0;
-    this.sharing = false; this.title = ''; this.transcoded = false; this.info = null;
+    this.sharing = false; this.screen = false; this.title = ''; this.transcoded = false; this.info = null;
   }
 }
 

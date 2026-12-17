@@ -21,7 +21,7 @@ import java.util.concurrent.CompletableFuture;
  * Serves bytes of files that are still downloading: each read waits only for the pieces it needs, asks the downloader to
  * fetch them first, and returns the real bytes from disk.
  */
-public class StreamingManager {
+public final class StreamingManager {
 
     private static final Logger logger = Logger.getLogger(StreamingManager.class);
 
@@ -426,7 +426,7 @@ public class StreamingManager {
                 futures.add(source.whenPieceComplete(piece));
             }
             try {
-                CompletableFuture.allOf(futures.toArray(new CompletableFuture[0]))
+                CompletableFuture.allOf(futures.toArray(new CompletableFuture<?>[0]))
                         .get(owner.readTimeoutMillis, TimeUnit.MILLISECONDS);
             } catch (java.util.concurrent.ExecutionException e) {
                 if (e.getCause() instanceof Exception cause) {

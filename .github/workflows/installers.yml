@@ -4,8 +4,8 @@
 # (installers-dry-run.yml), so that the same jobs are tried on every change to the packaging before a release depends
 # on them.
 #   Windows: .exe (NSIS, per user) and .msi   macOS: .dmg for Apple silicon and for Intel   Linux: .deb, .rpm, .AppImage
-# Each carries: the native engine, the interface, mpv (Windows, macOS) and FFmpeg (where one is pinned in
-# packaging/ffmpeg-sources.txt), the peernexus:// and magnet: link schemes and .torrent files, one running copy, a tray.
+# Each carries: the native engine, the interface, mpv (Windows, macOS) and a minimal LGPL FFmpeg built from source
+# (packaging/build-ffmpeg.sh, cached by version), the peernexus:// and magnet: link schemes and .torrent files, one running copy, a tray.
 # =============================================================================
 
 name: Installers
@@ -102,13 +102,30 @@ jobs:
           print(os.pathsep.join(["target/classes"] + jars))
           PY
           )
-          sh scripts/native/build.sh "$CP" native-out
+          ext="${{ matrix.label == 'windows' && '.exe' || '' }}"
           mkdir -p src-tauri/binaries
-          cp "native-out/${{ matrix.exe }}" "src-tauri/binaries/peernexus-${{ matrix.triple }}${{ matrix.label == 'windows' && '.exe' || '' }}"
+          if [ "${{ matrix.label }}" = macos ]; then
+            # Apple silicon: every chip has the SHA instructions, so the fast build is the only build
+            NATIVE_FLAVOUR=fast sh scripts/native/build.sh "$CP" native-out
+          else
+            sh scripts/native/build.sh "$CP" native-out
+          fi
+          cp "native-out/${{ matrix.exe }}" "src-tauri/binaries/peernexus-${{ matrix.triple }}$ext"
+          if [ "${{ matrix.label }}" != macos ]; then
+            # x86-64: a second build for the CPUs that have the SHA instructions; the shell picks one at start
+            NATIVE_FLAVOUR=fast sh scripts/native/build.sh "$CP" native-sha
+            cp "native-sha/${{ matrix.exe }}" "src-tauri/binaries/peernexus-sha-${{ matrix.triple }}$ext"
+            echo 'EXTERNAL_BIN=,"bundle":{"externalBin":["binaries/peernexus","binaries/peernexus-sha"]}' >> "$GITHUB_ENV"
+          fi
 
-      - name: Fetch mpv and FFmpeg (pinned, checked against their sha256)
+      - name: Minimal FFmpeg (built from source, cached by its pinned versions)
+        uses: ./.github/actions/ffmpeg
+        with:
+          out: ffmpeg-out
+
+      - name: Fetch mpv (pinned, checked against its sha256) and lay out the tools
         shell: bash
-        run: bash packaging/fetch-tools.sh src-tauri/tools
+        run: FFMPEG_DIR=ffmpeg-out bash packaging/fetch-tools.sh src-tauri/tools
 
       - name: Build the installers
         shell: bash
@@ -120,10 +137,15 @@ jobs:
           numeric="${version%%-*}"   # the .msi and macOS want numbers only
           # Git for Windows has its own /usr/bin/link (the file linker) that comes before the compiler's link.exe in bash
           if [ "${{ runner.os }}" = "Windows" ]; then rm -f /usr/bin/link.exe; fi
-          npx --yes @tauri-apps/cli@2 build --bundles ${{ matrix.bundles }} --config "{\"version\":\"$numeric\"}"
+          npx --yes @tauri-apps/cli@2 build --bundles ${{ matrix.bundles }} --config "{\"version\":\"$numeric\"${EXTERNAL_BIN:-}}"
           mkdir -p installers
-          find src-tauri/target/release/bundle -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.dmg' -o -name '*.msi' -o -name '*-setup.exe' \) -exec cp -v {} installers/ \;
+          find src-tauri/target/release/bundle -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.dmg' -o -name '*.msi' -o -name '*-setup.exe' \) ! -name 'linuxdeploy*' -exec cp -v {} installers/ \;
           ls -la installers
+
+      # Each kind of installer has a size it may not pass (docs/native/installer-budgets.json); the sizes go in the job summary
+      - name: Check the installer sizes
+        shell: bash
+        run: python packaging/check_sizes.py installers --label ${{ matrix.label }} --out installer-sizes.json
 
       - name: Check the macOS app (link schemes, .torrent, the engine and the tools inside)
         if: startsWith(matrix.label, 'macos')
@@ -172,7 +194,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: installer-${{ matrix.label }}
-          path: ${{ matrix.pattern }}
+          path: |
+            ${{ matrix.pattern }}
+            installer-sizes.json
           if-no-files-found: error
 
   verify-deb:
@@ -190,4 +214,5 @@ jobs:
           path: installers
 
       - name: Install it in a clean Ubuntu and check it
-        run: bash packaging/verify-deb.sh installers/*.deb ubuntu:24.04
+        # the artifact keeps the folders of the files (it holds installer-sizes.json too), so the .deb is looked for
+        run: bash packaging/verify-deb.sh "$(find installers -name '*.deb' | head -1)" ubuntu:24.04

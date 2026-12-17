@@ -132,8 +132,9 @@ public class UPnPManager {
      * Fetch the control URL from the gateway description.
      */
     private boolean fetchControlUrl() {
-        if (gatewayLocation == null)
+        if (gatewayLocation == null) {
             return false;
+        }
 
         try {
             URL url = URI.create(gatewayLocation).toURL();
@@ -395,15 +396,6 @@ public class UPnPManager {
      */
     public int getMappedPort() {
         return mappedPort.get();
-    }
-
-    /**
-     * Check if UPnP is available.
-     * 
-     * @return true if gateway discovered
-     */
-    public boolean isAvailable() {
-        return initialized.get();
     }
 
     /**

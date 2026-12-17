@@ -186,6 +186,17 @@ jobs:
           java-version: ${{ env.JAVA_VERSION }}
           cache: maven
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      # the page a browser opens from a room link goes into the jar (pom.xml copies ui/dist-guest to guest/)
+      - name: Build the guest page
+        working-directory: ui
+        run: npm ci && npm run build:guest
+
       - name: Build fat JAR
         run: mvn clean package -B
 
@@ -198,12 +209,6 @@ jobs:
           name: peernexus-jar
           path: target/peernexus.jar
           retention-days: 30
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: ui/package-lock.json
 
       - name: The interface against the real daemon (page, password, adding a .torrent, saving a setting)
         working-directory: ui
@@ -225,6 +230,12 @@ jobs:
           docker compose -f ../deploy/relay/docker-compose.livekit-test.yml up -d
           npm run e2e:sfu
           docker compose -f ../deploy/relay/docker-compose.livekit-test.yml down
+
+      - name: A guest in a plain browser joins a room through the relay's page
+        working-directory: ui
+        env:
+          PEERNEXUS_JAR: ${{ github.workspace }}/target/peernexus.jar
+        run: npm run e2e:guest
 
       - name: A movie sent to a room through the LiveKit server (Docker, FFmpeg), quality per person
         working-directory: ui

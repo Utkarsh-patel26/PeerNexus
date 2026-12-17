@@ -3,9 +3,7 @@ package com.example.jtorrent.logging;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.concurrent.ConcurrentHashMap;
@@ -113,10 +111,6 @@ public class Logger {
     }
   }
 
-  public static void setConsoleEnabled(boolean enabled) {
-    consoleEnabled = enabled;
-  }
-
   private Logger(String name) {
     this.name = name;
   }
@@ -143,23 +137,6 @@ public class Logger {
 
   public void error(String message, Throwable throwable, Object... args) {
     log(LogLevel.ERROR, message, throwable, args);
-  }
-
-  public boolean isTraceEnabled() {
-    return globalLevel.getSeverity() <= LogLevel.TRACE.getSeverity();
-  }
-
-  public boolean isDebugEnabled() {
-    return globalLevel.getSeverity() <= LogLevel.DEBUG.getSeverity();
-  }
-
-  /**
-   * Check if info logging is enabled.
-   *
-   * @return true if enabled
-   */
-  public boolean isInfoEnabled() {
-    return globalLevel.getSeverity() <= LogLevel.INFO.getSeverity();
   }
 
   /**
