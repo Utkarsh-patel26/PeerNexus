@@ -13,7 +13,9 @@ What each carries (and what the build checks, `.github/workflows/installers.yml`
 
 * the engine (sidecar) and the interface (`ui` folder);
 * mpv: Windows and macOS (pinned in `mpv-sources.txt`, checked against its sha256); the Linux packages depend on the
-  system's `mpv` instead (no pinned build for Linux);
+  system's `mpv` instead (no pinned build for Linux). The AppImage does not bundle one either: when mpv is missing the
+  app shows the install message of `PlayerFactory` (apt install mpv ... or `PEERNEXUS_MPV`); why, and the sizes, are in
+  `docs/native/installers.md`;
 * FFmpeg: **built from source in CI, not downloaded**: `build-ffmpeg.sh` makes a minimal LGPL-2.1 program for each system
   (Windows x64, Linux x64, macOS Apple silicon and Intel) from the sources pinned, with their sha256, in
   `ffmpeg-build-sources.txt`, and `check-ffmpeg.sh` verifies it (no GPL or non-free part, and it turns the sample movie into
