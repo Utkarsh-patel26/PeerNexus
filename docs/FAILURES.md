@@ -16,3 +16,14 @@
 2. `ShareResumeIntegrationTest.aSenderThatGoesOfflineAndComesBackIsPickedUpAgainAndNothingVerifiedIsFetchedTwice`: timeout after 2 min (the class takes 49 s alone).
 
 Reproduce: `mvn clean verify -Dbuild.dir=target-cli -Dit.forks=2`. Both pass alone (`-Dit.test='ShareResumeIntegrationTest,ConnectionLadderIntegrationTest'`, 3:16 min) and the 63 integration tests passed twice together on two JVMs without the unit tests before them. Cause: not found; only the full build with two JVMs failed, so the default is back to one JVM (`it.forks` = 1). A first guess, the removed failed-peer backoff, was not it (the files were not in the tree that failed).
+
+## Whole-piece affinity stalled a download at 98 % (found by the Desktop app CI, fixed)
+
+- Seen: Desktop app job on `cebbc05`, Linux: the 256 MiB download stopped at 263 667 712 of 268 435 456 bytes with 20 peers and a rate of 0 ("the download did not finish with the same bytes").
+- Cause: in `RequestScheduler.nextRegularBlock` the loop that asks the piece strategy for a new piece returned null as soon as there was no new piece, before the new second pass that lets a peer take blocks of a piece another peer is on. With the last pieces all owned by peers that had asked for all their blocks (or gone quiet), the other peers were given nothing.
+- Fix: the loop `break`s instead, so the shared pass runs. Tests: `RequestSchedulerAffinityTest.whenThePeerThatOwnsTheLastPieceGoesSilentTheOthersFinishIt` and `...whenTheOwnerIsStillThereButHasAskedForAllItsBlocksAnotherPeerHelpsWithTheRest`.
+- Why the unit tests of the first version did not see it: all ten peers were equally fast, so no piece was ever left to a peer that had stopped. Reproduce: `mvn test -Dtest=RequestSchedulerAffinityTest`.
+
+## Maven Central 429 (infrastructure, not a defect)
+
+- Several CI jobs (Desktop, Native, Installers Linux) failed while downloading dependencies with HTTP 429 from Maven Central. Reproduce: none, it depends on the runner's address; `gh run rerun <id> --failed` passes.

@@ -104,6 +104,76 @@ class RequestSchedulerAffinityTest {
         return swarm.sources().values().stream().mapToInt(Set::size).average().orElse(0);
     }
 
+    /** The one peer that owns the last piece goes silent: the others must finish it, not wait for it. */
+    @Test
+    void whenThePeerThatOwnsTheLastPieceGoesSilentTheOthersFinishIt() throws Exception {
+        PieceManager pieceManager = new PieceManager(1, 4 * BLOCK, 4L * BLOCK);
+        BlockRequestTracker tracker = new BlockRequestTracker();
+        tracker.setLimits(1000, 1000);
+        Logger logger = Logger.getLogger("affinity-last");
+        RequestScheduler scheduler = new RequestScheduler(tracker, pieceManager, new TransferStats(logger, "Download"),
+                logger, () -> 2);
+        BitSet all = new BitSet(1);
+        all.set(0);
+        List<List<Message>> sent = new ArrayList<>();
+        List<ActivePeer> peers = new ArrayList<>();
+        for (int i = 0; i < 2; i++) {
+            PeerConnection connection = mock(PeerConnection.class);
+            when(connection.isConnected()).thenReturn(true);
+            when(connection.peerChoking()).thenReturn(false);
+            when(connection.getPeerBitfield()).thenReturn(all);
+            List<Message> requests = new ArrayList<>();
+            org.mockito.Mockito.doAnswer(invocation -> {
+                requests.add(invocation.getArgument(0));
+                return null;
+            }).when(connection).send(org.mockito.ArgumentMatchers.any(Message.class));
+            InetSocketAddress address = new InetSocketAddress("127.0.0." + (i + 1), 6881);
+            peers.add(new ActivePeer(address, connection, new PeerStats("p" + i, address)));
+            sent.add(requests);
+        }
+        scheduler.tick(peers.subList(0, 1)); // the first peer takes the piece (two requests: its queue)
+        assertThat(sent.get(0)).hasSize(2);
+        // the first peer is silent: its requests are dropped, as a timeout or a choke does
+        tracker.cancelPeerRequests(peers.get(0).getAddress());
+        scheduler.peerGone(peers.get(0).getAddress());
+        scheduler.tick(peers.subList(1, 2));
+        scheduler.tick(peers.subList(1, 2));
+        assertThat(sent.get(1)).as("the second peer asked for blocks of the piece").isNotEmpty();
+    }
+
+    @Test
+    void whenTheOwnerIsStillThereButHasAskedForAllItsBlocksAnotherPeerHelpsWithTheRest() throws Exception {
+        PieceManager pieceManager = new PieceManager(1, 8 * BLOCK, 8L * BLOCK);
+        BlockRequestTracker tracker = new BlockRequestTracker();
+        tracker.setLimits(1000, 1000);
+        Logger logger = Logger.getLogger("affinity-help");
+        RequestScheduler scheduler = new RequestScheduler(tracker, pieceManager, new TransferStats(logger, "Download"),
+                logger, () -> 3);
+        BitSet all = new BitSet(1);
+        all.set(0);
+        List<List<Message>> sent = new ArrayList<>();
+        List<ActivePeer> peers = new ArrayList<>();
+        for (int i = 0; i < 2; i++) {
+            PeerConnection connection = mock(PeerConnection.class);
+            when(connection.isConnected()).thenReturn(true);
+            when(connection.peerChoking()).thenReturn(false);
+            when(connection.getPeerBitfield()).thenReturn(all);
+            List<Message> requests = new ArrayList<>();
+            org.mockito.Mockito.doAnswer(invocation -> {
+                requests.add(invocation.getArgument(0));
+                return null;
+            }).when(connection).send(org.mockito.ArgumentMatchers.any(Message.class));
+            InetSocketAddress address = new InetSocketAddress("127.0.0." + (i + 1), 6881);
+            peers.add(new ActivePeer(address, connection, new PeerStats("p" + i, address)));
+            sent.add(requests);
+        }
+        scheduler.tick(peers.subList(0, 1));
+        scheduler.tick(peers.subList(1, 2));
+        assertThat(sent.get(0)).hasSize(3);
+        assertThat(sent.get(1)).as("with no other piece to start, the second peer takes blocks of the first one's piece")
+                .hasSize(3);
+    }
+
     @Test
     void withAffinityAPieceComesFromFewerPeersAndNothingIsSlower() throws IOException, Exception {
         Swarm without = download(false);

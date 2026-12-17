@@ -398,8 +398,8 @@ public class RequestScheduler {
         for (int attempt = 0; attempt < MAX_PIECE_PICKS; attempt++) {
             int pieceIndex = pieceManager.selectPiece(peerBitfield, strategy, excluded);
             if (pieceIndex < 0) {
-                logger.debug("[ISSUE_REQUEST] No suitable piece for peer %s (strategy: %s)", peerAddress, strategy);
-                return null;
+                logger.debug("[ISSUE_REQUEST] No new piece for peer %s (strategy: %s)", peerAddress, strategy);
+                break; // no new piece to start: the pieces other peers are on are shared below
             }
             BlockInfo block = firstUnrequestedBlock(pieceIndex);
             excluded.set(pieceIndex);
