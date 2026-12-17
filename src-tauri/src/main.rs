@@ -58,8 +58,20 @@ struct Password(String);
 
 /// The window and its web view. The page is the one the daemon serves, so that the page and the API share one origin; it
 /// shows "reconnecting" until the daemon is up. The page keeps its password in sessionStorage: put it there before it runs.
-fn open_window(app: &AppHandle, password: &str) -> tauri::Result<()> {
-    let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External("http://127.0.0.1:8080/".parse().expect("a valid address")))
+/// Percent-encodes a link for the page's address.
+fn encode(link: &str) -> String {
+    link.bytes()
+        .map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{:02X}", b) })
+        .collect()
+}
+
+/// `start` is a link to show on arrival: the page then opens on the prompt that says what the link is.
+fn open_window(app: &AppHandle, password: &str, start: Option<&str>) -> tauri::Result<()> {
+    let address = match start {
+        Some(link) => format!("http://127.0.0.1:8080/#/incoming?link={}", encode(link)),
+        None => "http://127.0.0.1:8080/".to_string(),
+    };
+    let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(address.parse().expect("a valid address")))
         .title("PeerNexus")
         .inner_size(1280.0, 820.0)
         .min_inner_size(900.0, 600.0)
@@ -113,7 +125,7 @@ fn show_window(app: &AppHandle) {
         // on its own thread: building a window from the thread that handles an event (a click, a second start) can deadlock on Windows
         let (app, password) = (app.clone(), password.0.clone());
         std::thread::spawn(move || {
-            if let Err(e) = open_window(&app, &password) {
+            if let Err(e) = open_window(&app, &password, None) {
                 eprintln!("the window could not be opened: {e}");
             }
         });
@@ -124,7 +136,21 @@ fn show_window(app: &AppHandle) {
 /// finds the running daemon there (its instance.lock) and hands the link over.
 fn open_links(app: &AppHandle, arguments: Vec<String>) {
     let Some(daemon) = app.try_state::<Daemon>() else { return };
-    for argument in arguments.into_iter().filter(|a| openable(a)) {
+    let mut links: Vec<String> = arguments.into_iter().filter(|a| openable(a)).collect();
+    let links_were_none = links.is_empty();
+    // closed to the tray: nobody is listening in the page, so the window comes back on the first link itself
+    let had_window = app.get_webview_window("main").is_some();
+    if !links.is_empty() && !had_window {
+        if let Some(password) = app.try_state::<Password>() {
+            let (app, password, first) = (app.clone(), password.0.clone(), links.remove(0));
+            std::thread::spawn(move || {
+                if let Err(e) = open_window(&app, &password, Some(&first)) {
+                    eprintln!("the window could not be opened: {e}");
+                }
+            });
+        }
+    }
+    for argument in links {
         match app.shell().sidecar("peernexus") {
             Ok(command) => {
                 if let Err(e) = command.args(["get", argument.as_str()]).current_dir(&daemon.data).spawn() {
@@ -134,7 +160,9 @@ fn open_links(app: &AppHandle, arguments: Vec<String>) {
             Err(e) => eprintln!("the daemon is not there: {e}"),
         }
     }
-    show_window(app);
+    if had_window || links_were_none {
+        show_window(app);
+    }
 }
 
 fn stop_daemon(app: &AppHandle) {
@@ -266,7 +294,7 @@ fn main() {
 
             app.manage(Password(password.clone()));
             check_for_update_if_asked(app.handle().clone(), config.clone());
-            open_window(app.handle(), &password)?;
+            open_window(app.handle(), &password, None)?;
 
             // links that opened this start (Windows and Linux give them as arguments), and, on macOS, the system's own event
             open_links(app.handle(), std::env::args().skip(1).collect());
