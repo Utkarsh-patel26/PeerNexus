@@ -26,7 +26,7 @@ Not started: Backlog 1 (buffer pooling, Noise allocation, virtual threads vs NIO
 * **Code signing**: the Windows setup and the macOS app are unsigned (Windows shows SmartScreen, macOS needs right-click Open). A Windows code-signing certificate and an Apple developer account (about 99 USD a year, for notarisation) are needed. Question: do you want to buy them, and should the CI use secrets for them?
 * **FFmpeg on macOS Apple silicon**: no pinned download I can verify; that dmg has no FFmpeg (the watch party then plays movies the browser can play, but not the ones FFmpeg converts). Question: which build do you trust (a Homebrew bottle, your own build)? The Intel dmg has it.
 * **mpv on Linux**: the `.deb`/`.rpm` depend on the system's mpv; the AppImage uses the system's mpv. A pinned mpv for Linux is not done.
-* **A public relay, TURN and LiveKit server**: the watch party works on one network with the relay of the app, but for friends on other networks you need a public relay (a small VPS), a TURN server (coturn) and a LiveKit server; config is in `docs/watchparty/` (see `WATCHPARTY_STATUS.md`). Question: which provider and domain do you want?
+* **A public relay, TURN and LiveKit server**: PeerNexus ships no relay address; rooms (and shares between people behind routers) meet through a relay you run. For a party with friends you need a small VM with the relay, and for calls through strict firewalls a TURN server (coturn) and, for more than 4 people, a LiveKit server. The files are in `deploy/relay/` (Docker Compose for the relay, coturn and LiveKit, Caddy, `HARDENING.md`); README "Running a relay". Question: which provider and domain do you want me to write the exact deployment steps for?
 * **Tixati and Spider numbers**: only you can run them; put the figures in `PERF_STATUS.md` ("Open items").
 * **Idle CPU budget on CI**: the UI check allows 4.5 % on GitHub's runner, 3 % is kept for a laptop (`npm run perf`). Tell me if you want the 3 % enforced on the runner too (it would need a lighter Sakura Dusk effect).
 
@@ -56,9 +56,9 @@ Part W: a stub that slept (guard test) and a free-port flake: both fixed. Two in
 
 ## 6. How to try a 3-person party
 
-1. Install the app on two other computers (or run `peernexus serve --ui-dir ui/dist` on each) and open it; all three must reach the same relay (`Settings` -> relay; on one network the built-in one works).
-2. On the first: Rooms -> new room, copy the room link. On the others: Rooms -> join with that link.
-3. The host picks a movie (Rooms -> movie) and presses play; everyone's mpv starts within about 100 ms of each other. The host can allow one person to pause and seek (`POST /api/rooms/{id}/moderate`, `allow-control`; no button in the page yet).
+1. Run a relay (README "Running a relay": one `docker run` on any VM) and put its address in `relays` in each person's `config.json`. Install the app on the other two computers and open it.
+2. On the first: the Party screen -> create a room, copy the invite (`peernexus://room/...`). On the others: Party -> "Join with an invite".
+3. The host picks a movie and presses play; everyone's mpv starts within about 100 ms of each other. The host can allow one person to pause and seek (`POST /api/rooms/{id}/moderate`, `allow-control`; no button in the page yet).
 4. Calls: camera and microphone buttons in the room; for more than 3-4 people run a LiveKit server (see the watch-party status).
 
 ## 7. Next three things
