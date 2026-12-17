@@ -29,16 +29,34 @@ jobs:
         shell: bash
         run: |
           (grep -m1 'model name' /proc/cpuinfo; grep -m1 -o 'sha_ni' /proc/cpuinfo || echo "no sha_ni flag") 2>/dev/null || sysctl -n machdep.cpu.brand_string 2>/dev/null || true
+      - name: What the build knows about CPU features
+        shell: bash
+        run: |
+          NI=native-image; command -v native-image >/dev/null 2>&1 || NI=native-image.cmd
+          "$NI" -march=list 2>&1 | head -40 || true
+          "$NI" --expert-options-all 2>&1 | grep -i -B1 -A2 -E "cpufeature|RuntimeChecked" | head -40 || true
       - name: Build and run each variant
         shell: bash
         run: |
           cd scripts/native/trial
           javac Sha1Trial.java
           NI=native-image; command -v native-image >/dev/null 2>&1 || NI=native-image.cmd
-          for variant in "compat:-march=compatibility" "default:" "native:-march=native" "v3:-march=x86-64-v3"; do
-            name=${variant%%:*}; flags=${variant#*:}
-            case "$(uname -m)-$name" in aarch64-v3|arm64-v3|aarch64-native|arm64-native) continue;; esac
-            "$NI" --no-fallback -O2 $flags -o "sha1-$name" Sha1Trial >/dev/null 2>&1 || { echo "$name: build failed"; continue; }
+          try() { # name, then the flags
+            name=$1; shift
+            "$NI" --no-fallback -O2 "$@" -o "sha1-$name" Sha1Trial > "build-$name.log" 2>&1 || { echo "$name: build failed: $(tail -4 build-$name.log | tr '\n' ' ')"; return; }
             printf '%s: ' "$name"; ./sha1-$name
-          done
+          }
+          if [ "$(uname -m)" = x86_64 ]; then
+            try compat -march=compatibility
+            try native -march=native
+            try feat "-H:CPUFeatures=SSE,SSE2,SSE3,SSSE3,SSE4_1,SSE4_2,POPCNT,SHA"
+            try rt -march=compatibility "-H:RuntimeCheckedCPUFeatures=SHA"
+            try rt2 -march=x86-64-v2 "-H:RuntimeCheckedCPUFeatures=SHA"
+          else
+            try compat -march=compatibility
+            try native -march=native
+            try a84 -march=armv8.4-a
+            try a84c -march=armv8.4-a+crypto
+            try a82c -march=armv8.2-a+crypto
+          fi
           echo "JVM (JIT): "; java Sha1Trial
