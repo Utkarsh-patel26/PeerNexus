@@ -12,9 +12,11 @@
   - [x] W6 polish (moderation, subtitles, ducking, reconnect restart; hand-off was already there; per-person playback permission NOT done, see WATCHPARTY_STATUS)
   - [x] cycle: full suite (2338 tests green on the second run), FAILURES.md, fixes, pushed as feat/next-w, PR #16
 - [x] Part S: speed (native qBittorrent comparison, profile, fixes, HOW-TO-COMPARE)
-- [~] Part L: lightweight (native budgets, desktop-app measurement in CI)
+- [x] Part L: lightweight (native budgets, desktop-app measurement in CI on all three systems, Windows baseline recorded)
 - [x] Part R: dead code (reachability, dependency:analyze, frontend exports, report)
-- [~] Part I: installable app (Tauri bundles with sidecar, mpv, FFmpeg, deep links, single instance, tray)
-- [ ] Part U: UI polish
-- [ ] Backlog 1-6
+- [x] Part I: installable app (Tauri bundles with sidecar, mpv, FFmpeg, deep links, single instance, tray); dry run green on 4 runners + deb container check
+  - [!] signing/notarisation: needs the owner's Windows code-signing certificate and an Apple developer account (question: do you want to buy them, and which)
+  - [!] FFmpeg for macOS Apple silicon has no pinned download source; mpv for Linux packages is the system's
+- [~] Part U: UI polish (perf budget on the CI runner set to 4.5 %, e2e and layout checks green locally: 2409 layout checks, e2e all passed)
+- [~] Backlog 1-6: (1) failed-peer backoff measured and dropped; (3) per-person playback permission done; (5) test speed: ShareConnectivity 316 s -> 70 s, 2-JVM option documented
 - [ ] docs/MORNING.md
