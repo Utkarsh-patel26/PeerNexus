@@ -257,6 +257,16 @@ jobs:
           npm run e2e:reshare
           docker compose -f ../deploy/relay/docker-compose.livekit-test.yml down
 
+      - name: The movie's volume goes down while someone talks (a recording of a voice as the microphone) and comes back
+        working-directory: ui
+        env:
+          PEERNEXUS_JAR: ${{ github.workspace }}/target/peernexus.jar
+        run: |
+          sudo apt-get install -y ffmpeg
+          docker compose -f ../deploy/relay/docker-compose.livekit-test.yml up -d
+          npm run e2e:duck
+          docker compose -f ../deploy/relay/docker-compose.livekit-test.yml down
+
       - name: Generate SBOM
         run: mvn cyclonedx:makeAggregateBom -B -q
 
