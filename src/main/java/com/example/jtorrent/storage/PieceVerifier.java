@@ -91,6 +91,8 @@ public class PieceVerifier {
    */
   public static byte[] computeSha1(byte[] data) {
     try {
+      // SHA-1 piece hashes are what BEP 3 defines; they detect corrupt or wrong data, they are not a
+      // security measure. See SECURITY.md.
       MessageDigest digest = MessageDigest.getInstance("SHA-1");
       return digest.digest(data);
     } catch (NoSuchAlgorithmException e) {

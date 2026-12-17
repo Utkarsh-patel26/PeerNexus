@@ -44,6 +44,8 @@ public final class TurnCredentials {
     }
     String username = (nowSeconds + ttlSeconds) + ":" + room;
     try {
+      // The TURN REST scheme (coturn --use-auth-secret) defines HMAC-SHA-1 for these credentials. HMAC does
+      // not depend on SHA-1 being collision resistant, so it stays sound. See SECURITY.md.
       Mac mac = Mac.getInstance("HmacSHA1");
       mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA1"));
       return new Minted(username, Base64.getEncoder().encodeToString(

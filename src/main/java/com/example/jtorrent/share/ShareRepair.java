@@ -76,6 +76,8 @@ public final class ShareRepair {
     long pieceEnd = Math.min(torrent.totalLength(), pieceStart + torrent.pieceLength());
     MessageDigest sha1;
     try {
+      // SHA-1 piece hashes are what BEP 3 defines; here they find which pieces of a file are damaged.
+      // Integrity against accidental corruption only. See SECURITY.md.
       sha1 = MessageDigest.getInstance("SHA-1");
     } catch (NoSuchAlgorithmException e) {
       throw new IllegalStateException("SHA-1 is not available", e);

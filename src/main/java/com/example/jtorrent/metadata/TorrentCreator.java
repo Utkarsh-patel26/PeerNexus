@@ -316,6 +316,7 @@ public class TorrentCreator {
             throws IOException {
         MessageDigest sha1;
         try {
+            // SHA-1 piece hashes are what BEP 3 defines for a .torrent file. See SECURITY.md.
             sha1 = MessageDigest.getInstance("SHA-1");
         } catch (NoSuchAlgorithmException e) {
             throw new IOException("SHA-1 algorithm not available", e);

@@ -225,6 +225,8 @@ public class DiskManager implements AutoCloseable {
   public byte[] pieceDigest(int pieceIndex, int length) throws IOException {
     java.security.MessageDigest digest;
     try {
+      // SHA-1 piece hashes are what BEP 3 defines; they detect corrupt or wrong data, they are not a
+      // security measure. See SECURITY.md.
       digest = java.security.MessageDigest.getInstance("SHA-1");
     } catch (java.security.NoSuchAlgorithmException e) {
       throw new IllegalStateException("SHA-1 is not available", e);

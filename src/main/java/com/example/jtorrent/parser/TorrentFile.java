@@ -270,6 +270,7 @@ public class TorrentFile {
     // Compute info hash from the raw bytes
     byte[] infoHash;
     try {
+      // SHA-1 of the info dictionary is the torrent's identifier (BEP 3), not a security measure. See SECURITY.md.
       MessageDigest sha1 = MessageDigest.getInstance("SHA-1");
       infoHash = sha1.digest(infoDictBytes);
     } catch (NoSuchAlgorithmException e) {
@@ -432,6 +433,7 @@ public class TorrentFile {
     System.arraycopy(data, range[0], infoBytes, 0, infoBytes.length);
 
     try {
+      // SHA-1 of the info dictionary is the torrent's identifier (BEP 3), not a security measure. See SECURITY.md.
       MessageDigest sha1 = MessageDigest.getInstance("SHA-1");
       return sha1.digest(infoBytes);
     } catch (NoSuchAlgorithmException e) {
