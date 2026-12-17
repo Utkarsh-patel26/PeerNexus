@@ -33,8 +33,8 @@ jobs:
         shell: bash
         run: |
           NI=native-image; command -v native-image >/dev/null 2>&1 || NI=native-image.cmd
-          "$NI" -march=list 2>&1 | head -40 || true
-          "$NI" --expert-options-all 2>&1 | grep -i -B1 -A2 -E "cpufeature|RuntimeChecked" | head -40 || true
+          "$NI" --list-cpu-features 2>&1 | head -60 || true
+          "$NI" -H:+ListCPUFeatures 2>&1 | head -60 || true
       - name: Build and run each variant
         shell: bash
         run: |
@@ -55,8 +55,8 @@ jobs:
           else
             try compat -march=compatibility
             try native -march=native
-            try a84 -march=armv8.4-a
-            try a84c -march=armv8.4-a+crypto
-            try a82c -march=armv8.2-a+crypto
+            try f1 "-H:CPUFeatures=FP,ASIMD,CRC32,LSE,SHA1,SHA2,AES,PMULL"
+            try f2 -march=armv8.1-a "-H:CPUFeatures=SHA1,SHA2"
+            try f3 -march=armv8.1-a+lse "-H:CPUFeatures=SHA1"
           fi
           echo "JVM (JIT): "; java Sha1Trial
