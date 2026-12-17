@@ -461,6 +461,59 @@ class WatchPartySimTest {
     }
 
     @Test
+    void aReactionIsKeptAtItsMomentOfTheVideoByEveryoneAndShownToALateMember() {
+        Party party = new Party().ready();
+        party.host.party.play();
+        party.world.run(10_000);
+
+        party.ann.party.react("\uD83D\uDE02");
+        party.world.run(2_000);
+
+        for (Node node : party.world.nodes) {
+            List<java.util.Map<String, Object>> reactions = node.party.reactionView();
+            assertThat(reactions).as(node.name).hasSize(1);
+            assertThat(reactions.get(0)).containsEntry("emoji", "\uD83D\uDE02");
+            assertThat(((Number) reactions.get(0).get("positionMs")).longValue()).as(node.name).isBetween(9_000L, 13_000L);
+        }
+        Node late = party.world.new Node("late", 4, 777, -0.004, false);
+        late.start(new WatchParty.Options());
+        party.host.announceMember(late);
+        party.world.run(5_000);
+
+        assertThat(late.party.reactionView()).hasSize(1);
+    }
+
+    @Test
+    void reactionsToAnotherVideoStayWithThatVideo() {
+        Party party = new Party().ready();
+        party.world.run(1_000);
+        party.host.party.react("A");
+        party.world.run(1_000);
+
+        party.host.party.attach(SECOND, 0, "Other");
+        party.world.run(2_000);
+        assertThat(party.ben.party.reactionView()).isEmpty();
+
+        party.host.party.attach(MOVIE, 0, "A movie");
+        party.world.run(2_000);
+        assertThat(party.ben.party.reactionView()).hasSize(1);
+    }
+
+    @Test
+    void aReactionNeedsAVideoAnEmojiOfSaneSizeAndFloodingIsHeldBack() {
+        Party party = new Party().ready();
+        assertThatThrownBy(() -> party.ann.party.react("")).isInstanceOf(RoomException.class);
+        assertThatThrownBy(() -> party.ann.party.react("x".repeat(PartyMessages.MAX_EMOJI_BYTES + 1)))
+            .isInstanceOf(RoomException.class);
+
+        for (int i = 0; i < 40; i++) {
+            party.ann.party.react("A");
+        }
+        party.world.run(3_000);
+        assertThat(party.host.party.reactionView().size()).isLessThan(10).isGreaterThan(0);
+    }
+
+    @Test
     void aMemberWhoWasNeverAllowedCannotSendACommandByHand() {
         Party party = new Party().ready();
 

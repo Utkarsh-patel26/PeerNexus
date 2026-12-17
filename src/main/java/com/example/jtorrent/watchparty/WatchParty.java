@@ -109,6 +109,8 @@ public final class WatchParty implements AutoCloseable {
   private static final long PAUSED_TOLERANCE_MILLIS = 100;
   /** After a video from the queue starts, the next is not taken for this long, whatever the player still says. */
   private static final long ADVANCE_PAUSE_MILLIS = 5_000;
+  /** A member's reactions are taken at most this often. */
+  private static final long REACTION_GAP_MILLIS = 150;
   private static final int SYNC_BURST = 5;
   private static final long SYNC_BURST_GAP_MILLIS = 80;
 
@@ -127,6 +129,9 @@ public final class WatchParty implements AutoCloseable {
   /** What everybody sees of the queue: the host's own lines, or the last ones the host sent. */
   private volatile List<PartyMessages.QueueLine> queueShown = List.of();
   private long lastAdvanceMillis = Long.MIN_VALUE;
+  /** Reactions at moments of videos, for the room's lifetime (what every member keeps; the host's copy is the master). */
+  private final TimedReactions reactions = new TimedReactions();
+  private final java.util.Map<String, Long> lastReactionAt = new java.util.HashMap<>();
 
   // touched on the scheduler's thread only
   private final List<Timeline> timelines = new ArrayList<>(List.of(Timeline.initial()));
@@ -285,6 +290,78 @@ public final class WatchParty implements AutoCloseable {
       return;
     }
     post(() -> addToQueue(suggested, channel.myNodeId()));
+  }
+
+  /**
+   * React at the moment of the video the room is at now; everyone who watches this video in this room later sees the
+   * reaction at the same moment.
+   *
+   * @param emoji what to send (an emoji, at most {@value PartyMessages#MAX_EMOJI_BYTES} bytes)
+   * @throws RoomException if nothing is attached or the emoji is empty or too long
+   */
+  public void react(String emoji) {
+    String clean = emoji == null ? "" : emoji.strip();
+    int bytes = clean.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+    if (clean.isEmpty() || bytes > PartyMessages.MAX_EMOJI_BYTES) {
+      throw new RoomException("A reaction is one emoji (at most " + PartyMessages.MAX_EMOJI_BYTES + " bytes)");
+    }
+    if (source == null) {
+      throw new RoomException("Nothing is attached to the room yet");
+    }
+    long position = Math.max(0, expectedPositionMillis());
+    if (!channel.isHost()) {
+      channel.toHost(PartyMessages.REACT, PartyMessages.react(position, clean));
+      return;
+    }
+    post(() -> addReaction(new TimedReactions.Reaction(position, clean, channel.myNodeId())));
+  }
+
+  private String videoKey() {
+    Source current = source;
+    return current == null ? null : current.locator() + "#" + current.fileIndex();
+  }
+
+  /** The host keeps a reaction (a member's, rate limited) and tells everybody. */
+  private void addReaction(TimedReactions.Reaction reaction) {
+    String video = videoKey();
+    if (video == null) {
+      return;
+    }
+    String who = HexFormat.of().formatHex(reaction.from());
+    long now = clock.nowMillis();
+    Long last = lastReactionAt.get(who);
+    if (last != null && now - last < REACTION_GAP_MILLIS) {
+      return; // somebody holding a key down must not fill the room's memory
+    }
+    lastReactionAt.put(who, now);
+    synchronized (reactions) {
+      reactions.add(video, reaction);
+    }
+    changed("reaction", java.util.Map.of("emoji", reaction.emoji(), "positionMs", reaction.positionMillis()));
+    channel.toAll(PartyMessages.REACTED, PartyMessages.reacted(video, List.of(reaction)));
+  }
+
+  /** @return the reactions to the video now attached, earliest moment first: position, emoji and sender */
+  public List<java.util.Map<String, Object>> reactionView() {
+    String video = videoKey();
+    List<java.util.Map<String, Object>> view = new ArrayList<>();
+    if (video == null) {
+      return view;
+    }
+    for (TimedReactions.Reaction reaction : reactionsSnapshot(video)) {
+      java.util.Map<String, Object> entry = new java.util.LinkedHashMap<>();
+      entry.put("positionMs", reaction.positionMillis());
+      entry.put("emoji", reaction.emoji());
+      entry.put("from", com.example.jtorrent.util.Base32.encode(reaction.from()));
+      view.add(entry);
+    }
+    return view;
+  }
+
+  private List<TimedReactions.Reaction> reactionsSnapshot(String video) {
+    synchronized (reactions) {
+      return reactions.of(video);
+    }
   }
 
   /**
@@ -643,6 +720,23 @@ public final class WatchParty implements AutoCloseable {
           changed("queue", java.util.Map.of("count", lines.size()));
         }
       }
+      case PartyMessages.REACT -> {
+        TimedReactions.Reaction reaction = PartyMessages.readReact(body);
+        if (channel.isHost() && direct && reaction != null) {
+          addReaction(new TimedReactions.Reaction(reaction.positionMillis(), reaction.emoji(), sender));
+        }
+      }
+      case PartyMessages.REACTED -> {
+        PartyMessages.Reacted batch = PartyMessages.readReacted(body);
+        if (!channel.isHost() && fromHost && batch != null) {
+          for (TimedReactions.Reaction reaction : batch.reactions()) {
+            synchronized (reactions) {
+              reactions.add(batch.video(), reaction);
+            }
+          }
+          changed("reaction", java.util.Map.of("count", batch.reactions().size()));
+        }
+      }
       case PartyMessages.GRANT -> {
         Boolean allowed = PartyMessages.readGrant(body);
         if (!channel.isHost() && fromHost && direct && allowed != null && allowed != mayControl) {
@@ -685,6 +779,13 @@ public final class WatchParty implements AutoCloseable {
     if (source != null) {
       channel.toMember(nodeId, PartyMessages.SOURCE, PartyMessages.source(source));
     }
+    String video = videoKey();
+    if (video != null) {
+      List<TimedReactions.Reaction> earlier = reactionsSnapshot(video);
+      if (!earlier.isEmpty()) {
+        channel.toMember(nodeId, PartyMessages.REACTED, PartyMessages.reacted(video, earlier));
+      }
+    }
     if (!queue.isEmpty()) {
       channel.toMember(nodeId, PartyMessages.QUEUE_STATE, PartyMessages.queue(queueShown));
     }
@@ -700,6 +801,9 @@ public final class WatchParty implements AutoCloseable {
     buffering.clear();
     controllers.clear(); // the new host starts with nobody allowed
     queue.clear(); // and with an empty queue
+    synchronized (reactions) {
+      reactions.clear(); // and no reactions
+    }
     queueShown = List.of();
     if (mayControl) {
       mayControl = false;

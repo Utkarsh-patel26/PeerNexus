@@ -173,6 +173,16 @@ try {
     await item(pages[0]).getByTestId('queue-remove').click();
     check(await item(pages[1]).waitFor({ state: 'detached', timeout: 15000 }).then(() => true, () => false), `the host removes it and it leaves ${NAMES[1]}'s list`);
 
+    // a reaction at a moment of the video: seen live by the others, and again by someone who comes to the page later
+    await api(daemons[0], 'POST', `/api/rooms/${room.id}/watch`, { locator: 'magnet:?xt=urn:btih:' + '2'.repeat(40), title: 'Reaction film' });
+    await waitUntil(async () => (await api(daemons[1], 'GET', `/api/rooms/${room.id}/watch`).catch(() => ({}))).title === 'Reaction film');
+    await pages[1].getByTestId('react').first().click();
+    const sees = (page) => page.getByTestId('replay').getByText('👍').first().waitFor({ timeout: 15000 }).then(() => true, () => false);
+    check(await sees(pages[0]), `${NAMES[0]} sees ${NAMES[1]}'s reaction at its moment`);
+    check(await waitUntil(async () => (await api(daemons[2], 'GET', `/api/rooms/${room.id}/watch`)).reactions?.length === 1), `${NAMES[2]}'s engine keeps it for later`);
+    await pages[2].reload();
+    check(await sees(pages[2]), `${NAMES[2]}, coming to the page afterwards, sees the reaction again at the same moment`);
+
     await pages[0].getByTestId('lock-room').click();
     check(await pages[0].waitForFunction(() => document.querySelector('[data-testid=lock-room]')?.getAttribute('aria-pressed') === 'true', null, { timeout: 10000 }).then(() => true, () => false), 'the host locks the room (the button shows it)');
     const refused = await api(daemons[0], 'GET', '/api/rooms').then((r) => r[0].locked === true);

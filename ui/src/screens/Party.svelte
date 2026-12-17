@@ -9,7 +9,8 @@
   import { clock } from '../lib/fmt';
   import type { Room, PlayerState } from '../lib/engine/types';
 
-  interface Watch { host: boolean; playing: boolean; positionMs: number; speed: number; synced: boolean; clockOffsetMs: number; policy: string; canControl?: boolean; controllers?: string[]; queue?: QueueItem[]; [k: string]: unknown }
+  interface Watch { host: boolean; playing: boolean; positionMs: number; speed: number; synced: boolean; clockOffsetMs: number; policy: string; canControl?: boolean; controllers?: string[]; queue?: QueueItem[]; reactions?: Reaction[]; [k: string]: unknown }
+  interface Reaction { positionMs: number; emoji: string; from: string }
   interface QueueItem { id: number; title: string; addedBy: string; votes: number; voters: string[]; voted: boolean }
   let watch = $state<Watch | null>(null);
   /** This person's own player: its audio and subtitle choice is theirs alone and is never sent to the room. */
@@ -19,6 +20,9 @@
   let display = $state('');
   let joinLink = $state('');
   let locator = $state('');
+  /** Reactions shown for a moment as the video passes the time they were made (the live ones too). */
+  let replayed = $state<{ key: string; emoji: string; who: string; until: number }[]>([]);
+  let clockBase = { pos: 0, at: 0, playing: false, speed: 1, last: -1, shown: new Set<string>() };
   let suggestion = $state('');
   let suggestionTitle = $state('');
   const room = $derived(app.room);
@@ -61,6 +65,33 @@
   const playNext = () => room && app.act('Play next', async () => { await app.client.post(`/api/rooms/${room.id}/queue/next`, {}); await load(); });
   const adder = (q: QueueItem) => room?.members.find((m) => m.nodeId === q.addedBy)?.name ?? 'someone';
   const queue = $derived([...(watch?.queue ?? [])].sort((a, b) => b.votes - a.votes || a.id - b.id));
+  const REACTIONS = ['👍', '😂', '😮', '❤️', '🔥'];
+  const reactAtMoment = (emoji: string) => room && app.act('React', async () => { await app.client.post(`/api/rooms/${room.id}/watch/react`, { emoji }); await load(); });
+  $effect(() => {
+    // the playback clock between two polls, and what it passes
+    if (watch) clockBase = { ...clockBase, pos: watch.positionMs, at: performance.now(), playing: watch.playing, speed: watch.speed };
+  });
+  $effect(() => {
+    const timer = setInterval(() => {
+      const now = performance.now();
+      const pos = clockBase.pos + (clockBase.playing ? (now - clockBase.at) * clockBase.speed : 0);
+      if (pos < clockBase.last - 1500) clockBase.shown = new Set(); // a seek back: they play again
+      // the first look starts a moment behind the video, so that what was reacted a second ago is not played again; the
+      // window also starts a little before the last look, so a reaction made at the very moment the video is at shows
+      const from = (clockBase.last < 0 ? pos - 300 : clockBase.last) - 400;
+      clockBase.last = pos;
+      for (const r of watch?.reactions ?? []) {
+        const key = `${r.positionMs}|${r.from}|${r.emoji}`;
+        if (r.positionMs > from && r.positionMs <= pos && !clockBase.shown.has(key)) {
+          clockBase.shown.add(key);
+          const who = room?.members.find((m) => m.nodeId === r.from)?.name ?? '';
+          replayed = [...replayed.filter((x) => x.until > now), { key: key + now, emoji: r.emoji, who, until: now + 3500 }].slice(-8);
+        }
+      }
+      if (replayed.length && replayed.some((x) => x.until <= now)) replayed = replayed.filter((x) => x.until > now);
+    }, 200);
+    return () => clearInterval(timer);
+  });
   const attach = () => room && app.act('Attach', async () => { await app.client.post(`/api/rooms/${room.id}/watch`, { locator: locator.trim() }); locator = ''; await load(); });
   async function copy(text: string) { try { await navigator.clipboard.writeText(text); app.toast('done', 'Invite copied'); } catch { app.toast('error', 'Copying is blocked here; select the invite and copy it by hand'); } }
   const initials = (n: string) => n.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
@@ -109,6 +140,10 @@
             {#if watch.playing}<button class="btn" onclick={() => cmd('pause')}><Icon name="pause" size={14} /> Pause for everyone</button>{:else}<button class="btn" onclick={() => cmd('play')}><Icon name="play" size={14} /> Play for everyone</button>{/if}
             <button class="btn" onclick={() => cmd('seek', { positionMs: watch?.positionMs ?? 0 })}>Resync everyone</button>{/if}
             <Chip>{watch.speed}×</Chip><Chip>{watch.policy.toLowerCase()} controls</Chip>
+          </div>
+          <div class="row wrap" data-testid="reactions">
+            {#each REACTIONS as e}<button class="chip-btn" data-testid="react" aria-label={`React with ${e}`} onclick={() => reactAtMoment(e)}>{e}</button>{/each}
+            <span class="replay" style="display:inline-flex;gap:4px;min-height:1.6em;font-size:1.4rem" data-testid="replay" aria-live="polite">{#each replayed as x (x.key)}<span class="replayed" title={x.who}>{x.emoji}</span>{/each}</span>
           </div>
           <div class="row wrap" data-testid="own-tracks">
             <label class="row" for="own-audio">Your audio</label>

@@ -356,6 +356,25 @@ public class RoomController {
   }
 
   /**
+   * React at the moment of the video (anybody in the room): everyone who watches this video in this room later sees it again
+   * at that moment.
+   *
+   * @param id the room's id
+   * @param body {@code {"emoji": "😂"}}
+   * @return JSON envelope
+   */
+  public String reactAtMoment(String id, String body) {
+    String emoji = text(JsonResponse.parse(body), "emoji");
+    if (emoji == null) {
+      throw new HttpStatusException(400, "\"emoji\" is required");
+    }
+    return guarded(() -> {
+      services.watchParties().party(id).react(emoji);
+      return JsonResponse.success(Map.of("reacted", true));
+    });
+  }
+
+  /**
    * Suggest a video for the room's queue (anybody in the room).
    *
    * @param id the room's id

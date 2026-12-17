@@ -149,6 +149,7 @@ public class RestRouter {
         register("POST", "/api/rooms/{id}/watch/pause", (ex, p) -> controller.command(p.get("id"), "pause", null));
         register("POST", "/api/rooms/{id}/watch/seek", (ex, p) -> controller.command(p.get("id"), "seek", readBody(ex)));
         register("POST", "/api/rooms/{id}/watch/speed", (ex, p) -> controller.command(p.get("id"), "speed", readBody(ex)));
+        register("POST", "/api/rooms/{id}/watch/react", (ex, p) -> controller.reactAtMoment(p.get("id"), readBody(ex)));
         register("POST", "/api/rooms/{id}/queue", (ex, p) -> controller.queueAdd(p.get("id"), readBody(ex)));
         register("POST", "/api/rooms/{id}/queue/next", (ex, p) -> controller.queueNext(p.get("id")));
         register("POST", "/api/rooms/{id}/queue/{item}/vote",

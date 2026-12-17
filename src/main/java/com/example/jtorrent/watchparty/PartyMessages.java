@@ -23,6 +23,11 @@ final class PartyMessages {
   static final int QUEUE_VOTE = 104;
   /** The host tells everybody what the queue holds: titles and who voted. */
   static final int QUEUE_STATE = 105;
+  /** A member reacts at a moment of the video (to the host): the position and the emoji. */
+  static final int REACT = 106;
+  /** The host tells everybody about reactions at moments of the video: a batch, each with its sender. */
+  static final int REACTED = 107;
+  static final int MAX_EMOJI_BYTES = 32;
   static final int MAX_NODE_ID_BYTES = 64;
 
   static final int ACTION_PLAY = 1;
@@ -223,6 +228,87 @@ final class PartyMessages {
     byte[] id = new byte[length];
     in.get(id);
     return id;
+  }
+
+  static byte[] react(long positionMillis, String emoji) {
+    byte[] text = emoji.getBytes(StandardCharsets.UTF_8);
+    return ByteBuffer.allocate(8 + 1 + text.length).putLong(positionMillis).put((byte) text.length).put(text).array();
+  }
+
+  /** @return the position and the emoji, or null when the body is not a reaction */
+  static TimedReactions.Reaction readReact(byte[] body) {
+    try {
+      ByteBuffer in = ByteBuffer.wrap(body);
+      long position = in.getLong();
+      int length = in.get() & 0xff;
+      if (position < 0 || length == 0 || length > MAX_EMOJI_BYTES || length != in.remaining()) {
+        return null;
+      }
+      byte[] text = new byte[length];
+      in.get(text);
+      return new TimedReactions.Reaction(position, new String(text, StandardCharsets.UTF_8), new byte[0]);
+    } catch (java.nio.BufferUnderflowException e) {
+      return null;
+    }
+  }
+
+  /** A batch for one video: its key, then each reaction with the sender. */
+  static byte[] reacted(String video, List<TimedReactions.Reaction> reactions) {
+    java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+    java.io.DataOutputStream data = new java.io.DataOutputStream(out);
+    try {
+      byte[] key = video.getBytes(StandardCharsets.UTF_8);
+      data.writeShort(key.length);
+      data.write(key);
+      data.writeShort(reactions.size());
+      for (TimedReactions.Reaction reaction : reactions) {
+        data.writeLong(reaction.positionMillis());
+        byte[] text = reaction.emoji().getBytes(StandardCharsets.UTF_8);
+        data.writeByte(text.length);
+        data.write(text);
+        data.writeByte(reaction.from().length);
+        data.write(reaction.from());
+      }
+    } catch (java.io.IOException e) {
+      throw new IllegalStateException(e); // a byte array does not fail
+    }
+    return out.toByteArray();
+  }
+
+  /** A batch read back: the video's key and its reactions. */
+  record Reacted(String video, List<TimedReactions.Reaction> reactions) {
+  }
+
+  /** @return the batch, or null when the body is not a well-formed one */
+  static Reacted readReacted(byte[] body) {
+    try {
+      ByteBuffer in = ByteBuffer.wrap(body);
+      int keyLength = in.getShort() & 0xffff;
+      if (keyLength == 0 || keyLength > MAX_LOCATOR_BYTES + 12) {
+        return null;
+      }
+      byte[] key = new byte[keyLength];
+      in.get(key);
+      int count = in.getShort() & 0xffff;
+      if (count > TimedReactions.MAX_PER_VIDEO) {
+        return null;
+      }
+      List<TimedReactions.Reaction> reactions = new java.util.ArrayList<>();
+      for (int i = 0; i < count; i++) {
+        long position = in.getLong();
+        int length = in.get() & 0xff;
+        if (position < 0 || length == 0 || length > MAX_EMOJI_BYTES) {
+          return null;
+        }
+        byte[] text = new byte[length];
+        in.get(text);
+        byte[] from = nodeId(in);
+        reactions.add(new TimedReactions.Reaction(position, new String(text, StandardCharsets.UTF_8), from));
+      }
+      return in.hasRemaining() ? null : new Reacted(new String(key, StandardCharsets.UTF_8), reactions);
+    } catch (java.nio.BufferUnderflowException | IllegalArgumentException e) {
+      return null;
+    }
   }
 
   static byte[] buffering(boolean waiting) {

@@ -404,6 +404,7 @@ curl http://localhost:8080/api/stats
 | `POST` | `/api/rooms/{id}/watch/seek` | Everyone goes to a position: `{"positionMs": 600000}` (host only) |
 | `POST` | `/api/rooms/{id}/watch/speed` | Everyone plays at a speed: `{"speed": 1.25}` (host only) |
 | `POST` | `/api/rooms/{id}/watch/policy` | What the room does when somebody waits for data: `{"policy": "PAUSE_ROOM"}` or `"LAGGARD_CATCHES_UP"` (host only) |
+| `POST` | `/api/rooms/{id}/watch/react` | React at the moment of the video (anybody in the room): `{"emoji": "😂"}`; whoever watches this video in this room later sees it at the same moment (the list is `reactions` in the watch state; kept while the room lasts) |
 | `POST` | `/api/rooms/{id}/queue` | Suggest a video for the room's queue (anybody in the room): `{"locator": "peernexus://s/...", "file": 0, "title": "Movie"}`; the suggester's vote goes with it; at most 12 videos |
 | `POST` | `/api/rooms/{id}/queue/{item}/vote` | Vote for a queued video, or take the vote back with `{"on": false}` (anybody in the room) |
 | `POST` | `/api/rooms/{id}/queue/next` | Play the top voted video now: it is attached to the room and leaves the queue (host only; it also happens by itself when a video ends) |
