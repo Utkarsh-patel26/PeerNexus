@@ -13,7 +13,7 @@ const PROTOCOL = 'Noise_IK_25519_ChaChaPoly_SHA256';
 const PROLOGUE = concat(utf8.encode('peernexus-noise-v1'), Uint8Array.of(0x49)); // 'I'
 const MAGIC = Uint8Array.of(0x50, 0x4e, 0x58, 0x4e); // "PNXN"
 const MAX_NONCE = 0xffffffffffffffffn;
-export const MAX_DATA = 65535 - 16 - 1;
+const MAX_DATA = 65535 - 16 - 1;
 
 class Cipher {
   private key: Uint8Array | null = null;

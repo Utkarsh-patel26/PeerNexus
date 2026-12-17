@@ -10,8 +10,8 @@ import { RelayConnection, relaySocketUrl } from './relay';
 
 // the kinds of frame on a connection, and the types of message (the engine's Room)
 const K_HELLO = 1, K_BROADCAST = 2, K_TO_HOST = 3, K_RELAYED = 4, K_DIRECT = 5;
-export const T = { HELLO: 1, MEMBERS: 2, ERROR: 3, PING: 4, PONG: 5, LEAVE: 6, HANDOFF: 7, REMOVED: 8, CHAT: 64, REACT: 65 } as const;
-export const FIRST_EXTENSION_TYPE = 96;
+const T = { HELLO: 1, MEMBERS: 2, ERROR: 3, PING: 4, PONG: 5, LEAVE: 6, HANDOFF: 7, REMOVED: 8, CHAT: 64, REACT: 65 } as const;
+const FIRST_EXTENSION_TYPE = 96;
 const MAX_FRAME = 8192;
 const MARKER = utf8.encode('PNXROOM1');
 
