@@ -59,9 +59,10 @@ about ±6 MB):
 | no spare renderer, prerender or back-forward cache | 204.4 |
 | small raster and tile memory | 204.6 |
 
-None is outside the noise, so none was kept. The WebView2 floor for any page is about 150 MB private (browser 63, network 11,
-a bare renderer with V8 and Blink about 55, utility); our page adds about 25 MB of renderer on top (the Svelte application,
-its stores and the live lists).
+None is outside the noise, so none was kept. What is left is the web view's own floor: the browser process (63 to 67) and
+the network service (11) are there for any page, and the renderer (79 to 85) holds the JavaScript engine and the page's heap.
+(A page with nothing on it was not measured, so how much of the renderer is ours and how much is the engine's is not known;
+that is the first thing to measure if the interface is made lighter.)
 
 ## Why the 150 MB target is not reachable on Windows, and what it would cost
 
@@ -72,7 +73,7 @@ We cannot take processes out of it, and the flags above are everything it expose
 1. **Not use a web view for the window.** A native UI toolkit (Win32 or WinUI, or an immediate-mode GUI) for the screens: one
    process of 40 to 60 MB total. That is a rewrite of the interface (the web interface is also what the browser guest page,
    the remote access and the phone use), and it loses the watch-party video grid, which is WebRTC in a page.
-2. **Or ship its own, smaller web engine** (a trimmed Chromium or a WebKit build): the installer grows by 80 to 120 MB and the
+2. **Or ship its own, smaller web engine** (a trimmed Chromium or a WebKit build): the installer grows by many tens of MB and the
    engine would need security updates from us, which WebView2 gets from Windows Update.
 
 Neither is worth 45 MB. The budget is set on what the system gives (215 idle, 290 under load, one run's noise above the
@@ -80,5 +81,5 @@ measured 200 and 271), with the tray figure (43 to 48 against 80) the user sees 
 
 **macOS** is at target (144 against 150; 174 to 183 against 220): WKWebView shares most of its engine with the system.
 **Linux** has no target because WebKitGTK in a virtual display without a GPU draws everything in software and keeps a
-large surface per view (the web process alone is 450 MB private in CI); on a real desktop with a GPU the same page is
-far smaller, but nobody has measured it, so the 620/690 budget is only a guard against growth, not a promise.
+large surface per view (the web process alone is 450 MB private in CI); on a real desktop with a GPU the figure is probably
+lower, but nobody has measured it, so the 620/690 budget is only a guard against growth, not a promise.
