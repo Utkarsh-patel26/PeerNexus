@@ -65,7 +65,7 @@ Found by these tests and fixed: the rpm hard-required `mpv` and `ffmpeg`, which 
 at all (now optional, documented in `packaging/README.md`).
 
 **Draft release:** run 50082810520 (`release.yml`, manual, version `1.0.0-rc1-draft`) -> GitHub release `v1.0.0-rc1-draft`, a **draft**,
-no tag. Look at it under *Releases* (drafts are visible only to you). Delete it when you have looked. See the result line at the end of this file.
+no tag. Run 50082810520: Build, all four installer jobs, the container install tests and the publish step succeeded; the draft has 13 files (installers, portable archives, `SHA256SUMS`). Look at it under *Releases* (drafts are visible only to you) and delete it when you have looked.
 
 Version: one source, the file `VERSION` (1.0.0); `scripts/set-version.py` writes it to the pom, the UI, the Tauri config and Cargo; a test
 (`VersionSourceTest`) fails when they disagree. `CHANGELOG.md` is in Keep a Changelog form and the release notes come from it.
@@ -132,7 +132,7 @@ draft. P9: the end-to-end update from rc1 to rc2 was not done.
 
 ## Tests
 
-Full local suite (`mvn clean verify`): see the lines at the end of this file for the three consecutive runs on the final tree. Run 1 of my first
+Full local suite (`mvn clean verify`), three consecutive runs (2, 3, 4) each **2451 unit + 63 integration tests, 0 failures, 0 errors, 0 skipped** (about 19 minutes each); the Java and test sources did not change between them (the last commits touched the Rust shell and Markdown). UI: vitest 127 passed three times in a row, svelte-check 0 errors; a11y, keyboard, states, responsive, visual, layout, performance and e2e run in the UI workflow, green on the last UI change. Stress tests run in the nightly workflow. Run 1 of my first
 attempt failed (the guard test caught `-DskipTests` in my new docs workflow, and the example config lacked the new key): both fixed before the runs counted.
 
 ## Files worth opening first
