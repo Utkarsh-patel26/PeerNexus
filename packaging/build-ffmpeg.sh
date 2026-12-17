@@ -98,7 +98,7 @@ bsfs=aac_adtstoasc,h264_mp4toannexb,hevc_mp4toannexb,extract_extradata,vp9_super
 filters=scale,format,aformat,aresample,anull,null,fps,setpts,asetpts,buffer,buffersink,abuffer,abuffersink,copy
 
 ldflags=()
-[ "$system" = windows ] && ldflags=(--extra-ldflags="-static -static-libgcc")
+[ "$system" = windows ] && ldflags=(--extra-ldflags="-static -static-libgcc" --extra-libs="-lstdc++ -lcfgmgr32 -lole32 -ladvapi32 -lshlwapi")
 [ "$system" = linux ] && ldflags=(--extra-ldflags="-static-libgcc" --extra-libs="-lstdc++ -ldl -lpthread")
 mkdir -p "$work/ffbuild"
 cd "$work/ffbuild"

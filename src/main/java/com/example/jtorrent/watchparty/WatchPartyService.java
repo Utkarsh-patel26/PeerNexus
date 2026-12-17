@@ -123,6 +123,7 @@ public final class WatchPartyService implements AutoCloseable {
     out.put("policy", party.policy().name());
     out.put("canControl", party.canControl());
     out.put("controllers", party.controllerIds());
+    out.put("queue", party.queueView());
     return out;
   }
 

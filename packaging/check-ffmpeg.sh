@@ -6,7 +6,7 @@ set -euo pipefail
 ff="${1:?usage: check-ffmpeg.sh <ffmpeg>}"
 here="$(cd "$(dirname "$0")" && pwd)"
 tmp="$(mktemp -d)"
-license="$("$ff" -hide_banner -L 2>&1 | head -3)"
+license="$("$ff" -hide_banner -L 2>&1 | head -4 | tr '\n' ' ')"  # the text wraps across lines
 echo "$license"
 case "$license" in *"Lesser General Public License"*) ;; *) echo "not LGPL"; exit 1 ;; esac
 conf="$("$ff" -hide_banner -buildconf 2>&1)"

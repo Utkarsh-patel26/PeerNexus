@@ -107,6 +107,8 @@ public final class WatchParty implements AutoCloseable {
 
   private static final Logger LOG = Logger.getLogger("watchparty");
   private static final long PAUSED_TOLERANCE_MILLIS = 100;
+  /** After a video from the queue starts, the next is not taken for this long, whatever the player still says. */
+  private static final long ADVANCE_PAUSE_MILLIS = 5_000;
   private static final int SYNC_BURST = 5;
   private static final long SYNC_BURST_GAP_MILLIS = 80;
 
@@ -120,6 +122,11 @@ public final class WatchParty implements AutoCloseable {
   private final Set<String> buffering = new HashSet<>();
   /** The members (node ids in hex) the host let control playback; the host's memory only, like the lock of a room. */
   private final Set<String> controllers = java.util.concurrent.ConcurrentHashMap.newKeySet();
+  /** The host's queue of suggested videos (touched on the scheduler's thread only). */
+  private final WatchQueue queue = new WatchQueue();
+  /** What everybody sees of the queue: the host's own lines, or the last ones the host sent. */
+  private volatile List<PartyMessages.QueueLine> queueShown = List.of();
+  private long lastAdvanceMillis = Long.MIN_VALUE;
 
   // touched on the scheduler's thread only
   private final List<Timeline> timelines = new ArrayList<>(List.of(Timeline.initial()));
@@ -256,6 +263,144 @@ public final class WatchParty implements AutoCloseable {
         channel.toMember(nodeId, PartyMessages.GRANT, PartyMessages.grant(allowed));
       }
     });
+  }
+
+  /**
+   * Suggest a video for the queue. The host's own suggestion goes in at once; a member's goes to the host.
+   *
+   * @param locator a link, magnet or hash
+   * @param fileIndex which file of it
+   * @param title what to show
+   * @throws RoomException if the locator is empty or too long
+   */
+  public void queueAdd(String locator, int fileIndex, String title) {
+    String clean = locator == null ? "" : locator.strip();
+    if (clean.isEmpty() || clean.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > PartyMessages.MAX_LOCATOR_BYTES
+        || fileIndex < 0) {
+      throw new RoomException("Give a link, magnet or hash of a video (at most " + PartyMessages.MAX_LOCATOR_BYTES + " bytes)");
+    }
+    Source suggested = new Source(clean, fileIndex, shortTitle(title, clean));
+    if (!channel.isHost()) {
+      channel.toHost(PartyMessages.QUEUE_ADD, PartyMessages.source(suggested));
+      return;
+    }
+    post(() -> addToQueue(suggested, channel.myNodeId()));
+  }
+
+  /**
+   * Vote for a queued video, or take the vote back.
+   *
+   * @param id the item's number
+   * @param on whether this node wants it
+   */
+  public void queueVote(long id, boolean on) {
+    if (!channel.isHost()) {
+      channel.toHost(PartyMessages.QUEUE_VOTE, PartyMessages.vote(id, on));
+      return;
+    }
+    post(() -> {
+      if (queue.vote(id, channel.myNodeId(), on)) {
+        publishQueue();
+      }
+    });
+  }
+
+  /**
+   * Take a video out of the queue (host only).
+   *
+   * @param id the item's number
+   * @throws RoomException if this node is not the host
+   */
+  public void queueRemove(long id) {
+    requireHost();
+    post(() -> {
+      if (queue.remove(id)) {
+        publishQueue();
+      }
+    });
+  }
+
+  /**
+   * Play the top voted video of the queue now (host only): it is attached to the room and leaves the queue.
+   *
+   * @return whether there was one
+   * @throws RoomException if this node is not the host
+   */
+  public boolean playNext() {
+    requireHost();
+    if (queueShown.isEmpty()) {
+      return false;
+    }
+    post(this::advance);
+    return true;
+  }
+
+  /** @return the queue as a client shows it: id, title, who suggested it, who voted, and whether this node voted */
+  public List<java.util.Map<String, Object>> queueView() {
+    String me = HexFormat.of().formatHex(channel.myNodeId());
+    List<java.util.Map<String, Object>> view = new ArrayList<>();
+    for (PartyMessages.QueueLine line : queueShown) {
+      java.util.Map<String, Object> entry = new java.util.LinkedHashMap<>();
+      entry.put("id", line.id());
+      entry.put("title", line.title());
+      entry.put("addedBy", com.example.jtorrent.util.Base32.encode(line.addedBy()));
+      entry.put("votes", line.voters().size());
+      entry.put("voters", line.voters().stream().map(com.example.jtorrent.util.Base32::encode).toList());
+      entry.put("voted", line.voters().stream().anyMatch(v -> HexFormat.of().formatHex(v).equals(me)));
+      view.add(entry);
+    }
+    return view;
+  }
+
+  private static String shortTitle(String title, String locator) {
+    String text = title == null || title.isBlank() ? locator : title.strip();
+    byte[] bytes = text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    if (bytes.length <= PartyMessages.MAX_TITLE_BYTES) {
+      return text;
+    }
+    return new String(bytes, 0, PartyMessages.MAX_TITLE_BYTES - 3, java.nio.charset.StandardCharsets.UTF_8) + "...";
+  }
+
+  private void addToQueue(Source suggested, byte[] by) {
+    try {
+      queue.add(suggested, by);
+      publishQueue();
+    } catch (IllegalStateException e) {
+      LOG.debug("A queue suggestion was refused: %s", e.getMessage());
+    }
+  }
+
+  /** The host tells everybody what the queue holds now. */
+  private void publishQueue() {
+    List<PartyMessages.QueueLine> lines = new ArrayList<>();
+    for (WatchQueue.Item item : queue.items()) {
+      List<byte[]> voters = new ArrayList<>();
+      for (String voter : item.voters()) {
+        voters.add(HexFormat.of().parseHex(voter));
+      }
+      lines.add(new PartyMessages.QueueLine(item.id(), item.source().title(), HexFormat.of().parseHex(item.addedBy()), voters));
+    }
+    queueShown = lines;
+    changed("queue", java.util.Map.of("count", lines.size()));
+    channel.toAll(PartyMessages.QUEUE_STATE, PartyMessages.queue(lines));
+  }
+
+  /** On the scheduler's thread: attach the top voted video and take it out of the queue. */
+  private boolean advance() {
+    java.util.Optional<WatchQueue.Item> next = queue.top();
+    if (next.isEmpty()) {
+      return false;
+    }
+    queue.remove(next.get().id());
+    publishQueue();
+    Source attached = next.get().source();
+    source = attached;
+    autoPaused = false;
+    lastAdvanceMillis = clock.nowMillis();
+    changed("source", java.util.Map.of("title", attached.title(), "file", attached.fileIndex()));
+    channel.toAll(PartyMessages.SOURCE, PartyMessages.source(attached));
+    open(attached);
+    return true;
   }
 
   /** @return the members the host allowed to control playback, as the text form of their node ids (empty on a guest) */
@@ -479,6 +624,25 @@ public final class WatchParty implements AutoCloseable {
           setBuffering(HexFormat.of().formatHex(sender), waiting);
         }
       }
+      case PartyMessages.QUEUE_ADD -> {
+        Source suggested = PartyMessages.readSource(body);
+        if (channel.isHost() && direct && suggested != null) {
+          addToQueue(suggested, sender);
+        }
+      }
+      case PartyMessages.QUEUE_VOTE -> {
+        long[] vote = PartyMessages.readVote(body);
+        if (channel.isHost() && direct && vote != null && queue.vote(vote[0], sender, vote[1] != 0)) {
+          publishQueue();
+        }
+      }
+      case PartyMessages.QUEUE_STATE -> {
+        List<PartyMessages.QueueLine> lines = PartyMessages.readQueue(body);
+        if (!channel.isHost() && fromHost && lines != null) {
+          queueShown = lines;
+          changed("queue", java.util.Map.of("count", lines.size()));
+        }
+      }
       case PartyMessages.GRANT -> {
         Boolean allowed = PartyMessages.readGrant(body);
         if (!channel.isHost() && fromHost && direct && allowed != null && allowed != mayControl) {
@@ -521,6 +685,9 @@ public final class WatchParty implements AutoCloseable {
     if (source != null) {
       channel.toMember(nodeId, PartyMessages.SOURCE, PartyMessages.source(source));
     }
+    if (!queue.isEmpty()) {
+      channel.toMember(nodeId, PartyMessages.QUEUE_STATE, PartyMessages.queue(queueShown));
+    }
     channel.toMember(nodeId, PartyMessages.TIMELINE, PartyMessages.state(newest(), policy));
   }
 
@@ -532,6 +699,8 @@ public final class WatchParty implements AutoCloseable {
     wasSynced = false;
     buffering.clear();
     controllers.clear(); // the new host starts with nobody allowed
+    queue.clear(); // and with an empty queue
+    queueShown = List.of();
     if (mayControl) {
       mayControl = false;
       changed("control", java.util.Map.of("allowed", false));
@@ -651,6 +820,11 @@ public final class WatchParty implements AutoCloseable {
       return;
     }
     PlayerState state = player.state();
+    if (state == PlayerState.ENDED && channel.isHost() && !queue.isEmpty()
+        && clock.nowMillis() - lastAdvanceMillis > ADVANCE_PAUSE_MILLIS) {
+      advance(); // the video is over: the top voted one plays next
+      return;
+    }
     if (state == PlayerState.IDLE || state == PlayerState.LOADING || state == PlayerState.FAILED
         || state == PlayerState.ENDED) {
       return;

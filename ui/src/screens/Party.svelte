@@ -7,10 +7,12 @@
   import MoviePanel from '../lib/components/MoviePanel.svelte';
   import { app } from '../lib/store.svelte';
   import { clock } from '../lib/fmt';
-  import type { Room } from '../lib/engine/types';
+  import type { Room, PlayerState } from '../lib/engine/types';
 
   interface Watch { host: boolean; playing: boolean; positionMs: number; speed: number; synced: boolean; clockOffsetMs: number; policy: string; canControl?: boolean; controllers?: string[]; [k: string]: unknown }
   let watch = $state<Watch | null>(null);
+  /** This person's own player: its audio and subtitle choice is theirs alone and is never sent to the room. */
+  let mine = $state<PlayerState | null>(null);
   let say = $state('');
   let name = $state('');
   let display = $state('');
@@ -23,6 +25,7 @@
       const rooms = await app.client.get<Room[]>('/api/rooms');
       app.room = rooms[0] ?? null;
       if (app.room) watch = await app.client.get<Watch>(`/api/rooms/${app.room.id}/watch`).catch(() => null);
+      if (app.room && watch) mine = await app.client.get<PlayerState>('/api/player').catch(() => null);
     } catch { /* banner */ }
   }
   $effect(() => { void load(); const t = setInterval(load, 1500); return () => clearInterval(t); });
@@ -48,6 +51,7 @@
   const removeMember = (m: { nodeId: string; name: string }) => confirm(`Remove ${m.name} from the room? They will not be able to come back.`) && moderate('remove', m.nodeId);
   const react = (emoji: string) => room && app.act('React', () => app.client.post(`/api/rooms/${room.id}/react`, { emoji }));
   const cmd = (what: string, body?: unknown) => room && app.act('Watch party', async () => { await app.client.post(`/api/rooms/${room.id}/watch/${what}`, body ?? {}); await load(); });
+  const pick = (kind: 'audio' | 'subtitle', id: number) => app.act(kind === 'audio' ? 'Audio track' : 'Subtitles', async () => { mine = await app.client.post<PlayerState>(`/api/player/${kind}`, { id }); });
   const attach = () => room && app.act('Attach', async () => { await app.client.post(`/api/rooms/${room.id}/watch`, { locator: locator.trim() }); locator = ''; await load(); });
   async function copy(text: string) { try { await navigator.clipboard.writeText(text); app.toast('done', 'Invite copied'); } catch { app.toast('error', 'Copying is blocked here; select the invite and copy it by hand'); } }
   const initials = (n: string) => n.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
@@ -96,6 +100,15 @@
             {#if watch.playing}<button class="btn" onclick={() => cmd('pause')}><Icon name="pause" size={14} /> Pause for everyone</button>{:else}<button class="btn" onclick={() => cmd('play')}><Icon name="play" size={14} /> Play for everyone</button>{/if}
             <button class="btn" onclick={() => cmd('seek', { positionMs: watch?.positionMs ?? 0 })}>Resync everyone</button>{/if}
             <Chip>{watch.speed}×</Chip><Chip>{watch.policy.toLowerCase()} controls</Chip>
+          </div>
+          <div class="row wrap" data-testid="own-tracks">
+            <label class="row" for="own-audio">Your audio</label>
+            <select id="own-audio" class="input" data-testid="own-audio" onchange={(e) => pick('audio', Number(e.currentTarget.value))} disabled={!mine?.audioTracks?.length}>
+              {#each mine?.audioTracks ?? [] as t}<option value={t.id} selected={t.selected}>{t.label}</option>{:else}<option>none yet</option>{/each}</select>
+            <label class="row" for="own-subs">Your subtitles</label>
+            <select id="own-subs" class="input" data-testid="own-subs" onchange={(e) => pick('subtitle', Number(e.currentTarget.value))} disabled={!mine?.subtitleTracks?.length}>
+              <option value="-1">Off</option>{#each mine?.subtitleTracks ?? [] as t}<option value={t.id} selected={t.selected}>{t.label}</option>{/each}</select>
+            <span class="muted">only for you; everyone stays in sync</span>
           </div>
         {:else if room.host}
           <div class="field-row"><label for="loc">Video link</label><input id="loc" class="input" bind:value={locator} placeholder="a magnet link, a share link or a torrent hash" /></div>
