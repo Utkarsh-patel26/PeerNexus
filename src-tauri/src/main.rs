@@ -35,13 +35,38 @@ struct Password(String);
 /// The window and its web view. The page is the one the daemon serves, so that the page and the API share one origin; it
 /// shows "reconnecting" until the daemon is up. The page keeps its password in sessionStorage: put it there before it runs.
 fn open_window(app: &AppHandle, password: &str) -> tauri::Result<()> {
-    WebviewWindowBuilder::new(app, "main", WebviewUrl::External("http://127.0.0.1:8080/".parse().expect("a valid address")))
+    let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External("http://127.0.0.1:8080/".parse().expect("a valid address")))
         .title("PeerNexus")
         .inner_size(1280.0, 820.0)
         .min_inner_size(900.0, 600.0)
-        .initialization_script(format!("try {{ sessionStorage.setItem('peernexus.pw', '{}'); }} catch (e) {{}}", password))
-        .build()
-        .map(|_| ())
+        .initialization_script(format!("try {{ sessionStorage.setItem('peernexus.pw', '{}'); }} catch (e) {{}}", password));
+    // WebView2 (Windows) starts a browser, a GPU, a network, a storage and a renderer process by default. These flags keep
+    // the GPU work in the browser process, give the page one renderer, and switch off what a page of ours never uses
+    // (background networking, extensions, pings); the first one is the default argument of Tauri, kept.
+    #[cfg(windows)]
+    let builder = builder.additional_browser_args(
+        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --in-process-gpu --renderer-process-limit=1 \
+         --disable-background-networking --disable-extensions --no-pings --disable-component-update",
+    );
+    let window = builder.build()?;
+    #[cfg(windows)]
+    low_memory(&window);
+    let _ = window;
+    Ok(())
+}
+
+/// Ask WebView2 to hold less memory (it trims its caches; the page is light, so nothing is noticeable).
+#[cfg(windows)]
+fn low_memory(window: &tauri::WebviewWindow) {
+    let _ = window.with_webview(|webview| unsafe {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW};
+        use windows::core::Interface;
+        if let Ok(core) = webview.controller().CoreWebView2() {
+            if let Ok(core19) = core.cast::<ICoreWebView2_19>() {
+                let _ = core19.SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW);
+            }
+        }
+    });
 }
 
 fn show_window(app: &AppHandle) {
