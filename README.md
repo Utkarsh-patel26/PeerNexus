@@ -404,6 +404,10 @@ curl http://localhost:8080/api/stats
 | `POST` | `/api/rooms/{id}/watch/seek` | Everyone goes to a position: `{"positionMs": 600000}` (host only) |
 | `POST` | `/api/rooms/{id}/watch/speed` | Everyone plays at a speed: `{"speed": 1.25}` (host only) |
 | `POST` | `/api/rooms/{id}/watch/policy` | What the room does when somebody waits for data: `{"policy": "PAUSE_ROOM"}` or `"LAGGARD_CATCHES_UP"` (host only) |
+| `POST` | `/api/rooms/{id}/queue` | Suggest a video for the room's queue (anybody in the room): `{"locator": "peernexus://s/...", "file": 0, "title": "Movie"}`; the suggester's vote goes with it; at most 12 videos |
+| `POST` | `/api/rooms/{id}/queue/{item}/vote` | Vote for a queued video, or take the vote back with `{"on": false}` (anybody in the room) |
+| `POST` | `/api/rooms/{id}/queue/next` | Play the top voted video now: it is attached to the room and leaves the queue (host only; it also happens by itself when a video ends) |
+| `DELETE` | `/api/rooms/{id}/queue/{item}` | Take a video out of the queue (host only) |
 | `GET` | `/api/network` | How this computer can be reached (NAT, addresses, relay, what to expect); kept for a minute |
 | `POST` | `/api/network/check` | Run that check again now |
 | `GET` | `/api/metrics` | Counters, gauges and histograms; Prometheus text with `Accept: text/plain` |

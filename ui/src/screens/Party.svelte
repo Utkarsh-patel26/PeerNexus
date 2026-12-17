@@ -9,7 +9,8 @@
   import { clock } from '../lib/fmt';
   import type { Room, PlayerState } from '../lib/engine/types';
 
-  interface Watch { host: boolean; playing: boolean; positionMs: number; speed: number; synced: boolean; clockOffsetMs: number; policy: string; canControl?: boolean; controllers?: string[]; [k: string]: unknown }
+  interface Watch { host: boolean; playing: boolean; positionMs: number; speed: number; synced: boolean; clockOffsetMs: number; policy: string; canControl?: boolean; controllers?: string[]; queue?: QueueItem[]; [k: string]: unknown }
+  interface QueueItem { id: number; title: string; addedBy: string; votes: number; voters: string[]; voted: boolean }
   let watch = $state<Watch | null>(null);
   /** This person's own player: its audio and subtitle choice is theirs alone and is never sent to the room. */
   let mine = $state<PlayerState | null>(null);
@@ -18,6 +19,8 @@
   let display = $state('');
   let joinLink = $state('');
   let locator = $state('');
+  let suggestion = $state('');
+  let suggestionTitle = $state('');
   const room = $derived(app.room);
 
   async function load() {
@@ -52,6 +55,12 @@
   const react = (emoji: string) => room && app.act('React', () => app.client.post(`/api/rooms/${room.id}/react`, { emoji }));
   const cmd = (what: string, body?: unknown) => room && app.act('Watch party', async () => { await app.client.post(`/api/rooms/${room.id}/watch/${what}`, body ?? {}); await load(); });
   const pick = (kind: 'audio' | 'subtitle', id: number) => app.act(kind === 'audio' ? 'Audio track' : 'Subtitles', async () => { mine = await app.client.post<PlayerState>(`/api/player/${kind}`, { id }); });
+  const suggest = () => room && app.act('Suggest a video', async () => { await app.client.post(`/api/rooms/${room.id}/queue`, { locator: suggestion.trim(), title: suggestionTitle.trim() || undefined }); suggestion = ''; suggestionTitle = ''; await load(); });
+  const vote = (q: QueueItem) => room && app.act('Vote', async () => { await app.client.post(`/api/rooms/${room.id}/queue/${q.id}/vote`, { on: !q.voted }); await load(); });
+  const dequeue = (q: QueueItem) => room && app.act('Remove from the queue', async () => { await app.client.del(`/api/rooms/${room.id}/queue/${q.id}`); await load(); });
+  const playNext = () => room && app.act('Play next', async () => { await app.client.post(`/api/rooms/${room.id}/queue/next`, {}); await load(); });
+  const adder = (q: QueueItem) => room?.members.find((m) => m.nodeId === q.addedBy)?.name ?? 'someone';
+  const queue = $derived([...(watch?.queue ?? [])].sort((a, b) => b.votes - a.votes || a.id - b.id));
   const attach = () => room && app.act('Attach', async () => { await app.client.post(`/api/rooms/${room.id}/watch`, { locator: locator.trim() }); locator = ''; await load(); });
   async function copy(text: string) { try { await navigator.clipboard.writeText(text); app.toast('done', 'Invite copied'); } catch { app.toast('error', 'Copying is blocked here; select the invite and copy it by hand'); } }
   const initials = (n: string) => n.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
@@ -114,6 +123,21 @@
           <div class="field-row"><label for="loc">Video link</label><input id="loc" class="input" bind:value={locator} placeholder="a magnet link, a share link or a torrent hash" /></div>
           <button class="btn primary" disabled={!locator.trim()} onclick={attach}>Attach to the room</button>
         {:else}<p class="muted" style="margin:0">The host has not chosen a video yet.</p>{/if}
+      </Panel>
+      <Panel title="Up next">
+        <ul class="queue" data-testid="queue" style="list-style:none;margin:0;padding:0;display:grid;gap:6px">
+          {#each queue as q (q.id)}
+            <li class="row spread wrap" data-testid="queue-item">
+              <span class="tname grow" title={q.title}>{q.title} <span class="muted">· suggested by {adder(q)}</span></span>
+              <button class="btn" data-testid="queue-vote" aria-pressed={q.voted} onclick={() => vote(q)}>{q.voted ? 'Voted' : 'Vote'} · {q.votes}</button>
+              {#if room.host}<button class="btn" data-testid="queue-remove" aria-label={`Remove ${q.title} from the queue`} onclick={() => dequeue(q)}>Remove</button>{/if}
+            </li>
+          {:else}<li class="muted">Nothing is queued. Suggest a video below; the most voted plays next.</li>{/each}
+        </ul>
+        {#if room.host && queue.length}<button class="btn primary" data-testid="queue-next" onclick={playNext}>Play the top one now</button>{/if}
+        <div class="field-row"><label for="sg">Suggest a video</label><input id="sg" class="input" data-testid="queue-link" bind:value={suggestion} placeholder="a magnet link, a share link or a torrent hash" /></div>
+        <div class="field-row"><label for="sgt">Its name</label><input id="sgt" class="input" data-testid="queue-title" bind:value={suggestionTitle} placeholder="optional, shown in the list" /></div>
+        <button class="btn" data-testid="queue-add" disabled={!suggestion.trim()} onclick={suggest}>Add to the queue</button>
       </Panel>
     </div>
     <div class="stack">

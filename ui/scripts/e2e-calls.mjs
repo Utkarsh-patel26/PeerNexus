@@ -160,6 +160,19 @@ try {
     check(await bea.getByText('controls playback').waitFor({ state: 'detached', timeout: 15000 }).then(() => true, () => false), 'taking control back clears the label');
     check(await waitUntil(async () => !(await controls(1))), `${NAMES[1]}'s engine reports it may not any more`);
 
+    // the queue: a guest suggests, both vote, the host removes
+    const item = (page) => page.getByTestId('queue-item').filter({ hasText: 'Night film' });
+    await pages[1].getByTestId('queue-link').fill('magnet:?xt=urn:btih:' + '1'.repeat(40));
+    await pages[1].getByTestId('queue-title').fill('Night film');
+    await pages[1].getByTestId('queue-add').click();
+    check(await item(pages[0]).getByText(`suggested by ${NAMES[1]}`).waitFor({ timeout: 15000 }).then(() => true, () => false), `${NAMES[0]} sees the video ${NAMES[1]} suggested`);
+    check(await item(pages[1]).getByTestId('queue-vote').getAttribute('aria-pressed') === 'true', `${NAMES[1]}'s own suggestion carries a vote`);
+    await item(pages[0]).getByTestId('queue-vote').click();
+    check(await item(pages[1]).getByText('Voted · 2').waitFor({ timeout: 15000 }).then(() => true, () => false), `both votes show on ${NAMES[1]}'s screen`);
+    check(await item(pages[1]).getByTestId('queue-remove').count() === 0, 'a guest has no remove button for the queue');
+    await item(pages[0]).getByTestId('queue-remove').click();
+    check(await item(pages[1]).waitFor({ state: 'detached', timeout: 15000 }).then(() => true, () => false), `the host removes it and it leaves ${NAMES[1]}'s list`);
+
     await pages[0].getByTestId('lock-room').click();
     check(await pages[0].waitForFunction(() => document.querySelector('[data-testid=lock-room]')?.getAttribute('aria-pressed') === 'true', null, { timeout: 10000 }).then(() => true, () => false), 'the host locks the room (the button shows it)');
     const refused = await api(daemons[0], 'GET', '/api/rooms').then((r) => r[0].locked === true);
