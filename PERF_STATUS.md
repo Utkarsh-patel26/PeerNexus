@@ -150,3 +150,28 @@ What it says:
 
 Decisions: virtual threads or NIO instead of one thread per peer: decided against, the thread-per-peer reader is not the limit
 (see S3) and a rewrite of the connection code would touch every protocol test for no measured gain.
+
+## Backlog 3: the CPU gap, second round (2026-12-17, run 3, `feat/final`)
+
+The profile of the table above showed 5 to 6 % of the CPU in page faults and in copies of piece-sized arrays: every
+verified piece was read into a new array the size of the piece, which the collector then copied and the system zeroed.
+`DiskManager.pieceDigest` now hashes a piece as it is read, in 256 KiB chunks into one buffer per hashing thread
+(`PieceDigestTest`: spans of three files, unwritten parts count as zeros, eight threads at once; `PieceVerifierTest`
+uses it).
+
+| Local benchmark, 2 GB, 8 seeders, fast build, median of 3 runs, same job | MB/s | CPU-s per GB | peak MB |
+|---|---:|---:|---:|
+| Before (run 50026762221, main): PeerNexus | 226 | 5.43 | 65 |
+| Before: qBittorrent-nox, same run | 226 | 4.07 | 2065 |
+| **After (run 50047265444, `feat/final`): PeerNexus** | **255** | **4.59** | **59** |
+| After: qBittorrent-nox, same run | 240 | 4.17 | 2099 |
+| After, plain build (any x86-64 CPU) | 141 | 9.16 | 104 |
+| After, whole-piece affinity off | 215 | 4.78 | 59 |
+
+CPU per GB fell by 15 % and the gap to qBittorrent from 1.33 times to 1.10 times in the same job; the rate is above
+qBittorrent's. The perf profile after: the kernel 43 % (49 % before), `kernel_init_pages` 1.2 % (2.2), page faults
+gone from the list, `sha1ImplCompress` 14.9 % (it is the work that must be done), `copyLongsBackward` 5.5 % (the copy of
+each received block from the socket's direct buffer to its array; avoiding it means hashing and writing from direct
+buffers, which is a rewrite of the receive path and is not done).
+The plain build is slower because it has no SHA instructions (9.2 CPU-s per GB); the installers carry both engines and
+the shell starts the fast one where the processor has them.
