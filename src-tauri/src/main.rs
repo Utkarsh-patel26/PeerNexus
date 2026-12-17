@@ -12,7 +12,7 @@ use std::sync::Mutex;
 
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
@@ -29,11 +29,35 @@ fn openable(argument: &str) -> bool {
     lower.starts_with("peernexus:") || lower.starts_with("magnet:") || lower.ends_with(".torrent")
 }
 
+/// The password of this run, kept to give the page when the window is made again after it was closed to the tray.
+struct Password(String);
+
+/// The window and its web view. The page is the one the daemon serves, so that the page and the API share one origin; it
+/// shows "reconnecting" until the daemon is up. The page keeps its password in sessionStorage: put it there before it runs.
+fn open_window(app: &AppHandle, password: &str) -> tauri::Result<()> {
+    WebviewWindowBuilder::new(app, "main", WebviewUrl::External("http://127.0.0.1:8080/".parse().expect("a valid address")))
+        .title("PeerNexus")
+        .inner_size(1280.0, 820.0)
+        .min_inner_size(900.0, 600.0)
+        .initialization_script(format!("try {{ sessionStorage.setItem('peernexus.pw', '{}'); }} catch (e) {{}}", password))
+        .build()
+        .map(|_| ())
+}
+
 fn show_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+    } else if let Some(password) = app.try_state::<Password>() {
+        // closed to the tray: the web view (most of the app's memory) is gone, so this makes it again
+        // on its own thread: building a window from the thread that handles an event (a click, a second start) can deadlock on Windows
+        let (app, password) = (app.clone(), password.0.clone());
+        std::thread::spawn(move || {
+            if let Err(e) = open_window(&app, &password) {
+                eprintln!("the window could not be opened: {e}");
+            }
+        });
     }
 }
 
@@ -162,14 +186,8 @@ fn main() {
             });
             app.manage(Daemon { child: Mutex::new(Some(child)), data });
 
-            // the page the daemon serves, so that the page and the API share one origin; it shows "reconnecting"
-            // until the daemon is up. The page keeps its password in sessionStorage: put it there before the page runs.
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::External("http://127.0.0.1:8080/".parse().expect("a valid address")))
-                .title("PeerNexus")
-                .inner_size(1280.0, 820.0)
-                .min_inner_size(900.0, 600.0)
-                .initialization_script(format!("try {{ sessionStorage.setItem('peernexus.pw', '{}'); }} catch (e) {{}}", password))
-                .build()?;
+            app.manage(Password(password.clone()));
+            open_window(app.handle(), &password)?;
 
             // links that opened this start (Windows and Linux give them as arguments), and, on macOS, the system's own event
             open_links(app.handle(), std::env::args().skip(1).collect());
@@ -215,21 +233,17 @@ fn main() {
             }
             Ok(())
         })
-        .on_window_event(|window, event| {
-            // closing the window leaves the app in the tray, downloading and seeding; with no tray it ends the app
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                if window.app_handle().try_state::<NoTray>().is_none() {
-                    api.prevent_close();
-                    let _ = window.hide();
-                }
-            }
-        })
         .build(tauri::generate_context!())
         .expect("the application builds");
 
     app.run(|app, event| {
-        if let RunEvent::Exit = event {
-            stop_daemon(app);
+        match event {
+            // the last window closed: with a tray the app goes on without a window; the tray's Quit calls exit(0)
+            RunEvent::ExitRequested { api, code, .. } if code.is_none() && app.try_state::<NoTray>().is_none() => {
+                api.prevent_exit();
+            }
+            RunEvent::Exit => stop_daemon(app),
+            _ => {}
         }
     });
 }
