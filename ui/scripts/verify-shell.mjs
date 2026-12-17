@@ -44,11 +44,15 @@ try {
   await step('the window opens on the engine with the web view', async () => {
     await until('the web view debugging port', cdpUp, 90);
     page = await pageOf();
-    await page.waitForSelector('text=Dashboard', { timeout: 60000 });
+    // a new data folder starts on the first-run screen: say it was seen, and go to the dashboard
+    await page.waitForSelector('text=PeerNexus', { timeout: 60000 });
+    await page.evaluate(() => { localStorage.setItem('peernexus.setup', 'done'); location.hash = '#/dashboard'; });
+    await page.reload();
+    await page.waitForSelector('nav >> text=Dashboard', { timeout: 60000 }).catch(async () => { throw new Error(`no side bar; the page says: ${(await page.evaluate(() => document.body.innerText)).replace(/\s+/g, ' ').slice(0, 300)}`); });
     if (!(await page.title()).includes('PeerNexus')) throw new Error(`the title is "${await page.title()}"`);
   });
   await step('the page is the app, connected to its own engine', async () => {
-    await page.waitForFunction(() => window.__peernexus ? window.__peernexus.connection === 'online' : /Engine connected/.test(document.body.innerText), null, { timeout: 60000 });
+    await page.waitForFunction(() => /Engine connected/.test(document.body.innerText), null, { timeout: 60000 }).catch(async () => { throw new Error(`not connected; the page says: ${(await page.evaluate(() => document.body.innerText)).replace(/\s+/g, ' ').slice(0, 300)}`); });
   });
   await step('a second start hands its link to the first and ends; the page shows the link', async () => {
     const second = spawn(app, [MAGNET], { env, stdio: 'ignore' });
