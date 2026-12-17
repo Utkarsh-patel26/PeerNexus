@@ -27,7 +27,7 @@ import java.util.stream.Collectors;
  * <li>Connection pool management
  * </ul>
  */
-public class PeerConnectionManager {
+public final class PeerConnectionManager {
 
     private static final Logger logger = Logger.getLogger(PeerConnectionManager.class);
 

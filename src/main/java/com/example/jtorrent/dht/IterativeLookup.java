@@ -102,7 +102,7 @@ final class IterativeLookup {
                 break;
             }
             // each future carries its own timeout, so this cannot wait forever
-            CompletableFuture.anyOf(inFlight.values().toArray(new CompletableFuture[0]))
+            CompletableFuture.anyOf(inFlight.values().toArray(new CompletableFuture<?>[0]))
                     .handle((v, t) -> null).join();
 
             var done = inFlight.entrySet().iterator();

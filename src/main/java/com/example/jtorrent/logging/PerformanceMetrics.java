@@ -12,7 +12,7 @@ import java.util.concurrent.atomic.LongAdder;
  * Performance metrics collection and periodic logging.
  * Phase 1.4.1: Logging & Diagnostics
  */
-public class PerformanceMetrics implements AutoCloseable {
+public final class PerformanceMetrics implements AutoCloseable {
 
     private static final Logger logger = Logger.getLogger(PerformanceMetrics.class);
 

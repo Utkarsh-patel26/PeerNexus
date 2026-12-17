@@ -81,6 +81,7 @@ class IdentityStoreTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked") // Json.parse gives an Object; this file is known to hold an object
     void aFileWhoseKeysDoNotBelongTogetherIsDamagedToo() throws Exception {
         Path a = Files.createDirectories(dir.resolve("a"));
         Path b = Files.createDirectories(dir.resolve("b"));

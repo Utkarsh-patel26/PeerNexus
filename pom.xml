@@ -104,6 +104,14 @@
                     <source>21</source>
                     <target>21</target>
                     <release>21</release>
+                    <!-- every lint on, and a warning fails the build; "try" is left out because a try-with-resources
+                         variable that is never used in the body is how a scope guard is written here (a lock, a temporary
+                         folder), and "processing" because no annotation processor runs -->
+                    <showWarnings>true</showWarnings>
+                    <failOnWarning>true</failOnWarning>
+                    <compilerArgs>
+                        <arg>-Xlint:all,-try,-processing</arg>
+                    </compilerArgs>
                 </configuration>
             </plugin>
 

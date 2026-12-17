@@ -4050,7 +4050,7 @@ public class TorrentSession implements PeerControl, TransferView {
       if (bitset.get(i)) {
         int byteIndex = i / 8;
         int bitIndex = 7 - (i % 8);
-        bytes[byteIndex] |= (1 << bitIndex);
+        bytes[byteIndex] |= (byte) (1 << bitIndex);
       }
     }
     return bytes;

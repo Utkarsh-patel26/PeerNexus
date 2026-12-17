@@ -18,7 +18,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-public class TorrentSessionManager {
+public final class TorrentSessionManager {
 
     private static final Logger logger = Logger.getLogger(TorrentSessionManager.class);
 

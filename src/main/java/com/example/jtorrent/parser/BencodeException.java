@@ -5,6 +5,8 @@ package com.example.jtorrent.parser;
  */
 public class BencodeException extends Exception {
 
+  private static final long serialVersionUID = 1L;
+
   /**
    * Create a new BencodeException with the given message.
    *

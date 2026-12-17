@@ -12,7 +12,7 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
 /**
  * Piece state tracking, rarest-first selection, and block allocation.
  */
-public class PieceManager {
+public final class PieceManager {
 
   public static final int BLOCK_SIZE = 16384;
 

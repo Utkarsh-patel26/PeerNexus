@@ -12,7 +12,7 @@ import com.example.jtorrent.streaming.StreamingManager;
  * The application without a window: the same {@link AppServices} as the desktop application, plus the REST API, the
  * WebSocket stream and the media stream server.
  */
-public class HeadlessServer {
+public final class HeadlessServer {
 
     private static final Logger logger = Logger.getLogger(HeadlessServer.class);
 

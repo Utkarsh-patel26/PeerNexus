@@ -22,7 +22,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * Minimal Kademlia DHT node implementing BEP 5.
  * Phase 1.2.2: Enhanced with bootstrap retry and fallback support.
  */
-public class DhtNode implements AutoCloseable {
+public final class DhtNode implements AutoCloseable {
 
   private static final int K = 8; // K-bucket size
   private static final int ALPHA = 3; // Parallel lookup count

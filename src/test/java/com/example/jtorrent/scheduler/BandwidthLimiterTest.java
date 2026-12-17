@@ -28,7 +28,7 @@ class BandwidthLimiterTest {
     /** Bytes granted by hammering the limiter every 10 ms of simulated time for the given seconds. */
     private long drain(LongBinaryOperator request, int millis) {
         long total = 0;
-        for (int elapsed = 0; elapsed < millis; elapsed += STEP_MS) {
+        for (long elapsed = 0; elapsed < millis; elapsed += STEP_MS) {
             long granted;
             do {
                 granted = request.applyAsLong(1, 64 * KB);
@@ -115,7 +115,7 @@ class BandwidthLimiterTest {
 
         long slow = 0;
         long fast = 0;
-        for (int elapsed = 0; elapsed < 10_000; elapsed += STEP_MS) {
+        for (long elapsed = 0; elapsed < 10_000; elapsed += STEP_MS) {
             slow += drainOnce("slow");
             fast += drainOnce("fast");
             now.addAndGet(STEP_MS);
