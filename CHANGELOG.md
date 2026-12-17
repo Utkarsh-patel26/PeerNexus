@@ -1,0 +1,76 @@
+# Changelog
+
+All notable changes to PeerNexus. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
+versions follow [Semantic Versioning](https://semver.org/). The version number lives in one file, `VERSION`;
+`scripts/set-version.py` writes it to every place that holds one and `VersionSourceTest` checks that they agree.
+
+## [Unreleased]
+
+## [1.0.0] - 2026-12-18
+
+The first release with the new app: a Tauri desktop app around a native engine, with sharing, a player, watch parties and
+installers for Windows, macOS and Linux. The installers are unsigned (see `packaging/README.md` for how to install
+them).
+
+### Added
+- Desktop app (Tauri v2) with a new web interface (Svelte 5): dashboard, torrent detail, add sheet with file choice,
+  torrent creation, queue ordering, settings, blocklist import, shares, rooms and the player, in ten themes, with a
+  tray, links (`peernexus://`, `magnet:`), one running copy and optional close-to-tray.
+- Native engine (GraalVM native image) as the app's sidecar; on x86-64 a second build with the SHA instructions that the
+  app chooses when the processor has them.
+- Sharing from your computer: private links with the key in the link, Noise-encrypted transfers, hole punching, relay
+  fallback, resume, expiry and copy limits, `.torrent` export of public shares.
+- Player: mpv (bundled on Windows and macOS) plays while it downloads, with seeking by priority.
+- Watch parties: rooms with end-to-end encrypted messages, a shared clock and drift control, calls (camera, microphone,
+  screen share) with up to four people directly and more through a call server, a shared queue with votes, control
+  handed to one person, reactions at a moment of the video, own audio and subtitle choice, and a guest page that opens in
+  any browser (`https://<relay>/r/<room>`).
+- Minimal LGPL FFmpeg built from source in CI for the movie stream; third-party notices in the installer.
+- Installers: NSIS and MSI (Windows), dmg for Apple silicon and Intel, deb, rpm and AppImage (Linux), with size budgets
+  and smoke tests in CI.
+- BEP 40 canonical peer priority, IPv6 happy eyeballs (RFC 8305) for relay connections, at most 128 open files per torrent,
+  whole-piece affinity, reused receive buffers.
+- One-command relay installer (`deploy/relay/install.sh`) and a guide for a free Oracle machine with DuckDNS.
+- Release workflow that builds every installer and creates a draft release with checksums; CHANGELOG-based release notes.
+- Coverage checks: every engine endpoint is used by the UI or listed with a reason, every setting is editable or listed
+  with a reason, and no screen imports mock data.
+
+### Changed
+- Download CPU per GB halved by the SHA-1 fix; Noise and receive paths allocate almost nothing per block.
+- Linux app memory from 549 to 249 MB idle by turning off WebKitGTK's DMA-BUF renderer.
+- Compiler lint with `failOnWarning` and checkstyle on main and test sources.
+
+### Removed
+- The JavaFX interface and its dependencies (316 to 286 classes, 12 to 6 dependencies); 49 unused methods.
+
+### Fixed
+- The last pieces of a download could stall at 98 % with whole-piece affinity (found by CI, fixed with tests).
+- PEX now advertises the encryption flag; the MSE plaintext branch has tests.
+
+## [0.2.2] - 2026-12-15
+### Fixed
+- Releases and installer pipeline fixes (see the tag's commits).
+
+## [0.2.1] - 2026-12-15
+### Fixed
+- Packaging and CI fixes after 0.2.0.
+
+## [0.2.0] - 2026-12-14
+### Added
+- Sharing (private links, relay, hole punching), the player and the first watch party (PR #3 to #10).
+
+## [0.1.0] - 2026-12-11
+### Added
+- Placeholders replaced by real behaviour and the wiring of the engine (PR #2).
+
+## [0.0.7] - 2026-12-09
+### Added
+- Early engine and CLI releases (0.0.1 to 0.0.7 are the first commits of the engine).
+
+[Unreleased]: https://github.com/Utkarsh-patel26/PeerNexus/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/Utkarsh-patel26/PeerNexus/compare/v0.2.2...v1.0.0
+[0.2.2]: https://github.com/Utkarsh-patel26/PeerNexus/compare/v0.2.1...v0.2.2
+[0.2.1]: https://github.com/Utkarsh-patel26/PeerNexus/compare/v0.2.0...v0.2.1
+[0.2.0]: https://github.com/Utkarsh-patel26/PeerNexus/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/Utkarsh-patel26/PeerNexus/compare/v0.0.7...v0.1.0
+[0.0.7]: https://github.com/Utkarsh-patel26/PeerNexus/releases/tag/v0.0.7

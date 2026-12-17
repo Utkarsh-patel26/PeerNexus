@@ -1,6 +1,6 @@
 [package]
 name = "peernexus-shell"
-version = "0.1.0"
+version = "1.0.0"
 description = "The desktop shell of PeerNexus: a window around the web interface, with the native daemon beside it"
 edition = "2021"
 publish = false
