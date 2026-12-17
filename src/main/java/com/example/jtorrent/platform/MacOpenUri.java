@@ -22,18 +22,32 @@ public final class MacOpenUri {
    * @return true when the system will deliver them, false when it has no such event (every system but macOS)
    */
   public static boolean install(Consumer<String> onLink) {
+    return install(onLink, System.getProperty("os.name", ""), Class::forName);
+  }
+
+  /** What a class lookup does, so that a test can see which classes were asked for. */
+  interface Classes {
+    Class<?> named(String name) throws ClassNotFoundException;
+  }
+
+  static boolean install(Consumer<String> onLink, String osName, Classes classes) {
+    // Only macOS has the event. Asking java.awt.Desktop anywhere else loads the window toolkit's native library, which in
+    // the native executable is a fatal error that no catch can stop (seen on Linux: "Could not allocate library name").
+    if (!osName.toLowerCase(java.util.Locale.ROOT).contains("mac")) {
+      return false;
+    }
     try {
-      Class<?> desktopClass = Class.forName("java.awt.Desktop");
+      Class<?> desktopClass = classes.named("java.awt.Desktop");
       if (!(boolean) desktopClass.getMethod("isDesktopSupported").invoke(null)) {
         return false;
       }
       Object desktop = desktopClass.getMethod("getDesktop").invoke(null);
-      Class<?> action = Class.forName("java.awt.Desktop$Action");
+      Class<?> action = classes.named("java.awt.Desktop$Action");
       Object openUri = action.getField("APP_OPEN_URI").get(null);
       if (!(boolean) desktopClass.getMethod("isSupported", action).invoke(desktop, openUri)) {
         return false;
       }
-      Class<?> handlerClass = Class.forName("java.awt.desktop.OpenURIHandler");
+      Class<?> handlerClass = classes.named("java.awt.desktop.OpenURIHandler");
       InvocationHandler forward = (Object proxy, Method method, Object[] arguments) -> {
         if (method.getName().equals("openURI") && arguments != null && arguments.length == 1) {
           Object uri = arguments[0].getClass().getMethod("getURI").invoke(arguments[0]);

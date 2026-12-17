@@ -11,7 +11,7 @@ export const themes = ['crimson-ink', 'neon-district', 'sakura-dusk', 'manga-pan
 /** name -> [hash route, viewport] */
 const H1 = '01a3f9c20b7e41d5586c9a0f3e1b2d4c7a98e5f1'; // the first demo torrent
 const MAGNET = 'magnet:?xt=urn:btih:3a2f9c20b7e41d5586c9a0f3e1b2d4c7a98e5f1a&dn=Big+Buck+Bunny+%282008%29+1080p&xl=926941184&tr=udp%3A%2F%2Ftracker.example.org%3A6969%2Fannounce&tr=https%3A%2F%2Ftracker2.example.org%2Fannounce';
-export const phone = { width: 390, height: 844 };
+const phone = { width: 390, height: 844 };
 /** name -> [hash route (with its own parameters), viewport, a step to take once the page is up] */
 export const screens = {
   dashboard: ['dashboard'], shares: ['shares'], party: ['party'], network: ['network'], settings: ['settings'],
@@ -75,7 +75,7 @@ export async function open(page, base, theme, screen, { still = true, fx } = {})
   if (step.after) { await step.after(page); await frames(page); }
 }
 
-export const frames = (page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+const frames = (page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 
 /** Grow the window to the whole page, so the fixed backdrop covers all of it in a full-page screenshot. */
 export async function fitToPage(page) {

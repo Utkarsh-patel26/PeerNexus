@@ -35,6 +35,15 @@ public class AuthManager {
         return new AuthManager(null, storedHash, 24 * 60 * 60 * 1000L);
     }
 
+    /**
+     * Whether anyone may use the API without a password.
+     *
+     * @return true when no password is set
+     */
+    public boolean isOpen() {
+        return hasNoPassword();
+    }
+
     private boolean hasNoPassword() {
         return (masterPassword == null || masterPassword.isEmpty()) && (passwordHash == null || passwordHash.isEmpty());
     }

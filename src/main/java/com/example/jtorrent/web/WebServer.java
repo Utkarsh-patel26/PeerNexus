@@ -59,7 +59,31 @@ public class WebServer {
         this.executor = Executors.newFixedThreadPool(Runtime.getRuntime().availableProcessors() * 2);
     }
 
+    /**
+     * Refuse a setup that lets other computers in with no password.
+     *
+     * @throws IllegalStateException when there is no password and the server would listen beyond this computer
+     */
+    public void requirePasswordIfReachable() {
+        if (authManager.isOpen() && WebCredentials.reachableFromElsewhere(bindAddress == null ? null : bindAddress.getHostAddress())) {
+            throw new IllegalStateException("The server will not start without a password while other computers can reach "
+                    + "it. Set a password, or listen on this computer only with --bind 127.0.0.1.");
+        }
+    }
+
+    private com.example.jtorrent.watchparty.MovieService movies;
+
+    /**
+     * Serve the shared movies at {@code /movie/<link>}, without a password: the link is the key. Call before {@link #start()}.
+     *
+     * @param service the shared movies
+     */
+    public void setMovies(com.example.jtorrent.watchparty.MovieService service) {
+        this.movies = service;
+    }
+
     public void start() throws IOException {
+        requirePasswordIfReachable();
         if (running.getAndSet(true)) {
             return;
         }
@@ -79,6 +103,9 @@ public class WebServer {
         server.createContext("/api/shares", new AuthenticatedHandler(this::handleRouted));
         server.createContext("/api/player", new AuthenticatedHandler(this::handleRouted));
         server.createContext("/api/rooms", new AuthenticatedHandler(this::handleRouted));
+        if (movies != null) {
+            server.createContext("/movie/", new MovieHandler(movies));
+        }
         if (uiDirectory != null) {
             server.createContext("/", new StaticSite(uiDirectory));
             logger.info("Serving the interface from %s: open http://localhost:%d/", uiDirectory, port);

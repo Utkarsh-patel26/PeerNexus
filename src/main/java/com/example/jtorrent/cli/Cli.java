@@ -202,6 +202,10 @@ public final class Cli {
             case "validate-torrent", "validate" -> checkOptions(rest, Set.of(), 1, 1, "validate-torrent <torrent-file>");
             case "debug" -> checkDebug(rest);
             case "id" -> checkOptions(rest, Set.of("--config", "-c"), 0, 0, "id [--reset-identity]");
+            case "password" -> rest.isEmpty() || !rest.get(0).equals("reset")
+                    ? Optional.of("password needs reset: password reset [--config <file>]")
+                    : checkOptions(rest.subList(1, rest.size()), Set.of("--config", "-c"), 0, 0,
+                            "password reset [--config <file>]");
             case "share" -> checkOptions(rest, SHARE_VALUE_OPTIONS, 1, 1, "share [--private] <file-or-folder>");
             case "doctor" -> checkOptions(rest, DOCTOR_VALUE_OPTIONS, 0, 0, "doctor [--json] [--report <file.zip>]");
             case "shares" -> checkOptions(rest, Set.of("--config", "-c"), 0, 0, "shares [--json]");
@@ -343,6 +347,7 @@ public final class Cli {
             case "create" -> create(invocation);
             case "validate-torrent", "validate" -> validate(invocation.positionals().get(0));
             case "id" -> identity(invocation);
+            case "password" -> resetPassword(invocation);
             case "share" -> share(invocation);
             case "doctor" -> doctor(invocation);
             case "shares" -> shares(invocation);
@@ -1056,6 +1061,28 @@ public final class Cli {
         }
     }
 
+    /** Make a new web password, show it once, keep only its hash. Needs the settings file, so it is local only. */
+    private int resetPassword(Invocation invocation) throws Exception {
+        ConfigStore store = new ConfigStore(LaunchOptions.configFile(invocation.options()));
+        Config config;
+        try {
+            config = store.load();
+        } catch (java.io.IOException e) {
+            err.println("Error: the settings file cannot be read, so it was left alone: " + e.getMessage());
+            return 1;
+        }
+        String password = com.example.jtorrent.web.WebCredentials.generatePassword();
+        config.setWebPassword(null);
+        config.setWebPasswordHash(com.example.jtorrent.web.WebCredentials.hash(password));
+        store.save(config);
+        out.println("The new web password (the user name is admin). It is shown only now; only a hash is kept:");
+        out.println();
+        out.println("    " + password);
+        out.println();
+        out.println("Restart the program for it to take effect.");
+        return 0;
+    }
+
     private int identity(Invocation invocation) throws Exception {
         Config config = new ConfigStore(LaunchOptions.configFile(invocation.options())).load();
         IdentityStore store = new IdentityStore(Path.of(config.getStateDirectory()));
@@ -1178,6 +1205,7 @@ public final class Cli {
                 "                                   Open a watch-party room: prints the links to invite people with, then",
                 "                                   shows the chat; type to talk, /react <emoji>, /members, /leave",
                 "  room join <link> [--as <name>]   Join a room by its peernexus://room/ or https://<relay>/r/ link",
+                "  password reset [--config <file>] Make a new random web password: shown once, only its hash is kept",
                 "  room say <link> <text>           Join a room, say one thing and leave",
                 "  room leave <link|id> [--port <n>] [--password <text>]",
                 "                                   Make the running program (serve) leave a room; the password may also",

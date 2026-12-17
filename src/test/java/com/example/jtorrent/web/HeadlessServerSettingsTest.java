@@ -47,7 +47,7 @@ class HeadlessServerSettingsTest {
         config.setStateDirectory(tempDir.resolve("state").toString());
         config.setMaxUploadBytesPerSec(10 * 1024);
         store = new ConfigStore(tempDir.resolve("config.json"));
-        server = new HeadlessServer(config, store);
+        server = new HeadlessServer(config, store, null, "127.0.0.1");
         Thread runner = new Thread(() -> {
             try {
                 server.start();

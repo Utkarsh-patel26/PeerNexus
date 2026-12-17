@@ -12,7 +12,7 @@ export function scale(level: number): number {
 }
 
 /** Ambient art settles after this long without input; any movement wakes it. `idle=0` in the address switches the rule off, `idle=3000` shortens it (used by the benchmark). */
-export const IDLE_MS = 60_000;
+const IDLE_MS = 60_000;
 export function idleAfterMs(param: string | null): number {
   if (param === null) return IDLE_MS;
   const n = Number(param);

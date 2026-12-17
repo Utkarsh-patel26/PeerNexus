@@ -56,7 +56,7 @@ class HeadlessServerParityTest {
         config.setStateDirectory(tempDir.resolve("state").toString());
         config.setDownloadDirectory(tempDir.resolve("downloads").toString());
         configFile = tempDir.resolve("config.json");
-        server = new HeadlessServer(config, new ConfigStore(configFile));
+        server = new HeadlessServer(config, new ConfigStore(configFile), null, "127.0.0.1");
         Thread runner = new Thread(() -> {
             try {
                 server.start();

@@ -27,8 +27,19 @@ public final class RoomHarness implements AutoCloseable {
     private final List<Node> nodes = new CopyOnWriteArrayList<>();
 
     public RoomHarness(Path dir) throws IOException {
+        this(dir, RelayConfig.defaults().bindAddress("127.0.0.1").ports(0, 0, 0).ipRates(0, 0));
+    }
+
+    /** A harness around a relay the caller made (and started); closing the harness closes it. */
+    public RoomHarness(Path dir, RelayServer started) {
         this.dir = dir;
-        relay = new RelayServer(RelayConfig.defaults().bindAddress("127.0.0.1").ports(0, 0, 0).ipRates(0, 0));
+        this.relay = started;
+    }
+
+    /** A harness whose relay has the given settings. */
+    public RoomHarness(Path dir, RelayConfig config) throws IOException {
+        this.dir = dir;
+        relay = new RelayServer(config);
         relay.start();
     }
 

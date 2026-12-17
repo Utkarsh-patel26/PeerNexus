@@ -125,6 +125,8 @@ public final class RelayServer implements AutoCloseable {
     http = HttpServer.create(new InetSocketAddress(bind, config.httpPort), 16);
     http.createContext("/healthz", exchange -> respond(exchange, 200, "ok\n"));
     http.createContext("/metrics", exchange -> respond(exchange, 200, metricsText()));
+    http.createContext("/turn/", this::handleAnswer);
+    http.createContext("/livekit/", this::handleAnswer);
     http.start();
     if (config.webSocketPort >= 0) {
       webSocket = openWebSocketPort(bind);
@@ -178,6 +180,101 @@ public final class RelayServer implements AutoCloseable {
 
   public long bytesForwarded() {
     return bytesForwarded.get();
+  }
+
+  /** One answer to a plain GET: status, content type and body. */
+  private record Answer(int status, String type, String body) {
+  }
+
+  /**
+   * The answers the relay gives to the engines of room members, apart from the relaying itself:
+   * {@code /turn/<room>} (ICE servers with a credential for that room, when the relay has a TURN server) and
+   * {@code /livekit/<room>/<node>} (the address of the LiveKit server and a token to join that room as that node,
+   * when it has one).
+   *
+   * @return the answer, or null when the path is not one of these
+   */
+  private Answer answer(String path) {
+    if (path == null) {
+      return null;
+    }
+    long now = System.currentTimeMillis() / 1000;
+    if (path.startsWith("/turn/")) {
+      if (config.turnSecret.isEmpty() || config.turnUrls.isEmpty()) {
+        return new Answer(404, "text/plain", "this relay has no TURN server\n");
+      }
+      TurnCredentials.Minted minted;
+      try {
+        minted = TurnCredentials.mint(config.turnSecret, path.substring("/turn/".length()), now, config.turnTtlSeconds);
+      } catch (IllegalArgumentException e) {
+        return new Answer(400, "text/plain", "not a room id\n");
+      }
+      java.util.Map<String, Object> server = new java.util.LinkedHashMap<>();
+      server.put("urls", config.turnUrls);
+      server.put("username", minted.username());
+      server.put("credential", minted.credential());
+      java.util.Map<String, Object> body = new java.util.LinkedHashMap<>();
+      body.put("iceServers", java.util.List.of(server));
+      body.put("ttl", config.turnTtlSeconds);
+      return new Answer(200, "application/json", com.example.jtorrent.util.Json.write(body));
+    }
+    if (path.startsWith("/livekit/")) {
+      if (config.liveKitSecret.isEmpty() || config.liveKitUrl.isEmpty()) {
+        return new Answer(404, "text/plain", "this relay has no LiveKit server\n");
+      }
+      String[] parts = path.substring("/livekit/".length()).split("/", -1);
+      String token;
+      try {
+        if (parts.length != 2) {
+          throw new IllegalArgumentException("room and node needed");
+        }
+        token = LiveKitTokens.mint(config.liveKitKey, config.liveKitSecret, parts[0], parts[1], now,
+            config.liveKitTtlSeconds);
+      } catch (IllegalArgumentException e) {
+        return new Answer(400, "text/plain", "not a room and a node\n");
+      }
+      java.util.Map<String, Object> body = new java.util.LinkedHashMap<>();
+      body.put("url", config.liveKitUrl);
+      body.put("token", token);
+      body.put("ttl", config.liveKitTtlSeconds);
+      return new Answer(200, "application/json", com.example.jtorrent.util.Json.write(body));
+    }
+    return null;
+  }
+
+  private void handleAnswer(com.sun.net.httpserver.HttpExchange exchange) throws IOException {
+    Answer answer = answer(exchange.getRequestURI().getPath());
+    if (answer == null) {
+      respond(exchange, 404, "not found\n");
+      return;
+    }
+    byte[] bytes = answer.body().getBytes(StandardCharsets.UTF_8);
+    exchange.getResponseHeaders().set("Content-Type", answer.type());
+    exchange.getResponseHeaders().set("Cache-Control", "no-store");
+    exchange.sendResponseHeaders(answer.status(), bytes.length);
+    try (OutputStream out = exchange.getResponseBody()) {
+      out.write(bytes);
+    }
+  }
+
+  /**
+   * What a plain GET gets on the WebSocket port, as a whole HTTP response, or null when the path is not one the relay
+   * answers there. The engine asks the same address it connects to, whatever the relay's HTTP port is, so both ports
+   * answer.
+   */
+  String plainHttpAnswer(String path) {
+    Answer answer = answer(path);
+    if (answer == null) {
+      return null;
+    }
+    String reason = switch (answer.status()) {
+      case 200 -> "OK";
+      case 404 -> "Not Found";
+      default -> "Bad Request";
+    };
+    return "HTTP/1.1 " + answer.status() + " " + reason + "\r\nContent-Type: " + answer.type()
+        + "\r\nCache-Control: no-store\r\nContent-Length: " + answer.body().getBytes(StandardCharsets.UTF_8).length
+        + "\r\nConnection: close\r\n\r\n" + answer.body();
   }
 
   private static void respond(com.sun.net.httpserver.HttpExchange exchange, int status, String body)
@@ -264,7 +361,7 @@ public final class RelayServer implements AutoCloseable {
       if (raw instanceof javax.net.ssl.SSLSocket tls) {
         tls.startHandshake();
       }
-      upgraded = WebSocketSocket.server(raw, config.trustForwardedFor);
+      upgraded = WebSocketSocket.server(raw, config.trustForwardedFor, this::plainHttpAnswer);
     } catch (IOException e) {
       closeQuietly(raw);
       return;

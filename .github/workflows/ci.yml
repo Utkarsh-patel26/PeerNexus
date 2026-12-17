@@ -211,6 +211,31 @@ jobs:
           PEERNEXUS_JAR: ${{ github.workspace }}/target/peernexus.jar
         run: npm ci && npm run build && npm run e2e
 
+      - name: A call between 3 and 4 browsers (fake cameras, real engines, a relay on the loopback)
+        working-directory: ui
+        env:
+          PEERNEXUS_JAR: ${{ github.workspace }}/target/peernexus.jar
+        run: PARTICIPANTS=3 npm run e2e:calls && PARTICIPANTS=4 npm run e2e:calls
+
+      - name: A call of six that moves from direct connections to a LiveKit server (Docker) and back
+        working-directory: ui
+        env:
+          PEERNEXUS_JAR: ${{ github.workspace }}/target/peernexus.jar
+        run: |
+          docker compose -f ../deploy/relay/docker-compose.livekit-test.yml up -d
+          npm run e2e:sfu
+          docker compose -f ../deploy/relay/docker-compose.livekit-test.yml down
+
+      - name: A movie sent to a room through the LiveKit server (Docker, FFmpeg), quality per person
+        working-directory: ui
+        env:
+          PEERNEXUS_JAR: ${{ github.workspace }}/target/peernexus.jar
+        run: |
+          sudo apt-get install -y ffmpeg
+          docker compose -f ../deploy/relay/docker-compose.livekit-test.yml up -d
+          npm run e2e:movie
+          docker compose -f ../deploy/relay/docker-compose.livekit-test.yml down
+
       - name: Generate SBOM
         run: mvn cyclonedx:makeAggregateBom -B -q
 

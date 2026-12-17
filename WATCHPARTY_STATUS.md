@@ -60,3 +60,77 @@ The ranges are from two runs of the loopback test. The 0 ms values after a pause
 - The host is the creator; a crashed host is replaced by the longest-present member after a short retry window.
 - No window for rooms (the GUI is being replaced); no voice or video.
 - Real mpv in CI: the first run is the one above (spread 0 ms at every check; mpv reports positions in 40 ms steps, so 0 means both stood on the same frame).
+
+## Calls (W3): video and voice between 2 to 4 members, in the web UI
+
+Browser WebRTC, one connection between each pair (a mesh). The signalling (descriptions, ICE candidates, hello, mute and camera state) goes over the existing end-to-end encrypted room channel, so the relay and the TURN server never see who is calling whom. Branch `feat/next-w`.
+
+| Item | Status | What proves it |
+|---|---|---|
+| Signalling over the room channel (message type 100, split into 1400-character pieces, up to 60 000 characters, per sender reassembly) | ✅ | `CallSignalTest` (8), `RoomServiceSignalTest` (4, three nodes through a real loopback relay); `POST /api/rooms/{id}/signal`, WebSocket `{"type":"room","event":"signal"}` |
+| Signals do not use up what chat may send | ✅ | `aBurstOfSignalsDoesNotUseUpWhatChatMaySend` (failed before the fix: "You are sending too fast" right after a call started) |
+| TURN credentials minted by the relay per room (HMAC-SHA1 of `<expiry>:<room>` under a secret shared with coturn, 1 h) | ✅ | `TurnCredentialsTest` (8): the exact HMAC, expiry, bad room ids, 404 without TURN, the secret never in `/metrics`, also on the WebSocket port; `RoomServiceIceTest`; a real coturn (Docker) accepted the credential and allocated a relay candidate |
+| `GET /api/rooms/{id}/ice` (what the page passes to WebRTC) | ✅ | `RestRouterTest`, `ReadmeEndpointsTest`; the e2e checks the page gets the room relay's TURN server |
+| Perfect negotiation, the impolite side always offers first, candidates batched (about 80 ms) | ✅ | `ui/tests/calls.test.ts` (14, fake peer connections: joins at the same moment, four members in a full mesh, late joiner learns names, candidates before the description, message count bounded) |
+| Camera and microphone on and off (the tracks are really switched off), device picker, speaking highlight, per-person quality (round trip and loss), layouts grid, speaker (pin) and beside the movie | ✅ for the controls, ⚠️ layouts only exercised by hand | `ui/scripts/e2e-calls.mjs` |
+| Real browsers: 3 and 4 headless Chromium with fake cameras, each with its own engine, one loopback relay | ✅ | `npm run e2e:calls` (PARTICIPANTS=3 or 4): everyone sees everyone's live video (a playing `<video>` of non-zero size), mute and camera-off are seen by the others, chat arrives during the call, leaving removes the tile. Runs in `ci.yml` |
+| Media only through TURN (`iceTransportPolicy: relay`) | ✅ for 3 people over TCP, ⚠️ not for 4 | `TURN_ONLY=1` with coturn in Docker: 3 people pass and the page reports every route as `relay`. 4 people through a single TCP TURN on Docker Desktop failed to connect all pairs (see `docs/FAILURES.md`) |
+| coturn in `deploy/relay/` | ✅ written, ⚠️ only run on the loopback | `docker-compose.turn.yml` (host network, per-room shared-secret credentials, private ranges denied, quotas, TLS), `docker-compose.turn-test.yml`, Caddy routes `/turn/*` |
+| Linux webview | ⚠️ | The page says calls need the system browser when the engine's window is WebKitGTK (no tested way to check it from here) |
+
+Real findings from the browser runs: (1) two members who offered at the same moment left some connections with no candidates (the rollback in the browser), fixed by making only the side with the smaller node id offer first; (2) call signals drained the chat rate limit, so chat said "sending too fast" during calls; fixed in `Room.broadcast` and covered by a test that failed before.
+
+## Calls for many people (W4): a LiveKit server (SFU)
+
+Above four people a mesh needs n-1 uploads per person, so the call moves to a self-hosted LiveKit server. Every member decides the same way from the same list of who said hello (more than 4 move; 3 or fewer come back), connects to the server first and lets go of the direct links afterwards.
+
+| Item | Status | What proves it |
+|---|---|---|
+| Relay mints LiveKit join tokens (HS256 JWT, one room, one identity, no admin rights, 10 min) | ✅ | `LiveKitTokensTest` (5): signature recomputed in the test, claims, refusals, 404 without LiveKit, secret not in `/metrics`, same answer on the WebSocket port; `RelaySettingsTest` (sets must come together) |
+| Engine `GET /api/rooms/{id}/sfu` (address and token of the room's relay) | ✅ | `RoomServiceIceTest` (4), `RestRouterTest`, `ReadmeEndpointsTest` |
+| Server in `deploy/relay/` (`docker-compose.livekit.yml`, `livekit.yaml`, `Caddyfile.livekit`) | ✅ written and run on the loopback, ⚠️ not on a public machine | `docker-compose.livekit-test.yml` runs `livekit/livekit-server:v1.14.1` (an older 1.8 server did not speak the protocol of the current browser SDK) |
+| Simulcast, adaptive stream, dynacast | ✅ | `ui/scripts/e2e-sfu.mjs`: each browser sends the camera in 2 sizes (rids q and h, 320 and 640 wide; the fake camera is 640 wide, a 720p camera adds a third); a receiver with a small tile gets the 320 wide layer |
+| Mesh to server and back | ✅ | same script, 6 headless Chromium with 6 engines: four on direct connections, the fifth makes all move (3.4 to 3.9 s for all five to be on the server), and when three are left they are direct again and see each other live. Longest time any browser had no live video of the others during the moves: 94 to 500 ms |
+| Active speaker, paging | ✅ | the page shows who the server says is speaking; with a page size of 3 the first page shows 3 live tiles, the next page fetches the other two (video is only subscribed for the page shown), back again is live |
+| Mute, chat during a server call | ✅ | same script |
+| Throttled participant | ❌ not testable this way | Chrome's network emulation does not touch WebRTC media, so the test checks the layer follows the size of the tile instead; no test with a real slow link |
+| Public deployment (DNS, TLS, firewall) | ❌ needs a decision | see `docs/MORNING.md` questions |
+
+Bugs this found: a LiveKit track attached to a video that still held the dead stream of a direct connection showed nothing; leaving the server stopped the camera for the direct connections that came next (`disconnect(false)`); a toggle of the microphone read the state after it had changed (so muted calls through the server unmuted); offers that came while links were off were lost, so the way back to direct connections hung until members said hello again.
+
+## Movie stream (W5): one movie, a size for each person
+
+**Design, and where it differs from the brief.** The brief said FFmpeg publishes the movie to LiveKit (Ingress). That needs two more servers (redis and the ingress service) and an FFmpeg on every host. Instead the host's browser plays the video and sends what it plays to the LiveKit server with `captureStream()`, as a track in several sizes (simulcast). The engine's FFmpeg is used only for a file the browser cannot play (here: MPEG-4 video with AC-3 sound in Matroska): it makes a streamable MP4 (H.264 up to 1080 lines, AAC) and the page plays that instead. A host with no FFmpeg gets a plain message for such files; MP4 and WebM need nothing. Question for the morning: do you want the FFmpeg-Ingress publisher too, for a host with no browser open (a headless server)? It is a bigger deployment.
+
+| Item | Status | What proves it |
+|---|---|---|
+| Share only videos inside the download and shared folders, one random link per room, 12 hours, ends on stop | ✅ | `MovieServiceTest` (10), `RoomControllerMovieTest` (4) |
+| `GET /movie/<link>` with Range, HEAD, 404, 416; no password (the link is the key) | ✅ | `MovieHandlerTest` (10) |
+| `GET /movie/<link>/mp4?start=` runs FFmpeg, stops it when the viewer goes; 501 with a plain message when there is no FFmpeg | ✅ | `MovieHandlerTest`, `MovieServiceTest` (a stub FFmpeg that is killed on close) |
+| FFmpeg found by `PEERNEXUS_FFMPEG`, next to the program, or on the PATH | ✅ | `FfmpegLocatorTest` (4) |
+| REST: share, show, stop (host only) | ✅ | `RestRouterTest`, `ReadmeEndpointsTest` |
+| Everyone's call moves to the server while a movie is shared (even three people) and back after | ✅ | `ui/scripts/e2e-movie.mjs` (3 headless browsers, 3 engines, LiveKit in Docker); vitest (2 tests for the announcement) |
+| Delay from the host's picture to a viewer's | ✅ **measured 180 ms median** (37 to 261 ms; 48 colour changes) | same script: the film changes colour 4 times a second and shows which colour; both clocks are the same computer's |
+| Different quality for different people at the same moment | ✅ one person on 640x360 and another on 1280x720 | same script, from the receiver statistics |
+| Hybrid: watch the stream, or leave it and play your own copy | ✅ leaving drops the movie subscription (the audio and picture stop coming); coming back resumes | same script. Playing "your own copy" locally uses the existing mpv party mode (W1/W2) |
+| A file the browser cannot play | ✅ made playable by FFmpeg and seen by both viewers | same script (Odd.mkv) |
+| Network-limited viewer | ❌ not testable this way | the same limit as W4 |
+
+Bugs this found: a browser can *play the sound* of a file whose picture it cannot decode, so "play() worked" is no proof; the page now checks that there is a picture. A Chromium renderer crashed on a small viewport while the movie played in all three pages (reproduced several times at 1100x1500, gone at 1280x2200); the script keeps the tall viewport (the same fix as W4).
+
+## Polish (W6)
+
+| Item | Status | What proves it |
+|---|---|---|
+| Host hand-off when the host leaves or vanishes | ✅ already built in W0 | `RoomTest` (hand-off to the longest present member, a vanished host, the next in line gone too) |
+| Host removes someone (told, cannot return while this node hosts, does not take the room over) | ✅ | `RoomTest` (3 new), `RoomServiceModerationTest`, `RoomControllerModerationTest`, `e2e-calls` (the removed browser is back on the start page) |
+| Host locks the room (nobody new; people who were in can come back) | ✅ | `RoomTest`, `e2e-calls` |
+| Host asks someone to mute (a request; only from the host; a guest's fake is ignored) | ✅ mutant: dropping the host check fails `aGuestCannotAskForAMuteAndAFakedMuteFromAGuestIsIgnored` | `RoomServiceModerationTest`, `e2e-calls` |
+| Shared subtitles: the host picks a `.srt`/`.vtt`, each person can switch them off | ✅ | `SubtitleConverterTest` (4), `MovieServiceTest`, `MovieHandlerTest`, vitest `cues` (3) and mesh, `e2e-movie` (both viewers see the line the host sees; one switches off, the other keeps them) |
+| Auto-ducking: the movie drops to 30 % while someone else talks and slides back | ✅ logic and wiring, ❌ not in a browser test | vitest `duck` (3). The fake microphone cannot give a steady voice that the call server reports as speech in this test, so the browser test of the slide is missing |
+| Reconnects | ✅ the room reconnects (`Reconnecting`/`Reconnected` events, tested in `RoomTest`); a failed direct connection restarts ICE (new vitest test); LiveKit reconnects by itself | ❌ no test that pulls the network of a running call |
+| Who may control playback | ❌ not done | the party still has the host's controls and the `policy` for waiting; a per-person permission is left for the backlog |
+
+Not kept across a host hand-off: the lock and the list of removed people live in the host's memory only.
+
+Bug the tests found: a Chromium renderer crashed in all viewer pages while the movie played when the test viewport was small (1100x1500). The script uses 1280x2200.

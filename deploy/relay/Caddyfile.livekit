@@ -1,0 +1,5 @@
+# Add this block next to the relay's own in Caddyfile / Caddyfile.compose: the call server's name, with the browsers'
+# WebSocket passed to LiveKit on this machine. Caddy gets the certificate by itself.
+sfu.example.org {
+    reverse_proxy 127.0.0.1:7880
+}

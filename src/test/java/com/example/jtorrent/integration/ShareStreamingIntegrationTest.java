@@ -56,7 +56,7 @@ class ShareStreamingIntegrationTest {
                 config.setSeedAfterComplete(true);
                 config.setStateDirectory(tempDir.resolve("state").toString());
                 config.setDownloadDirectory(tempDir.resolve("downloads").toString());
-                HeadlessServer server = new HeadlessServer(config, new ConfigStore(tempDir.resolve("config.json")));
+                HeadlessServer server = new HeadlessServer(config, new ConfigStore(tempDir.resolve("config.json")), null, "127.0.0.1");
                 Thread runner = new Thread(() -> {
                     try {
                         server.start();

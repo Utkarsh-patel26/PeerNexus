@@ -96,6 +96,187 @@ public class RoomController {
   }
 
   /**
+   * The ICE servers for a call in a room (TURN credentials from the room's relay, or none).
+   *
+   * @param id the room's id
+   * @return JSON envelope with {@code iceServers}
+   */
+  public String ice(String id) {
+    RoomService rooms = services.rooms();
+    return guarded(() -> {
+      find(rooms, id);
+      return JsonResponse.success(Map.of("iceServers", rooms.iceServers(id)));
+    });
+  }
+
+  /**
+   * How to join the room's LiveKit server for a call with many people.
+   *
+   * @param id the room's id
+   * @return JSON envelope with {@code sfu}: {@code url} and {@code token}, or an empty object when there is none
+   */
+  public String sfu(String id) {
+    RoomService rooms = services.rooms();
+    return guarded(() -> {
+      find(rooms, id);
+      return JsonResponse.success(Map.of("sfu", rooms.sfu(id)));
+    });
+  }
+
+  /**
+   * What the host does about the people in the room.
+   *
+   * @param id the room's id
+   * @param body {@code {"action": "mute" | "remove", "nodeId": "..."}} or {@code {"action": "lock" | "unlock"}}
+   * @return JSON envelope
+   */
+  public String moderate(String id, String body) {
+    Map<String, Object> request = JsonResponse.parse(body);
+    String action = text(request, "action");
+    String nodeId = text(request, "nodeId");
+    if (action == null) {
+      throw new HttpStatusException(400, "\"action\" is required: mute, remove, lock or unlock");
+    }
+    RoomService rooms = services.rooms();
+    return guarded(() -> {
+      switch (action) {
+        case "mute", "remove" -> {
+          if (nodeId == null) {
+            throw new HttpStatusException(400, "\"nodeId\" is required");
+          }
+          if (action.equals("mute")) {
+            rooms.askToMute(id, nodeId);
+          } else {
+            rooms.remove(id, nodeId);
+          }
+        }
+        case "lock" -> rooms.setLocked(id, true);
+        case "unlock" -> rooms.setLocked(id, false);
+        default -> throw new HttpStatusException(400, "\"action\" must be mute, remove, lock or unlock");
+      }
+      return JsonResponse.success(Map.of("done", action));
+    });
+  }
+
+  /**
+   * Share a video with the room (host only): the page plays it and sends it to the others through the call server.
+   *
+   * @param id the room's id
+   * @param body {@code {"path": "/downloads/Film.mkv"}}
+   * @return JSON envelope with {@code movie}: name, the link of the file, the link of the FFmpeg version, whether FFmpeg is there
+   */
+  public String shareMovie(String id, String body) {
+    String path = text(JsonResponse.parse(body), "path");
+    if (path == null) {
+      throw new HttpStatusException(400, "\"path\" is required");
+    }
+    RoomService rooms = services.rooms();
+    return guarded(() -> {
+      hostOf(rooms, id);
+      try {
+        return JsonResponse.success(Map.of("movie", describe(services.movies().share(id, path))));
+      } catch (IllegalArgumentException e) {
+        throw new HttpStatusException(400, e.getMessage());
+      }
+    });
+  }
+
+  /**
+   * Choose the subtitles of the shared movie (host only); the host's page sends them on to everyone.
+   *
+   * @param id the room's id
+   * @param body {@code {"path": "/downloads/Film.srt"}}
+   * @return JSON envelope with {@code url}, where the page reads them as WebVTT
+   */
+  public String shareSubtitles(String id, String body) {
+    String path = text(JsonResponse.parse(body), "path");
+    if (path == null) {
+      throw new HttpStatusException(400, "\"path\" is required");
+    }
+    RoomService rooms = services.rooms();
+    return guarded(() -> {
+      hostOf(rooms, id);
+      try {
+        services.movies().shareSubtitles(id, path);
+      } catch (IllegalArgumentException e) {
+        throw new HttpStatusException(400, e.getMessage());
+      }
+      String token = services.movies().byRoom(id).orElseThrow().token();
+      return JsonResponse.success(Map.of("url", "/movie/" + token + "/subs.vtt"));
+    });
+  }
+
+  /**
+   * The movie this node shares with the room (the host's browser asks, to play it).
+   *
+   * @param id the room's id
+   * @return JSON envelope with {@code movie}, null when there is none or this node is not the host
+   */
+  public String movie(String id) {
+    RoomService rooms = services.rooms();
+    Room room = find(rooms, id);
+    java.util.Optional<com.example.jtorrent.watchparty.MovieService.Shared> shared =
+        room.isHost() ? services.movies().byRoom(id) : java.util.Optional.empty();
+    Map<String, Object> out = new java.util.LinkedHashMap<>();
+    out.put("movie", shared.map(this::describe).orElse(null));
+    return JsonResponse.success(out);
+  }
+
+  /**
+   * Stop sharing the movie (host only).
+   *
+   * @param id the room's id
+   * @return JSON envelope
+   */
+  public String stopMovie(String id) {
+    RoomService rooms = services.rooms();
+    return guarded(() -> {
+      hostOf(rooms, id);
+      services.movies().stop(id);
+      return JsonResponse.success(Map.of("stopped", true));
+    });
+  }
+
+  private Room hostOf(RoomService rooms, String id) {
+    Room room = find(rooms, id);
+    if (!room.isHost()) {
+      throw new HttpStatusException(403, "Only the host can share a movie");
+    }
+    return room;
+  }
+
+  private Map<String, Object> describe(com.example.jtorrent.watchparty.MovieService.Shared shared) {
+    Map<String, Object> movie = new java.util.LinkedHashMap<>();
+    movie.put("name", shared.name());
+    movie.put("url", "/movie/" + shared.token());
+    movie.put("mp4", "/movie/" + shared.token() + "/mp4");
+    movie.put("ffmpeg", services.movies().canTranscode());
+    return movie;
+  }
+
+  /**
+   * Send a call signal (a WebRTC session description or candidates) to one member or to all.
+   *
+   * @param id the room's id
+   * @param body {@code {"to": "<member id or *>", "data": "<text>"}}
+   * @return JSON envelope
+   */
+  public String signal(String id, String body) {
+    Map<String, Object> request = JsonResponse.parse(body);
+    String to = text(request, "to");
+    String data = text(request, "data");
+    if (to == null || data == null) {
+      throw new HttpStatusException(400, "\"to\" and \"data\" are required");
+    }
+    RoomService rooms = services.rooms();
+    return guarded(() -> {
+      find(rooms, id);
+      rooms.signal(id, to, data);
+      return JsonResponse.success(Map.of("sent", true));
+    });
+  }
+
+  /**
    * React in a room.
    *
    * @param id the room's id

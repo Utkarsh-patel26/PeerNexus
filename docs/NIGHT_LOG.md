@@ -1,0 +1,22 @@
+# Night log
+
+One line per commit, push or decision (IST).
+
+- 2026-12-16 14:46 IST started; main at 9b261e0, no open PRs, everything already merged; working branch feat/next
+- 14:52 IST Item 0 done: password check now in WebServer.start/HeadlessServer.start (ServerNeedsPasswordTest), `password reset` command (CliPasswordResetTest); committed on feat/next
+- 16:14 commit: call signalling over the room channel (CallSignal pieces, RoomService.signal, REST route)
+- 16:14 commit: relay mints per-room TURN credentials (GET /turn/<room>), engine GET /api/rooms/{id}/ice
+- 16:14 commit: ui call mesh (perfect negotiation), calls store, call panel on the party screen
+- 16:14 found+fixed: extension messages drained the chat send bucket ("sending too fast" during calls); test added
+- 16:14 found+fixed: glare left some browser connections without candidates; the impolite side now always offers first
+- 16:14 e2e-calls.mjs: 3 and 4 headless Chromium (fake devices) each with own engine + loopback relay: video, mute/camera flags, chat, leave all pass; added to ci.yml
+- 16:41 W3 done except 4-person TURN-only (FAILURES.md); Docker stopped
+- 16:45 W4 started: relay LiveKit tokens + engine /sfu route committed
+- 17:52 W4 done: LiveKit tokens, /sfu, SFU client, mesh<->SFU switch, paging, e2e-sfu (6 browsers) green x3; Docker stopped
+- 17:58 W5 engine part committed: MovieService, MovieHandler, FfmpegLocator, REST /movie. Design note: the host's browser publishes the movie to LiveKit (3 simulcast layers); FFmpeg makes unplayable files playable (not an ingress/WHIP publisher)
+- 01:10 W5 done: movie panel, host publisher, viewer quality picker, hybrid; e2e-movie passes (180 ms median delay, 640 vs 1280 wide at once, mkv via FFmpeg). Time lost to a renderer crash on a small test viewport.
+- 20:06 W6: moderation engine+REST committed (remove, lock, ask to mute); next UI, subtitles, ducking
+- 20:11 W6: moderation UI + e2e green (mute request, lock, remove)
+- 02:03 W6 done: subtitles (host sends the line on screen), ducking, ICE restart test; e2e-movie and e2e-calls green. Docker stopped.
+- 20:34 Part W: full mvn verify started in the verify copy (log C:/Users/utkar/AppData/Local/Temp/verify-w.log)
+- 20:45 Part W: first full run had 2 failures (stub sleep, FreePorts flake), fixed, logged in FAILURES.md; second full run started

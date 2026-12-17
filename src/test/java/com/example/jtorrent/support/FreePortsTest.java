@@ -16,25 +16,38 @@ class FreePortsTest {
     void aPortThatIsTakenForUdpIsNotHandedOutEvenWhenItsTcpSideIsFree() throws Exception {
         try (DatagramSocket udpHolder = new DatagramSocket(0)) {
             int busy = udpHolder.getLocalPort();
-            int fresh;
-            try (ServerSocket probe = new ServerSocket(0)) {
-                fresh = probe.getLocalPort();
-            }
-            Deque<Integer> offered = new ArrayDeque<>(java.util.List.of(busy, fresh));
+            Deque<Integer> offered = new ArrayDeque<>();
+            offered.add(busy);
+            offered.addAll(freshPorts(20)); // some of these may have been handed out before in this run: there are many
             int port = FreePorts.next(offered::pop);
-            assertThat(port).isEqualTo(fresh).isNotEqualTo(busy);
+            assertThat(port).isNotEqualTo(busy);
+            assertThat(offered).as("the busy one was offered first and refused").hasSizeLessThan(21);
         }
     }
 
     @Test
     void aPortIsNeverHandedOutTwice() throws Exception {
         int first = FreePorts.next();
-        int fresh;
-        try (ServerSocket probe = new ServerSocket(0)) {
-            fresh = probe.getLocalPort();
-        }
-        Deque<Integer> offered = new ArrayDeque<>(java.util.List.of(first, fresh));
+        Deque<Integer> offered = new ArrayDeque<>();
+        offered.add(first);
+        offered.addAll(freshPorts(20));
         int second = FreePorts.next(offered::pop);
-        assertThat(second).isEqualTo(fresh).isNotEqualTo(first);
+        assertThat(second).isNotEqualTo(first);
+        assertThat(offered).as("the first one was offered first and refused").hasSizeLessThan(21);
+    }
+
+    /** Several different ports that are free right now (all held open at once, so they cannot repeat). */
+    private static java.util.List<Integer> freshPorts(int count) throws Exception {
+        java.util.List<ServerSocket> held = new java.util.ArrayList<>();
+        try {
+            for (int i = 0; i < count; i++) {
+                held.add(new ServerSocket(0));
+            }
+            return held.stream().map(ServerSocket::getLocalPort).toList();
+        } finally {
+            for (ServerSocket socket : held) {
+                socket.close();
+            }
+        }
     }
 }

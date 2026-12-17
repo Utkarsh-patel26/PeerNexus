@@ -1,0 +1,253 @@
+import { app } from '../store.svelte';
+import { CallMesh, type PeerView, type Signaller } from './mesh';
+import { encodeSignal } from './signals';
+import { watchSpeaking } from './levels';
+import { SfuCall } from './sfu';
+
+/** More members than this and the call moves to the server; at or below SHRINK it comes back to direct connections. */
+const MESH_MAX = 4;
+const SHRINK_TO = 3;
+const PAGE_SIZE = 6;
+/** How many tiles a page holds; the test setting makes paging show up with few people */
+const pageSize = () => Number(localStorage.getItem('peernexus.callPageSize')) || PAGE_SIZE;
+
+type Layout = 'grid' | 'speaker' | 'beside';
+interface Devices { audio: MediaDeviceInfo[]; video: MediaDeviceInfo[] }
+
+/** The call of the room on this screen: the media, the mesh and what the panel shows. */
+class Calls {
+  inCall = $state(false);
+  muted = $state(false);
+  cameraOff = $state(false);
+  layout = $state<Layout>('grid');
+  error = $state<string | null>(null);
+  peers = $state<PeerView[]>([]);
+  local = $state<MediaStream | null>(null);
+  localSpeaking = $state(false);
+  speaking = $state<Record<string, boolean>>({});
+  devices = $state<Devices>({ audio: [], video: [] });
+  audioId = $state('');
+  videoId = $state('');
+  pinned = $state<string | null>(null);
+  /** 'mesh': direct connections; 'sfu': through the room's LiveKit server */
+  mode = $state<'mesh' | 'sfu'>('mesh');
+  page = $state(0);
+  count = $state(1);
+  /** Said once when the call outgrows the mesh and the relay has no server to move to */
+  sfuMissing = $state(false);
+  /** The host asked for the microphone to be turned off (shown until the person turns it on again) */
+  mutedByHost = $state(false);
+  /** The movie the host shares with the room, if any (known whether or not we are in the call) */
+  movie = $state<{ from: string; title: string } | null>(null);
+  watching = $state(true);
+  /** The subtitle line on screen in the shared movie, when the host chose subtitles */
+  cue = $state<string | null>(null);
+  /** The browser cannot make calls (no camera API), or it is the Linux webview, which has no WebRTC worth using */
+  unsupported = $state<string | null>(null);
+
+  private mesh: CallMesh | null = null;
+  private sfu: SfuCall | null = null;
+  private switching = false;
+  private roomId = '';
+  private stops = new Map<string, () => void>();
+  private stopLocal: (() => void) | null = null;
+  private off: (() => void) | null = null;
+  private measuring: ReturnType<typeof setInterval> | null = null;
+  private chain: Promise<unknown> = Promise.resolve();
+  private ice: RTCIceServer[] = [];
+
+  /** Why calls cannot work here, or null. */
+  check(): string | null {
+    if (typeof RTCPeerConnection === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      return 'This browser cannot make calls. Open the room in a recent Chrome, Edge, Firefox or Safari.';
+    }
+    if (/Linux/.test(navigator.userAgent) && /WebKit/.test(navigator.userAgent) && !/Chrome|Chromium|Firefox/.test(navigator.userAgent)) {
+      return 'Calls do not work well in this window on Linux. Open the room in your web browser instead.';
+    }
+    return null;
+  }
+
+  private signaller(): Signaller {
+    return {
+      send: (to, message) => {
+        const roomId = this.roomId;
+        // one at a time and in order: a description must not overtake the hello before it
+        this.chain = this.chain.then(() => app.client.post(`/api/rooms/${roomId}/signal`, { to, data: encodeSignal(message) })).catch((e) => console.warn(`call: signal ${message.k} to ${to.slice(0, 6)} not sent: ${(e as Error).message}`));
+      }
+    };
+  }
+
+  private refresh() {
+    const mesh = this.mesh;
+    if (!mesh) return;
+    this.count = mesh.size;
+    this.movie = mesh.movie ? { ...mesh.movie } : null;
+    this.cue = mesh.cue;
+    this.peers = [...(this.mode === 'sfu' && this.sfu ? this.sfu.peers : mesh.peers).values()].map((p) => ({ ...p }));
+    if (this.mode === 'sfu') this.applyPage();
+    void this.rethink();
+    this.inCall = mesh.inCall;
+    this.muted = mesh.muted;
+    this.cameraOff = mesh.cameraOff;
+    for (const p of this.peers) {
+      if (this.mode === 'mesh' && p.stream && !this.stops.has(p.id)) this.stops.set(p.id, watchSpeaking(p.stream, (s) => { this.speaking = { ...this.speaking, [p.id]: s }; }));
+    }
+    for (const [id, stop] of [...this.stops]) if (!mesh.peers.has(id) || this.mode === 'sfu') { stop(); this.stops.delete(id); const { [id]: _gone, ...rest } = this.speaking; this.speaking = rest; }
+  }
+
+  async listDevices() {
+    try {
+      const all = await navigator.mediaDevices.enumerateDevices();
+      this.devices = { audio: all.filter((d) => d.kind === 'audioinput'), video: all.filter((d) => d.kind === 'videoinput') };
+    } catch { /* the list stays as it was */ }
+  }
+
+  private async media(): Promise<MediaStream | null> {
+    try {
+      return await navigator.mediaDevices.getUserMedia({
+        audio: this.audioId ? { deviceId: { exact: this.audioId }, echoCancellation: true, noiseSuppression: true } : { echoCancellation: true, noiseSuppression: true },
+        video: this.videoId ? { deviceId: { exact: this.videoId }, width: { ideal: 640 }, height: { ideal: 360 } } : { width: { ideal: 640 }, height: { ideal: 360 } }
+      });
+    } catch (e) {
+      this.error = `The camera and microphone could not be used (${(e as Error).name}). You can still watch and listen.`;
+      return null;
+    }
+  }
+
+  async join(roomId: string, myNodeId: string, name: string, iceServers: RTCIceServer[] = []) {
+    this.unsupported = this.check();
+    if (this.unsupported) return;
+    this.error = null;
+    this.roomId = roomId;
+    const local = await this.media();
+    this.local = local;
+    await this.listDevices();
+    this.ice = iceServers;
+    this.mesh = new CallMesh(myNodeId, this.signaller(), { iceServers, iceTransportPolicy: localStorage.getItem('peernexus.callRelayOnly') === '1' ? 'relay' : 'all', onChange: () => this.refresh() });
+    this.off?.();
+    this.off = app.client.onEvent((e) => {
+      if (e.type !== 'room' || e.room !== this.roomId) return;
+      if (e.event === 'signal' && typeof e.from === 'string' && typeof e.data === 'string') this.mesh?.receive(e.from, e.data);
+      if (e.event === 'left' && typeof e.nodeId === 'string') this.mesh?.forget(e.nodeId);
+      // the host asked this member to mute: it is a request, so the microphone can be turned on again
+      if (e.event === 'moderation' && e.action === 'mute' && !this.muted) { this.toggleMute(); this.mutedByHost = true; }
+    });
+    this.mesh.join(local, name);
+    if (local) this.stopLocal = watchSpeaking(local, (s) => { this.localSpeaking = s; });
+    this.measuring = setInterval(() => void this.mesh?.measure(), 3000);
+    this.refresh();
+  }
+
+  leave() {
+    this.sfu?.disconnect(); this.sfu = null; this.mode = 'mesh'; this.page = 0; this.sfuMissing = false;
+    this.mesh?.leave();
+    this.off?.(); this.off = null;
+    this.stopLocal?.(); this.stopLocal = null;
+    for (const stop of this.stops.values()) stop();
+    this.stops.clear();
+    if (this.measuring) clearInterval(this.measuring);
+    this.measuring = null;
+    this.local = null; this.peers = []; this.inCall = false; this.speaking = {}; this.localSpeaking = false;
+    this.mesh = null;
+  }
+
+  toggleMute() { this.mutedByHost = false; const next = !this.muted; this.mesh?.setMuted(next); void this.sfu?.setMuted(next); }
+  toggleCamera() { const next = !this.cameraOff; this.mesh?.setCameraOff(next); void this.sfu?.setCameraOff(next); }
+
+  async pick(kind: 'audio' | 'video', deviceId: string) {
+    if (kind === 'audio') this.audioId = deviceId; else this.videoId = deviceId;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia(kind === 'audio' ? { audio: { deviceId: { exact: deviceId } } } : { video: { deviceId: { exact: deviceId } } });
+      await this.mesh?.replaceTrack(kind, stream.getTracks()[0]);
+    } catch (e) { this.error = `That device could not be used (${(e as Error).name}).`; }
+  }
+
+  /** Move to the server when the call has outgrown the mesh, and back when it has shrunk. Connect first, then let go (no gap). */
+  private async rethink() {
+    if (this.switching || !this.mesh || !this.inCall) return;
+    const size = this.mesh.size;
+    const wantServer = size > MESH_MAX || !!this.mesh.movie; // a shared movie always goes through the server
+    if (this.mode === 'mesh' && wantServer && !this.sfuMissing) {
+      this.switching = true;
+      try {
+        const info = (await app.client.get<{ sfu: { url?: string; token?: string } }>(`/api/rooms/${this.roomId}/sfu`)).sfu;
+        if (!info?.url || !info.token) { this.sfuMissing = true; return; }
+        const mesh = this.mesh;
+        const sfu = new SfuCall(() => this.refresh(), (id) => mesh.present.get(id)?.name ?? id.slice(0, 6));
+        await sfu.connect(info.url, info.token, this.local);
+        if (this.muted) await sfu.setMuted(true);
+        if (this.cameraOff) await sfu.setCameraOff(true);
+        this.sfu = sfu;
+        this.mode = 'sfu';
+        this.applyPage();
+        mesh.setLinks(false);
+      } catch (e) {
+        this.error = `Could not move the call to the server (${(e as Error).message}); staying with direct connections.`;
+        this.sfu?.disconnect(); this.sfu = null;
+      } finally { this.switching = false; this.refresh(); }
+    } else if (this.mode === 'sfu' && size <= SHRINK_TO && !this.mesh.movie) {
+      this.switching = true;
+      try {
+        this.mesh.setLinks(true);
+        await new Promise((r) => setTimeout(r, 1500)); // let the direct connections come up before the server is let go
+        this.sfu?.disconnect(); this.sfu = null;
+        this.mode = 'mesh';
+        this.page = 0;
+      } finally { this.switching = false; this.refresh(); }
+    }
+  }
+
+  /** What the call looks like from here, for diagnosis */
+  report() {
+    const room = this.sfu?.serverRoom;
+    return {
+      mode: this.mode, count: this.count, page: this.page,
+      peers: this.peers.map((p) => ({ id: p.id.slice(0, 4), name: p.name, attach: !!p.attach, cameraOff: p.cameraOff })),
+      server: room ? [...room.remoteParticipants.values()].map((p) => ({ id: p.identity.slice(0, 4), tracks: [...p.trackPublications.values()].map((t) => `${t.kind}:${t.isSubscribed ? 'sub' : 'unsub'}:${t.isMuted ? 'muted' : 'on'}:${(t as { videoTrack?: unknown }).videoTrack ? 'track' : 'none'}`) })) : []
+    };
+  }
+
+  /** The host says what it shares (or nothing); everyone's page then moves to the server and back. */
+  announceMovie(title: string | null) { this.mesh?.announceMovie(title); }
+
+  /** The host says which subtitle line is on screen. */
+  announceCue(text: string | null) { this.mesh?.announceCue(text); }
+
+  /** Wait until the call runs through the server (a movie needs it). */
+  async whenOnServer(ms = 40000): Promise<boolean> {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      if (this.mode === 'sfu' && this.sfu?.connected) return true;
+      if (this.sfuMissing) return false;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    return false;
+  }
+
+  get server(): SfuCall | null { return this.sfu; }
+
+  setWatching(on: boolean) { this.watching = on; this.sfu?.setWatching(on); }
+
+  get pages(): number { return Math.max(1, Math.ceil(this.peers.length / pageSize())); }
+  /** The members on the page shown (everyone, when the call is small) */
+  get shown(): PeerView[] {
+    if (this.peers.length <= pageSize()) return this.peers;
+    // the ones speaking come first, so that whoever talks is always on the first page
+    const sorted = [...this.peers].sort((a, b) => Number(b.speaking || !!this.speaking[b.id]) - Number(a.speaking || !!this.speaking[a.id]));
+    return sorted.slice(this.page * pageSize(), (this.page + 1) * pageSize());
+  }
+  setPage(page: number) { this.page = Math.min(Math.max(0, page), this.pages - 1); this.applyPage(); }
+  /** Fetch video only for the page shown. */
+  applyPage() { this.sfu?.setVisible(this.peers.length <= pageSize() ? null : new Set(this.shown.map((p) => p.id))); }
+
+  /** Who is shown large in the speaker layout: the one pinned, else the one speaking, else the first. */
+  get featured(): string | null {
+    if (this.pinned && this.peers.some((p) => p.id === this.pinned)) return this.pinned;
+    const talking = this.peers.find((p) => p.speaking || this.speaking[p.id]);
+    return talking?.id ?? this.peers[0]?.id ?? null;
+  }
+}
+
+export const calls = new Calls();
+// for looking at a call from the browser's console (and from the tests): window.__calls.report()
+if (typeof window !== 'undefined') (window as unknown as { __calls: Calls }).__calls = calls;

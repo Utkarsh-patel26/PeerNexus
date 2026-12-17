@@ -106,6 +106,7 @@ class TransferStatsPublishingTest {
         config.setWebSocketPort(0);
         WebServer server = new WebServer(config, mock(RestRouter.class), new AuthManager(""),
                 TransferStatsPublishingTest::twoSessions);
+        server.setBindAddress("127.0.0.1");
         server.start();
         try (RawWebSocketClient client = new RawWebSocketClient(server.getWebSocketPort(), 10_000)) {
             List<Map<String, Object>> stats = new ArrayList<>();

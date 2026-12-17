@@ -3,6 +3,8 @@
   import Chip from '../lib/components/Chip.svelte';
   import Hero from '../lib/components/Hero.svelte';
   import Icon from '../lib/components/Icon.svelte';
+  import CallPanel from '../lib/components/CallPanel.svelte';
+  import MoviePanel from '../lib/components/MoviePanel.svelte';
   import { app } from '../lib/store.svelte';
   import { clock } from '../lib/fmt';
   import type { Room } from '../lib/engine/types';
@@ -24,7 +26,13 @@
     } catch { /* banner */ }
   }
   $effect(() => { void load(); const t = setInterval(load, 1500); return () => clearInterval(t); });
-  $effect(() => app.client.onEvent((e) => { if (e.type === 'room') void load(); }));
+  $effect(() => app.client.onEvent((e) => {
+    if (e.type === 'room') {
+      // the host removed this person: say so, and calls end with the room
+      if (e.event === 'closed' && typeof e.reason === 'string' && /removed/i.test(e.reason)) app.toast('error', e.reason);
+      void load();
+    }
+  }));
 
   const create = () => app.act('Create the room', async () => { app.room = await app.client.post<Room>('/api/rooms', { name: name || undefined, displayName: display || undefined }); await load(); });
   const join = () => app.act('Join the room', async () => { app.room = await app.client.post<Room>('/api/rooms/join', { link: joinLink.trim(), displayName: display || undefined }); joinLink = ''; await load(); });
@@ -36,6 +44,8 @@
     await app.act('Send', () => app.client.post(`/api/rooms/${room.id}/say`, { text }));
     await load();
   }
+  const moderate = (action: string, nodeId?: string) => room && app.act('Room', async () => { await app.client.post(`/api/rooms/${room.id}/moderate`, { action, nodeId }); await load(); });
+  const removeMember = (m: { nodeId: string; name: string }) => confirm(`Remove ${m.name} from the room? They will not be able to come back.`) && moderate('remove', m.nodeId);
   const react = (emoji: string) => room && app.act('React', () => app.client.post(`/api/rooms/${room.id}/react`, { emoji }));
   const cmd = (what: string, body?: unknown) => room && app.act('Watch party', async () => { await app.client.post(`/api/rooms/${room.id}/watch/${what}`, body ?? {}); await load(); });
   const attach = () => room && app.act('Attach', async () => { await app.client.post(`/api/rooms/${room.id}/watch`, { locator: locator.trim() }); locator = ''; await load(); });
@@ -61,7 +71,7 @@
   </div>
 {:else}
   <Hero title="Watch party" kicker={`Room · ${room.name} · ${here} here`} sub={watch ? (watch.synced ? `In sync, ${Math.abs(watch.clockOffsetMs)} ms apart.` : 'Catching up…') : 'Nothing is attached to the room yet.'} sfx="LIVE!">
-    {#snippet actions()}<Chip tone="ok">{room.host ? 'host · you' : 'guest'}</Chip><button class="btn" onclick={() => copy(room.link)}><Icon name="link" size={16} /> Copy invite</button><button class="btn" onclick={leave}>Leave room</button>{/snippet}
+    {#snippet actions()}<Chip tone="ok">{room.host ? 'host · you' : 'guest'}</Chip>{#if room.host}<button class="btn" data-testid="lock-room" aria-pressed={!!room.locked} onclick={() => moderate(room.locked ? 'unlock' : 'lock')}>{room.locked ? 'Room locked: open it' : 'Lock the room'}</button>{/if}<button class="btn" onclick={() => copy(room.link)}><Icon name="link" size={16} /> Copy invite</button><button class="btn" onclick={leave}>Leave room</button>{/snippet}
   </Hero>
 
   <div class="grid cols-party">
@@ -72,9 +82,12 @@
             <div class="avatar" aria-hidden="true">{initials(m.name)}</div>
             <div class="tile-meta"><span class="tname" title={m.name}>{m.name}{m.me ? ' (you)' : ''}</span><span class="mono muted">{m.host ? 'host' : 'guest'}</span></div>
             <Chip tone={m.present ? 'ok' : 'warn'}>{m.present ? 'here' : 'away'}</Chip>
+            {#if room.host && !m.me}<div class="row"><button class="btn" data-testid="ask-mute" disabled={!m.present} onclick={() => moderate('mute', m.nodeId)}>Ask to mute</button><button class="btn" data-testid="remove-member" onclick={() => removeMember(m)}>Remove</button></div>{/if}
           </div>
         {/each}
       </div>
+      <CallPanel {room} />
+      <MoviePanel {room} />
       <Panel title="Now playing">
         {#if watch}
           <div class="row spread wrap"><span class="tname grow">{String(watch.title ?? watch.file ?? 'Attached video')}</span><span class="mono">{clock(watch.positionMs)}</span></div>

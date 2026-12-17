@@ -21,9 +21,49 @@ public final class RelayConfig {
   java.nio.file.Path tlsKeystore;
   String tlsKeystorePassword = "";
   boolean trustForwardedFor;
+  String turnSecret = "";
+  java.util.List<String> turnUrls = java.util.List.of();
+  int turnTtlSeconds = 3600;
+  String liveKitUrl = "";
+  String liveKitKey = "";
+  String liveKitSecret = "";
+  int liveKitTtlSeconds = 600;
 
   public static RelayConfig defaults() {
     return new RelayConfig();
+  }
+
+  /**
+   * Tell the relay about a LiveKit server (a selective forwarding unit for calls with many people), so that it can hand
+   * out tokens to join it.
+   *
+   * @param url the address that browsers connect to, for example {@code wss://sfu.example.org}
+   * @param key the API key's name
+   * @param secret the API key's secret (at least 32 characters)
+   * @param ttlSeconds how long a token can be used to join
+   * @return this
+   */
+  public RelayConfig liveKit(String url, String key, String secret, int ttlSeconds) {
+    this.liveKitUrl = url;
+    this.liveKitKey = key;
+    this.liveKitSecret = secret;
+    this.liveKitTtlSeconds = ttlSeconds;
+    return this;
+  }
+
+  /**
+   * Tell the relay about a TURN server (coturn with {@code use-auth-secret}), so that it can hand out credentials for it.
+   *
+   * @param secret the secret shared with the TURN server
+   * @param urls the addresses of the TURN server, for example {@code turn:turn.example.org:3478}
+   * @param ttlSeconds how long a credential works
+   * @return this
+   */
+  public RelayConfig turn(String secret, java.util.List<String> urls, int ttlSeconds) {
+    this.turnSecret = secret;
+    this.turnUrls = java.util.List.copyOf(urls);
+    this.turnTtlSeconds = ttlSeconds;
+    return this;
   }
 
   public RelayConfig bindAddress(String value) {

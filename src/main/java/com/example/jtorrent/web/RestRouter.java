@@ -135,6 +135,14 @@ public class RestRouter {
         register("DELETE", "/api/rooms/{id}", (ex, p) -> controller.leave(p.get("id")));
         register("POST", "/api/rooms/{id}/say", (ex, p) -> controller.say(p.get("id"), readBody(ex)));
         register("POST", "/api/rooms/{id}/react", (ex, p) -> controller.react(p.get("id"), readBody(ex)));
+        register("GET", "/api/rooms/{id}/ice", (ex, p) -> controller.ice(p.get("id")));
+        register("POST", "/api/rooms/{id}/moderate", (ex, p) -> controller.moderate(p.get("id"), readBody(ex)));
+        register("POST", "/api/rooms/{id}/movie", (ex, p) -> controller.shareMovie(p.get("id"), readBody(ex)));
+        register("POST", "/api/rooms/{id}/movie/subtitles", (ex, p) -> controller.shareSubtitles(p.get("id"), readBody(ex)));
+        register("GET", "/api/rooms/{id}/movie", (ex, p) -> controller.movie(p.get("id")));
+        register("DELETE", "/api/rooms/{id}/movie", (ex, p) -> controller.stopMovie(p.get("id")));
+        register("GET", "/api/rooms/{id}/sfu", (ex, p) -> controller.sfu(p.get("id")));
+        register("POST", "/api/rooms/{id}/signal", (ex, p) -> controller.signal(p.get("id"), readBody(ex)));
         register("GET", "/api/rooms/{id}/watch", (ex, p) -> controller.watch(p.get("id")));
         register("POST", "/api/rooms/{id}/watch", (ex, p) -> controller.attach(p.get("id"), readBody(ex)));
         register("POST", "/api/rooms/{id}/watch/play", (ex, p) -> controller.command(p.get("id"), "play", null));

@@ -46,7 +46,7 @@ class HeadlessServerObservabilityTest {
         config.setPort(TorrentFixture.freePort());
         config.setDhtEnabled(false);
         config.setStateDirectory(tempDir.resolve("state").toString());
-        server = new HeadlessServer(config, new ConfigStore(tempDir.resolve("config.json")));
+        server = new HeadlessServer(config, new ConfigStore(tempDir.resolve("config.json")), null, "127.0.0.1");
         Thread runner = new Thread(() -> {
             try {
                 server.start();

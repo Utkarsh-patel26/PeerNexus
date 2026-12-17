@@ -14,7 +14,7 @@ export interface Stats {
 
 export type Priority = 'SKIP' | 'LOW' | 'NORMAL' | 'HIGH';
 export interface FileEntry { index: number; path: string; size: number; progress: number; priority: Priority }
-export interface Tracker { url: string; state: string; seeders: number; leechers: number; peers: number; announces: number; message: string | null }
+interface Tracker { url: string; state: string; seeders: number; leechers: number; peers: number; announces: number; message: string | null }
 export interface Detail {
   hash: string; name: string; running: boolean; complete: boolean; files: FileEntry[]; trackers: Tracker[];
   pieces: { total: number; completed: number; bitfield: string };
@@ -37,10 +37,9 @@ export interface NetworkReport {
   relay: { endpoint: string; reachable: boolean; latencyMillis: number } | null; outcome: string; outcomeText: string; advice: string[];
 }
 
-export interface Member { nodeId: string; name: string; order: number; present: boolean; host: boolean; me: boolean }
+interface Member { nodeId: string; name: string; order: number; present: boolean; host: boolean; me: boolean }
 export interface ChatLine { room: string; event: string; from?: string; nodeId?: string; text?: string; at?: number; emoji?: string }
-export interface Room { id: string; name: string; host: boolean; epoch: number; closed: boolean; link: string; httpsLink: string; members: Member[]; messages: ChatLine[] }
-export interface Watch { [key: string]: unknown }
+export interface Room { id: string; name: string; host: boolean; locked?: boolean; epoch: number; closed: boolean; link: string; httpsLink: string; members: Member[]; messages: ChatLine[] }
 
 export interface PlayerState {
   state: string; file?: string | null; hash?: string | null; fileIndex?: number; backend?: string; note?: string | null;

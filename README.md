@@ -262,7 +262,7 @@ Started with no command, the program runs the server for this computer only (`--
 java -jar target/peernexus.jar
 ```
 
-The page asks for the web password. There is no default one: the first start makes a random password, prints it once in the terminal, and keeps only a salted hash of it (`webPasswordHash` in the settings file). Start with `--password <text>` (or set `PEERNEXUS_PASSWORD`, which keeps it out of the list of processes) to use a password of your own for that run (it is never written), or delete `webPasswordHash` to get a new random one. The server refuses to start without a password while other computers can reach it (any `--bind` other than a loopback address, or none); `--password ""` is accepted only with `--bind 127.0.0.1`.
+The page asks for the web password. There is no default one: the first start makes a random password, prints it once in the terminal, and keeps only a salted hash of it (`webPasswordHash` in the settings file). Start with `--password <text>` (or set `PEERNEXUS_PASSWORD`, which keeps it out of the list of processes) to use a password of your own for that run (it is never written), or run `password reset` (on this computer, it needs the settings file) to get a new random one. The server refuses to start without a password while other computers can reach it (any `--bind` other than a loopback address, or none); `--password ""` is accepted only with `--bind 127.0.0.1`.
 
 **With a custom config file:**
 ```bash
@@ -383,6 +383,14 @@ curl http://localhost:8080/api/stats
 | `DELETE` | `/api/rooms/{id}` | Leave a room (the host hands it to the member who has been there longest) |
 | `POST` | `/api/rooms/{id}/say` | Say something: `{"text": "hello"}` (up to 1000 bytes, five messages a second) |
 | `POST` | `/api/rooms/{id}/react` | React: `{"emoji": "🎉"}` |
+| `GET` | `/api/rooms/{id}/ice` | The ICE servers for a call: TURN credentials that the room's relay mints for this room (an hour or so), or an empty list when its relay has no TURN server. No public STUN server is ever assumed |
+| `POST` | `/api/rooms/{id}/moderate` | The host asks someone to mute, removes someone, or locks the room: `{"action": "mute", "nodeId": "..."}`, `"remove"` (the person is told and cannot come back while this node hosts), `{"action": "lock"}` (nobody new can come in; people who were in can come back) and `"unlock"`. Host only |
+| `POST` | `/api/rooms/{id}/movie` | Share a video with the room (host only): `{"path": "/downloads/Film.mkv"}`, a video inside your downloads or shared folders. The page plays it and sends it to the others through the call server in three sizes. Answers `{"movie": {"name", "url", "mp4", "ffmpeg"}}` |
+| `POST` | `/api/rooms/{id}/movie/subtitles` | Choose subtitles for the shared movie (host only): `{"path": "/downloads/Film.srt"}`, a `.srt` or `.vtt` file of up to 2 MB inside your downloads or shared folders. Answers `{"url": "/movie/<link>/subs.vtt"}`; the host's page sends the line that is on screen to the room, and each person can switch the subtitles off for themselves |
+| `GET` | `/api/rooms/{id}/movie` | The movie this node shares with the room (host only), or `{"movie": null}` |
+| `DELETE` | `/api/rooms/{id}/movie` | Stop sharing the movie (host only) |
+| `GET` | `/api/rooms/{id}/sfu` | How to join the room's LiveKit server (calls with more than four people): `{"sfu": {"url", "token"}}` with a token the room's relay mints for this node and room, or `{"sfu": {}}` when the relay has none |
+| `POST` | `/api/rooms/{id}/signal` | Send a call signal (WebRTC description or candidates, end to end encrypted like chat) to one member or all: `{"to": "<member id or *>", "data": "<text up to 60000 characters>"}`; members send it back as `{"type":"room","event":"signal","from":…,"data":…}` on the WebSocket |
 | `GET` | `/api/rooms/{id}/watch` | What the room watches together: playing or not, the position, the speed, whether this node's clock is in step with the host's, and the policy |
 | `POST` | `/api/rooms/{id}/watch` | Attach what the room watches (host only): `{"locator": "peernexus://s/...", "file": 0, "title": "Movie"}`; every member streams it |
 | `POST` | `/api/rooms/{id}/watch/play` | Everyone plays, a moment from now (host only) |
@@ -394,6 +402,8 @@ curl http://localhost:8080/api/stats
 | `POST` | `/api/network/check` | Run that check again now |
 | `GET` | `/api/metrics` | Counters, gauges and histograms; Prometheus text with `Accept: text/plain` |
 | `GET` | `/api/diagnostics` | Text dump for bug reports (never contains the web password) |
+
+A shared movie is played from `GET /movie/<link>` (the file, with Range requests) `GET /movie/<link>/subs.vtt` (the chosen subtitles as WebVTT), or `GET /movie/<link>/mp4?start=<seconds>` (what FFmpeg makes of it, for files a browser cannot play). These two need no password: the link is long and random, belongs to one room, works for 12 hours and ends when the host stops sharing. FFmpeg is found through the variable `PEERNEXUS_FFMPEG`, then next to the program, then the PATH.
 
 The separate media stream server (`--stream-port`) serves `GET /stream/{infoHash}/{fileIndex}` for players. Port 8081 streams the WebSocket frames described above.
 
@@ -876,6 +886,10 @@ it.
 | `idleSeconds` | `PEERNEXUS_RELAY_IDLE_SECONDS` | 120 | a silent connection is closed |
 | `registrationsPerIpPerMinute`, `connectsPerIpPerMinute` | `..._REGISTRATIONS_PER_IP_PER_MINUTE`, `..._CONNECTS_PER_IP_PER_MINUTE` | 30, 60 | per-address rate limits |
 | `queueFrames` | `PEERNEXUS_RELAY_QUEUE_FRAMES` | 64 | frames waiting for a slow node; beyond it the sender is paused |
+| `turnSecret` | `PEERNEXUS_RELAY_TURN_SECRET` | none | the secret shared with a coturn server (`use-auth-secret`); with `turnUrls` it makes `GET /turn/<room>` hand out time-limited TURN credentials for that room |
+| `turnUrls` | `PEERNEXUS_RELAY_TURN_URLS` | none | comma-separated `turn:`/`turns:` addresses of that server, for example `turn:turn.example.org:3478,turns:turn.example.org:5349` |
+| `turnTtlSeconds` | `PEERNEXUS_RELAY_TURN_TTL_SECONDS` | 3600 | how long a credential works (60 to 86400) |
+| `liveKitUrl`, `liveKitKey`, `liveKitSecret` | `PEERNEXUS_RELAY_LIVE_KIT_URL`, `..._KEY`, `..._SECRET` | none | a LiveKit server for calls with many people: the `ws://`/`wss://` address browsers use, and the API key and secret (32 characters or more) it shares with the relay; the relay hands each room member a token for `GET /livekit/<room>/<node>` |
 
 A node that asks to be connected to another one that is unknown, offline or unwilling always gets the same
 "unavailable" answer, so the relay cannot be used to find out who is online or what they share. When the relay stops
@@ -965,6 +979,7 @@ Commands:
                                    Open a watch-party room: prints the links to invite people with, then
                                    shows the chat; type to talk, /react <emoji>, /members, /leave
   room join <link> [--as <name>]   Join a room by its peernexus://room/ or https://<relay>/r/ link
+  password reset [--config <file>] Make a new random web password: shown once, only its hash is kept
   room say <link> <text>           Join a room, say one thing and leave
   room leave <link|id> [--port <n>] [--password <text>]
                                    Make the running program (serve) leave a room; the password may also

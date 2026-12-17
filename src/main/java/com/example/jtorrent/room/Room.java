@@ -69,16 +69,21 @@ public final class Room implements AutoCloseable {
   static final int T_PONG = 5;
   static final int T_LEAVE = 6;
   static final int T_HANDOFF = 7;
+  static final int T_REMOVED = 8;
   static final int T_CHAT = 64;
   static final int T_REACT = 65;
 
   private static final int E_FULL = 1;
   private static final int E_SLOW_DOWN = 2;
+  private static final int E_LOCKED = 3;
+  private static final int E_REMOVED = 4;
 
   private static final byte[] END = new byte[0];
 
   private static final Logger LOG = Logger.getLogger("room");
 
+  private final java.util.Set<String> removed = new java.util.HashSet<>();
+  private boolean locked;
   private final NodeIdentity me;
   private final byte[] roomId;
   private final byte[] tag;
@@ -432,6 +437,18 @@ public final class Room implements AutoCloseable {
         return;
       }
       Entry entry = members.get(id);
+      if (removed.contains(id)) {
+        conn.startWriter();
+        emit(conn, K_DIRECT, T_ERROR, error(E_REMOVED, "The host removed you from this room"));
+        conn.closeAfterFlush();
+        return;
+      }
+      if (entry == null && locked) {
+        conn.startWriter();
+        emit(conn, K_DIRECT, T_ERROR, error(E_LOCKED, "The host has locked the room, so nobody new can come in"));
+        conn.closeAfterFlush();
+        return;
+      }
       if (entry == null && members.size() >= options.maxMembers) {
         conn.startWriter();
         emit(conn, K_DIRECT, T_ERROR, error(E_FULL, "The room is full"));
@@ -540,6 +557,62 @@ public final class Room implements AutoCloseable {
       entry.awaySince = clock.getAsLong();
       broadcastMembers(null);
       fire(new RoomEvent.PresenceChanged(toMember(entry)));
+    }
+  }
+
+  /**
+   * Remove a member (host only). The member is told and leaves; it cannot come back until this node stops hosting.
+   *
+   * @param nodeId the member's node id
+   */
+  public void remove(byte[] nodeId) {
+    String id = keyOf(nodeId);
+    Conn conn;
+    synchronized (lock) {
+      if (closed || !host) {
+        throw new RoomException("Only the host can remove someone");
+      }
+      if (Arrays.equals(nodeId, me.nodeId())) {
+        throw new RoomException("You cannot remove yourself; leave the room instead");
+      }
+      if (!members.containsKey(id)) {
+        throw new RoomException("That person is not in this room");
+      }
+      removed.add(id);
+      conn = downlinks.get(id);
+      if (conn != null) {
+        emit(conn, K_DIRECT, T_REMOVED, new byte[0]);
+        conn.closeAfterFlush();
+      }
+    }
+    if (conn != null) {
+      awaitFlushed(List.of(conn));
+    }
+    removeMember(id, "removed by the host");
+  }
+
+  /**
+   * Lock the room (host only): nobody new can come in, members who were in can still come back.
+   *
+   * @param on true to lock, false to open again
+   */
+  public void setLocked(boolean on) {
+    synchronized (lock) {
+      if (closed || !host) {
+        throw new RoomException("Only the host can lock the room");
+      }
+      locked = on;
+    }
+  }
+
+  /**
+   * Whether the room is locked.
+   *
+   * @return true when nobody new can come in
+   */
+  public boolean isLocked() {
+    synchronized (lock) {
+      return locked;
     }
   }
 
@@ -739,6 +812,12 @@ public final class Room implements AutoCloseable {
           fire(new RoomEvent.Notice(text));
         }
       }
+      case T_REMOVED -> {
+        synchronized (lock) {
+          leaving = true; // the connection ending next is no reason to look for another host
+        }
+        Thread.ofPlatform().daemon().name("room-removed").start(() -> shutdown("The host removed you from the room"));
+      }
       case T_HANDOFF -> {
         byte[] next = new byte[32];
         ByteBuffer.wrap(opened.body()).get(next);
@@ -873,7 +952,8 @@ public final class Room implements AutoCloseable {
     if (closed || leaving) {
       throw new RoomException("The room has been left");
     }
-    if (sendBucket.take(1) > 0 && type < FIRST_EXTENSION_TYPE) {
+    // only chat and reactions count against the limit; a call's signalling must not use up what chat may send
+    if (type < FIRST_EXTENSION_TYPE && sendBucket.take(1) > 0) {
       throw new RoomException("You are sending too fast; wait a moment");
     }
     if (host) {

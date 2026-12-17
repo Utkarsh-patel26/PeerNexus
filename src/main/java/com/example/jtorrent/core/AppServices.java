@@ -27,6 +27,7 @@ public final class AppServices {
   private com.example.jtorrent.room.RelayRoomTransport roomTransport;
   private com.example.jtorrent.room.RoomService rooms;
   private com.example.jtorrent.watchparty.WatchPartyService watchParties;
+  private com.example.jtorrent.watchparty.MovieService movies;
   private com.example.jtorrent.watchparty.SystemScheduler watchClock;
   private com.example.jtorrent.identity.NodeIdentity roomIdentity;
   private volatile com.example.jtorrent.relay.RelayClient guestRelay;
@@ -288,6 +289,36 @@ public final class AppServices {
           com.example.jtorrent.room.RoomOptions.defaults(), this::connectGuestRelay);
     }
     return rooms;
+  }
+
+  /**
+   * The movies this node shares with rooms (to be sent from the browser through the call server). FFmpeg is looked for
+   * each time a movie is prepared, so installing it takes effect without a restart.
+   *
+   * @return the movie service
+   */
+  public synchronized com.example.jtorrent.watchparty.MovieService movies() {
+    if (movies == null) {
+      movies = new com.example.jtorrent.watchparty.MovieService(() -> {
+        java.util.List<java.nio.file.Path> roots = new java.util.ArrayList<>();
+        roots.add(java.nio.file.Path.of(config.getDownloadDirectory()));
+        for (String root : config.getSharedRoots()) {
+          roots.add(java.nio.file.Path.of(root));
+        }
+        return roots;
+      }, () -> com.example.jtorrent.watchparty.FfmpegLocator.find(System.getenv(), programDirectory()));
+    }
+    return movies;
+  }
+
+  private static java.nio.file.Path programDirectory() {
+    try {
+      java.nio.file.Path program = java.nio.file.Path.of(AppServices.class.getProtectionDomain().getCodeSource()
+          .getLocation().toURI());
+      return java.nio.file.Files.isDirectory(program) ? program : program.getParent();
+    } catch (java.net.URISyntaxException | RuntimeException e) {
+      return null; // not running from a known place: only the variable and the PATH are tried
+    }
   }
 
   /**
@@ -740,6 +771,10 @@ public final class AppServices {
   }
 
   public synchronized void shutdown() {
+    if (movies != null) {
+      movies.close();
+      movies = null;
+    }
     if (watchParties != null) {
       watchParties.close();
       watchParties = null;

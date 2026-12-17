@@ -1,0 +1,26 @@
+# For the tests on one machine (Docker Desktop): coturn on the loopback with a shared secret, nothing else. The call
+# test in ui/scripts/e2e-calls.mjs (TURN_ONLY=1) points the browsers at it and allows them nothing but relayed paths.
+#
+#   TURN_SECRET=test-secret docker compose -f docker-compose.turn-test.yml up -d
+services:
+  coturn:
+    image: coturn/coturn:4.6.2
+    ports:
+      - "127.0.0.1:3478:3478/udp"
+      - "127.0.0.1:3478:3478/tcp"
+      - "127.0.0.1:49160-49200:49160-49200/udp"
+    command:
+      - --no-cli
+      - --log-file=stdout
+      - --simple-log
+      - --realm=localtest
+      - --use-auth-secret
+      - --static-auth-secret=${TURN_SECRET:-test-secret}
+      - --listening-port=3478
+      - --min-port=49160
+      - --max-port=49200
+      - --fingerprint
+      - --allow-loopback-peers
+      - --no-tls
+      - --no-dtls
+      - --external-ip=127.0.0.1
