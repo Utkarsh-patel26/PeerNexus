@@ -53,6 +53,8 @@ jobs:
         run: npm run a11y
       - name: "Keyboard only (a visible ring and a name on every Tab stop, the palette from the keyboard)"
         run: npm run keyboard
+      - name: "Responsive (every screen at 360, 768 and 1280 px in every theme: no sideways scroll, no overlapping controls)"
+        run: npm run responsive
       - name: "States (empty, error, slow, nonsense, engine gone) on every screen"
         run: npm run states
       - name: Visual regression (perceptual hash of every screen in every theme and width against the baselines)
