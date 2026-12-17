@@ -189,7 +189,19 @@ jobs:
           xattr -cr /Applications/PeerNexus.app
           if xattr -l /Applications/PeerNexus.app | grep -q quarantine; then echo "the quarantine flag is still set"; xattr -l /Applications/PeerNexus.app; exit 1; fi
           /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f /Applications/PeerNexus.app
-          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -dump | grep -i -A30 "PeerNexus.app" | grep -qi "peernexus:" || { echo "LaunchServices does not list the peernexus: scheme"; exit 1; }
+          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -dump > "$RUNNER_TEMP/ls.txt"
+          python - "$RUNNER_TEMP/ls.txt" <<'PY'
+          import re, sys
+          blocks = re.split(r"\n-{20,}\n", open(sys.argv[1], errors="replace").read())
+          mine = [b for b in blocks if "/Applications/PeerNexus.app" in b and "bindings" in b]
+          print(len(mine), "LaunchServices record(s) for the app")
+          for b in mine[:1]:
+              print(b[:1500])
+          text = "\n".join(mine)
+          for scheme in ("peernexus:", "magnet:"):
+              if scheme not in text:
+                  sys.exit("LaunchServices does not list the " + scheme + " scheme")
+          PY
           python packaging/smoke.py --engine /Applications/PeerNexus.app/Contents/MacOS/peernexus --ui-dir /Applications/PeerNexus.app/Contents/Resources/ui --version "${{ inputs.version }}"
           rm -rf /Applications/PeerNexus.app
 

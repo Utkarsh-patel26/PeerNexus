@@ -86,6 +86,8 @@ class App {
   async refresh() {
     try {
       const [torrents, stats] = await Promise.all([this.client.get<TorrentRow[]>('/api/torrents'), this.client.get<Stats>('/api/stats')]);
+      // an answer that is not the engine's (a proxy's page, an older engine) is a failure, not a list
+      if (!Array.isArray(torrents) || !stats || typeof stats !== 'object') throw new Error('The engine answered something else than a list of torrents');
       // Nothing is written when nothing changed, so a quiet engine costs the window nothing to draw
       const key = JSON.stringify([torrents, stats]);
       if (key === this.last && this.loaded) return;

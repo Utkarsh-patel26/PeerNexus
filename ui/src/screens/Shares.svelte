@@ -15,7 +15,7 @@
   let selected = $state<string | null>(null);
   let loaded = $state(false);
 
-  async function load() { try { app.shares = await app.client.get<Share[]>('/api/shares'); loaded = true; } catch { /* banner */ } }
+  async function load() { try { const list = await app.client.get<Share[]>('/api/shares'); if (!Array.isArray(list)) throw new Error('not a list'); app.shares = list; loaded = true; } catch { /* banner */ } }
   $effect(() => { void load(); const t = setInterval(load, 2000); return () => clearInterval(t); });
 
   const current = $derived(app.shares.find((s) => s.id === selected) ?? app.shares[0]);

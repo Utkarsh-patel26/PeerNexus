@@ -17,6 +17,8 @@
     "verify": "node scripts/verify-layout.mjs",
     "a11y": "node scripts/verify-a11y.mjs",
     "keyboard": "node scripts/verify-keyboard.mjs",
+    "states": "node scripts/verify-states.mjs",
+    "visual": "node scripts/verify-visual.mjs",
     "clips": "node scripts/clips.mjs",
     "perf": "node scripts/perf.mjs",
     "build:guest": "vite build -c vite.guest.config.ts",

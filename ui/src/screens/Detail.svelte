@@ -25,6 +25,7 @@
       try {
         const d = await app.detail(hash);
         if (!alive) return;
+        if (!d || !Array.isArray(d.files) || !d.pieces) throw new Error('The engine answered something else than a torrent');
         detail = d; missing = false;
         if (tab === 'peers' || tab === 'overview') peerList = await app.peers(hash);
       } catch (e) { if (alive && (e as { status?: number }).status !== 0) missing = true; }
@@ -141,7 +142,7 @@
     {:else}
       <div class="grid cols-2">
         <Panel title="Pieces">
-          {#snippet actions()}<span class="muted">{detail ? `${detail.pieces.completed} of ${detail.pieces.total} pieces` : ''}</span>{/snippet}
+          {#snippet actions()}<span class="muted">{detail ? `${detail.pieces?.completed ?? 0} of ${detail.pieces?.total ?? 0} pieces` : ''}</span>{/snippet}
           <PieceMap {cells} />
           <div class="row muted legend wrap"><span class="k-have">have</span><span class="k-get">downloading</span><span class="k-miss">missing</span></div>
         </Panel>
