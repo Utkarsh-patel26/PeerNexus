@@ -23,11 +23,14 @@ FROM maven:3.9.9-eclipse-temurin-21 AS builder
 
 WORKDIR /build
 
+# Maven Central sometimes does not answer from a CI runner: short timeouts and its own retries, then a loop around it
+ENV MVN_NET="-Dmaven.wagon.http.retryHandler.count=5 -Dmaven.wagon.httpconnectionManager.ttlSeconds=30 -Dhttp.connection.timeout=30000 -Dmaven.wagon.rto=60000"
+
 # -- Dependency caching layer ------------------------------------------------
 # Copy only POM first so dependencies are cached independently of source code.
 COPY pom.xml .
 RUN --mount=type=cache,target=/root/.m2/repository \
-    mvn dependency:go-offline -B -q
+    for i in 1 2 3 4; do mvn dependency:go-offline -B -q $MVN_NET && exit 0; echo "Maven Central did not answer (try $i), waiting"; sleep $((i * 20)); done; exit 1
 
 # -- Source compilation ------------------------------------------------------
 COPY src ./src
@@ -36,7 +39,7 @@ COPY config ./config
 # the guest page goes into the jar (pom.xml copies ui/dist-guest to guest/)
 COPY --from=guest /ui/dist-guest ./ui/dist-guest
 RUN --mount=type=cache,target=/root/.m2/repository \
-    mvn clean package -B -q -DskipTests \
+    for i in 1 2 3 4; do mvn clean package -B -q -DskipTests $MVN_NET && break; [ $i = 4 ] && exit 1; echo "Maven Central did not answer (try $i), waiting"; sleep $((i * 20)); done \
     && mv target/peernexus.jar /build/app.jar
 
 # ---------------------------------------------------------------------------
