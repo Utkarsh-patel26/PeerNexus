@@ -96,8 +96,8 @@ sequenceDiagram
 
 ## Where the CPU goes
 
-On the loopback benchmark (`docs/native/` and `PERF_STATUS.md`) a download is: SHA-1 of the pieces (halved by the fast
-engine), the kernel's copies, the block copy into the write queue, and the collector; the symbolised profile is in `PERF_STATUS.md`.
+On the loopback benchmark (`docs/native/`) a download is: SHA-1 of the pieces (halved by the fast
+engine), the kernel's copies, the block copy into the write queue, and the collector.
 Reading a profile: `.github/workflows/bench-loopback.yml` prints `perf top` of a symbolised build.
 
 ## Checks that keep it this way

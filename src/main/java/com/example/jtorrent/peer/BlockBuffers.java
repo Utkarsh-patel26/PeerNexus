@@ -71,7 +71,7 @@ public final class BlockBuffers {
   private static final ConcurrentLinkedQueue<ByteBuffer> FREE_DIRECT = new ConcurrentLinkedQueue<>();
   private static final AtomicInteger FREE_DIRECT_COUNT = new AtomicInteger();
 
-  /** Whether blocks are received into direct buffers (only with the environment variable PEERNEXUS_DIRECT_RECEIVE=on: measured, it costs more CPU than it saves, see PERF_STATUS.md). */
+  /** Whether blocks are received into direct buffers (only with the environment variable PEERNEXUS_DIRECT_RECEIVE=on). */
   public static boolean directEnabled() {
     return DIRECT;
   }

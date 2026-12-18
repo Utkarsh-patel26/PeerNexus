@@ -1,5 +1,5 @@
 # The guest page and the call between browsers, in Firefox and in WebKit (the engine of Safari; no real Safari runs on
-# a CI machine, W9 in docs/WAIVERS.md), with fake cameras and microphones. The same scripts as for Chrome
+# a CI machine), with fake cameras and microphones. The same scripts as for Chrome
 # (ui/scripts/e2e-guest.mjs and e2e-calls.mjs), pointed at another browser with E2E_BROWSER.
 name: Browsers
 
@@ -71,7 +71,7 @@ jobs:
         env:
           PEERNEXUS_JAR: ${{ github.workspace }}/target/peernexus.jar
           E2E_BROWSER: ${{ matrix.browser }}
-          # WebKit: the call up to the chat (waiver P11 in docs/WAIVERS.md)
+          # WebKit: the call up to the chat
           E2E_CALLS_UNTIL: ${{ matrix.browser == 'webkit' && 'chat' || '' }}
         run: |
           # what the machine is doing if the call stops answering (a hung run shows nothing else)

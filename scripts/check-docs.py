@@ -60,8 +60,6 @@ def check_links():
     cache = {}
     for path in markdown_files():
         rel = os.path.relpath(path, ROOT).replace("\\", "/")
-        if rel.startswith("docs/prompts/"):
-            continue  # the briefs for runs: they name files that do not exist yet
         text = open(path, encoding="utf-8").read()
         text = re.sub(r"```.*?```", "", text, flags=re.S)
         text = re.sub(r"`[^`\n]*`", "", text)

@@ -1,4 +1,4 @@
-# Slow links and pulled cables with real network conditions (P1/P2 of docs/WAIVERS.md): every participant runs in a Linux
+# Slow links and pulled cables with real network conditions: every participant runs in a Linux
 # network namespace, joined to the call server and the relay by a virtual cable that tc netem slows down and
 # `ip link set down` pulls (scripts/netns/netns.sh, ui/scripts/e2e-netns.mjs). Linux only, needs root: the GitHub runner is.
 name: Network conditions

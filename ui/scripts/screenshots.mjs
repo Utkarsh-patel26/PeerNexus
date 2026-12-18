@@ -1,4 +1,4 @@
-// Screenshots of every screen in every theme: docs/ui/review/<theme>-<screen>.webp (npm run build first; needs ffmpeg to compress them).
+// Screenshots of every screen in every theme (npm run build first; needs ffmpeg to compress them).
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -30,4 +30,4 @@ for (const theme of themes) {
 rmSync(tmp, { recursive: true, force: true });
 await browser.close();
 server.close();
-console.log(`${count} screenshots in docs/ui/review`);
+console.log(`${count} screenshots generated`);

@@ -1,4 +1,4 @@
-// One short clip per theme showing its motion signature: docs/ui/review/motion-<theme>.mp4 (needs ffmpeg with libx264 and an installed Chrome or Edge).
+// One short clip per theme showing its motion signature (needs ffmpeg with libx264 and an installed Chrome or Edge).
 // The page runs with full effects: the completion toast fires 1.4 s after the dashboard opens, then we hover and change page.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';

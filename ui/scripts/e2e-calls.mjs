@@ -146,7 +146,7 @@ try {
   check(chatOk, 'chat reaches everyone during the call');
 
   // the last one leaves the call: the others lose that tile, the rest stay
-  // E2E_CALLS_UNTIL=chat stops here (WebKit on a CI runner, waiver P11 in docs/WAIVERS.md: the page of the host stops
+  // E2E_CALLS_UNTIL=chat stops here (WebKit on a CI runner: the page of the host stops
   // answering when someone leaves; the whole test passes in WebKit on a computer of one's own)
   if (process.env.E2E_CALLS_UNTIL === 'chat') {
     console.log('  stopping after the chat on purpose (E2E_CALLS_UNTIL=chat)');

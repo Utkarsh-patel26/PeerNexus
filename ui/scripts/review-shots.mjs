@@ -1,4 +1,4 @@
-// The screenshots kept in docs/ui/review: the screens a design review looks at, in every theme. `npm run screenshots` makes all of them (CI uploads that set).
+// The screens used for a design review in every theme. `npm run screenshots` renders the full set.
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 

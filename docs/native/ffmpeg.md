@@ -55,5 +55,4 @@ OpenH264 is BSD-licensed and Cisco pays the H.264 patent royalties **only for th
 program built from the source (as here) does not get that cover. The hardware encoders (NVENC, AMF, QSV, VideoToolbox)
 are the ones the operating system's vendor licenses. In practice: the software fallback should be used only where the
 hardware path is missing, and a project that ships to many users in countries with software patents should either
-download Cisco's own binary at first run (Cisco's licence terms allow that) or accept the risk. This is recorded as an
-open question in `docs/MORNING.md`; nothing in the code needs to change to take either answer.
+download Cisco's own binary at first run (Cisco's licence terms allow that) or accept the risk.

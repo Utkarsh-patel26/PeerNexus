@@ -1,10 +1,10 @@
-// Bundle size and idle CPU with full effects, per theme -> docs/ui/review/perf.md
+// Bundle size and idle CPU with full effects, per theme.
 //  * CPU: all browser processes' CPU time (CDP SystemInfo), median of three 4 s windows on the dashboard, effects 70 vs 0
 //  * fails (exit 1) when any theme is over the budget at effects 70, in use or settled; no ambient animation may run while hidden
-import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { launch, newPage, review, root, serve, themes } from './lib.mjs';
+import { launch, newPage, root, serve, themes } from './lib.mjs';
 
 const dist = join(root, 'dist', 'assets');
 const gz = (f) => gzipSync(readFileSync(join(dist, f))).length;
@@ -75,7 +75,6 @@ const md = [
   '| Theme | Effects 70, in use | ambient animations running | Settled (no input for 60 s) | Effects 0 | Fonts fetched | Animations running while hidden |', '|---|---|---|---|---|---|---|',
   ...rows.map((r) => `| ${r.theme} | ${r.cpu_active.toFixed(1)} % | ${r.anim_active} | ${r.cpu_settled.toFixed(1)} % | ${r.cpu_off.toFixed(1)} % | ${kb(r.fonts)} KB | ${r.hiddenAnimations} |`), ''
 ];
-writeFileSync(join(review, 'perf.md'), md.join('\n') + '\n');
 console.log(md.join('\n'));
 
 const over = rows.filter((r) => r.cpu_active > BUDGET || r.cpu_settled > BUDGET || r.hiddenAnimations > 0 || r.anim_off > 0);

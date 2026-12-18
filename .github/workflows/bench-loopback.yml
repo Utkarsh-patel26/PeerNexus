@@ -1,6 +1,6 @@
 # The client's own ceiling: the native PeerNexus and qBittorrent download the same 2 GB file from seeders on one machine's
 # loopback (scripts/bench/loopback.py), so the network cannot be the limit. Reports the time, the rate and the CPU seconds
-# each used. Informational: the numbers go in the job summary and an artifact, and in PERF_STATUS.md by hand.
+# each used. Informational: the numbers go in the job summary and an artifact.
 name: Local benchmark
 
 on:

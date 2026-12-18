@@ -39,7 +39,7 @@ public class DiskManager implements AutoCloseable {
     }
   }
 
-  /** Blocks and pieces move through direct buffers (PEERNEXUS_DIRECT_RECEIVE=on turns that on; it is off by default, see PERF_STATUS.md). */
+  /** Blocks and pieces move through direct buffers (PEERNEXUS_DIRECT_RECEIVE=on turns that on; it is off by default). */
   private static final boolean DIRECT = "on".equalsIgnoreCase(System.getenv("PEERNEXUS_DIRECT_RECEIVE"));
   private static final byte[] ZEROS = new byte[8192];
 

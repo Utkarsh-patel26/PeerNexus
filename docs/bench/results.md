@@ -23,7 +23,7 @@ the rate at 30 s is 3.5% lower and at 60 s 8% higher; the rate at the 120 s mark
 7.6 to 11.6 MB/s, so that single point is noise; the volume downloaded in the whole window is 4.6% lower. Time to first peer is 1.4 s
 slower (3.0 against 1.6). **Not met:** CPU (2.2x) and memory (8x) are far from qBittorrent: that is the point of Part L.
 
-What changed, in the order of effect (details and each step's numbers in `PERF_STATUS.md`):
+What changed, in the order of effect:
 
 1. Choosing a block no longer scans all pieces under a global lock (99% of CPU in the baseline).
 2. A request the tracker refused is no longer sent anyway; the tracker is indexed; hashing keys no longer collide.

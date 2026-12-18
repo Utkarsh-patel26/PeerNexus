@@ -1,6 +1,6 @@
 # How to compare PeerNexus with another client on your own network
 
-The numbers in `PERF_STATUS.md` come from `scripts/bench/native.py`: both clients on the same computer, one after the other, on
+The benchmark numbers come from `scripts/bench/native.py`: both clients on the same computer, one after the other, on
 the computer's own network (no container, no extra NAT). This page shows how to run the same test, and how to put Tixati or any
 other client next to it by hand.
 

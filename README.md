@@ -1169,7 +1169,7 @@ mvn clean test-compile failsafe:integration-test failsafe:verify -Pstress
 
 ### How it's tested
 
-- **Test first.** Each fix starts with a test that fails for the right reason (an assertion or a timeout, not a compile error); `FIX_REPORT.md` records the failure message of every one.
+- **Test first.** Each fix starts with a test that fails for the right reason (an assertion or a timeout, not a compile error).
 - **No skipped or empty runs.** The build has no `-DskipTests`, no `failIfNoTests=false` and no hidden excludes; `BuildConfigurationGuardTest` fails if one appears, and `.github/scripts/check-test-reports.sh` fails CI when any report shows a skipped test or no tests ran, after every Maven test step.
 - **Nothing unreachable, nothing unfinished.** `ReachabilityGuardTest` fails for production classes that no entry point reaches; `NoPlaceholdersGuardTest` fails for placeholder wording in `src/main`; `ReadmeScopeTest`, `ReadmeCliExamplesTest` and `ReadmeEndpointsTest` keep this file in line with the code (features, CLI usage text, REST endpoints).
 - **The interface is tested in a real browser.** `npm test`, `npm run verify` (layout checks in every theme), `npm run perf` (idle CPU budget) and `npm run e2e` (the built page against the real jar: password, adding a .torrent, saving a setting, sharing, a watch-party room, an incoming link) run in CI.
