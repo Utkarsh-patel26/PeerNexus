@@ -48,7 +48,8 @@ async function waitUntil(test, ms = 15000) { const end = Date.now() + ms; while 
 async function waitRelay() { for (let i = 0; i < 120; i++) { try { if ((await fetch(`http://127.0.0.1:${BASE + 91}/healthz`)).status === 200) return true; } catch { /* not yet */ } await sleep(500); } return false; }
 async function waitUp(d) { for (let i = 0; i < 120; i++) { try { if ((await fetch(`http://127.0.0.1:${d.port}/health`)).status === 200) return true; } catch { /* not yet */ } await sleep(500); } try { console.error(`--- ${d.name}'s daemon.log (last 40 lines)\n` + readFileSync(join(d.dir, 'daemon.log'), 'utf8').split('\n').slice(-40).join('\n')); } catch { /* no log */ } return false; }
 
-let browser;
+let browser; // the first one; WebKit gets one browser for each participant (see below)
+const browsers = [];
 try {
   check(await waitRelay(), 'the relay is up');
   for (const d of daemons) check(await waitUp(d), `${d.name}'s daemon is up`);
@@ -71,8 +72,13 @@ try {
   console.log(`browser: ${browserName}`);
   const pages = [];
   for (const d of daemons) {
-    const ctx = await browser.newContext({ permissions: mediaPermissions(), viewport: { width: 1280, height: 900 } });
+    // a WebKit page that crashes takes the whole browser with it, so each participant has a browser of their own there
+    const own = pages.length === 0 || browserName !== 'webkit' ? browser : await launchBrowser();
+    if (own !== browser) browsers.push(own);
+    const ctx = await own.newContext({ permissions: mediaPermissions(), viewport: { width: 1280, height: 900 } });
     const page = await ctx.newPage();
+    page.on('crash', () => console.log(`  [${d.name}] the page crashed`));
+    own.on('disconnected', () => console.log(`  [${d.name}] the browser went away`));
     page.on('console', (m) => { if (['error', 'warning'].includes(m.type()) || (process.env.DEBUG_CALLS && m.type() === 'debug')) console.log(`  [${d.name}] console ${m.type()}: ${m.text()}`); });
     page.on('pageerror', (e) => console.log(`  [${d.name}] page error: ${e.message}`));
     await page.addInitScript(([pw, relayOnly]) => { localStorage.setItem('peernexus.setup', '1'); if (relayOnly) localStorage.setItem('peernexus.callRelayOnly', '1'); sessionStorage.setItem('peernexus.pw', pw); }, [PASSWORD, TURN_ONLY]);
@@ -216,6 +222,7 @@ try {
 } catch (e) {
   failed++; console.log('FAIL ' + (e.stack ?? e));
 } finally {
+  for (const b of browsers) await b.close().catch(() => {});
   await browser?.close().catch(() => {});
   // wait until they are really gone: the next run (4 people after 3) uses the same ports
   await Promise.all(procs.map((p) => new Promise((done) => { if (p.exitCode !== null || p.signalCode) return done(); p.once('exit', done); p.kill(); setTimeout(done, 10000); })));

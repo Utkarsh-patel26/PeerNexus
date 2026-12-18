@@ -71,6 +71,7 @@ jobs:
         env:
           PEERNEXUS_JAR: ${{ github.workspace }}/target/peernexus.jar
           E2E_BROWSER: ${{ matrix.browser }}
+          DEBUG: pw:browser
         run: |
           # what the machine is doing if the call stops answering (a hung run shows nothing else)
           ( sleep 420; echo '--- 7 minutes in:'; uptime; ps -eo pid,pcpu,pmem,etime,args --sort=-pcpu | head -12 | cut -c1-200 ) &
