@@ -160,9 +160,11 @@ public class DownloadTui {
     long elapsed = System.currentTimeMillis() - startTime;
     sb.append(String.format("Elapsed: %s", formatDuration(elapsed)));
 
-    if (downloadRate.get() > 0) {
+    // read once: the rate can fall to zero between the test and the division
+    long rate = downloadRate.get();
+    if (rate > 0) {
       long remaining = totalBytes.get() - downloadedBytes.get();
-      long eta = remaining / downloadRate.get() * 1000;
+      long eta = remaining / rate * 1000;
       sb.append(String.format("  ETA: %s", formatDuration(eta)));
     }
     sb.append("\n");
