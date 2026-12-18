@@ -63,8 +63,13 @@ as the number reached. PeerNexus is as fast and uses 19 times less memory.
 
 ## CI state
 
-See the checks on PR #20. Workflows: CI, Browsers, Network conditions, Desktop app, Native daemon, UI, Docs, Completeness,
-CodeQL, PR Preview. The CodeQL protocol SHA-1 alerts are left open for you (I do not dismiss alerts).
+Every check on PR #20 is green at the last commit (31 pass, 2 skipped): CI (build and unit tests, integration tests, real mpv,
+package with every browser test), Browsers (Firefox, WebKit), Network conditions, Desktop app (Linux, macOS, Windows), Native
+daemon, UI, Docs, Completeness, CodeQL, PR Preview. Failures met on the way and what they were: Maven Central not answering
+twice (re-run), a RoomTest timeout on a slow runner (the wait is longer now), the Windows idle-CPU measurement (9-12 % on a
+loaded runner once, passes on re-run), and WebKit (see P11). The CodeQL protocol SHA-1 alerts are left open for you (I do not
+dismiss alerts). Local: `mvn clean verify` 4 times in a row (2468 unit + 63 integration tests, 0 failures, 0 skipped, 15.5 min
+each); every e2e passed in Chrome; calls in Firefox (3 and 4 windows) and WebKit (3 windows, whole test locally).
 
 ## What you must do
 
