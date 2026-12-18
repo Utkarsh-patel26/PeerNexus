@@ -72,5 +72,7 @@ jobs:
           PEERNEXUS_JAR: ${{ github.workspace }}/target/peernexus.jar
           E2E_BROWSER: ${{ matrix.browser }}
         run: |
-          PARTICIPANTS=3 npm run e2e:calls
+          # what the machine is doing if the call stops answering (a hung run shows nothing else)
+          ( sleep 420; echo '--- 7 minutes in:'; uptime; ps -eo pid,pcpu,pmem,etime,args --sort=-pcpu | head -12 | cut -c1-200 ) &
+          timeout 900 env PARTICIPANTS=3 npm run e2e:calls
           if [ "${{ matrix.browser }}" = firefox ]; then PARTICIPANTS=4 npm run e2e:calls; fi
