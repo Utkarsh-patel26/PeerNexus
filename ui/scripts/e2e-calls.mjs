@@ -147,6 +147,9 @@ try {
   else await pages[N - 1].waitForFunction(() => { const b = document.querySelector('[data-testid=leave-call]'); if (!b) return false; b.click(); return true; }, undefined, { timeout: 30000 * patience, polling: 100 });
   let gone = true;
   for (let i = 0; i < N - 1; i++) gone = gone && await pages[i].waitForFunction((n) => ![...document.querySelectorAll('[data-testid=call-tile]')].some((t) => t.dataset.name === n), NAMES[N - 1], { timeout: 15000 * patience, polling: 250 }).then(() => true, () => false);
+  if (!gone) {
+    for (let i = 0; i < N; i++) console.log(`  ${NAMES[i]} shows the tiles:`, JSON.stringify(await pages[i].evaluate(() => [...document.querySelectorAll('[data-testid=call-tile]')].map((t) => t.dataset.name)).catch((e) => String(e))), 'in call:', await pages[i].getByTestId('leave-call').count().catch(() => '?'));
+  }
   check(gone, `${NAMES[N - 1]} disappears from the others after leaving the call`);
 
   // the host's powers: ask someone to mute, lock the room, remove someone
