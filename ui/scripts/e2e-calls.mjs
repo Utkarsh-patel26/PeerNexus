@@ -144,7 +144,11 @@ try {
   // the time): there it is found and clicked in the same turn of the page
   const leave = pages[N - 1].getByTestId('leave-call');
   if (browserName === 'chromium') await leave.click({ timeout: 30000 });
-  else await pages[N - 1].waitForFunction(() => { const b = document.querySelector('[data-testid=leave-call]'); if (!b) return false; b.click(); return true; }, undefined, { timeout: 30000 * patience, polling: 100 });
+  else {
+    await pages[N - 1].waitForFunction(() => { const b = document.querySelector('[data-testid=leave-call]'); if (!b) return false; b.click(); return true; }, undefined, { timeout: 30000 * patience, polling: 100 }).catch(async (e) => {
+      console.log(`  no leave button on ${NAMES[N - 1]}'s page:`, e.message.split('\n')[0], JSON.stringify(await pages[N - 1].evaluate(() => ({ url: location.href.replace(/#.*/, ''), ids: [...document.querySelectorAll('[data-testid]')].map((x) => x.dataset.testid).slice(0, 60), text: document.body.innerText.slice(0, 400) })).catch((x) => String(x))));
+    });
+  }
   let gone = true;
   for (let i = 0; i < N - 1; i++) gone = gone && await pages[i].waitForFunction((n) => ![...document.querySelectorAll('[data-testid=call-tile]')].some((t) => t.dataset.name === n), NAMES[N - 1], { timeout: 15000 * patience, polling: 250 }).then(() => true, () => false);
   if (!gone) {
