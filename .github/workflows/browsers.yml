@@ -1,0 +1,80 @@
+# The guest page and the call between browsers, in Firefox and in WebKit (the engine of Safari; no real Safari runs on
+# a CI machine, W9 in docs/WAIVERS.md), with fake cameras and microphones. The same scripts as for Chrome
+# (ui/scripts/e2e-guest.mjs and e2e-calls.mjs), pointed at another browser with E2E_BROWSER.
+name: Browsers
+
+on:
+  push:
+    branches: [main, 'feat/**']
+    paths:
+      - "ui/**"
+      - "src/main/java/com/example/jtorrent/relay/**"
+      - "src/main/java/com/example/jtorrent/room/**"
+      - ".github/workflows/browsers.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "ui/**"
+      - "src/main/java/com/example/jtorrent/relay/**"
+      - "src/main/java/com/example/jtorrent/room/**"
+      - ".github/workflows/browsers.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: browsers-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  browser:
+    name: ${{ matrix.browser }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [firefox, webkit]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: The interface, the guest page and the browser
+        working-directory: ui
+        run: |
+          npm ci
+          npm run build
+          npm run build:guest
+          npx playwright-core install --with-deps ${{ matrix.browser }}
+      - name: The engine's jar (with the guest page in it)
+        run: mvn -B -q compile jar:jar shade:shade
+      - name: A guest in a plain ${{ matrix.browser }} joins a room through the relay's page
+        working-directory: ui
+        env:
+          PEERNEXUS_JAR: ${{ github.workspace }}/target/peernexus.jar
+          E2E_BROWSER: ${{ matrix.browser }}
+        run: npm run e2e:guest
+      # WebKit decodes video on the main thread of its page: with four windows on the two cores of a runner the pages stop
+      # answering (a run hung for 20 minutes), so WebKit makes the call with three windows and Firefox with three and four
+      - name: A call between ${{ matrix.browser }} windows
+        timeout-minutes: 25
+        working-directory: ui
+        env:
+          PEERNEXUS_JAR: ${{ github.workspace }}/target/peernexus.jar
+          E2E_BROWSER: ${{ matrix.browser }}
+          # WebKit: the call up to the chat (waiver P11 in docs/WAIVERS.md)
+          E2E_CALLS_UNTIL: ${{ matrix.browser == 'webkit' && 'chat' || '' }}
+        run: |
+          # what the machine is doing if the call stops answering (a hung run shows nothing else)
+          ( sleep 420; echo '--- 7 minutes in:'; uptime; ps -eo pid,pcpu,pmem,etime,args --sort=-pcpu | head -12 | cut -c1-200 ) &
+          timeout 900 env PARTICIPANTS=3 npm run e2e:calls
+          if [ "${{ matrix.browser }}" = firefox ]; then PARTICIPANTS=4 npm run e2e:calls; fi

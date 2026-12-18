@@ -4,6 +4,9 @@ import com.example.jtorrent.logging.PerformanceMetrics;
 import com.example.jtorrent.parser.FileEntry;
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.nio.ByteBuffer;
+import java.nio.channels.ClosedChannelException;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -27,12 +30,18 @@ public class DiskManager implements AutoCloseable {
   /** An open file and how many threads are using it right now (a file in use is never the one closed). */
   private static final class OpenFile {
     final RandomAccessFile raf;
+    final FileChannel channel; // positional reads and writes from direct buffers; closing either closes both
     int users;
 
     OpenFile(RandomAccessFile raf) {
       this.raf = raf;
+      this.channel = raf.getChannel();
     }
   }
+
+  /** Blocks and pieces move through direct buffers (PEERNEXUS_DIRECT_RECEIVE=on turns that on; it is off by default, see PERF_STATUS.md). */
+  private static final boolean DIRECT = "on".equalsIgnoreCase(System.getenv("PEERNEXUS_DIRECT_RECEIVE"));
+  private static final byte[] ZEROS = new byte[8192];
 
   // in order of use, the least recently used first; guarded by the monitor of this object
   private final Map<String, OpenFile> openFiles;
@@ -151,6 +160,81 @@ public class DiskManager implements AutoCloseable {
   }
 
   /**
+   * Write a block that sits in a buffer, from that buffer: no array is made. The bytes from the buffer's position to its
+   * limit are written; the position is not changed.
+   *
+   * @param pieceIndex the piece index
+   * @param offset the offset within the piece
+   * @param block the block (a direct buffer is written without any copy)
+   * @throws IOException if the write fails
+   */
+  public void writeBlock(int pieceIndex, int offset, ByteBuffer block) throws IOException {
+    if (!DIRECT) {
+      byte[] copy = new byte[block.remaining()];
+      block.duplicate().get(copy);
+      writeBlock(pieceIndex, offset, copy, 0, copy.length);
+      return;
+    }
+    long waitStart = System.nanoTime();
+    lock.writeLock().lock();
+    long writeStart = System.nanoTime();
+    try {
+      long globalOffset = (long) pieceIndex * pieceLength + offset;
+      writeAtGlobalOffset(globalOffset, block.duplicate());
+      PerformanceMetrics.shared().incrementCounter(PerformanceMetrics.DISK_WRITES);
+      com.example.jtorrent.perf.Timeline.shared().diskWrite(writeStart - waitStart, System.nanoTime() - writeStart);
+      if (cache != null) {
+        cache.remove(pieceIndex);
+      }
+    } finally {
+      lock.writeLock().unlock();
+    }
+  }
+
+  /** Writes the buffer's remaining bytes at a global offset, over as many files as they cover. */
+  private void writeAtGlobalOffset(long globalOffset, ByteBuffer data) throws IOException {
+    long currentGlobalOffset = globalOffset;
+    long fileStartOffset = 0;
+    for (FileEntry file : files) {
+      long fileEndOffset = fileStartOffset + file.length();
+      if (currentGlobalOffset < fileEndOffset && data.hasRemaining()) {
+        long offsetInFile = currentGlobalOffset - fileStartOffset;
+        int bytesToWrite = (int) Math.min(data.remaining(), fileEndOffset - currentGlobalOffset);
+        int end = data.position() + bytesToWrite;
+        int savedLimit = data.limit();
+        data.limit(end);
+        for (int attempt = 0;; attempt++) {
+          OpenFile open = acquire(file);
+          try {
+            long position = offsetInFile;
+            while (data.hasRemaining()) {
+              position += open.channel.write(data, position);
+            }
+            break;
+          } catch (ClosedChannelException e) {
+            // the file was closed under us by an interrupted thread: once more on a fresh one, unless we are the one
+            if (attempt > 0 || Thread.currentThread().isInterrupted() || closed) {
+              throw e;
+            }
+            data.position(end - bytesToWrite);
+          } finally {
+            release(open);
+          }
+        }
+        data.limit(savedLimit);
+        currentGlobalOffset += bytesToWrite;
+      }
+      fileStartOffset = fileEndOffset;
+      if (!data.hasRemaining()) {
+        break;
+      }
+    }
+    if (data.hasRemaining()) {
+      throw new IOException("Write extends beyond total file length");
+    }
+  }
+
+  /**
    * Read a piece from disk.
    *
    * @param pieceIndex the piece index
@@ -190,21 +274,24 @@ public class DiskManager implements AutoCloseable {
   /** Buffers not in use; at most this many are kept, so a hundred reader threads do not each keep a quarter of a megabyte. */
   private static final int DIGEST_BUFFERS_KEPT = 4;
 
-  private static final java.util.concurrent.ConcurrentLinkedQueue<byte[]> DIGEST_BUFFERS =
+  /** The arrays of the way it was done before direct buffers (what runs unless PEERNEXUS_DIRECT_RECEIVE=on). */
+  private static final java.util.concurrent.ConcurrentLinkedQueue<byte[]> ARRAY_BUFFERS =
+      new java.util.concurrent.ConcurrentLinkedQueue<>();
+  private static final java.util.concurrent.ConcurrentLinkedQueue<ByteBuffer> DIGEST_BUFFERS =
       new java.util.concurrent.ConcurrentLinkedQueue<>();
   private static final java.util.concurrent.atomic.AtomicInteger DIGEST_BUFFERS_FREE =
       new java.util.concurrent.atomic.AtomicInteger();
 
-  private static byte[] borrowDigestBuffer() {
-    byte[] buffer = DIGEST_BUFFERS.poll();
+  private static ByteBuffer borrowDigestBuffer() {
+    ByteBuffer buffer = DIGEST_BUFFERS.poll();
     if (buffer == null) {
-      return new byte[DIGEST_CHUNK];
+      return ByteBuffer.allocateDirect(DIGEST_CHUNK);
     }
     DIGEST_BUFFERS_FREE.decrementAndGet();
     return buffer;
   }
 
-  private static void returnDigestBuffer(byte[] buffer) {
+  private static void returnDigestBuffer(ByteBuffer buffer) {
     if (DIGEST_BUFFERS_FREE.incrementAndGet() <= DIGEST_BUFFERS_KEPT) {
       DIGEST_BUFFERS.add(buffer);
     } else {
@@ -225,6 +312,8 @@ public class DiskManager implements AutoCloseable {
   public byte[] pieceDigest(int pieceIndex, int length) throws IOException {
     java.security.MessageDigest digest;
     try {
+      // SHA-1 piece hashes are what BEP 3 defines; they detect corrupt or wrong data, they are not a
+      // security measure. See SECURITY.md.
       digest = java.security.MessageDigest.getInstance("SHA-1");
     } catch (java.security.NoSuchAlgorithmException e) {
       throw new IllegalStateException("SHA-1 is not available", e);
@@ -235,7 +324,33 @@ public class DiskManager implements AutoCloseable {
         return digest.digest(cached);
       }
     }
-    byte[] chunk = borrowDigestBuffer();
+    if (!DIRECT) {
+      return pieceDigestThroughArrays(digest, pieceIndex, length);
+    }
+    ByteBuffer chunk = borrowDigestBuffer();
+    lock.readLock().lock();
+    try {
+      long globalOffset = (long) pieceIndex * pieceLength;
+      int done = 0;
+      while (done < length) {
+        int n = Math.min(chunk.capacity(), length - done);
+        readAtGlobalOffset(globalOffset + done, chunk, n);
+        digest.update(chunk); // from the buffer the file was read into
+        done += n;
+      }
+    } finally {
+      lock.readLock().unlock();
+      returnDigestBuffer(chunk);
+    }
+    return digest.digest();
+  }
+
+  private byte[] pieceDigestThroughArrays(java.security.MessageDigest digest, int pieceIndex, int length)
+      throws IOException {
+    byte[] chunk = ARRAY_BUFFERS.poll();
+    if (chunk == null) {
+      chunk = new byte[DIGEST_CHUNK];
+    }
     lock.readLock().lock();
     try {
       long globalOffset = (long) pieceIndex * pieceLength;
@@ -248,9 +363,64 @@ public class DiskManager implements AutoCloseable {
       }
     } finally {
       lock.readLock().unlock();
-      returnDigestBuffer(chunk);
+      if (ARRAY_BUFFERS.size() < DIGEST_BUFFERS_KEPT) {
+        ARRAY_BUFFERS.add(chunk);
+      }
     }
     return digest.digest();
+  }
+
+  /**
+   * Fills the buffer (cleared, with the limit at {@code length}) from the torrent's bytes at the global offset, from the
+   * files' channels at positions, and flips it for reading. What is not written yet counts as zeros.
+   */
+  private void readAtGlobalOffset(long globalOffset, ByteBuffer dst, int length) throws IOException {
+    dst.clear().limit(length);
+    long currentGlobalOffset = globalOffset;
+    long fileStartOffset = 0;
+    for (FileEntry file : files) {
+      long fileEndOffset = fileStartOffset + file.length();
+      if (currentGlobalOffset < fileEndOffset && dst.hasRemaining()) {
+        long offsetInFile = currentGlobalOffset - fileStartOffset;
+        int bytesToRead = (int) Math.min(dst.remaining(), fileEndOffset - currentGlobalOffset);
+        int end = dst.position() + bytesToRead;
+        int from = dst.position();
+        for (int attempt = 0;; attempt++) {
+          OpenFile open = acquire(file);
+          try {
+            dst.position(from).limit(end);
+            long position = offsetInFile;
+            while (dst.hasRemaining()) {
+              int n = open.channel.read(dst, position);
+              if (n < 0) {
+                break; // past the end of what is written so far
+              }
+              position += n;
+            }
+            break;
+          } catch (ClosedChannelException e) {
+            if (attempt > 0 || Thread.currentThread().isInterrupted() || closed) {
+              throw e;
+            }
+          } finally {
+            release(open);
+          }
+        }
+        while (dst.position() < end) {
+          dst.put(ZEROS, 0, Math.min(ZEROS.length, end - dst.position()));
+        }
+        dst.limit(length);
+        currentGlobalOffset += bytesToRead;
+      }
+      fileStartOffset = fileEndOffset;
+      if (!dst.hasRemaining()) {
+        break;
+      }
+    }
+    while (dst.hasRemaining()) {
+      dst.put(ZEROS, 0, Math.min(ZEROS.length, dst.remaining())); // past the last file: zeros
+    }
+    dst.flip();
   }
 
   /**
@@ -405,6 +575,16 @@ public class DiskManager implements AutoCloseable {
     }
     String pathKey = file.path();
     OpenFile open = openFiles.get(pathKey);
+    if (open != null && !open.channel.isOpen()) {
+      // a thread that was interrupted in the middle of a channel operation closed the file for everyone: open it again
+      openFiles.remove(pathKey);
+      try {
+        open.raf.close();
+      } catch (IOException ignored) {
+        // already closed
+      }
+      open = null;
+    }
     if (open == null) {
       Path filePath = locate(file);
       open = new OpenFile(new RandomAccessFile(filePath.toFile(), "rw"));

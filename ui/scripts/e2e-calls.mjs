@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync, openSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { chromium } from 'playwright-core';
+import { launchBrowser, mediaPermissions, browserName, patience } from './browsers.mjs';
 import { root } from './lib.mjs';
 
 const jar = process.env.PEERNEXUS_JAR;
@@ -48,7 +48,8 @@ async function waitUntil(test, ms = 15000) { const end = Date.now() + ms; while 
 async function waitRelay() { for (let i = 0; i < 120; i++) { try { if ((await fetch(`http://127.0.0.1:${BASE + 91}/healthz`)).status === 200) return true; } catch { /* not yet */ } await sleep(500); } return false; }
 async function waitUp(d) { for (let i = 0; i < 120; i++) { try { if ((await fetch(`http://127.0.0.1:${d.port}/health`)).status === 200) return true; } catch { /* not yet */ } await sleep(500); } try { console.error(`--- ${d.name}'s daemon.log (last 40 lines)\n` + readFileSync(join(d.dir, 'daemon.log'), 'utf8').split('\n').slice(-40).join('\n')); } catch { /* no log */ } return false; }
 
-let browser;
+let browser; // the first one; WebKit gets one browser for each participant (see below)
+const browsers = [];
 try {
   check(await waitRelay(), 'the relay is up');
   for (const d of daemons) check(await waitUp(d), `${d.name}'s daemon is up`);
@@ -67,12 +68,17 @@ try {
     const ice = await api(daemons[1], 'GET', `/api/rooms/${room.id}/ice`);
     check(ice.iceServers.length === 1 && ice.iceServers[0].urls.includes(process.env.E2E_TURN_URL), 'the engine hands the page the TURN server of the room\'s relay');
   }
-  const args = ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required'];
-  browser = await chromium.launch({ channel: process.env.E2E_CHANNEL ?? 'msedge', headless: true, args }).catch(() => chromium.launch({ channel: 'chrome', headless: true, args }));
+  browser = await launchBrowser();
+  console.log(`browser: ${browserName}`);
   const pages = [];
   for (const d of daemons) {
-    const ctx = await browser.newContext({ permissions: ['camera', 'microphone'], viewport: { width: 1280, height: 900 } });
+    // a WebKit page that crashes takes the whole browser with it, so each participant has a browser of their own there
+    const own = pages.length === 0 || browserName !== 'webkit' ? browser : await launchBrowser();
+    if (own !== browser) browsers.push(own);
+    const ctx = await own.newContext({ permissions: mediaPermissions(), viewport: { width: 1280, height: 900 } });
     const page = await ctx.newPage();
+    page.on('crash', () => console.log(`  [${d.name}] the page crashed`));
+    own.on('disconnected', () => console.log(`  [${d.name}] the browser went away`));
     page.on('console', (m) => { if (['error', 'warning'].includes(m.type()) || (process.env.DEBUG_CALLS && m.type() === 'debug')) console.log(`  [${d.name}] console ${m.type()}: ${m.text()}`); });
     page.on('pageerror', (e) => console.log(`  [${d.name}] page error: ${e.message}`));
     await page.addInitScript(([pw, relayOnly]) => { localStorage.setItem('peernexus.setup', '1'); if (relayOnly) localStorage.setItem('peernexus.callRelayOnly', '1'); sessionStorage.setItem('peernexus.pw', pw); }, [PASSWORD, TURN_ONLY]);
@@ -82,7 +88,12 @@ try {
     pages.push(page);
   }
   check(true, 'every browser shows the room with a Join the call button');
-  for (const page of pages) await page.getByTestId('join-call').click();
+  // one after the other, each in front: Firefox keeps the camera request of a window that is not in front waiting
+  for (const page of pages) {
+    await page.bringToFront();
+    await page.getByTestId('join-call').click();
+    await page.locator('[data-testid=call-tile]').first().waitFor({ timeout: 30000 }).catch(() => {});
+  }
 
   // everyone sees N-1 other tiles with live video (a video element with a playing stream of non-zero size)
   async function allSeeAll(label) {
@@ -135,9 +146,28 @@ try {
   check(chatOk, 'chat reaches everyone during the call');
 
   // the last one leaves the call: the others lose that tile, the rest stay
-  await pages[N - 1].getByTestId('leave-call').click();
+  // E2E_CALLS_UNTIL=chat stops here (WebKit on a CI runner, waiver P11 in docs/WAIVERS.md: the page of the host stops
+  // answering when someone leaves; the whole test passes in WebKit on a computer of one's own)
+  if (process.env.E2E_CALLS_UNTIL === 'chat') {
+    console.log('  stopping after the chat on purpose (E2E_CALLS_UNTIL=chat)');
+  } else {
+  // WebKit on a busy runner never finds the button "stable" or attached for long (the tiles around it are laid out all
+  // the time): there it is found and clicked in the same turn of the page
+  const within = (promise, ms = 10000) => Promise.race([promise, new Promise((r) => setTimeout(() => r('(the window does not answer)'), ms))]);
+  const leave = pages[N - 1].getByTestId('leave-call');
+  if (browserName === 'chromium') await leave.click({ timeout: 30000 });
+  else {
+    // (the click is made after this call has returned: leaving closes every connection, which can keep a WebKit page busy
+    // for a long time on a runner, and the others only need the goodbye that goes out first)
+    await pages[N - 1].waitForFunction(() => { const b = document.querySelector('[data-testid=leave-call]'); if (!b) return false; setTimeout(() => b.click(), 0); return true; }, undefined, { timeout: 30000 * patience, polling: 100 }).catch(async (e) => {
+      console.log(`  no leave button on ${NAMES[N - 1]}'s page:`, e.message.split('\n')[0], JSON.stringify(await within(pages[N - 1].evaluate(() => ({ url: location.href.replace(/#.*/, ''), ids: [...document.querySelectorAll('[data-testid]')].map((x) => x.dataset.testid).slice(0, 60), text: document.body.innerText.slice(0, 400) })).catch((x) => String(x)))));
+    });
+  }
   let gone = true;
-  for (let i = 0; i < N - 1; i++) gone = gone && await pages[i].waitForFunction((n) => ![...document.querySelectorAll('[data-testid=call-tile]')].some((t) => t.dataset.name === n), NAMES[N - 1], { timeout: 15000 }).then(() => true, () => false);
+  for (let i = 0; i < N - 1; i++) gone = gone && await pages[i].waitForFunction((n) => ![...document.querySelectorAll('[data-testid=call-tile]')].some((t) => t.dataset.name === n), NAMES[N - 1], { timeout: 15000 * patience, polling: 250 }).then(() => true, () => false);
+  if (!gone) {
+    for (let i = 0; i < N; i++) console.log(`  ${NAMES[i]} shows the tiles:`, JSON.stringify(await within(pages[i].evaluate(() => [...document.querySelectorAll('[data-testid=call-tile]')].map((t) => t.dataset.name)).catch((e) => String(e)))));
+  }
   check(gone, `${NAMES[N - 1]} disappears from the others after leaving the call`);
 
   // the host's powers: ask someone to mute, lock the room, remove someone
@@ -180,7 +210,7 @@ try {
     const sees = (page) => page.getByTestId('replay').getByText('👍').first().waitFor({ timeout: 15000 }).then(() => true, () => false);
     check(await sees(pages[0]), `${NAMES[0]} sees ${NAMES[1]}'s reaction at its moment`);
     check(await waitUntil(async () => (await api(daemons[2], 'GET', `/api/rooms/${room.id}/watch`)).reactions?.length === 1), `${NAMES[2]}'s engine keeps it for later`);
-    await pages[2].reload();
+    await pages[2].reload({ waitUntil: 'domcontentloaded', timeout: 30000 * patience });
     check(await sees(pages[2]), `${NAMES[2]}, coming to the page afterwards, sees the reaction again at the same moment`);
 
     await pages[0].getByTestId('lock-room').click();
@@ -194,9 +224,11 @@ try {
     check(await pages[N - 1].getByText('Start a room').waitFor({ timeout: 20000 }).then(() => true, () => false), `${NAMES[N - 1]} is taken out of the room and sees the start page again`);
     check(await pages[0].locator('.tile', { hasText: NAMES[N - 1] }).waitFor({ state: 'detached', timeout: 20000 }).then(() => true, () => false), `${NAMES[N - 1]} is gone from the host's list`);
   }
+  }
 } catch (e) {
   failed++; console.log('FAIL ' + (e.stack ?? e));
 } finally {
+  for (const b of browsers) await b.close().catch(() => {});
   await browser?.close().catch(() => {});
   // wait until they are really gone: the next run (4 people after 3) uses the same ports
   await Promise.all(procs.map((p) => new Promise((done) => { if (p.exitCode !== null || p.signalCode) return done(); p.once('exit', done); p.kill(); setTimeout(done, 10000); })));

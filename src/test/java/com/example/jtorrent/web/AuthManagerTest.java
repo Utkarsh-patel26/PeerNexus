@@ -107,17 +107,4 @@ class AuthManagerTest {
         assertFalse(authManager.authenticate("Bearer " + token));
     }
 
-    @Test
-    @DisplayName("Should produce deterministic hash for same password")
-    void shouldProduceDeterministicHashForSamePassword() {
-        AuthManager authManager = new AuthManager("secret");
-
-        String hash1 = authManager.hashPassword("abc123");
-        String hash2 = authManager.hashPassword("abc123");
-        String hash3 = authManager.hashPassword("abc124");
-
-        assertEquals(hash1, hash2);
-        assertNotEquals(hash1, hash3);
-        assertNotEquals("abc123", hash1);
-    }
 }

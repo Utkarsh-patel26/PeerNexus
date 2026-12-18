@@ -18,7 +18,9 @@
   let volume = $state(1);
   let ducking = $state(true);
   let playing = $state(1);
-  const talking = $derived(othersSpeaking(calls.speaking, calls.localSpeaking, calls.server?.movieFrom ?? null));
+  // who is talking comes from the browser's own level meter (direct calls) and from the server (a call with a movie runs through it)
+  const speakers = $derived({ ...calls.speaking, ...Object.fromEntries(calls.peers.filter((p) => p.speaking).map((p) => [p.id, true])) });
+  const talking = $derived(othersSpeaking(speakers, calls.localSpeaking, calls.server?.movieFrom ?? null));
   // the movie slides down while somebody talks and back up after
   $effect(() => {
     const want = targetVolume(volume, talking, ducking);

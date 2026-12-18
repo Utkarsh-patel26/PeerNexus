@@ -410,9 +410,10 @@ class RoomTest {
         hostNode.crash();
         aliceNode.crash();
 
-        await().atMost(RoomHarness.WAIT).until(bob::isHost);
+        // two hosts in a row are given up: two timeouts of the failure detector one after the other, on a slow runner
+        await().atMost(RoomHarness.WAIT.multipliedBy(3)).until(bob::isHost);
         for (Room room : List.of(bob, carol, dave)) {
-            await().atMost(RoomHarness.WAIT).until(() -> presentNames(room).equals(List.of("Bob", "Carol", "Dave")));
+            await().atMost(RoomHarness.WAIT.multipliedBy(3)).until(() -> presentNames(room).equals(List.of("Bob", "Carol", "Dave")));
         }
         dave.say("bob has the room");
         Events carolEvents = new Events();

@@ -58,6 +58,8 @@ public record MutableItem(byte[] key, byte[] salt, byte[] value, long seq, byte[
    */
   public byte[] target() {
     try {
+      // SHA-1 only names the item: BEP 44 defines target = SHA-1(public key + salt). The value itself is
+      // protected by an Ed25519 signature, not by this hash. See SECURITY.md.
       java.security.MessageDigest sha1 = java.security.MessageDigest.getInstance("SHA-1");
       sha1.update(key);
       sha1.update(salt);

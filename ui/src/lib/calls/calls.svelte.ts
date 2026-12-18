@@ -177,6 +177,7 @@ class Calls {
         this.mode = 'sfu';
         this.applyPage();
         mesh.setLinks(false);
+        for (const watcher of [...this.serverWatchers]) watcher(sfu);
       } catch (e) {
         this.error = `Could not move the call to the server (${(e as Error).message}); staying with direct connections.`;
         this.sfu?.disconnect(); this.sfu = null;
@@ -186,6 +187,10 @@ class Calls {
       try {
         this.mesh.setLinks(true);
         await new Promise((r) => setTimeout(r, 1500)); // let the direct connections come up before the server is let go
+        // in that time the host may have shared another movie, or someone who needs the server may have come: stay on it
+        // (letting it go now would take the new movie's publication with it)
+        const mesh = this.mesh;
+        if (!mesh || mesh.movie || mesh.hasServerOnly || mesh.size > SHRINK_TO) { mesh?.setLinks(false); return; }
         this.sfu?.disconnect(); this.sfu = null;
         this.mode = 'mesh';
         this.page = 0;
@@ -209,15 +214,22 @@ class Calls {
   /** The host says which subtitle line is on screen. */
   announceCue(text: string | null) { this.mesh?.announceCue(text); }
 
-  /** Wait until the call runs through the server (a movie needs it). */
-  async whenOnServer(ms = 40000): Promise<boolean> {
+  /** Wait until the call runs through the server (a movie needs it), and give that server. */
+  async whenServer(ms = 40000): Promise<SfuCall | null> {
     const end = Date.now() + ms;
     while (Date.now() < end) {
-      if (this.mode === 'sfu' && this.sfu?.connected) return true;
-      if (this.sfuMissing) return false;
+      if (this.mode === 'sfu' && this.sfu?.connected) return this.sfu;
+      if (this.sfuMissing) return null;
       await new Promise((r) => setTimeout(r, 200));
     }
-    return false;
+    return null;
+  }
+
+  private serverWatchers = new Set<(sfu: SfuCall) => void>();
+  /** Told each time the call connects to the server anew (what was sent through the one before is gone). */
+  onServer(watcher: (sfu: SfuCall) => void): () => void {
+    this.serverWatchers.add(watcher);
+    return () => { this.serverWatchers.delete(watcher); };
   }
 
   get server(): SfuCall | null { return this.sfu; }

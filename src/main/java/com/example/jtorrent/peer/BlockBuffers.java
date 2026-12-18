@@ -1,5 +1,6 @@
 package com.example.jtorrent.peer;
 
+import java.nio.ByteBuffer;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -61,5 +62,56 @@ public final class BlockBuffers {
   /** How many arrays wait for reuse (for tests). */
   static int free() {
     return FREE_COUNT.get();
+  }
+
+  // ---- direct buffers: the block is read from the socket into a buffer outside the heap, and written to the file from
+  // the same buffer, so no array is made and no copy is done between the two
+
+  private static final boolean DIRECT = ENABLED && "on".equalsIgnoreCase(System.getenv("PEERNEXUS_DIRECT_RECEIVE"));
+  private static final ConcurrentLinkedQueue<ByteBuffer> FREE_DIRECT = new ConcurrentLinkedQueue<>();
+  private static final AtomicInteger FREE_DIRECT_COUNT = new AtomicInteger();
+
+  /** Whether blocks are received into direct buffers (only with the environment variable PEERNEXUS_DIRECT_RECEIVE=on: measured, it costs more CPU than it saves, see PERF_STATUS.md). */
+  public static boolean directEnabled() {
+    return DIRECT;
+  }
+
+  /**
+   * A direct buffer for one block frame, a used one when there is one.
+   *
+   * @return a cleared buffer of {@link #FRAME} bytes, or null when direct memory is not to be had (the caller reads into an
+   *         array then)
+   */
+  static ByteBuffer acquireDirect() {
+    if (!DIRECT) {
+      return null;
+    }
+    ByteBuffer reused = FREE_DIRECT.poll();
+    if (reused != null) {
+      FREE_DIRECT_COUNT.decrementAndGet();
+      return reused.clear();
+    }
+    try {
+      return ByteBuffer.allocateDirect(FRAME);
+    } catch (OutOfMemoryError e) {
+      return null;
+    }
+  }
+
+  /**
+   * Give a direct buffer back; one that arrives when the pool is full is left to the collector.
+   *
+   * @param frame the buffer
+   */
+  static void releaseDirect(ByteBuffer frame) {
+    if (DIRECT && frame.isDirect() && frame.capacity() == FRAME && FREE_DIRECT_COUNT.get() < MAX_POOLED) {
+      FREE_DIRECT.add(frame);
+      FREE_DIRECT_COUNT.incrementAndGet();
+    }
+  }
+
+  /** How many direct buffers wait for reuse (for tests). */
+  static int freeDirect() {
+    return FREE_DIRECT_COUNT.get();
   }
 }

@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { chromium } from 'playwright-core';
+import { launchBrowser, mediaPermissions, browserName } from './browsers.mjs';
 import { root } from './lib.mjs';
 
 const jar = process.env.PEERNEXUS_JAR;
@@ -59,11 +59,11 @@ try {
   check(pageRes.status === 200 && (pageRes.headers.get('content-type') ?? '').startsWith('text/html'), 'the relay serves the page at /r/<room>');
   check((pageRes.headers.get('content-security-policy') ?? '').includes("script-src 'self'"), 'the page comes with a content security policy');
 
-  const args = ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required'];
-  browser = await chromium.launch({ channel: process.env.E2E_CHANNEL ?? 'msedge', headless: true, args }).catch(() => chromium.launch({ channel: 'chrome', headless: true, args }));
+  browser = await launchBrowser();
+  console.log(`browser: ${browserName}`);
   const seen = [];
   async function guest(name) {
-    const ctx = await browser.newContext({ permissions: ['camera', 'microphone'], viewport: { width: 1100, height: 800 } });
+    const ctx = await browser.newContext({ permissions: mediaPermissions(), viewport: { width: 1100, height: 800 } });
     const page = await ctx.newPage();
     page.on('console', (m) => { if (['error', 'warning'].includes(m.type())) console.log(`  [${name}] console ${m.type()}: ${m.text()}`); });
     page.on('pageerror', (e) => console.log(`  [${name}] page error: ${e.message}`));

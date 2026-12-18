@@ -494,6 +494,8 @@ public class MetadataFetcher {
    */
   private boolean verifyMetadata(byte[] metadata) {
     try {
+      // SHA-1 here checks the metadata against the info-hash we asked for (BEP 9): an identifier plus
+      // protection against corrupt data, not a security boundary. See SECURITY.md.
       MessageDigest sha1 = MessageDigest.getInstance("SHA-1");
       byte[] hash = sha1.digest(metadata);
 

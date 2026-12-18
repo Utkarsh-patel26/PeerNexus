@@ -60,3 +60,12 @@ One line per commit, push or decision (IST).
 - Local suite: 3 consecutive green `mvn clean verify` runs (2451 unit + 63 integration tests, 0 skipped). Draft release `v1.0.0-rc1-draft` built by `release.yml` (13 files), left as a draft.
 - Pull request #19 `feat/final` -> `main` opened, NOT merged. Red there: the `CodeQL` check (one SHA-1 alert, left for the owner) and the movie e2e step in `ci.yml` (fails the same way on `main`, see `docs/FAILURES.md`). Everything else is green.
 - Completeness scanner: 0 open, 5 awaiting a waiver decision.
+
+## Run 4 (`final-2.md`, branch `feat/final-2`)
+- The movie bug: a share clicked right after a stop reached a call server that the shrink back to direct connections was about to drop (or none): the movie was published to a dying server and the viewers got no picture. Fixed in `calls.svelte.ts` (the shrink looks again after its wait, `whenServer`, `onServer`) and `movie.svelte.ts` (publish again when a new server connects); vitest `calls-server` (5, 4 red on the old code); `e2e-reshare` (five movies in a row) is in CI.
+- SHA-1: a comment at each use, `SECURITY.md`; the DHT announce token is HMAC-SHA-256 and the unused unsalted password hash is gone.
+- Firefox and WebKit (Browsers workflow): the guest page and the calls pass; found that Firefox keeps the camera request of a window that is not in front waiting, so the call test now joins one window at a time, each in front.
+- P4: the movie's volume did not follow speakers reported by the call server (`MoviePanel` only read the local list): fixed; `e2e-duck` with a recorded voice as the microphone is in CI.
+- P1/P2: `scripts/netns/netns.sh`, `ui/scripts/e2e-netns.mjs`, workflow "Network conditions": on a 1.5 Mbit link the slow viewer gets 640 wide while the other gets 1280, and a cable pulled for 40 s is back with the picture after 12-15 s and the room after 12-16 s.
+- P6: `ui/scripts/e2e-party.mjs` (two engines, relay, share, room, real mpv): played 30 s to the end on both with the players within 40 ms and the copy identical. It found a real bug: a host who attached his own share got no player (`Torrent already exists`); fixed in `AppServices.addForPlayback`.
+- P10: receive path with direct buffers (`NioTcpSocket`, `Message.ofDirectFrame`, `DiskManager.writeBlock(ByteBuffer)`, hashing from a direct buffer); `PEERNEXUS_DIRECT_RECEIVE=off` for the old way; measured by the Local benchmark workflow.

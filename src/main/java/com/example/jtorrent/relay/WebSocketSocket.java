@@ -154,6 +154,7 @@ final class WebSocketSocket extends Socket {
   private static String accept(String key) {
     try {
       return Base64.getEncoder().encodeToString(
+          // RFC 6455 fixes SHA-1 for the opening handshake's accept key; it is not a security measure.
           MessageDigest.getInstance("SHA-1").digest((key + GUID).getBytes(StandardCharsets.US_ASCII)));
     } catch (NoSuchAlgorithmException e) {
       throw new IllegalStateException(e);

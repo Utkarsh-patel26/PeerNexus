@@ -22,6 +22,16 @@ public final class BlockWriter implements AutoCloseable {
     @FunctionalInterface
     public interface Sink {
         void write(int pieceIndex, int offset, byte[] data, int dataOffset, int length) throws IOException;
+
+        /**
+         * Write a block that sits in a buffer (from its position to its limit). The default copies it into an array; a
+         * sink that can write from the buffer itself overrides it.
+         */
+        default void write(int pieceIndex, int offset, java.nio.ByteBuffer block) throws IOException {
+            byte[] copy = new byte[block.remaining()];
+            block.duplicate().get(copy);
+            write(pieceIndex, offset, copy, 0, copy.length);
+        }
     }
 
     /** What to do when the write is over. */
@@ -33,10 +43,11 @@ public final class BlockWriter implements AutoCloseable {
         void written(IOException failure);
     }
 
-    private record Job(int piece, int offset, byte[] data, int dataOffset, int length, Completion done) {
+    private record Job(int piece, int offset, byte[] data, int dataOffset, int length, java.nio.ByteBuffer buffer,
+            Completion done) {
     }
 
-    private static final Job STOP = new Job(-1, 0, null, 0, 0, null);
+    private static final Job STOP = new Job(-1, 0, null, 0, 0, null, null);
 
     private final Sink sink;
     private final int maxQueuedBytes;
@@ -82,7 +93,27 @@ public final class BlockWriter implements AutoCloseable {
         int permits = Math.min(Math.max(length, 1), maxQueuedBytes);
         room.acquire(permits);
         pending.add(key(piece, offset));
-        queue.add(new Job(piece, offset, data, dataOffset, length, done));
+        queue.add(new Job(piece, offset, data, dataOffset, length, null, done));
+        return true;
+    }
+
+    /**
+     * Queue a block that sits in a buffer, to be written from that buffer.
+     *
+     * @param block the block from its position to its limit (not copied: do not change it until {@code done} runs)
+     * @param done called after the write, on the writer thread
+     * @return false if the writer was closed (the block was not queued)
+     * @throws InterruptedException if interrupted while waiting for room
+     */
+    public boolean submit(int piece, int offset, java.nio.ByteBuffer block, Completion done) throws InterruptedException {
+        if (closed) {
+            return false;
+        }
+        int length = block.remaining();
+        int permits = Math.min(Math.max(length, 1), maxQueuedBytes);
+        room.acquire(permits);
+        pending.add(key(piece, offset));
+        queue.add(new Job(piece, offset, null, 0, length, block, done));
         return true;
     }
 
@@ -124,7 +155,11 @@ public final class BlockWriter implements AutoCloseable {
                 }
                 IOException failure = null;
                 try {
-                    sink.write(job.piece, job.offset, job.data, job.dataOffset, job.length);
+                    if (job.buffer != null) {
+                        sink.write(job.piece, job.offset, job.buffer);
+                    } else {
+                        sink.write(job.piece, job.offset, job.data, job.dataOffset, job.length);
+                    }
                 } catch (IOException e) {
                     failure = e;
                 } catch (RuntimeException e) {

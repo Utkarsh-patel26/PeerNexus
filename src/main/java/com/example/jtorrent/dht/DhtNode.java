@@ -1062,12 +1062,13 @@ public final class DhtNode implements AutoCloseable {
   }
 
   private static byte[] hashToken(java.net.InetAddress address, byte[] secret) {
+    // The token is opaque to every other node (BEP 5 only says to hand it back), so the algorithm is ours
+    // to choose: HMAC-SHA-256 keyed with our rotating secret, cut to the 20 bytes the field usually holds.
     try {
-      java.security.MessageDigest sha1 = java.security.MessageDigest.getInstance("SHA-1");
-      sha1.update(address.getAddress());
-      sha1.update(secret);
-      return sha1.digest();
-    } catch (java.security.NoSuchAlgorithmException e) {
+      javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+      mac.init(new javax.crypto.spec.SecretKeySpec(secret, "HmacSHA256"));
+      return java.util.Arrays.copyOf(mac.doFinal(address.getAddress()), 20);
+    } catch (java.security.GeneralSecurityException e) {
       throw new IllegalStateException(e);
     }
   }

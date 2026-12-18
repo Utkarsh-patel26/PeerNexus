@@ -123,6 +123,8 @@ public class MessageStreamEncryption {
    */
   public static byte[] hash(String label, byte[]... parts) {
     try {
+      // SHA-1 is what the Message Stream Encryption handshake specifies for deriving its keys and matching
+      // the info-hash. It hides traffic from simple filters and is not relied on for secrecy. See SECURITY.md.
       MessageDigest sha1 = MessageDigest.getInstance("SHA-1");
       sha1.update(label.getBytes(StandardCharsets.US_ASCII));
       for (byte[] part : parts) {

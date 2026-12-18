@@ -31,8 +31,8 @@ const dlAda = join(work, 'Ada', 'dl');
 mkdirSync(dlAda, { recursive: true });
 function makeMovie(name, args) {
   const out = join(dlAda, name);
-  const r = spawnSync('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', `nullsrc=s=1280x720:r=25,${colour},format=yuv420p`, '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000', '-t', '90', ...args, out], { encoding: 'utf8' });
-  if (r.status !== 0) { console.error('ffmpeg could not make the test movie:', r.stderr || r.error); process.exit(2); }
+  const r = spawnSync('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', `nullsrc=s=1280x720:r=25,${colour},format=yuv420p`, '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000', '-t', process.env.MOVIE_SECONDS ?? '90', ...args, out], { encoding: 'utf8' });
+  if (r.status !== 0) { console.error('ffmpeg could not make the test movie:', r.status, r.signal, r.stderr || r.error); process.exit(2); }
   return out;
 }
 const mp4 = makeMovie('Colours.mp4', ['-c:v', 'libx264', '-preset', 'ultrafast', '-g', '25', '-c:a', 'aac']);

@@ -271,6 +271,7 @@ public class WebSocketStatsPublisher {
     private String generateAcceptKey(String key) {
         try {
             String combined = key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+            // RFC 6455 fixes SHA-1 for the opening handshake's accept key; it is not a security measure.
             MessageDigest digest = MessageDigest.getInstance("SHA-1");
             byte[] hash = digest.digest(combined.getBytes(StandardCharsets.UTF_8));
             return Base64.getEncoder().encodeToString(hash);
