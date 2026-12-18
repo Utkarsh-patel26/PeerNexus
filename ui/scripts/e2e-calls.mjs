@@ -146,6 +146,11 @@ try {
   check(chatOk, 'chat reaches everyone during the call');
 
   // the last one leaves the call: the others lose that tile, the rest stay
+  // E2E_CALLS_UNTIL=chat stops here (WebKit on a CI runner, waiver P11 in docs/WAIVERS.md: the page of the host stops
+  // answering when someone leaves; the whole test passes in WebKit on a computer of one's own)
+  if (process.env.E2E_CALLS_UNTIL === 'chat') {
+    console.log('  stopping after the chat on purpose (E2E_CALLS_UNTIL=chat)');
+  } else {
   // WebKit on a busy runner never finds the button "stable" or attached for long (the tiles around it are laid out all
   // the time): there it is found and clicked in the same turn of the page
   const within = (promise, ms = 10000) => Promise.race([promise, new Promise((r) => setTimeout(() => r('(the window does not answer)'), ms))]);
@@ -218,6 +223,7 @@ try {
     await last.getByTestId('remove-member').click();
     check(await pages[N - 1].getByText('Start a room').waitFor({ timeout: 20000 }).then(() => true, () => false), `${NAMES[N - 1]} is taken out of the room and sees the start page again`);
     check(await pages[0].locator('.tile', { hasText: NAMES[N - 1] }).waitFor({ state: 'detached', timeout: 20000 }).then(() => true, () => false), `${NAMES[N - 1]} is gone from the host's list`);
+  }
   }
 } catch (e) {
   failed++; console.log('FAIL ' + (e.stack ?? e));

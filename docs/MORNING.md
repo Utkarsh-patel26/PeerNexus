@@ -57,8 +57,9 @@ as the number reached. PeerNexus is as fast and uses 19 times less memory.
 | W8 | an update installed end to end, rc1 to rc2 | approved |
 | W9 | a real Safari (WebKit stands in, in CI) | approved |
 | P10 | CPU within 1.1 times of qBittorrent (reached 1.40) | proposed, awaiting your decision |
+| P11 | WebKit call test runs in CI up to the chat only (the host's page stops answering on a runner when someone leaves; the whole test passes in WebKit locally, and in Chrome and Firefox in CI) | proposed, awaiting your decision |
 
-`scripts/completeness.py`: 0 open items, 0 waiting on a decision other than P10's row on the waiver page.
+`scripts/completeness.py`: 0 open items; two proposals (P10, P11) wait for your decision.
 
 ## CI state
 
@@ -70,5 +71,5 @@ CodeQL, PR Preview. The CodeQL protocol SHA-1 alerts are left open for you (I do
 1. In GitHub (Security, Code scanning) dismiss the protocol SHA-1 alerts ("used in tests / won't fix": BEP 3 requires SHA-1).
 2. Add the updater secret (`TAURI_SIGNING_PRIVATE_KEY`, and its password if set) in the repository secrets; the key is in
    `C:\Users\utkar\.peernexus-keys\updater.key` and is not in git.
-3. Decide on P10 (approve it as a waiver, or ask for the blocking-channel idea in `PERF_STATUS.md`).
+3. Decide on P10 (approve it as a waiver, or ask for the blocking-channel idea in `PERF_STATUS.md`) and P11.
 4. Merge PR #20 into `main` (I did not), then tag the release.

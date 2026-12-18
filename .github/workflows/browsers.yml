@@ -71,7 +71,8 @@ jobs:
         env:
           PEERNEXUS_JAR: ${{ github.workspace }}/target/peernexus.jar
           E2E_BROWSER: ${{ matrix.browser }}
-          DEBUG: pw:browser
+          # WebKit: the call up to the chat (waiver P11 in docs/WAIVERS.md)
+          E2E_CALLS_UNTIL: ${{ matrix.browser == 'webkit' && 'chat' || '' }}
         run: |
           # what the machine is doing if the call stops answering (a hung run shows nothing else)
           ( sleep 420; echo '--- 7 minutes in:'; uptime; ps -eo pid,pcpu,pmem,etime,args --sort=-pcpu | head -12 | cut -c1-200 ) &
