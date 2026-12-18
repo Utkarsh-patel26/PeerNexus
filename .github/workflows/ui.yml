@@ -77,7 +77,7 @@ jobs:
           PERF_BUDGET: "4.5"
         run: npm run perf
       - name: Screenshots of every theme and screen
-        run: command -v ffmpeg >/dev/null || sudo apt-get install -y ffmpeg; npm run screenshots
+        run: command -v ffmpeg >/dev/null || sudo apt-get update -qq && sudo apt-get install -y ffmpeg; npm run screenshots
       - uses: actions/upload-artifact@v4
         with:
           name: ui-review-screenshots
