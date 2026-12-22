@@ -38,6 +38,13 @@ for (const theme of themes) {
       check(n.nowrap && n.ellipsis, `${where}: "${n.text.slice(0, 30)}" is not nowrap + ellipsis`);
       check(n.height <= n.line * 1.6, `${where}: "${n.text.slice(0, 30)}" wraps (${n.height}px for a ${n.line}px line)`);
     }
+    if (/party$/.test(screen)) check(await page.locator('.tile.member .btn').count() > 0, `${where}: the members and their buttons are on the screen`);
+    // a member's picture never covers the buttons for that member
+    const covered = await page.$$eval('.tile.member', (tiles) => tiles.flatMap((tile) => {
+      const p = tile.querySelector('.avatar').getBoundingClientRect(), t = tile.getBoundingClientRect();
+      return [...tile.querySelectorAll('.btn')].filter((b) => { const r = b.getBoundingClientRect(); return (r.left < p.right && p.left < r.right && r.top < p.bottom && p.top < r.bottom) || r.bottom > t.bottom; }).map((b) => b.textContent.trim());
+    }));
+    check(covered.length === 0, `${where}: member buttons covered or cut off: ${covered.join(', ')}`);
     // 5. pills are not cut off
     const cut = await page.$$eval('.chip, .status', (els) => els.filter((e) => e.offsetParent !== null && e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent.trim().slice(0, 24)));
     check(cut.length === 0, `${where}: pill cut off: ${cut.join(', ')}`);

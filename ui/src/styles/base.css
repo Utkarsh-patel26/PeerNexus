@@ -197,6 +197,9 @@ input[type='checkbox'] { accent-color: var(--accent); width: 17px; height: 17px;
 .tile { aspect-ratio: 16 / 9; position: relative; display: flex; flex-direction: column; justify-content: flex-end; gap: 6px; padding: 12px 14px; border: var(--border) solid var(--line); border-radius: var(--radius); background: linear-gradient(135deg, var(--surface2), var(--surface)); overflow: hidden; min-width: 0; }
 .tile.behind { border-color: var(--warning); }
 .tile .avatar { position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%); width: 64px; height: 64px; border-radius: 50%; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; font-family: var(--font-display); font-size: 22px; font-weight: 800; }
+/* a member's tile grows with its buttons, and the avatar keeps its own space above them */
+.tile.member { aspect-ratio: auto; min-height: 190px; }
+.tile.member .avatar { position: static; margin: auto; flex: none; transform: none; }
 .tile-meta { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; min-width: 0; }
 .tile .chip { align-self: flex-start; }
 .tile .row { flex-wrap: wrap; gap: 6px; } .tile .row .btn { padding-inline: 10px; font-size: 12px; }

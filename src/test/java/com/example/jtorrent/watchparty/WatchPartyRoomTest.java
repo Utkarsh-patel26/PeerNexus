@@ -192,4 +192,29 @@ class WatchPartyRoomTest {
         PlayerBackend unused = ben.player;
         assertThat(unused).isNotNull();
     }
+
+    @Test
+    void aVideoThatCannotBeOpenedSaysWhyAndCanBeTriedAgain() throws Exception {
+        Room room = harness.node("Host").create();
+        java.util.concurrent.atomic.AtomicReference<String> problem =
+                new java.util.concurrent.atomic.AtomicReference<>("mpv was not found");
+        java.util.concurrent.atomic.AtomicInteger tries = new java.util.concurrent.atomic.AtomicInteger();
+        SystemScheduler scheduler = new SystemScheduler(System::currentTimeMillis);
+        RoomChannel channel = new RoomChannel(room);
+        WatchParty party = new WatchParty(channel, () -> null, (locator, file) -> {
+            tries.incrementAndGet();
+            if (problem.get() != null) {
+                throw new java.io.IOException(problem.get());
+            }
+        }, scheduler, new WatchParty.Options());
+        closers.add(party);
+        closers.add(scheduler);
+
+        party.attach(MOVIE, 0, "A movie");
+        await().atMost(RoomHarness.WAIT).until(() -> "mpv was not found".equals(party.openError()));
+
+        problem.set(null);
+        party.retryOpen();
+        await().atMost(RoomHarness.WAIT).until(() -> tries.get() == 2 && party.openError() == null);
+    }
 }

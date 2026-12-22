@@ -29,7 +29,8 @@
     "clips": "node scripts/clips.mjs",
     "perf": "node scripts/perf.mjs",
     "build:guest": "vite build -c vite.guest.config.ts",
-    "e2e:guest": "node scripts/e2e-guest.mjs"
+    "e2e:guest": "node scripts/e2e-guest.mjs",
+    "e2e:rooms": "node scripts/e2e-rooms.mjs"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^5.0.0",

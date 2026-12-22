@@ -5,10 +5,23 @@
   import { calls } from '../calls/calls.svelte';
   import { hostMovie } from '../calls/movie.svelte';
   import { easeVolume, othersSpeaking, targetVolume } from '../calls/duck';
-  import type { Room } from '../engine/types';
+  import { app } from '../store.svelte';
+  import { bytes } from '../fmt';
+  import type { Room, SharableVideo } from '../engine/types';
 
   let { room }: { room: Room } = $props();
   let path = $state('');
+  let videos = $state<SharableVideo[] | null>(null);
+  let find = $state('');
+  let listError = $state('');
+  const shown = $derived((videos ?? []).filter((v) => `${v.folder} ${v.name}`.toLowerCase().includes(find.trim().toLowerCase())));
+  async function loadVideos() {
+    listError = '';
+    try { videos = (await app.client.get<{ videos: SharableVideo[] }>(`/api/rooms/${room.id}/videos`)).videos; }
+    catch (e) { listError = (e as Error).message; }
+  }
+  const choosing = $derived(room.host && !hostMovie.sharing && !hostMovie.busy);
+  $effect(() => { if (choosing) void loadVideos(); });
   let jump = $state('');
   let quality = $state<'auto' | 'high' | 'medium' | 'low'>('auto');
   let viewer: HTMLVideoElement | undefined = $state();
@@ -72,7 +85,16 @@
     {#if room.host}
       {#if !hostMovie.sharing && !hostMovie.busy}
         <p class="muted" style="margin:0">Send a video from this computer to everyone in the call, using your upload connection. Everyone else watches the stream or plays their own copy.</p>
-        <div class="field-row"><label for="mp">Video file</label><input id="mp" class="input" data-testid="movie-path" bind:value={path} placeholder="a video inside your downloads or shared folders" /></div>
+        {#if listError}<div class="row wrap" role="alert"><span>Your videos could not be listed: {listError}</span><button class="btn" onclick={loadVideos}>Try again</button></div>
+        {:else if videos && !videos.length}<p class="muted" style="margin:0">There are no videos in your downloads or shared folders yet.</p>
+        {:else if videos}
+          <div class="field-row"><label for="mf">Find a video</label><input id="mf" class="input" data-testid="movie-find" bind:value={find} placeholder="part of its name" /></div>
+          <div class="field-row"><label for="ml">Your videos</label>
+            <select id="ml" class="input" size="5" data-testid="movie-list" bind:value={path}>
+              {#each shown as v (v.path)}<option value={v.path} title={v.folder}>{v.name} · {bytes(v.size)}{v.finished ? '' : ' · still downloading'}</option>{:else}<option disabled>No video has that in its name</option>{/each}
+            </select></div>
+        {/if}
+        <div class="field-row"><label for="mp">Or its path</label><input id="mp" class="input" data-testid="movie-path" bind:value={path} placeholder="a video inside your downloads or shared folders" /></div>
         <button class="btn primary" data-testid="movie-share" disabled={!path.trim() || !calls.inCall} onclick={() => hostMovie.share(room.id, path.trim())}><Icon name="play" size={14} /> Send to the room</button>
         <button class="btn" data-testid="screen-share" disabled={!calls.inCall} onclick={() => hostMovie.shareScreen(room.id)}>Share a screen or window</button>
         {#if !calls.inCall}<p class="muted" style="margin:0">Join the call first.</p>{/if}

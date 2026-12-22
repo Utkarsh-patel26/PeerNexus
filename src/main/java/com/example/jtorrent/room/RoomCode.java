@@ -21,7 +21,7 @@ import javax.crypto.spec.PBEKeySpec;
 import javax.crypto.spec.SecretKeySpec;
 
 /**
- * A short code that stands for an invitation for ten minutes: {@code K7QF-2MXA-9TRC@relay.example}. The first four
+ * A short code that stands for an invitation for ten minutes: {@code K7QF-2MXA-7TRC@relay.example}. The first four
  * letters say which sealed invitation the relay should give; the other eight never leave this computer and make the key
  * that opens it, so the relay can neither read the invitation nor join the room.
  */
@@ -129,7 +129,7 @@ public final class RoomCode {
     int at = clean.indexOf('@');
     URI relay = at < 0 ? own : relayOf(clean.substring(at + 1));
     if (relay == null) {
-      throw new RoomException("Add the relay to the code, as in K7QF-2MXA-9TRC@relay.example, or ask for the full invite");
+      throw new RoomException("Add the relay to the code, as in K7QF-2MXA-7TRC@relay.example, or ask for the full invite");
     }
     String letters = (at < 0 ? clean : clean.substring(0, at)).replaceAll("[- ]", "").toUpperCase(Locale.ROOT);
     String id = letters.substring(0, 4);

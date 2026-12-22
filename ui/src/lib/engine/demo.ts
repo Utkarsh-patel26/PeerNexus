@@ -195,6 +195,15 @@ export function demoTransport(opts: { locked?: boolean } = {}): Transport & { st
         return ok(s);
       }
       if (route === 'GET /api/rooms') return ok([state.room]);
+      if (route === 'GET /api/rooms/hosting') return ok({ relay: 'relay.example.net', relayConnected: true, localAddress: '192.168.1.20', localProblem: null });
+      if ((g = m(/^\/api\/rooms\/([a-z0-9]+)\/videos$/))) return ok({ videos: [
+        { path: 'D:\\Downloads\\PeerNexus\\Big Buck Bunny (2008) 1080p.mkv', name: 'Big Buck Bunny (2008) 1080p.mkv', folder: 'PeerNexus', size: 884 * MiB, finished: true },
+        { path: 'D:\\Downloads\\PeerNexus\\Sintel (2010) 4K.mkv', name: 'Sintel (2010) 4K.mkv', folder: 'PeerNexus', size: 1.97 * GiB, finished: false }] });
+      if ((g = m(/^\/api\/rooms\/([a-z0-9]+)\/code$/))) {
+        state.room.code = method === 'DELETE' ? null : 'K7QF-2MXA-7TRC@relay.example.net';
+        state.room.codeExpiresAt = state.room.code ? Date.now() + 600_000 : null;
+        return ok(state.room);
+      }
       if (route === 'POST /api/rooms' || route === 'POST /api/rooms/join') return ok(state.room);
       if ((g = m(/^\/api\/rooms\/([a-z0-9]+)$/))) return method === 'DELETE' ? ok({ left: true }) : ok(state.room);
       if ((g = m(/^\/api\/rooms\/([a-z0-9]+)\/say$/))) {
@@ -206,7 +215,7 @@ export function demoTransport(opts: { locked?: boolean } = {}): Transport & { st
         return ok({ sent: true });
       }
       if ((g = m(/^\/api\/rooms\/([a-z0-9]+)\/react$/))) return ok({ sent: true });
-      if ((g = m(/^\/api\/rooms\/([a-z0-9]+)\/watch(?:\/(\w+))?$/))) return ok({ state: 'playing', positionMs: 372_000, speed: 1, policy: 'host', hash: hash(4), file: 0 });
+      if ((g = m(/^\/api\/rooms\/([a-z0-9]+)\/watch(?:\/(\w+))?$/))) return ok({ state: 'playing', positionMs: 372_000, speed: 1, synced: true, clockOffsetMs: 12, policy: 'host', hash: hash(4), file: 0 });
       if (route === 'GET /api/player') return ok(state.player);
       if ((g = m(/^\/api\/player\/(\w+)$/))) {
         if (g[1] === 'pause') state.player.state = 'paused'; else if (g[1] === 'resume') state.player.state = 'playing'; else if (g[1] === 'stop') state.player.state = 'idle';

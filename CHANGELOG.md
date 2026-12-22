@@ -8,6 +8,10 @@ versions follow [Semantic Versioning](https://semver.org/). The version number l
 
 ### Added
 - Open a torrent's download folder, or show one of its files in it, from the torrent page.
+- Hand a room to another member, who has to agree; the lock and the removed people go along.
+- Room codes: twelve letters that open an invitation for ten minutes.
+- Choose who can join a party, people on this network or friends through a relay; PeerNexus never swaps one for the other.
+- Pick the movie for a room from a list of your videos.
 - Several `.torrent` files can be dropped or pasted at once and are reviewed one after another.
 - Optional HTTP proxy for trackers, and optional binding of peer connections to one address and interface.
 
@@ -22,6 +26,9 @@ versions follow [Semantic Versioning](https://semver.org/). The version number l
 - Private magnet links stay private after a restart.
 - Two copies of the app can no longer write the same settings or the same files.
 - A paused torrent keeps its files after a restart: another torrent can no longer overwrite them.
+- Guests of a party on the local network reconnect after a short break, and are told when the host's computer is gone.
+- A video that cannot be opened in a party says why and can be tried again.
+- A shared movie stops when its room ends or goes to another host.
 - The movie quality picker appears when a call moves to the server.
 
 ## [1.0.0] - 2026-12-18

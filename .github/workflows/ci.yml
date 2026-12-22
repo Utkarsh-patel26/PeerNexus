@@ -243,6 +243,12 @@ jobs:
           PEERNEXUS_JAR: ${{ github.workspace }}/target/peernexus.jar
         run: npm run e2e:guest
 
+      - name: Who hosts a room (codes, handover, lock, a host that vanishes) with three engines and a browser guest
+        working-directory: ui
+        env:
+          PEERNEXUS_JAR: ${{ github.workspace }}/target/peernexus.jar
+        run: npm run e2e:rooms
+
       - name: A movie sent to a room through the LiveKit server (Docker, FFmpeg), quality per person
         working-directory: ui
         env:
