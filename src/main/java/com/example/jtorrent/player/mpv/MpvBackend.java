@@ -45,6 +45,7 @@ public final class MpvBackend implements PlayerBackend {
   private static final int OBS_VOLUME = 7;
   private static final int OBS_TRACKS = 8;
   private static final int OBS_EOF = 9;
+  private static final int OBS_MUTE = 10;
 
   /** How long the player is given for each of the waits. */
   public record Timeouts(Duration command, Duration load, Duration seek) {
@@ -77,7 +78,18 @@ public final class MpvBackend implements PlayerBackend {
   private volatile long durationMillis = -1;
   private volatile boolean paused = true;
   private volatile boolean buffering;
+  private volatile boolean seeking;
+  /** Where the seek under way goes, or -1: mpv may still tell the old time until it is there. */
+  private volatile long seekTarget = -1;
+  private final Object seekLock = new Object();
+  private final Object playLock = new Object();
+  /** Changes when a newer request decides whether to play, so that an overtaken {@link #seekAndPlay} does not. */
+  private long playRequests;
+  private long displayedSeconds = -1;
   private volatile int bufferPercent = -1;
+  private volatile int volume = -1;
+  private volatile boolean muted;
+  private volatile double speed = 1;
   private volatile List<Track> audio = List.of();
   private volatile List<Track> subtitles = List.of();
   private volatile boolean closing;
@@ -121,7 +133,8 @@ public final class MpvBackend implements PlayerBackend {
   private void observeAndListen() throws IOException {
     Object[][] observed = {{OBS_TIME, "time-pos"}, {OBS_DURATION, "duration"}, {OBS_PAUSE, "pause"},
         {OBS_CACHE_PAUSE, "paused-for-cache"}, {OBS_CACHE_PERCENT, "cache-buffering-state"},
-        {OBS_SPEED, "speed"}, {OBS_VOLUME, "volume"}, {OBS_TRACKS, "track-list"}, {OBS_EOF, "eof-reached"}};
+        {OBS_SPEED, "speed"}, {OBS_VOLUME, "volume"}, {OBS_TRACKS, "track-list"}, {OBS_EOF, "eof-reached"},
+        {OBS_MUTE, "mute"}};
     StringBuilder requests = new StringBuilder();
     for (Object[] property : observed) {
       requests.append(Json.write(Map.of("command", List.of("observe_property", property[0], property[1]))))
@@ -173,14 +186,29 @@ public final class MpvBackend implements PlayerBackend {
         loaded.countDown();
         fire(new PlayerEvent.Loaded(durationMillis));
       }
-      case "seek" -> seekStarted.set(true);
+      case "seek" -> {
+        seekStarted.set(true);
+        seeking = true;
+        showLoading(0);
+      }
       case "playback-restart" -> {
+        seeking = false;
+        if (seekStarted.get()) {
+          seekTarget = -1;
+        }
+        showLoading(0);
         CountDownLatch waiting = restart.get();
         if (waiting != null && seekStarted.get()) {
           waiting.countDown();
         }
       }
-      case "end-file" -> endOfFile(message);
+      case "end-file" -> {
+        seeking = false;
+        seekTarget = -1;
+        buffering = false;
+        showLoading(0);
+        endOfFile(message);
+      }
       default -> {
         // the other events (start-file, seek, idle, audio-reconfig and so on) need no action
       }
@@ -228,8 +256,10 @@ public final class MpvBackend implements PlayerBackend {
         }
       }
       case OBS_CACHE_PAUSE -> {
-        buffering = Boolean.TRUE.equals(data);
-        fire(new PlayerEvent.Buffering(buffering, bufferPercent));
+        boolean waiting = Boolean.TRUE.equals(data);
+        buffering = waiting;
+        showLoading(0);
+        fire(new PlayerEvent.Buffering(isBuffering(), bufferPercent));
       }
       case OBS_CACHE_PERCENT -> {
         bufferPercent = data instanceof Number percent ? percent.intValue() : -1;
@@ -238,15 +268,18 @@ public final class MpvBackend implements PlayerBackend {
         }
       }
       case OBS_SPEED -> {
-        if (data instanceof Number speed) {
-          fire(new PlayerEvent.SpeedChanged(speed.doubleValue()));
+        if (data instanceof Number value) {
+          speed = value.doubleValue();
+          fire(new PlayerEvent.SpeedChanged(speed));
         }
       }
       case OBS_VOLUME -> {
-        if (data instanceof Number volume) {
-          fire(new PlayerEvent.VolumeChanged((int) Math.round(volume.doubleValue())));
+        if (data instanceof Number value) {
+          volume = (int) Math.round(value.doubleValue());
+          fire(new PlayerEvent.VolumeChanged(volume));
         }
       }
+      case OBS_MUTE -> muted = Boolean.TRUE.equals(data);
       case OBS_TRACKS -> tracksChanged(data);
       case OBS_EOF -> {
         if (Boolean.TRUE.equals(data)) {
@@ -325,6 +358,40 @@ public final class MpvBackend implements PlayerBackend {
   }
 
   // ---- commands ---------------------------------------------------------------------------------------------
+
+  // The player is raised only on launch. Leave normal window stacking intact afterwards.
+  void releaseInitialTopmost() {
+    java.util.concurrent.CompletableFuture.delayedExecutor(1200, TimeUnit.MILLISECONDS)
+        .execute(() -> displayCommand("set_property", "ontop", false));
+  }
+
+  /** Update the video window without blocking mpv's event reader on a command. */
+  public synchronized void showLoading(long seconds) {
+    long next = isBuffering() ? seconds : -1;
+    if (displayedSeconds == next) {
+      return;
+    }
+    displayedSeconds = next;
+    String text = next > 0 ? "Loading... about " + next + "s of buffering" : "Loading...";
+    displayCommand("show-text", next < 0 ? "" : text, next < 0 ? 1 : 3600000);
+  }
+
+  private void displayCommand(Object... args) {
+    if (closing || failed) {
+      return;
+    }
+    try {
+      commands.submit(() -> {
+        try {
+          exchange(args);
+        } catch (IOException | PlayerException ignored) {
+          // Optional on-screen information must not interrupt playback.
+        }
+      });
+    } catch (java.util.concurrent.RejectedExecutionException ignored) {
+      // The player was closed while the event was in flight.
+    }
+  }
 
   private Object command(Object... arguments) throws PlayerException {
     if (failed || closing) {
@@ -416,28 +483,54 @@ public final class MpvBackend implements PlayerBackend {
 
   @Override
   public void pause() throws PlayerException {
-    command("set_property", "pause", true);
+    synchronized (playLock) {
+      playRequests++;
+      command("set_property", "pause", true);
+    }
   }
 
   @Override
   public void seek(long positionMillis) throws PlayerException {
     requireNonNegative(positionMillis);
-    command("seek", seconds(positionMillis), "absolute+exact");
+    sendSeek(positionMillis);
+  }
+
+  private void sendSeek(long positionMillis) throws PlayerException {
+    synchronized (seekLock) {
+      seekStarted.set(false);
+      seekTarget = positionMillis;
+      try {
+        command("seek", seconds(positionMillis), "absolute+exact");
+      } catch (PlayerException e) {
+        seekTarget = -1;
+        throw e;
+      }
+    }
   }
 
   @Override
   public void seekAndPlay(long positionMillis) throws PlayerException {
     requireNonNegative(positionMillis);
+    long mine;
+    synchronized (playLock) {
+      mine = ++playRequests;
+    }
     seekAndWait(positionMillis);
-    command("set_property", "pause", false);
+    synchronized (playLock) {
+      if (mine == playRequests) {
+        command("set_property", "pause", false);
+      }
+    }
   }
 
   private void seekAndWait(long positionMillis) throws PlayerException {
     CountDownLatch done = new CountDownLatch(1);
-    seekStarted.set(false);
-    restart.set(done);
-    command("seek", seconds(positionMillis), "absolute+exact");
+    CountDownLatch overtaken = restart.getAndSet(done);
+    if (overtaken != null) {
+      overtaken.countDown(); // its place is not wanted any more
+    }
     try {
+      sendSeek(positionMillis);
       if (!done.await(timeouts.seek().toMillis(), TimeUnit.MILLISECONDS)) {
         throw new PlayerException("The data at " + seconds(positionMillis) + " s did not arrive in time");
       }
@@ -465,6 +558,7 @@ public final class MpvBackend implements PlayerBackend {
       throw new PlayerException("The speed must be between 0.25 and 4");
     }
     command("set_property", "speed", speed);
+    this.speed = speed;
   }
 
   @Override
@@ -473,12 +567,38 @@ public final class MpvBackend implements PlayerBackend {
       throw new PlayerException("The volume must be between 0 and 130");
     }
     command("set_property", "volume", percent);
+    volume = percent;
+  }
+
+  @Override
+  public void setMuted(boolean muted) throws PlayerException {
+    command("set_property", "mute", muted);
+    this.muted = muted;
+  }
+
+  @Override
+  public int volume() {
+    return volume;
+  }
+
+  @Override
+  public boolean muted() {
+    return muted;
+  }
+
+  @Override
+  public double speed() {
+    return speed;
   }
 
   @Override
   public long positionMillis() {
     if (state == PlayerState.IDLE || state == PlayerState.LOADING || state == PlayerState.FAILED) {
       return state == PlayerState.FAILED ? positionMillis : 0;
+    }
+    long target = seekTarget;
+    if (target >= 0) {
+      return target;
     }
     try {
       if (command("get_property", "time-pos") instanceof Number seconds) {
@@ -502,7 +622,7 @@ public final class MpvBackend implements PlayerBackend {
 
   @Override
   public boolean isBuffering() {
-    return buffering;
+    return buffering || seeking;
   }
 
   @Override

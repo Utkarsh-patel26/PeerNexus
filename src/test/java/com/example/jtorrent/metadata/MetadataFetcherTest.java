@@ -9,6 +9,15 @@ import com.example.jtorrent.logging.Logger;
 
 @DisplayName("MetadataFetcher Tests")
 class MetadataFetcherTest {
+    @Test
+    void pausedFetchDoesNotDialOrConsumeCandidates() {
+        var fetcher = new MetadataFetcher(new byte[20], new byte[20], new Config(), Logger.getLogger("test"));
+        var attempted = new java.util.HashSet<java.net.InetSocketAddress>();
+        var peers = java.util.List.of(new java.net.InetSocketAddress("127.0.0.1", 9));
+        assertThrows(java.io.IOException.class, () -> fetcher.fetchMetadata(peers, attempted, () -> false));
+        assertTrue(attempted.isEmpty());
+    }
+
 
     @Test
     @DisplayName("Create metadata fetcher")

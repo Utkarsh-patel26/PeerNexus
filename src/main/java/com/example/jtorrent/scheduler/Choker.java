@@ -1,6 +1,7 @@
 package com.example.jtorrent.scheduler;
 
 import com.example.jtorrent.logging.Logger;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
@@ -25,6 +26,8 @@ public class Choker {
   public static final long OPTIMISTIC_UNCHOKE_INTERVAL_MS = 30000;
   public static final long CHOKE_INTERVAL_MS = 10000;
   public static final long SNUB_AFTER_MS = 60000;
+
+  private record RankedPeer(String peerId, double rate) { }
 
   private volatile int uploadSlots;
   private final Map<String, PeerStats> peerStats;
@@ -67,7 +70,7 @@ public class Choker {
     this.logger = logger;
   }
 
-  public PeerStats addPeer(String peerId) {
+  public synchronized PeerStats addPeer(String peerId) {
     PeerStats stats = new PeerStats(peerId, null, clock);
     peerStats.put(peerId, stats);
     return stats;
@@ -78,9 +81,10 @@ public class Choker {
    *
    * @param peerId the peer identifier
    */
-  public void removePeer(String peerId) {
+  public synchronized void removePeer(String peerId) {
     peerStats.remove(peerId);
     unchokedPeers.remove(peerId);
+    regularPeers.remove(peerId);
     if (peerId.equals(optimisticUnchokedPeer)) {
       optimisticUnchokedPeer = null;
     }
@@ -116,11 +120,6 @@ public class Choker {
     }
   }
 
-  /**
-   * Run one round while downloading.
-   *
-   * @return peer IDs that should be unchoked
-   */
   /**
    * How many peers to upload to at once for a given upload capacity: the square root of 0.6 per kB/s, the long-used rule
    * of thumb, so that each of them gets a useful share of the bandwidth instead of a trickle.
@@ -158,15 +157,20 @@ public class Choker {
     List<PeerStats> interested = peerStats.values().stream().filter(PeerStats::isPeerInterested)
         .collect(Collectors.toList());
 
-    Comparator<PeerStats> byRate = seeding
-        ? Comparator.comparingDouble(PeerStats::getUploadRateBytesPerSec).reversed()
-        : Comparator.comparingDouble(PeerStats::getDownloadRateBytesPerSec).reversed();
-    List<PeerStats> ranked = interested.stream().filter(p -> seeding || !isSnubbed(p, now)).sorted(byRate)
-        .collect(Collectors.toList());
+    List<RankedPeer> ranked = new ArrayList<>(interested.size());
+    for (PeerStats peer : interested) {
+      if (seeding || !isSnubbed(peer, now)) {
+        double rate = seeding ? peer.getUploadRateBytesPerSec() : peer.getDownloadRateBytesPerSec();
+        ranked.add(new RankedPeer(peer.getPeerId(), rate));
+      }
+    }
+    // A rate can change mid-round. Sort one observation per peer so comparisons stay consistent.
+    ranked.sort(Comparator.comparingDouble(RankedPeer::rate).reversed());
 
     Set<String> regular = new HashSet<>();
-    for (int i = 0; i < Math.min(uploadSlots, ranked.size()); i++) {
-      regular.add(ranked.get(i).getPeerId());
+    int slots = Math.min(uploadSlots, ranked.size());
+    for (int i = 0; i < slots; i++) {
+      regular.add(ranked.get(i).peerId());
     }
 
     boolean rotate = now - lastOptimisticRotation >= OPTIMISTIC_UNCHOKE_INTERVAL_MS;
@@ -227,7 +231,7 @@ public class Choker {
    *
    * @return peer ID or null
    */
-  public String getOptimisticUnchokedPeer() {
+  public synchronized String getOptimisticUnchokedPeer() {
     return optimisticUnchokedPeer;
   }
 
@@ -272,7 +276,7 @@ public class Choker {
   }
 
   @Override
-  public String toString() {
+  public synchronized String toString() {
     return String.format(
         "Choker[slots=%d, peers=%d, unchoked=%d, up=%.1f KB/s, down=%.1f KB/s]",
         uploadSlots,

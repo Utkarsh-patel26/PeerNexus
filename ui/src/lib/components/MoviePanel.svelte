@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { watchMovieStats } from '../calls/movieStats';
   import Panel from './Panel.svelte';
   import Icon from './Icon.svelte';
   import { calls } from '../calls/calls.svelte';
@@ -33,21 +34,25 @@
   });
   const sharedByMe = $derived(hostMovie.sharing || hostMovie.busy);
   const theirs = $derived(calls.movie && !sharedByMe ? calls.movie : null);
+  const directStream = $derived(calls.peers.find(peer => peer.id === calls.movie?.from)?.movieStream);
 
   $effect(() => { if (hostSlot) { const el = hostMovie.element(); if (el.parentElement !== hostSlot) hostSlot.appendChild(el); } });
   $effect(() => {
-    if (!viewer || !theirs || !calls.inCall || !calls.watching) return;
+    if (!viewer || !calls.inCall || !calls.watching) return;
     const server = calls.server;
-    if (!server) return;
-    return server.attachMovie(viewer);
+    if (server) return server.attachMovie(viewer);
+    const stream = directStream;
+    if (!stream) return;
+    const el = viewer;
+    el.srcObject = stream;
+    void el.play().catch(() => { el.controls = true; });
+    return () => { el.srcObject = null; };
   });
   $effect(() => {
-    if (!theirs || !calls.inCall || !calls.watching) return;
-    const timer = setInterval(async () => {
-      const s = await calls.server?.movieStats();
-      stats = s && s.width ? `${s.width}×${s.height}` : '';
-    }, 1500);
-    return () => clearInterval(timer);
+    stats = '';
+    const server = calls.server;
+    if (!theirs || !calls.inCall || !calls.watching || !server) return;
+    return watchMovieStats(() => server.movieStats(), (value) => { stats = value; });
   });
   // ask for a size when the choice (or the room for the picture) changes, not over and over
   $effect(() => {
@@ -66,7 +71,7 @@
   <Panel title="Movie stream">
     {#if room.host}
       {#if !hostMovie.sharing && !hostMovie.busy}
-        <p class="muted" style="margin:0">Send a video from this computer to everyone in the call, each in the size that suits their connection. Everyone else watches the stream or plays their own copy.</p>
+        <p class="muted" style="margin:0">Send a video from this computer to everyone in the call, using your upload connection. Everyone else watches the stream or plays their own copy.</p>
         <div class="field-row"><label for="mp">Video file</label><input id="mp" class="input" data-testid="movie-path" bind:value={path} placeholder="a video inside your downloads or shared folders" /></div>
         <button class="btn primary" data-testid="movie-share" disabled={!path.trim() || !calls.inCall} onclick={() => hostMovie.share(room.id, path.trim())}><Icon name="play" size={14} /> Send to the room</button>
         <button class="btn" data-testid="screen-share" disabled={!calls.inCall} onclick={() => hostMovie.shareScreen(room.id)}>Share a screen or window</button>
@@ -95,8 +100,8 @@
           </div>
           <div class="row wrap"><label for="mv" class="muted">Volume</label><input id="mv" type="range" min="0" max="1" step="0.05" data-testid="movie-volume" bind:value={volume} /><label class="row"><input type="checkbox" data-testid="movie-ducking" bind:checked={ducking} /> Lower it while someone talks</label></div>
           <label class="row"><input type="checkbox" data-testid="subs-toggle" bind:checked={subsOn} /> Show the host's subtitles</label>
-          <div class="row wrap"><label for="mq" class="muted">Quality</label>
-            <select id="mq" class="input" data-testid="movie-quality" bind:value={quality}><option value="auto">Automatic</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></div>
+          {#if calls.server}<div class="row wrap"><label for="mq" class="muted">Quality</label>
+            <select id="mq" class="input" data-testid="movie-quality" bind:value={quality}><option value="auto">Automatic</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></div>{/if}
         {/if}
       {/if}
     {/if}

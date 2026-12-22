@@ -7,13 +7,11 @@
   import AddSheet from './screens/AddSheet.svelte';
   import Player from './screens/Player.svelte';
   import Shares from './screens/Shares.svelte';
-  import Party from './screens/Party.svelte';
   import Network from './screens/Network.svelte';
   import Settings from './screens/Settings.svelte';
   import Setup from './screens/Setup.svelte';
   import Banner from './lib/components/Banner.svelte';
   import Empty from './screens/Empty.svelte';
-  import Design from './screens/Design.svelte';
   import { theme } from './lib/theme.svelte';
   import { fx } from './lib/fx.svelte';
   import { untrack } from 'svelte';
@@ -22,6 +20,7 @@
   import DropOverlay from './lib/components/DropOverlay.svelte';
   import Palette from './lib/components/Palette.svelte';
   import ToastHost from './lib/components/ToastHost.svelte';
+  import PasteMenu from './lib/components/PasteMenu.svelte';
   import Incoming from './lib/components/Incoming.svelte';
 
   const SECTIONS = ['dashboard', 'shares', 'party', 'network', 'settings'];
@@ -36,11 +35,13 @@
 
   let current = $state(parse());
   $effect(() => theme.apply());
+  $effect(() => { if (!fx.motion) theme.finishEntrance(); });
   $effect(() => fx.apply());
   $effect(() => (fx.motion ? startAmbient() : undefined));
   $effect(() => app.start());
   $effect(() => {
     const onHash = () => {
+      theme.finishEntrance();
       current = parse();
       // The sidebar keeps the section the person came from while they look at one torrent or the player
       if (SECTIONS.includes(current.name)) app.section = current.name;
@@ -50,7 +51,7 @@
     return () => window.removeEventListener('hashchange', onHash);
   });
   // A link handed over from outside (the shell, a browser handler): show what it is before adding anything
-  $effect(() => { if (current.name === 'incoming' && link && !app.incoming) app.openLink(link); });
+  $effect(() => { if (current.name === 'incoming' && location.hash.startsWith('#/incoming') && link && !app.incoming) app.openLink(link); });
   $effect(() => { const q = new URLSearchParams(location.search).get('link'); if (q) { history.replaceState(null, '', location.pathname); location.hash = `#/incoming?link=${encodeURIComponent(q)}`; } });
   // First run: ask three questions once
   $effect(() => { if (!app.isDemo && !localStorage.getItem('peernexus.setup') && app.loaded && app.torrents.length === 0 && current.name === 'dashboard') location.hash = '#/setup'; });
@@ -59,6 +60,20 @@
     SECTIONS.includes(current.name) ? current.name
     : ({ 'empty-torrents': 'dashboard', 'empty-shares': 'shares', design: 'none' } as Record<string, string>)[current.name] ?? app.section
   );
+  let showing = $state('');
+  $effect(() => {
+    const ready = app.selection?.hash;
+    if (!ready || showing !== ready) showing = '';
+    if (ready && fx.focused && !fx.hidden && !app.paletteOpen && !app.incoming && current.name !== 'add') showing = ready;
+  });
+  // Keep the title stable while hidden. The desktop shell flashes its taskbar icon on a title change.
+  const attention = $derived(!showing && (fx.hidden || !fx.focused) ? app.selection?.hash : undefined);
+  $effect(() => {
+    if (!attention) return;
+    const previous = document.title;
+    document.title = 'Choose files | PeerNexus';
+    return () => { document.title = previous; };
+  });
   const link = $derived(current.params.get('link') ?? '');
 </script>
 
@@ -66,6 +81,10 @@
 <Palette />
 <ToastHost />
 <Incoming />
+<PasteMenu />
+{#if app.selection && showing === app.selection.hash}
+  {#key app.selection.hash}<AddSheet ready={app.selection} />{/key}
+{/if}
 
 {#if current.name === 'setup'}
   <Backdrop />
@@ -78,12 +97,26 @@
     {:else if current.name === 'incoming'}<Dashboard />
     {:else if current.name === 'player'}<Player />
     {:else if current.name === 'shares'}<Shares />
-    {:else if current.name === 'party'}<Party />
+    {:else if current.name === 'party'}
+      {#await import('./screens/Party.svelte')}
+        <p role="status">Loading view...</p>
+      {:then module}
+        <module.default />
+      {:catch}
+        <p role="alert">This view could not load. <button onclick={() => location.reload()}>Reload</button></p>
+      {/await}
     {:else if current.name === 'network'}<Network />
     {:else if current.name === 'settings'}<Settings />
     {:else if current.name === 'empty-torrents'}<Empty kind="torrents" />
     {:else if current.name === 'empty-shares'}<Empty kind="shares" />
-    {:else if current.name === 'design'}<Design />
+    {:else if current.name === 'design'}
+      {#await import('./screens/Design.svelte')}
+        <p role="status">Loading view...</p>
+      {:then module}
+        <module.default />
+      {:catch}
+        <p role="alert">This view could not load. <button onclick={() => location.reload()}>Reload</button></p>
+      {/await}
     {:else}<Dashboard />{/if}
   </Shell>
 {/if}

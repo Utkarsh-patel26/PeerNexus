@@ -4,6 +4,10 @@
 
 # Build artifacts (rebuilt inside container)
 target/
+target-*/
+**/__pycache__/
+docs/ui/review/
+docs/images/
 build/
 dist/
 dependency-reduced-pom.xml
@@ -69,4 +73,3 @@ ui/node_modules/
 ui/dist/
 ui/dist-guest/
 src-tauri/
-target-cli/

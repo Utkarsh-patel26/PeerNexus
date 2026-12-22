@@ -1,9 +1,9 @@
 package com.example.jtorrent.storage;
 
+import com.example.jtorrent.parser.PieceHashes;
 import java.io.IOException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.Arrays;
 
 /**
  * Verifies piece integrity using SHA-1 hashes.
@@ -12,19 +12,18 @@ public class PieceVerifier {
 
   private final DiskManager diskManager;
   private final PieceManager pieceManager;
-  private final byte[] pieceHashes;
+  private final PieceHashes pieceHashes;
 
   public PieceVerifier(DiskManager diskManager, PieceManager pieceManager, byte[] pieceHashes) {
+    this(diskManager, pieceManager, new PieceHashes(pieceHashes));
+  }
+
+  public PieceVerifier(DiskManager diskManager, PieceManager pieceManager, PieceHashes pieceHashes) {
     this.diskManager = diskManager;
     this.pieceManager = pieceManager;
-    this.pieceHashes = pieceHashes.clone();
-
-    if (pieceHashes.length != pieceManager.getPieceCount() * 20) {
-      throw new IllegalArgumentException(
-          "Piece hashes length mismatch: expected "
-              + (pieceManager.getPieceCount() * 20)
-              + ", got "
-              + pieceHashes.length);
+    this.pieceHashes = pieceHashes;
+    if (pieceHashes.size() != pieceManager.getPieceCount()) {
+      throw new IllegalArgumentException("Piece hashes length mismatch");
     }
   }
 
@@ -32,9 +31,7 @@ public class PieceVerifier {
   public boolean verifyPiece(int pieceIndex) throws IOException {
     int pieceLength = pieceManager.getPieceLength(pieceIndex);
     byte[] computedHash = diskManager.pieceDigest(pieceIndex, pieceLength);
-    byte[] expectedHash = getExpectedHash(pieceIndex);
-
-    return Arrays.equals(computedHash, expectedHash);
+    return pieceHashes.matches(pieceIndex, computedHash);
   }
 
   /** Verifies piece and updates piece manager state. */
@@ -62,8 +59,8 @@ public class PieceVerifier {
         } else {
           pieceManager.setPieceState(i, PieceState.MISSING);
         }
-      } catch (IOException e) {
-        // File doesn't exist or read error, mark as missing
+      } catch (java.io.EOFException | java.nio.file.NoSuchFileException missing) {
+        // Other failures must stop the check before we publish a false missing-piece map.
         pieceManager.setPieceState(i, PieceState.MISSING);
       }
     }
@@ -78,9 +75,7 @@ public class PieceVerifier {
    * @return 20-byte hash
    */
   public byte[] getExpectedHash(int pieceIndex) {
-    byte[] hash = new byte[20];
-    System.arraycopy(pieceHashes, pieceIndex * 20, hash, 0, 20);
-    return hash;
+    return pieceHashes.get(pieceIndex);
   }
 
   /**

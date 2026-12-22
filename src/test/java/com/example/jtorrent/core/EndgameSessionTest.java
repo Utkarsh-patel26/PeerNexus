@@ -98,6 +98,7 @@ class EndgameSessionTest {
                 assertThat(runner.isAlive()).isFalse();
                 assertThat(Files.readAllBytes(tempDir.resolve("dl").resolve("payload.bin"))).isEqualTo(fixture.content);
                 assertThat(session.getVerificationFailures()).isZero();
+                assertThat(session.getDownloadState().getDownloadedBytes()).isEqualTo(fixture.content.length);
                 assertThat(session.getDuplicateBlocksDiscarded())
                         .as("the second copy of each block is discarded; only the last block's copy can arrive too late")
                         .isGreaterThanOrEqualTo(3);

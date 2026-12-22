@@ -25,12 +25,16 @@ class MulticastLsdTransportTest {
     }
 
     private static Pair pair(boolean ipv6) throws java.net.SocketException {
+        LsdTransport a = null;
         try {
-            LsdTransport a = ipv6 ? MulticastLsdTransport.ipv6() : MulticastLsdTransport.ipv4();
+            a = ipv6 ? MulticastLsdTransport.ipv6() : MulticastLsdTransport.ipv4();
             LsdTransport b = ipv6 ? MulticastLsdTransport.ipv6() : MulticastLsdTransport.ipv4();
             return new Pair(a, b, true, null);
         } catch (IOException e) {
-            LoopbackLsdNetwork network = new LoopbackLsdNetwork();
+            if (a != null) {
+                a.close();
+            }
+            LoopbackLsdNetwork network = new LoopbackLsdNetwork(ipv6 ? LsdMessage.IPV6_HOST : LsdMessage.IPV4_HOST);
             return new Pair(network.join(), network.join(), false, e.getMessage());
         }
     }

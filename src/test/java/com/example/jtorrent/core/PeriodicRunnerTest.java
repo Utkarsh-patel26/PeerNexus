@@ -12,6 +12,40 @@ import org.junit.jupiter.api.Timeout;
 class PeriodicRunnerTest {
 
     @Test
+    void sessionRoundsRunIndependentlyAndCancelInterruptsBlockedWork() throws Exception {
+        var runner = PeriodicRunner.sessionTimers();
+        var entered = new java.util.concurrent.CompletableFuture<Thread>();
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var interrupted = new java.util.concurrent.CountDownLatch(1);
+        Runnable cancel = runner.schedule(10, () -> {
+            entered.complete(Thread.currentThread());
+            try {
+                release.await();
+            } catch (InterruptedException expected) {
+                interrupted.countDown();
+                Thread.currentThread().interrupt();
+            }
+        });
+        try {
+            Thread worker = entered.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            assertThat(worker.isVirtual()).isTrue();
+            AtomicInteger rounds = new AtomicInteger();
+            Runnable other = runner.schedule(10, rounds::incrementAndGet);
+            try {
+                await().atMost(Duration.ofSeconds(5)).until(() -> rounds.get() >= 2);
+                cancel.run();
+                assertThat(interrupted.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                assertThat(worker.join(Duration.ofSeconds(5))).isTrue();
+            } finally {
+                other.run();
+            }
+        } finally {
+            release.countDown();
+            cancel.run();
+        }
+    }
+
+    @Test
     void aTaskThatFailsOnceKeepsRunningOnSchedule() {
         AtomicInteger runs = new AtomicInteger();
         Runnable cancel = PeriodicRunner.system().schedule(20, () -> {

@@ -1,6 +1,6 @@
 /* Motion: each theme has one signature, and nothing here runs unless [data-motion='on'], which the effects slider and
    the system's reduced-motion setting both switch off. Intensity follows --fx (0 to 1). */
-[data-motion='on'] .page > * { animation-fill-mode: both; animation-delay: calc(var(--i, 0) * 70ms); }
+[data-entrance='on'][data-motion='on'] .page > * { animation-fill-mode: both; animation-delay: calc(var(--i, 0) * 70ms); }
 .page > :nth-child(1) { --i: 0; } .page > :nth-child(2) { --i: 1; } .page > :nth-child(3) { --i: 2; } .page > :nth-child(4) { --i: 3; } .page > :nth-child(n+5) { --i: 4; }
 
 /* Crimson Ink: ink wipe on the page (ink.css), a glitch flicker on hover */
@@ -10,31 +10,31 @@
   80% { transform: translate(1px, 1px); text-shadow: -1px 0 var(--accent); } 100% { transform: translate(0); text-shadow: none; }
 }
 [data-motion='on'][data-motion-kind='ink-wipe'] .btn:hover, [data-motion='on'][data-motion-kind='ink-wipe'] .nav a:hover, [data-motion='on'][data-motion-kind='ink-wipe'] tr.link:hover .tname, [data-motion='on'][data-motion-kind='ink-wipe'] .tabs button:hover { animation: glitch 0.38s steps(2, end) 1; }
-[data-motion='on'][data-motion-kind='ink-wipe'] .page > * { animation: ink-rise 0.7s 0.28s ease both; animation-delay: calc(0.28s + var(--i) * 70ms); }
+[data-entrance='on'][data-motion='on'][data-motion-kind='ink-wipe'] .page > * { animation: ink-rise 0.7s 0.28s ease both; animation-delay: calc(0.28s + var(--i) * 70ms); }
 @keyframes ink-rise { from { opacity: 0; clip-path: inset(0 100% 0 0); } to { opacity: 1; clip-path: inset(0 0 0 0); } }
 
 /* Neon District: a glow pulse on panels, a flicker on the signs and the logo */
 @keyframes glow-pulse { 0%, 100% { box-shadow: 0 0 0 1px rgba(25, 227, 245, 0.12), 0 0 14px rgba(25, 227, 245, 0.1), inset 0 0 26px rgba(25, 227, 245, 0.05); } 50% { box-shadow: 0 0 0 1px rgba(25, 227, 245, 0.4), 0 0 30px rgba(25, 227, 245, 0.3), inset 0 0 30px rgba(255, 79, 174, 0.1); } }
-[data-motion='on'][data-motion-kind='glow-pulse'] .page > * { animation: neon-in 0.6s both; animation-delay: calc(var(--i) * 70ms); }
+[data-entrance='on'][data-motion='on'][data-motion-kind='glow-pulse'] .page > * { animation: neon-in 0.6s both; animation-delay: calc(var(--i) * 70ms); }
 @keyframes neon-in { 0% { opacity: 0; } 20% { opacity: 0.9; } 30% { opacity: 0.2; } 45% { opacity: 1; } 60% { opacity: 0.5; } 100% { opacity: 1; } }
 
 /* Sakura Dusk: soft fades; petals burst when a download finishes (canvas) */
 @keyframes soft-in { from { opacity: 0; transform: translateY(14px) scale(0.985); filter: blur(4px); } to { opacity: 1; transform: none; filter: none; } }
-[data-motion='on'][data-motion-kind='petal-fade'] .page > * { animation: soft-in 0.9s cubic-bezier(0.2, 0.7, 0.2, 1) both; animation-delay: calc(var(--i) * 110ms); }
+[data-entrance='on'][data-motion='on'][data-motion-kind='petal-fade'] .page > * { animation: soft-in 0.9s cubic-bezier(0.2, 0.7, 0.2, 1) both; animation-delay: calc(var(--i) * 110ms); }
 [data-motion='on'][data-motion-kind='petal-fade'] .toast { animation: soft-in 0.7s ease both; }
 
 /* Manga Panel: panels slide in with a snap, speed lines run behind headers and active bars */
 @keyframes slide-l { from { opacity: 0; transform: translateX(-60px) skewX(-6deg); } 70% { transform: translateX(6px); } to { opacity: 1; transform: none; } }
 @keyframes slide-r { from { opacity: 0; transform: translateX(60px) skewX(6deg); } 70% { transform: translateX(-6px); } to { opacity: 1; transform: none; } }
-[data-motion='on'][data-motion-kind='panel-slide'] .page > :nth-child(odd) { animation: slide-l 0.42s cubic-bezier(0.2, 0.9, 0.3, 1) both; animation-delay: calc(var(--i) * 80ms); }
-[data-motion='on'][data-motion-kind='panel-slide'] .page > :nth-child(even) { animation: slide-r 0.42s cubic-bezier(0.2, 0.9, 0.3, 1) both; animation-delay: calc(var(--i) * 80ms); }
+[data-entrance='on'][data-motion='on'][data-motion-kind='panel-slide'] .page > :nth-child(odd) { animation: slide-l 0.42s cubic-bezier(0.2, 0.9, 0.3, 1) both; animation-delay: calc(var(--i) * 80ms); }
+[data-entrance='on'][data-motion='on'][data-motion-kind='panel-slide'] .page > :nth-child(even) { animation: slide-r 0.42s cubic-bezier(0.2, 0.9, 0.3, 1) both; animation-delay: calc(var(--i) * 80ms); }
 @keyframes stamp-in { from { opacity: 0; transform: scale(2.6) rotate(-20deg); } to { opacity: 1; transform: scale(1) rotate(-8deg); } }
 [data-motion='on'][data-motion-kind='panel-slide'] .toast .stamp { animation: stamp-in 0.3s cubic-bezier(0.2, 1.4, 0.4, 1) both; }
 [data-motion='on'][data-motion-kind='panel-slide'] .toast { animation: slide-r 0.35s ease both; }
 
 /* Blue Hour: gentle drift */
 @keyframes drift-in { from { opacity: 0; transform: translate3d(-18px, 10px, 0); } to { opacity: 1; transform: none; } }
-[data-motion='on'][data-motion-kind='drift'] .page > * { animation: drift-in 1.4s cubic-bezier(0.25, 0.6, 0.25, 1) both; animation-delay: calc(var(--i) * 140ms); }
+[data-entrance='on'][data-motion='on'][data-motion-kind='drift'] .page > * { animation: drift-in 1.4s cubic-bezier(0.25, 0.6, 0.25, 1) both; animation-delay: calc(var(--i) * 140ms); }
 [data-motion='on'][data-motion-kind='drift'] .toast { animation: drift-in 1s ease both; }
 .ripple { position: absolute; left: 14px; top: 50%; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--accent); }
 [data-motion='on'][data-motion-kind='drift'] .ripple { animation: ripple 1.6s ease-out 2; }
@@ -44,10 +44,10 @@
 @keyframes type { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
 /* the cursor blinks by ambient.ts toggling [data-cursor] */
 [data-cursor='off'] span::after { opacity: 0; }
-[data-motion='on'][data-motion-kind='typewriter'] .hero-title span { animation: type 0.9s steps(18, end) both; }
-[data-motion='on'][data-motion-kind='typewriter'] .kicker, [data-motion='on'][data-motion-kind='typewriter'] .hero-sub { animation: type 0.8s steps(30, end) 0.5s both; }
-[data-motion='on'][data-motion-kind='typewriter'] .page > :not(.hero) { animation: type 0.5s steps(12, end) both; animation-delay: calc(0.6s + var(--i) * 140ms); }
-[data-motion='on'][data-motion-kind='typewriter'] .panel > header h2 { animation: type 0.5s steps(14, end) 0.9s both; }
+[data-entrance='on'][data-motion='on'][data-motion-kind='typewriter'] .hero-title span { animation: type 0.9s steps(18, end) both; }
+[data-entrance='on'][data-motion='on'][data-motion-kind='typewriter'] .kicker, [data-entrance='on'][data-motion='on'][data-motion-kind='typewriter'] .hero-sub { animation: type 0.8s steps(30, end) 0.5s both; }
+[data-entrance='on'][data-motion='on'][data-motion-kind='typewriter'] .page > :not(.hero) { animation: type 0.5s steps(12, end) both; animation-delay: calc(0.6s + var(--i) * 140ms); }
+[data-entrance='on'][data-motion='on'][data-motion-kind='typewriter'] .panel > header h2 { animation: type 0.5s steps(14, end) 0.9s both; }
 [data-motion='on'][data-motion-kind='typewriter'] .toast { animation: type 0.4s steps(10, end) both; }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }

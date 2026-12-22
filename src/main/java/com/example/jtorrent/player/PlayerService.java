@@ -80,6 +80,43 @@ public final class PlayerService implements AutoCloseable {
     return new PlayerService(streams, sessions, PlayerFactory::create);
   }
 
+  /** Check known files before dispatch. Unknown downloads retain the asynchronous loading/error contract. */
+  public void checkSelection(String hash, int index) throws PlayerException {
+    TorrentSession session = sessions.apply(hash.toLowerCase(java.util.Locale.ROOT));
+    if (session != null) {
+      checkSelection(session, index);
+    }
+  }
+
+  private static TorrentFile checkSelection(TorrentSession session, int index) throws PlayerException {
+    TorrentFile torrent = session.getTorrentFile();
+    if (torrent == null) {
+      throw new PlayerException("The download's metadata is not loaded yet");
+    }
+    if (index < 0 || index >= Math.max(1, torrent.files().size())) {
+      throw new PlayerException("No such file in the download");
+    }
+    if (session.isAwaitingFileSelection()) {
+      throw new PlayerException("Finish choosing files before playing");
+    }
+    if (session.getFilePriority(index) == com.example.jtorrent.storage.FilePriority.SKIP) {
+      throw new PlayerException("This file is skipped. Include it in Files before playing.");
+    }
+    // Encrypted file names are available only after opening the private manifest.
+    if (session.shareKey() == null) {
+      if ((torrent.files().isEmpty() ? torrent.totalLength() : torrent.files().get(index).length()) == 0) {
+        throw new PlayerException("The selected file is empty");
+      }
+      String path = torrent.files().isEmpty() ? torrent.name() : torrent.files().get(index).path();
+      if (!PlayableFiles.isPlayable(path)) {
+        throw new PlayerException(path + " is not a video or audio file");
+      }
+    } else if (index == 0 || session.getFilePriority(0) == com.example.jtorrent.storage.FilePriority.SKIP) {
+      throw new PlayerException("A private file needs its included manifest");
+    }
+    return torrent;
+  }
+
   /**
    * Play a file of a download. Returns when the file is open and playing; the first pieces are fetched first, so this
    * may take a while on a slow download.
@@ -96,14 +133,8 @@ public final class PlayerService implements AutoCloseable {
     if (session == null) {
       throw refused("No download with this hash");
     }
-    TorrentFile torrent = session.getTorrentFile();
-    if (torrent == null) {
-      throw refused("The download's metadata is not loaded yet");
-    }
-    if (fileIndex < 0 || fileIndex >= Math.max(1, torrent.files().size())) {
-      throw refused("No such file in the download");
-    }
     try {
+      TorrentFile torrent = checkSelection(session, fileIndex);
       StreamingManager streaming = streams.get();
       StreamingSession stream = streaming.startStreaming(session, fileIndex);
       String name = stream.getFileName();
@@ -120,6 +151,9 @@ public final class PlayerService implements AutoCloseable {
       if (own >= 0 && own < siblings.size()) {
         for (SubtitleFinder.Offer offer : SubtitleFinder.find(siblings, own)) {
           int number = stream.siblingStreamIndex(offer.fileIndex());
+          if (session.getFilePriority(number) == com.example.jtorrent.storage.FilePriority.SKIP) {
+            continue;
+          }
           streaming.startStreaming(session, number);
           subtitles.add(new PlaybackSession.SubtitleSource(offer.title(),
               "http://127.0.0.1:" + streaming.getPort() + "/stream/" + hashHex + "/" + number));
@@ -282,6 +316,16 @@ public final class PlayerService implements AutoCloseable {
   }
 
   /**
+   * Turn the sound off or on.
+   *
+   * @param muted true for silence
+   * @throws PlayerException if nothing is playing
+   */
+  public void setMuted(boolean muted) throws PlayerException {
+    required().backend().setMuted(muted);
+  }
+
+  /**
    * Use an audio track.
    *
    * @param id the track's number
@@ -345,6 +389,24 @@ public final class PlayerService implements AutoCloseable {
     result.put("durationMs", status.durationMillis());
     result.put("buffering", status.buffering());
     result.put("bufferPercent", status.bufferPercent());
+    result.put("volume", backend.volume() < 0 ? null : backend.volume());
+    result.put("muted", backend.muted());
+    result.put("speed", backend.speed());
+    String hash = currentHash;
+    if (status.buffering() && hash != null) {
+      TorrentSession torrent = sessions.apply(hash);
+      String waitingFor = torrent == null ? null : torrent.isRunning() ? session.waitingFor() : "resume";
+      result.put("waitingFor", waitingFor);
+      // no time is promised for data that nobody can send
+      long estimate = torrent == null || waitingFor != null ? 0
+          : session.bufferSeconds(torrent.getDownloadRateBytesPerSec());
+      if (estimate > 0) {
+        result.put("bufferEtaSeconds", estimate);
+      }
+      if (backend instanceof com.example.jtorrent.player.mpv.MpvBackend mpv) {
+        mpv.showLoading(estimate);
+      }
+    }
     List<Object> ranges = new ArrayList<>();
     for (double[] range : status.downloaded()) {
       ranges.add(List.of(range[0], range[1]));

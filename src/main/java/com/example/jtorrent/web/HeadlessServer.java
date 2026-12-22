@@ -21,15 +21,20 @@ public final class HeadlessServer {
     private final TorrentSessionManager sessionManager;
     private final WebServer webServer;
     private volatile boolean running = false;
+    private Thread shutdownHook;
     private boolean openBrowser;
     private com.example.jtorrent.cli.InstanceHandoff handoff;
+    private com.example.jtorrent.cli.InstanceHandoff configHandoff;
+    private java.nio.file.Path inbox;
     private java.util.concurrent.ScheduledExecutorService idleHeapTimer;
+    private java.util.function.Consumer<com.example.jtorrent.events.TransferStatsEvent> idleHeapListener;
 
     /** Gives the memory of a finished transfer back (see {@link com.example.jtorrent.util.IdleHeap}). */
     private void startIdleHeap() {
         com.example.jtorrent.util.IdleHeap idleHeap = new com.example.jtorrent.util.IdleHeap(System::nanoTime, System::gc);
+        idleHeapListener = event -> idleHeap.rate(event.getDownloadRate() + event.getUploadRate());
         com.example.jtorrent.events.EventBus.getInstance().subscribe(com.example.jtorrent.events.TransferStatsEvent.class,
-                event -> idleHeap.rate(event.getDownloadRate() + event.getUploadRate()));
+                idleHeapListener);
         idleHeapTimer = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
             Thread thread = new Thread(r, "idle-heap");
             thread.setDaemon(true);
@@ -111,16 +116,44 @@ public final class HeadlessServer {
     }
 
     public void start() throws Exception {
+        start(false);
+    }
+
+    // Stop must not pass startup while the web port is visible but the link listener is still being installed.
+    private synchronized void start(boolean restoreProfile) throws Exception {
         if (running) {
             return;
         }
         webServer.requirePasswordIfReachable();
 
         running = true;
+        boolean interrupted = false;
+        try {
+            startServices(restoreProfile);
+            while (running) {
+                try {
+                    wait();
+                } catch (InterruptedException stopRequested) {
+                    interrupted = true;
+                    break;
+                }
+            }
+        } finally {
+            stop();
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private void startServices(boolean restoreProfile) throws Exception {
         LoggingSettings.apply(config);
         StreamingManager streaming = services.streaming();
         webServer.setStreamEndpoint(new StreamEndpoint(streaming, sessionManager::getSession));
         sessionManager.startListening();
+        if (restoreProfile) {
+            services.restoreDownloads();
+        }
         webServer.start();
         startIdleHeap();
 
@@ -130,18 +163,10 @@ public final class HeadlessServer {
         logger.info("Media streams: http://127.0.0.1:%d/stream/{infoHash}/{fileIndex}", streaming.getPort());
 
         listenForLinks();
-        Runtime.getRuntime().addShutdownHook(new Thread(this::stop));
+        shutdownHook = new Thread(this::stop, "headless-shutdown");
+        Runtime.getRuntime().addShutdownHook(shutdownHook);
         if (openBrowser) {
             openInBrowser("http://localhost:" + webServer.getPort() + "/");
-        }
-
-        while (running) {
-            try {
-                Thread.sleep(1000);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                break;
-            }
         }
     }
 
@@ -152,21 +177,34 @@ public final class HeadlessServer {
     private void listenForLinks() {
         java.util.function.Consumer<String> onLink = link -> {
             if (webServer.getStatsPublisher().clientCount() > 0) {
-                webServer.getStatsPublisher().announceLink(link);
+                if (!webServer.getStatsPublisher().announceLink(link)) {
+                    throw new IllegalStateException("No connected page accepted the link");
+                }
             } else if (openBrowser) {
-                openInBrowser("http://localhost:" + webServer.getPort() + "/#/incoming?link="
-                        + java.net.URLEncoder.encode(link, java.nio.charset.StandardCharsets.UTF_8));
+                if (!openInBrowser("http://localhost:" + webServer.getPort() + "/#/incoming?link="
+                        + java.net.URLEncoder.encode(link, java.nio.charset.StandardCharsets.UTF_8))) {
+                    throw new IllegalStateException("Cannot open browser");
+                }
             } else {
-                logger.info("A link was opened but no page is open to show it: %s", link.length() > 60 ? link.substring(0, 60) + "..." : link);
+                throw new IllegalStateException("Open the PeerNexus page first");
             }
         };
         try {
+            if (inbox != null) {
+                configHandoff = com.example.jtorrent.cli.InstanceHandoff.listen(inbox, onLink);
+            }
             handoff = com.example.jtorrent.cli.InstanceHandoff.listen(
                     java.nio.file.Path.of(config.getStateDirectory()), onLink);
         } catch (java.io.IOException e) {
-            logger.warn("Links opened while this runs will start a command-line download instead: %s", e.getMessage());
+            logger.warn("Cannot register link listener: %s", e.getMessage());
         }
-        com.example.jtorrent.platform.MacOpenUri.install(onLink);
+        com.example.jtorrent.platform.MacOpenUri.install(link -> {
+            try {
+                onLink.accept(link);
+            } catch (RuntimeException failure) {
+                logger.warn("Open the PeerNexus window and retry the link");
+            }
+        });
         Thread.ofVirtual().name("register-link-scheme").start(() -> {
             try {
                 com.example.jtorrent.platform.UriSchemeRegistrar.registerThisInstallation();
@@ -176,30 +214,47 @@ public final class HeadlessServer {
         });
     }
 
-    /** Show the page in the default browser with the system's own opener; when that fails the address is in the log. */
-    private static void openInBrowser(String address) {
+    /** The address may contain a private link. Keep it out of diagnostics. */
+    private static boolean openInBrowser(String address) {
         String os = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT);
         String[] command = os.contains("win") ? new String[] {"rundll32", "url.dll,FileProtocolHandler", address}
                 : os.contains("mac") ? new String[] {"open", address} : new String[] {"xdg-open", address};
         try {
             new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
-            logger.info("Opened %s in the browser", address);
+            return true;
         } catch (java.io.IOException | RuntimeException e) {
-            logger.info("Open %s in a browser", address);
+            logger.warn("Cannot open the browser. Open the local PeerNexus page and retry.");
+            return false;
         }
     }
 
-    public void stop() {
+    public synchronized void stop() {
         if (!running) {
             return;
         }
 
         running = false;
+        notifyAll();
+        if (shutdownHook != null) {
+            try {
+                Runtime.getRuntime().removeShutdownHook(shutdownHook);
+            } catch (IllegalStateException shuttingDown) {
+                logger.debug("JVM shutdown already started");
+            }
+            shutdownHook = null;
+        }
         if (idleHeapTimer != null) {
             idleHeapTimer.shutdownNow();
+            com.example.jtorrent.events.EventBus.getInstance().unsubscribe(
+                    com.example.jtorrent.events.TransferStatsEvent.class, idleHeapListener);
+        }
+        if (configHandoff != null) {
+            configHandoff.close();
+            configHandoff = null;
         }
         if (handoff != null) {
             handoff.close();
+            handoff = null;
         }
         webServer.stop();
         services.shutdown();
@@ -246,9 +301,16 @@ public final class HeadlessServer {
     public static void main(String[] args) throws Exception {
         java.nio.file.Path configFile = com.example.jtorrent.cli.LaunchOptions.configFile(java.util.List.of(args));
         ConfigStore store = new ConfigStore(configFile);
-        Config config = store.load();
+        try (ProfileLock settings = ProfileLock.settings(configFile)) {
+            Config config = store.load();
+            com.example.jtorrent.cli.LaunchOptions.apply(config, java.util.List.of(args));
+            try (ProfileLock state = ProfileLock.state(config.getStateDirectory())) {
+                serve(args, store, config);
+            }
+        }
+    }
 
-        com.example.jtorrent.cli.LaunchOptions.apply(config, java.util.List.of(args));
+    private static void serve(String[] args, ConfigStore store, Config config) throws Exception {
 
         java.util.List<String> options = java.util.List.of(args);
         String named = LaunchOptionsValue.of(options, "--ui-dir");
@@ -272,7 +334,12 @@ public final class HeadlessServer {
             System.out.println();
         }
         HeadlessServer server = new HeadlessServer(config, store, ui, bind, credentials.auth());
+        server.inbox = ProfileLock.inbox(store.file());
         server.openBrowser = options.contains("--open") && ui != null;
-        server.start();
+        try {
+            server.start(true);
+        } finally {
+            server.stop();
+        }
     }
 }

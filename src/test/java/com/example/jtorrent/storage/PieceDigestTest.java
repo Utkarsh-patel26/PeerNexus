@@ -1,8 +1,10 @@
 package com.example.jtorrent.storage;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.example.jtorrent.parser.FileEntry;
+import java.io.EOFException;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.List;
@@ -55,11 +57,17 @@ class PieceDigestTest {
     }
 
     @Test
-    void theBytesNotWrittenYetCountAsZeros() throws Exception {
+    void streamingPadsUnwrittenBytesButVerificationRequiresTheFullPayload() throws Exception {
         int pieceLength = 300 * 1024;
         List<FileEntry> files = List.of(file("only.bin", pieceLength));
-        try (DiskManager disk = new DiskManager(tempDir, files, pieceLength, 1, pieceLength, null)) {
-            assertThat(disk.pieceDigest(0, pieceLength)).isEqualTo(sha1(new byte[pieceLength]));
+        byte[] zeros = new byte[pieceLength];
+        try (DiskManager disk = new DiskManager(tempDir, files, pieceLength, 1, pieceLength, new DiskCache(2))) {
+            disk.writeBlock(0, 0, new byte[256 * 1024]);
+            assertThat(disk.readPiece(0, pieceLength)).isEqualTo(zeros);
+            assertThatThrownBy(() -> disk.pieceDigest(0, pieceLength)).isInstanceOf(EOFException.class);
+
+            disk.writeBlock(0, 256 * 1024, new byte[44 * 1024]);
+            assertThat(disk.pieceDigest(0, pieceLength)).isEqualTo(sha1(zeros));
         }
     }
 

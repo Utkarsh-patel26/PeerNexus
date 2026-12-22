@@ -128,9 +128,11 @@ class SessionSettingsTest {
             });
             Thread runner = run(session);
             try {
-                await().atMost(Duration.ofSeconds(60)).until(() -> !created.isEmpty());
-
-                Mockito.verify(created.get(0)).connect(peerAddress, 2345);
+                // The factory publishes the spy before the worker configures and connects it.
+                await().atMost(Duration.ofSeconds(60)).untilAsserted(() -> {
+                    assertThat(created).isNotEmpty();
+                    Mockito.verify(created.get(0)).connect(peerAddress, 2345);
+                });
             } finally {
                 session.stop();
                 runner.join(15_000);

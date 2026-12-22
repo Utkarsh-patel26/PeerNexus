@@ -148,7 +148,8 @@ try {
   check(lowered, `the slow viewer gets a smaller picture (${seen} wide, after ${results.slowLayerAfterSeconds} s)`);
   check(results.fastLayerWidth >= 1000, `the viewer on a good cable keeps the full-size picture (${results.fastLayerWidth} wide)`);
   if (process.env.NETNS_DEBUG) for (let k = 0; k < 12; k++) { const a = await frames(pages[2]); await sleep(3000); console.log(`  [slow] t+${k * 3}s width ${await width(pages[2])} frames/s ${Math.round(((await frames(pages[2])) - a) / 3)} text ${await pages[2].getByTestId('movie-stats').innerText()}`); }
-  check(await moving(pages[2]), 'the slow viewer\'s movie is still playing');
+  // the picture stands still for a moment while the server changes its size, so give it a few looks
+  check(await until(() => moving(pages[2]), 20000), 'the slow viewer\'s movie is still playing');
   // and when the cable is as good as it was, the picture may grow again (the server probes before it does: not a check)
   sh('unshape', 'cy');
   const t1 = Date.now();
@@ -157,7 +158,7 @@ try {
   console.log(`  once the cable is good again the picture ${grown ? `is full-size after ${results.layerGrowsBackAfterSeconds} s` : 'stayed small for 90 s (the server grows it slowly)'}`);
 
   // 2. a pulled cable
-  check(await moving(pages[2]), 'before the cable is pulled, Cy\'s picture is moving');
+  check(await until(() => moving(pages[2]), 20000), 'before the cable is pulled, Cy\'s picture is moving');
   sh('unplug', 'cy');
   console.log(`  Cy's cable pulled for ${OUTAGE_MS / 1000} s`);
   await sleep(OUTAGE_MS);

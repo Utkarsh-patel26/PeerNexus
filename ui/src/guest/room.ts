@@ -43,7 +43,7 @@ export class GuestRoom {
   hostId = '';
   private relay: RelayConnection | null = null;
   private channel: NoiseChannel | null = null;
-  private session: { send(d: Uint8Array): void; close(): void } | null = null;
+  private session: import('./relay').Session | null = null;
   private inbox: Uint8Array = new Uint8Array(0);
   private counter = 0n;
   private last = new Map<string, bigint>();
@@ -205,7 +205,12 @@ export class GuestRoom {
     this.session.send(this.channel.seal(concat(u32(1 + envelope.length), Uint8Array.of(kind), envelope)));
   }
 
-  sendChat(message: string) { this.sendFrame(K_BROADCAST, T.CHAT, utf8.encode(message.slice(0, 500))); }
+  sendChat(message: string) {
+    if (!this.channel || !this.session?.isOpen() || this.done || this.leaving) throw new Error('The room connection is closed.');
+    const bytes = utf8.encode(message);
+    if (bytes.length > 1000) throw new Error('Shorten your message to 1,000 UTF-8 bytes and retry.');
+    this.sendFrame(K_BROADCAST, T.CHAT, bytes);
+  }
   sendReaction(emoji: string) { this.sendFrame(K_BROADCAST, T.REACT, utf8.encode(emoji)); }
   /** A message of a feature, to everyone in the room. */
   sendToAll(type: number, body: Uint8Array) { this.sendFrame(K_BROADCAST, type, body); }

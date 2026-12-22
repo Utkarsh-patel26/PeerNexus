@@ -43,6 +43,8 @@ class PlayerControllerTest {
 
   @Test
   void playNeedsAHashAndAFileNumberThatIsNotNegative() {
+    assertThat(status(() -> controller.play("{\"hash\":\"ab\",\"file\":1.5}"))).isEqualTo(400);
+    assertThat(status(() -> controller.play("{\"hash\":\"ab\",\"file\":4294967296}"))).isEqualTo(400);
     assertThat(status(() -> controller.play("{}"))).isEqualTo(400);
     assertThat(status(() -> controller.play("{\"hash\":\"\"}"))).isEqualTo(400);
     assertThat(status(() -> controller.play("{\"hash\":\"ab\",\"file\":-1}"))).isEqualTo(400);

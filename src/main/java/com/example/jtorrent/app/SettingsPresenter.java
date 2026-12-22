@@ -51,7 +51,8 @@ public final class SettingsPresenter {
         String.valueOf(c.getConnectionTimeoutMs() / 1000), c.isUpnpEnabled(),
         String.valueOf(c.getMaxUploadBytesPerSec() / 1024), String.valueOf(c.getMaxDownloadBytesPerSec() / 1024),
         String.valueOf(c.getUploadSlots()), c.isDhtEnabled(), String.valueOf(c.getDhtPort()),
-        String.join("\n", c.getDhtBootstrapNodes()), c.getDownloadDirectory(), c.getStateDirectory(), c.isAutoStart(),
+        String.join("\n", c.getDhtBootstrapNodes()), c.getDownloadDirectory(), c.getConfiguredStateDirectory(),
+        c.isAutoStart(),
         c.isSeedAfterComplete(), c.getLogLevel(), c.getLogFile() == null ? "" : c.getLogFile(),
         String.valueOf(c.getPieceTimeout() / 1000), String.valueOf(c.getRequestQueueSize()),
         String.valueOf(c.getStreamPort()), c.getEncryption().id(),
@@ -89,8 +90,8 @@ public final class SettingsPresenter {
     }
     updated.setDownloadDirectory(required(errors, "downloadDirectory", "Download directory", form.downloadDirectory(),
         updated.getDownloadDirectory()));
-    updated.setStateDirectory(required(errors, "stateDirectory", "State directory", form.stateDirectory(),
-        updated.getStateDirectory()));
+    updated.setStateDirectoryForNextStart(required(errors, "stateDirectory", "State directory", form.stateDirectory(),
+        updated.getConfiguredStateDirectory()));
     updated.setAutoStart(form.autoStart());
     updated.setCheckForUpdates(form.checkForUpdates());
     updated.setSeedAfterComplete(form.seedAfterComplete());
@@ -143,7 +144,11 @@ public final class SettingsPresenter {
     }
     services.config().copyFrom(updated);
     services.applyRuntimeSettings();
-    return new Result(true, Map.of(), "Settings saved to " + services.store().file().toAbsolutePath());
+    String message = "Settings saved to " + services.store().file().toAbsolutePath();
+    if (!updated.getStateDirectory().equals(updated.getConfiguredStateDirectory())) {
+      message += ". Restart to use the selected profile. Existing state stays in its original directory.";
+    }
+    return new Result(true, Map.of(), message);
   }
 
   private static int number(Map<String, String> errors, String key, String label, String text, int min, int max,
@@ -176,17 +181,7 @@ public final class SettingsPresenter {
       if (node.isEmpty()) {
         continue;
       }
-      int colon = node.lastIndexOf(':');
-      boolean valid = colon > 0 && colon < node.length() - 1;
-      if (valid) {
-        try {
-          int port = Integer.parseInt(node.substring(colon + 1));
-          valid = port >= 1 && port <= 65535;
-        } catch (NumberFormatException e) {
-          valid = false;
-        }
-      }
-      if (!valid) {
+      if (com.example.jtorrent.dht.DhtBootstrap.parse(node) == null) {
         errors.put("bootstrapNodes", "Bootstrap node \"" + node + "\" must look like host:port");
         return null;
       }

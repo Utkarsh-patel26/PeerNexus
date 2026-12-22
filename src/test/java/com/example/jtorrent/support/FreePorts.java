@@ -36,7 +36,7 @@ public final class FreePorts {
         throw new IOException("no port that is free for both TCP and UDP");
     }
 
-    private static int askTheSystem() {
+    static int askTheSystem() {
         try (ServerSocket probe = new ServerSocket(0)) {
             return probe.getLocalPort();
         } catch (IOException e) {
@@ -44,7 +44,7 @@ public final class FreePorts {
         }
     }
 
-    private static boolean freeForBoth(int port) {
+    static boolean freeForBoth(int port) {
         try (ServerSocket tcp = new ServerSocket(port); DatagramSocket udp = new DatagramSocket(port)) {
             return tcp.getLocalPort() == port && udp.getLocalPort() == port;
         } catch (IOException e) {

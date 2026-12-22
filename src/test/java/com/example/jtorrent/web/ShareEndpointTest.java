@@ -90,6 +90,38 @@ class ShareEndpointTest {
     }
 
     @Test
+    void invalidPrivacyFlagsNeverCreatePublicShares() throws Exception {
+        for (String value : new String[] {"\"true\"", "1", "null"}) {
+            String body = json(allowed.resolve("a.txt")) + ",\"private\":" + value + "}";
+            assertThat(call("POST", "/api/shares", body).statusCode()).isEqualTo(400);
+        }
+        assertThat(call("GET", "/api/shares", null).body()).doesNotContain("a.txt");
+    }
+
+    @Test
+    void invalidCopyLimitsLeaveExistingTermsIntact() throws Exception {
+        String body = json(allowed.resolve("a.txt")) + ",\"maxCopies\":3}";
+        String path = "/api/shares/" + data(call("POST", "/api/shares", body)).get("id");
+        for (String value : new String[] {"4294967296", "2147483648", "-1", "0.5", "\"3\"", "true"}) {
+            assertThat(call("PUT", path + "/terms", "{\"maxCopies\":" + value + "}").statusCode()).isEqualTo(400);
+        }
+        assertThat(data(call("GET", path, null))).containsEntry("maxCopies", 3L);
+        assertThat(data(call("PUT", path + "/terms", "{\"maxCopies\":null}"))).containsEntry("maxCopies", 0L);
+    }
+
+    @Test
+    void invalidDeadlinesCannotSilentlyClearExpiry() throws Exception {
+        String date = "2099-01-01T00:00:00Z";
+        String body = json(allowed.resolve("a.txt")) + ",\"expiresAt\":\"" + date + "\"}";
+        String path = "/api/shares/" + data(call("POST", "/api/shares", body)).get("id");
+        for (String value : new String[] {"123", "false", "\" \""}) {
+            assertThat(call("PUT", path + "/terms", "{\"expiresAt\":" + value + "}").statusCode()).isEqualTo(400);
+        }
+        assertThat(data(call("GET", path, null))).containsEntry("expiresAt", date);
+        assertThat(data(call("PUT", path + "/terms", "{\"expiresAt\":null}"))).containsEntry("expiresAt", null);
+    }
+
+    @Test
     void aFileInsideAnAllowedRootIsSharedListedAndGivesALink() throws Exception {
         HttpResponse<String> created = call("POST", "/api/shares", json(allowed.resolve("a.txt")) + "}");
 

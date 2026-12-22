@@ -31,22 +31,25 @@ public final class DhtNode implements AutoCloseable {
   private static final long BOOTSTRAP_GRACE_MILLIS = 500;
 
   // Fallback bootstrap nodes (public DHT routers)
-  private static final List<String> FALLBACK_BOOTSTRAP_NODES = List.of(
-      "router.bittorrent.com:6881",
-      "dht.transmissionbt.com:6881",
-      "router.utorrent.com:6881",
-      "dht.libtorrent.org:25401");
+  private static final List<InetSocketAddress> FALLBACK_BOOTSTRAP_NODES = List.of(
+      InetSocketAddress.createUnresolved("router.bittorrent.com", 6881),
+      InetSocketAddress.createUnresolved("dht.transmissionbt.com", 6881),
+      InetSocketAddress.createUnresolved("router.utorrent.com", 6881),
+      InetSocketAddress.createUnresolved("dht.libtorrent.org", 25401));
 
   private static final Logger LOGGER = Logger.getLogger(DhtNode.class);
 
   private final DhtSettings settings;
+  private final DhtBootstrap configuredBootstrap;
+  private final List<InetSocketAddress> fallbackBootstrap;
+  private final java.nio.file.Path stateFile;
   private final byte[] nodeId;
   private final DatagramSocket socket;
   /** The UDP port shared with uTP, when the node runs on one (then {@link #socket} is null). */
   private final com.example.jtorrent.utp.UdpPort sharedPort;
   private final java.util.function.BiConsumer<byte[], InetSocketAddress> sharedHandler = this::handleMessage;
   private final RoutingTable routingTable;
-  private final Map<String, List<InetSocketAddress>> peerStorage;
+  private final PeerStore peerStorage;
   private final Map<String, PendingRequest> pendingRequests;
   private final ItemStore items;
   private final AtomicInteger transactionCounter;
@@ -77,7 +80,10 @@ public final class DhtNode implements AutoCloseable {
    */
   public DhtNode(DhtSettings settings) throws SocketException {
     this.settings = settings;
-    LoadedState saved = loadState(settings.stateFile());
+    configuredBootstrap = settings.bootstrap();
+    fallbackBootstrap = settings.fallbackBootstrap();
+    stateFile = settings.stateFile();
+    LoadedState saved = loadState(stateFile);
     this.nodeId = saved != null ? saved.id : generateNodeId(settings);
     com.example.jtorrent.utp.UdpPort port = settings.sharedPort();
     if (port != null && port.attachOther(sharedHandler)) {
@@ -87,7 +93,7 @@ public final class DhtNode implements AutoCloseable {
       this.sharedPort = null;
       this.socket = settings.socketOpener().open();
     }
-    this.peerStorage = new ConcurrentHashMap<>();
+    this.peerStorage = new PeerStore(settings.clock());
     this.pendingRequests = new ConcurrentHashMap<>();
     this.items = new ItemStore(settings.clock(), 2000, 2 * 60 * 60 * 1000L);
     this.transactionCounter = new AtomicInteger(settings.random().nextInt());
@@ -143,7 +149,7 @@ public final class DhtNode implements AutoCloseable {
    * Called when the node is closed; written to a temporary file first so a crash cannot corrupt it.
    */
   void saveState() {
-    java.nio.file.Path file = settings.stateFile();
+    java.nio.file.Path file = stateFile;
     if (file == null) {
       return;
     }
@@ -190,11 +196,7 @@ public final class DhtNode implements AutoCloseable {
    * @return the counts
    */
   public Stats stats() {
-    int stored = 0;
-    for (List<InetSocketAddress> peers : peerStorage.values()) {
-      stored += peers.size();
-    }
-    return new Stats(routingTable.all().size(), stored);
+    return new Stats(routingTable.all().size(), peerStorage.count());
   }
 
   /**
@@ -224,6 +226,11 @@ public final class DhtNode implements AutoCloseable {
     return sharedPort != null;
   }
 
+  /** A listener rebind can replace a shared socket without changing its port number. */
+  public boolean usesSharedPort(com.example.jtorrent.utp.UdpPort port) {
+    return sharedPort != null && sharedPort == port;
+  }
+
   private void sendDatagram(byte[] encoded, InetSocketAddress to) throws IOException {
     if (socket != null) {
       socket.send(new DatagramPacket(encoded, encoded.length, to));
@@ -233,35 +240,12 @@ public final class DhtNode implements AutoCloseable {
   }
 
   /**
-   * Get fallback bootstrap nodes.
-   * Used when user-provided bootstrap nodes fail.
+   * Get fallback bootstrap endpoints. Their names are resolved only when a bootstrap attempt needs them.
    *
    * @return list of fallback bootstrap node addresses
    */
   public static List<InetSocketAddress> getFallbackBootstrapNodes() {
-    // the names are looked up together: a slow answer from the resolver for one must not hold up the others
-    List<CompletableFuture<InetSocketAddress>> lookups = new ArrayList<>();
-    for (String nodeStr : FALLBACK_BOOTSTRAP_NODES) {
-      CompletableFuture<InetSocketAddress> lookup = new CompletableFuture<>();
-      Thread.ofVirtual().name("dht-resolve").start(() -> {
-        try {
-          String[] parts = nodeStr.split(":");
-          lookup.complete(parts.length == 2 ? new InetSocketAddress(parts[0], Integer.parseInt(parts[1])) : null);
-        } catch (Exception e) {
-          LOGGER.warn("Failed to parse fallback node: %s", nodeStr);
-          lookup.complete(null);
-        }
-      });
-      lookups.add(lookup);
-    }
-    List<InetSocketAddress> nodes = new ArrayList<>();
-    for (CompletableFuture<InetSocketAddress> lookup : lookups) {
-      InetSocketAddress node = lookup.join();
-      if (node != null) {
-        nodes.add(node);
-      }
-    }
-    return nodes;
+    return FALLBACK_BOOTSTRAP_NODES;
   }
 
   /**
@@ -280,6 +264,16 @@ public final class DhtNode implements AutoCloseable {
     return workingNodes;
   }
 
+  /** Join using the same configuration that selected this node's routing cache. */
+  public boolean bootstrapConfigured() {
+    return bootstrap(configuredBootstrap == null ? List.of() : configuredBootstrap.nodes());
+  }
+
+  /** Whether this node already uses the current configuration. */
+  public boolean usesBootstrapNodes(List<String> entries) {
+    return configuredBootstrap != null && configuredBootstrap.matches(entries);
+  }
+
   /**
    * Bootstrap from known DHT nodes with retry and fallback.
    * Implements Phase 1.2.2: DHT Bootstrap Failure Handling
@@ -290,7 +284,7 @@ public final class DhtNode implements AutoCloseable {
   public boolean bootstrap(List<InetSocketAddress> bootstrapNodes) {
     // (a lookup started before this returns finds its way through the nodes that answered: see awaitFirstContact)
     List<InetSocketAddress> primary = bootstrapNodes != null ? bootstrapNodes : List.of();
-    List<InetSocketAddress> fallback = settings.fallbackBootstrap();
+    List<InetSocketAddress> fallback = fallbackBootstrap;
     if (primary.isEmpty() && fallback.isEmpty()) {
       LOGGER.warn("No bootstrap nodes available");
       return false;
@@ -300,6 +294,9 @@ public final class DhtNode implements AutoCloseable {
     int maxAttempts = backoffDelays.length + 1;
 
     for (int attempt = 0; attempt < maxAttempts; attempt++) {
+      if (!running.get() || Thread.currentThread().isInterrupted()) {
+        return false;
+      }
       if (attempt > 0) {
         LOGGER.info("Bootstrap attempt %d/%d", attempt + 1, maxAttempts);
         try {
@@ -316,7 +313,7 @@ public final class DhtNode implements AutoCloseable {
 
       // The caller's nodes first; the public routers only when none of them answered.
       int answered = pingAll(primary);
-      if (answered == 0) {
+      if (answered == 0 && running.get() && !Thread.currentThread().isInterrupted()) {
         answered = pingAll(fallback);
       }
       if (answered > 0) {
@@ -370,18 +367,33 @@ public final class DhtNode implements AutoCloseable {
     CompletableFuture<Void> allAnswered = new CompletableFuture<>();
     for (InetSocketAddress node : nodes) {
       Thread.ofVirtual().name("dht-bootstrap-ping").start(() -> {
-        if (ping(node)) {
-          answered.incrementAndGet();
-          LOGGER.info("Successfully contacted bootstrap node: %s", node);
-          done.complete(null);
-        }
-        if (left.decrementAndGet() == 0) {
-          done.complete(null);
-          allAnswered.complete(null);
+        try {
+          if (!running.get()) {
+            return;
+          }
+          InetSocketAddress address = node.isUnresolved()
+              ? new InetSocketAddress(node.getHostString(), node.getPort()) : node;
+          if (!address.isUnresolved() && running.get() && ping(address)) {
+            answered.incrementAndGet();
+            LOGGER.info("Successfully contacted bootstrap node: %s", address);
+            done.complete(null);
+          }
+        } finally {
+          if (left.decrementAndGet() == 0) {
+            done.complete(null);
+            allAnswered.complete(null);
+          }
         }
       });
     }
-    done.join();
+    try {
+      done.get();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return 0;
+    } catch (java.util.concurrent.ExecutionException e) {
+      return 0;
+    }
     if (answered.get() > 0 && left.get() > 0) {
       // the routers that are alive answer within a few hundred milliseconds: the lookup that follows starts with all of
       // them in the table instead of the one that was quickest (a table of one gave lookups that found next to nothing)
@@ -417,13 +429,17 @@ public final class DhtNode implements AutoCloseable {
   public List<InetSocketAddress> getPeers(byte[] infoHash,
       java.util.function.Consumer<java.util.Collection<InetSocketAddress>> onPeers) {
     java.util.Set<InetSocketAddress> peers = new java.util.LinkedHashSet<>();
-    List<InetSocketAddress> local = peerStorage.get(bytesToHex(infoHash));
-    if (local != null) {
+    List<InetSocketAddress> local = peerStorage.peers(infoHash);
+    if (!local.isEmpty()) {
       peers.addAll(local);
-      onPeers.accept(List.copyOf(local));
+      onPeers.accept(local);
     }
-    peers.addAll(IterativeLookup.run(nodeId, infoHash, true, routingTable.closest(infoHash, K), this::query, onPeers)
-        .peers());
+    IterativeLookup.run(nodeId, infoHash, true, routingTable.closest(infoHash, K), this::query, found -> {
+      List<InetSocketAddress> fresh = found.stream().filter(peers::add).toList();
+      if (!fresh.isEmpty()) {
+        onPeers.accept(fresh);
+      }
+    });
     return new ArrayList<>(peers);
   }
 
@@ -437,6 +453,9 @@ public final class DhtNode implements AutoCloseable {
   public void announcePeer(byte[] infoHash, int port) {
     IterativeLookup.Result result = lookup(infoHash, true);
     for (Contact node : result.closest()) {
+      if (Thread.currentThread().isInterrupted()) {
+        return;
+      }
       byte[] token = result.tokens().get(node.address);
       if (token == null) {
         continue;
@@ -447,6 +466,9 @@ public final class DhtNode implements AutoCloseable {
         args.put("port", (long) port);
         args.put("token", token);
         query(node.address, "announce_peer", args).get();
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        return;
       } catch (Exception e) {
         LOGGER.debug("announce_peer to %s failed: %s", node.address, e.getMessage());
       }
@@ -568,8 +590,13 @@ public final class DhtNode implements AutoCloseable {
     String key = new String(txn, java.nio.charset.StandardCharsets.ISO_8859_1);
     CompletableFuture<Map<String, Object>> future = new CompletableFuture<>();
     future.orTimeout(settings.requestTimeoutMillis(), TimeUnit.MILLISECONDS);
-    pendingRequests.put(key, new PendingRequest(address, future));
-    future.whenComplete((r, t) -> pendingRequests.remove(key));
+    PendingRequest pending = new PendingRequest(address, future);
+    pendingRequests.put(key, pending);
+    future.whenComplete((r, t) -> pendingRequests.remove(key, pending));
+    if (!running.get()) {
+      future.completeExceptionally(new IOException("DHT node closed"));
+      return future;
+    }
 
     Map<String, Object> arguments = new HashMap<>(args);
     arguments.put("id", nodeId);
@@ -640,8 +667,7 @@ public final class DhtNode implements AutoCloseable {
    * @return number of stored peers
    */
   int storedPeerCount(byte[] infoHash) {
-    List<InetSocketAddress> stored = peerStorage.get(bytesToHex(infoHash));
-    return stored == null ? 0 : stored.size();
+    return peerStorage.peers(infoHash).size();
   }
 
   private byte[] nextTransactionId() {
@@ -832,8 +858,10 @@ public final class DhtNode implements AutoCloseable {
       Map<String, Object> dict, InetSocketAddress sender, byte[] txnId) {
     try {
       Map<String, Object> args = (Map<String, Object>) dict.get("a");
-      byte[] infoHash = (byte[]) args.get("info_hash");
-      String infoHashKey = bytesToHex(infoHash);
+      if (!(args.get("info_hash") instanceof byte[] infoHash) || infoHash.length != 20) {
+        sendError(sender, txnId, 203, "Protocol Error: invalid info hash");
+        return;
+      }
 
       Map<String, Object> response = new HashMap<>();
       response.put("y", "r");
@@ -843,12 +871,18 @@ public final class DhtNode implements AutoCloseable {
       r.put("token", tokenFor(sender.getAddress()));
 
       // Return peers if we have them
-      List<InetSocketAddress> peers = peerStorage.get(infoHashKey);
-      if (peers != null && !peers.isEmpty()) {
-        List<byte[]> values = new ArrayList<>();
-        for (InetSocketAddress peer : peers) {
-          values.add(encodePeerAddress(peer));
+      int addressLength = sender.getAddress().getAddress().length;
+      List<byte[]> values = new ArrayList<>();
+      for (InetSocketAddress peer : peerStorage.peers(infoHash)) {
+        byte[] address = peer.getAddress().getAddress();
+        if (address.length == addressLength) {
+          byte[] compact = java.util.Arrays.copyOf(address, addressLength + 2);
+          compact[addressLength] = (byte) (peer.getPort() >>> 8);
+          compact[addressLength + 1] = (byte) peer.getPort();
+          values.add(compact);
         }
+      }
+      if (!values.isEmpty()) {
         r.put("values", values);
       } else {
         // No peers known: hand back the K closest nodes so the requester can keep walking
@@ -985,23 +1019,24 @@ public final class DhtNode implements AutoCloseable {
       Map<String, Object> dict, InetSocketAddress sender, byte[] txnId) {
     try {
       Map<String, Object> args = (Map<String, Object>) dict.get("a");
-      byte[] infoHash = (byte[]) args.get("info_hash");
+      if (!(args.get("info_hash") instanceof byte[] infoHash) || infoHash.length != 20) {
+        sendError(sender, txnId, 203, "Protocol Error: invalid info hash");
+        return;
+      }
       Object token = args.get("token");
-      if (infoHash == null || !(token instanceof byte[]) || !validToken(sender.getAddress(), (byte[]) token)) {
+      if (!(token instanceof byte[] bytes) || !validToken(sender.getAddress(), bytes)) {
         sendError(sender, txnId, 203, "Bad Token");
         return;
       }
 
-      long port = args.get("port") instanceof Long p ? p : sender.getPort();
-      if (args.get("implied_port") instanceof Long implied && implied != 0) {
-        port = sender.getPort();
+      boolean implied = args.get("implied_port") instanceof Long flag && flag != 0;
+      long port = implied ? sender.getPort() : args.get("port") instanceof Long p ? p : 0;
+      if (port < 1 || port > 65535) {
+        sendError(sender, txnId, 203, "Protocol Error: invalid port");
+        return;
       }
       InetSocketAddress peerAddress = new InetSocketAddress(sender.getAddress(), (int) port);
-      List<InetSocketAddress> stored = peerStorage.computeIfAbsent(bytesToHex(infoHash),
-          k -> new java.util.concurrent.CopyOnWriteArrayList<>());
-      if (!stored.contains(peerAddress)) {
-        stored.add(peerAddress);
-      }
+      peerStorage.announce(infoHash, peerAddress);
 
       Map<String, Object> response = new HashMap<>();
       response.put("y", "r");
@@ -1026,7 +1061,7 @@ public final class DhtNode implements AutoCloseable {
     sendDatagram(encoded, to);
   }
 
-  /** Token for a requester: SHA-1 of its IP bytes followed by the current secret. */
+  /** Token scoped to the requester's IP and current rotating secret. */
   private synchronized byte[] tokenFor(java.net.InetAddress address) {
     rotateSecretsIfDue();
     return hashToken(address, secretCurrent);
@@ -1071,54 +1106,6 @@ public final class DhtNode implements AutoCloseable {
     } catch (java.security.GeneralSecurityException e) {
       throw new IllegalStateException(e);
     }
-  }
-
-  /**
-   * Encode peer address as 6-byte compact format.
-   */
-  private static byte[] encodePeerAddress(InetSocketAddress address) {
-    byte[] result = new byte[6];
-    byte[] ip = address.getAddress().getAddress();
-    System.arraycopy(ip, 0, result, 0, 4);
-    int port = address.getPort();
-    result[4] = (byte) (port >> 8);
-    result[5] = (byte) port;
-    return result;
-  }
-
-  /**
-   * Decode list of compact peer addresses.
-   */
-  private static List<InetSocketAddress> decodePeerList(List<Object> list) {
-    List<InetSocketAddress> peers = new ArrayList<>();
-    for (Object element : list) {
-      if (element instanceof byte[]) {
-        byte[] compact = (byte[]) element;
-        if (compact.length == 6) {
-          try {
-            byte[] ip = new byte[4];
-            System.arraycopy(compact, 0, ip, 0, 4);
-            int port = ((compact[4] & 0xFF) << 8) | (compact[5] & 0xFF);
-            peers.add(new InetSocketAddress(
-                java.net.InetAddress.getByAddress(ip), port));
-          } catch (Exception e) {
-            // Skip invalid peer
-          }
-        }
-      }
-    }
-    return peers;
-  }
-
-  /**
-   * Convert bytes to hex string.
-   */
-  private static String bytesToHex(byte[] bytes) {
-    StringBuilder sb = new StringBuilder(bytes.length * 2);
-    for (byte b : bytes) {
-      sb.append(String.format("%02x", b & 0xFF));
-    }
-    return sb.toString();
   }
 
   @Override

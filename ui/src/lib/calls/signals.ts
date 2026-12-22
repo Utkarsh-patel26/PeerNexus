@@ -2,7 +2,7 @@
 export type SignalMessage =
   /** `reply`: an answer to someone's hello, which is not answered again */
   | { k: 'hello'; name: string; muted: boolean; cameraOff: boolean; reply?: boolean; server?: boolean }
-  | { k: 'desc'; description: RTCSessionDescriptionInit }
+  | { k: 'desc'; description: RTCSessionDescriptionInit; movieStream?: string }
   | { k: 'cand'; candidates: RTCIceCandidateInit[] }
   | { k: 'state'; muted: boolean; cameraOff: boolean }
   /** The host starts (on) or stops sharing a movie: it then goes through the call server, to everyone */
@@ -24,7 +24,8 @@ export function decodeSignal(text: string): SignalMessage | null {
     case 'desc': {
       const d = m.description as { type?: unknown; sdp?: unknown } | undefined;
       return d && (d.type === 'offer' || d.type === 'answer' || d.type === 'pranswer' || d.type === 'rollback') && (typeof d.sdp === 'string' || d.sdp === undefined)
-        ? { k: 'desc', description: d as RTCSessionDescriptionInit } : null;
+        ? { k: 'desc', description: d as RTCSessionDescriptionInit,
+            ...(typeof m.movieStream === 'string' && m.movieStream.length <= 128 ? { movieStream: m.movieStream } : {}) } : null;
     }
     case 'cand': return Array.isArray(m.candidates) ? { k: 'cand', candidates: m.candidates.filter((c): c is RTCIceCandidateInit => typeof c === 'object' && c !== null) } : null;
     case 'state': return { k: 'state', muted: m.muted === true, cameraOff: m.cameraOff === true };

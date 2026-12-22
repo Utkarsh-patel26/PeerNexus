@@ -27,6 +27,43 @@ class TrackerAnnouncerTest {
     private volatile TrackerAnnouncer.Totals totals = new TrackerAnnouncer.Totals(0, 0, 49_152);
     private TrackerAnnouncer announcer;
 
+    @Test
+    void diagnosticsDoNotIncludeCredentialsPathsOrExceptionContents(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)
+            throws Exception {
+        String url = "https://user:fixture-only@tracker.test:443/fixture-only/announce?key=fixture-only";
+        assertThat(TrackerAnnouncer.diagnosticOrigin(url)).isEqualTo("https://tracker.test:443");
+        assertThat(TrackerAnnouncer.diagnosticOrigin("invalid fixture-only")).isEqualTo("invalid tracker");
+        assertThat(TrackerAnnouncer.diagnosticOrigin("udp://[::1]:6868/fixture-only")).isEqualTo("udp://[::1]:6868");
+        var path = dir.resolve("tracker.log");
+        var previous = com.example.jtorrent.logging.Logger.getLogFile();
+        var level = com.example.jtorrent.logging.Logger.getGlobalLevel();
+        var seen = new ArrayList<String>();
+        var actual = new TrackerAnnouncer(new byte[20], new byte[20], () -> 6881, () -> totals,
+                now::get, (target, request) -> {
+                    seen.add(target);
+                    if (request.event() == AnnounceRequest.Event.STARTED) {
+                        return new AnnounceResponse(1800, 0, 0, List.of());
+                    }
+                    throw new IOException("Failed to connect to " + target);
+                });
+        try {
+            com.example.jtorrent.logging.Logger.setGlobalLevel("INFO");
+            com.example.jtorrent.logging.Logger.setLogFile(path);
+            actual.announce(url, false, false);
+            actual.announceCompleted(List.of(url));
+            actual.announceStopped(List.of(url));
+            trackerFailure = true;
+            announcer.announce(url, false, false);
+        } finally {
+            com.example.jtorrent.logging.Logger.setLogFile(previous);
+            com.example.jtorrent.logging.Logger.setGlobalLevel(level);
+        }
+        assertThat(seen).containsExactly(url, url, url);
+        assertThat(java.nio.file.Files.readString(path))
+                .contains("tracker.test:443", "Completed announce", "Stopped announce", "rejected announce")
+                .doesNotContain("fixture-only", "user:", "?key=");
+    }
+
     @BeforeEach
     void setUp() {
         TrackerAnnouncer.Transport transport = (url, request) -> {
@@ -44,12 +81,64 @@ class TrackerAnnouncerTest {
                 now::get, transport);
     }
 
+    @Test
+    void aSlowTrackerCannotHoldPauseOrPreventOtherStopEvents() throws Exception {
+        var stopped = new AtomicBoolean();
+        var slow = new java.util.concurrent.CountDownLatch(1);
+        var delayed = new TrackerAnnouncer(new byte[20], new byte[20], () -> 6881, () -> totals,
+                now::get, (url, request) -> {
+                    if (request.event() == AnnounceRequest.Event.STOPPED) {
+                        if (url.equals(TRACKER)) {
+                            slow.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                        } else {
+                            stopped.set(true);
+                        }
+                    }
+                    return new AnnounceResponse(1800, 0, 0, 0, List.of());
+                });
+        delayed.announce(TRACKER, false, false);
+        delayed.announce(OTHER_TRACKER, false, false);
+        long before = System.nanoTime();
+        try {
+            TorrentSession.announceStopped(delayed, List.of(TRACKER, OTHER_TRACKER));
+            assertThat(stopped).isTrue();
+            assertThat(System.nanoTime() - before).isLessThan(java.util.concurrent.TimeUnit.SECONDS.toNanos(2));
+        } finally {
+            slow.countDown();
+        }
+    }
+
     private static long sec(long seconds) {
         return seconds * 1000;
     }
 
     private List<AnnounceRequest.Event> events() {
         return sent.stream().map(AnnounceRequest::event).toList();
+    }
+
+    @Test
+    void theStatusViewDoesNotWaitForANetworkReply() throws Exception {
+        var started = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var delayed = new TrackerAnnouncer(new byte[20], new byte[20], () -> 6881, () -> totals,
+                now::get, (url, request) -> {
+                    started.countDown();
+                    release.await();
+                    return new AnnounceResponse(1800, 0, 0, 1, List.of());
+                });
+        try (var pool = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            var task = pool.submit(() -> delayed.announce(TRACKER, false, false));
+            try {
+                assertThat(started.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                var read = pool.submit(() -> delayed.statuses(List.of(TRACKER)));
+                assertThat(read.get(2, java.util.concurrent.TimeUnit.SECONDS).getFirst().state())
+                        .isEqualTo(TrackerStatus.State.NOT_CONTACTED);
+            } finally {
+                release.countDown();
+            }
+            assertThat(task.get().announced()).isTrue();
+            assertThat(delayed.statuses(List.of(TRACKER)).getFirst().state()).isEqualTo(TrackerStatus.State.OK);
+        }
     }
 
     @Test
@@ -121,14 +210,28 @@ class TrackerAnnouncerTest {
 
     @Test
     void neverReAnnouncesFasterThanTheFloorEvenWithoutMinInterval() throws Exception {
+        interval = 5;
         minInterval = 0;
         announcer.announce(TRACKER, false, false);
 
         now.addAndGet(sec(5));
 
         assertThat(announcer.announce(TRACKER, true, false).announced()).isFalse();
+        assertThat(announcer.announce(TRACKER, false, false).announced()).isFalse();
         now.addAndGet(sec(TrackerAnnouncer.MIN_RETRY_SECONDS));
         assertThat(announcer.announce(TRACKER, true, false).announced()).isTrue();
+    }
+
+    @Test
+    void theMinimumAlsoAppliesToRegularAnnounces() throws Exception {
+        interval = 60;
+        minInterval = 120;
+        announcer.announce(TRACKER, false, false);
+
+        now.addAndGet(sec(60));
+        assertThat(announcer.announce(TRACKER, false, false).announced()).isFalse();
+        now.addAndGet(sec(60));
+        assertThat(announcer.announce(TRACKER, false, false).announced()).isTrue();
     }
 
     @Test

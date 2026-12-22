@@ -40,7 +40,9 @@ public class SettingsController {
     }
 
     public String getLimits() {
-        return JsonResponse.success(limits());
+        synchronized (store) {
+            return JsonResponse.success(limits());
+        }
     }
 
     /**
@@ -49,7 +51,13 @@ public class SettingsController {
      * @param body JSON object with {@code maxUploadKBps} and/or {@code maxDownloadKBps} (0 = unlimited)
      * @return JSON response with the limits now in force, or the reason the request was refused
      */
-    public synchronized String putLimits(String body) {
+    public String putLimits(String body) {
+        synchronized (store) {
+            return updateLimits(body);
+        }
+    }
+
+    private String updateLimits(String body) {
         Map<String, Object> request;
         try {
             request = JsonResponse.parse(body);
@@ -76,12 +84,15 @@ public class SettingsController {
                 download = kb * 1024;
             }
         }
-        manager.setSpeedLimits(upload, download);
+        Config updated = config.copy();
+        updated.setMaxUploadBytesPerSec(upload);
+        updated.setMaxDownloadBytesPerSec(download);
         try {
-            store.save(config);
+            store.save(updated);
         } catch (IOException e) {
-            return JsonResponse.error("Limits applied but could not be saved: " + e.getMessage());
+            return JsonResponse.error("Could not save limits: " + e.getMessage());
         }
+        manager.setSpeedLimits(upload, download);
         return JsonResponse.success(limits());
     }
 
@@ -94,7 +105,9 @@ public class SettingsController {
     }
 
     public String getQueue() {
-        return JsonResponse.success(queueSettings());
+        synchronized (store) {
+            return JsonResponse.success(queueSettings());
+        }
     }
 
     /**
@@ -103,7 +116,13 @@ public class SettingsController {
      * @param body JSON object with any of {@code maxActiveDownloads}, {@code maxActiveSeeds}, {@code maxActiveTorrents}
      * @return JSON response with the limits now in force, or the reason the request was refused
      */
-    public synchronized String putQueue(String body) {
+    public String putQueue(String body) {
+        synchronized (store) {
+            return updateQueue(body);
+        }
+    }
+
+    private String updateQueue(String body) {
         Map<String, Object> request;
         try {
             request = JsonResponse.parse(body);
@@ -121,20 +140,24 @@ public class SettingsController {
                 return JsonResponse.error("\"" + entry.getKey() + "\" must be a whole number from 0 to 1000");
             }
         }
+        Config updated = config.copy();
         for (Map.Entry<String, Object> entry : request.entrySet()) {
             int value = ((Long) entry.getValue()).intValue();
             switch (entry.getKey()) {
-                case "maxActiveDownloads" -> config.setMaxActiveDownloads(value);
-                case "maxActiveSeeds" -> config.setMaxActiveSeeds(value);
-                default -> config.setMaxActiveTorrents(value);
+                case "maxActiveDownloads" -> updated.setMaxActiveDownloads(value);
+                case "maxActiveSeeds" -> updated.setMaxActiveSeeds(value);
+                default -> updated.setMaxActiveTorrents(value);
             }
         }
-        manager.applyQueueLimits();
         try {
-            store.save(config);
+            store.save(updated);
         } catch (IOException e) {
-            return JsonResponse.error("Limits applied but could not be saved: " + e.getMessage());
+            return JsonResponse.error("Could not save queue limits: " + e.getMessage());
         }
+        config.setMaxActiveDownloads(updated.getMaxActiveDownloads());
+        config.setMaxActiveSeeds(updated.getMaxActiveSeeds());
+        config.setMaxActiveTorrents(updated.getMaxActiveTorrents());
+        manager.applyQueueLimits();
         return JsonResponse.success(queueSettings());
     }
 }

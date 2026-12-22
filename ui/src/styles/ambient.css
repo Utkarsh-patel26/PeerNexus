@@ -1,6 +1,6 @@
 /* Ambient art: tiles drawn once (tiles.ts) and moved with transform only, in steps of about 24 a second.
    The browser keeps each layer on the GPU and repaints nothing. Paused whenever [data-motion='off']: slider at 0, reduced motion,
-   hidden or unfocused window, or no input for a minute. */
+   hidden or unfocused window, or no recent input. */
 .fx-layer { position: absolute; background-repeat: repeat; pointer-events: none; will-change: transform; contain: strict; }
 
 /* Moved by ambient.ts, one timer at 2 updates a second, only while [data-motion='on'] (slider above 0, no reduced-motion request,

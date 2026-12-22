@@ -29,7 +29,7 @@ public final class FilePieceMap {
     long offset = 0;
     for (int f = 0; f < files.size(); f++) {
       long length = files.get(f).length();
-      if (length > 0) {
+      if (length > 0 && !files.get(f).isPadding()) {
         int first = (int) (offset / pieceLength);
         int last = (int) ((offset + length - 1) / pieceLength);
         for (int piece = first; piece <= last && piece < levels.length; piece++) {

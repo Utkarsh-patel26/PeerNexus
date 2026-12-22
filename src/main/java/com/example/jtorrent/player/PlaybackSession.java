@@ -40,7 +40,9 @@ public final class PlaybackSession implements AutoCloseable {
   }
 
   private final StreamingSession stream;
+  private Runnable unsubscribe = () -> { };
   private final PlayerBackend backend;
+  private final Object seekLock = new Object();
   private final String url;
   private final String fileName;
   private final List<SubtitleSource> subtitles;
@@ -72,7 +74,20 @@ public final class PlaybackSession implements AutoCloseable {
    */
   public PlaybackPlanner.Plan start() throws Exception {
     plan = stream == null ? new PlaybackPlanner.Plan(false, false, -1, 0) : PlaybackPlanner.prepare(stream, fileName);
+    if (stream != null) {
+      stream.playback(backend.durationMillis());
+    }
+    if (stream != null) {
+      unsubscribe = backend.subscribe(event -> {
+        if (event instanceof PlayerEvent.DurationChanged duration && duration.durationMillis() > 0) {
+          stream.playback(duration.durationMillis());
+        }
+      });
+    }
     backend.load(url, 0);
+    if (stream != null) {
+      stream.playback(backend.durationMillis());
+    }
     for (SubtitleSource subtitle : subtitles) {
       try {
         backend.offerSubtitle(subtitle.url(), subtitle.title());
@@ -126,8 +141,10 @@ public final class PlaybackSession implements AutoCloseable {
    * @throws PlayerException if the player does not answer
    */
   public void seek(long positionMillis) throws PlayerException {
-    prioritizeAt(positionMillis);
-    backend.seek(positionMillis);
+    synchronized (seekLock) { // two seeks at once must not leave the download at one place and the player at the other
+      prioritizeAt(positionMillis);
+      backend.seek(positionMillis);
+    }
   }
 
   /**
@@ -137,12 +154,15 @@ public final class PlaybackSession implements AutoCloseable {
    * @throws PlayerException if the player does not answer or the data does not arrive
    */
   public void seekAndPlay(long positionMillis) throws PlayerException {
-    prioritizeAt(positionMillis);
-    backend.seekAndPlay(positionMillis);
+    synchronized (seekLock) {
+      prioritizeAt(positionMillis);
+    }
+    backend.seekAndPlay(positionMillis); // may wait for the data; a newer seek must not wait for it
   }
 
   private void prioritizeAt(long positionMillis) {
     if (stream != null) {
+      stream.playback(backend.durationMillis());
       stream.prioritize(byteAt(positionMillis), SEEK_WINDOW_BYTES);
     }
   }
@@ -162,6 +182,17 @@ public final class PlaybackSession implements AutoCloseable {
     return Math.min(size - 1, (long) ((double) positionMillis / duration * size));
   }
 
+  /** Why the data at the playhead cannot come now: {@code peers} (nobody is connected), {@code pieces} (no one has it). */
+  String waitingFor() {
+    StreamProgress progress = stream == null ? null : stream.progress();
+    return progress == null ? null : progress.waitingFor(stream.bufferOffset(), NEEDED_PIECES);
+  }
+
+  long bufferSeconds(long rate) {
+    StreamProgress progress = stream == null ? null : stream.progress();
+    return progress == null ? 0 : progress.bufferSeconds(stream.bufferOffset(), NEEDED_PIECES, rate);
+  }
+
   /**
    * Where playback is now.
    *
@@ -170,7 +201,8 @@ public final class PlaybackSession implements AutoCloseable {
   public Status status() {
     long position = backend.positionMillis();
     StreamProgress progress = stream == null ? null : stream.progress();
-    int percent = progress == null ? 100 : progress.percentReady(byteAt(position), NEEDED_PIECES);
+    long offset = stream != null && backend.isBuffering() ? stream.bufferOffset() : -1;
+    int percent = progress == null ? 100 : progress.percentReady(offset >= 0 ? offset : byteAt(position), NEEDED_PIECES);
     List<double[]> downloaded = progress == null ? List.of() : progress.downloadedFractions();
     boolean waiting = backend.isBuffering(); // the player says when it is stalled; the percentage is ours
     return new Status(backend.state(), position, backend.durationMillis(), waiting, percent, downloaded);
@@ -178,6 +210,10 @@ public final class PlaybackSession implements AutoCloseable {
 
   @Override
   public void close() {
+    unsubscribe.run();
+    if (stream != null) {
+      stream.endPlayback();
+    }
     backend.close();
   }
 }

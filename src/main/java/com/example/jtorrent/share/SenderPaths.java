@@ -3,7 +3,9 @@ package com.example.jtorrent.share;
 import com.example.jtorrent.holepunch.PunchService;
 import com.example.jtorrent.holepunch.RelayTags;
 import com.example.jtorrent.net.RelaySocket;
+import com.example.jtorrent.relay.RelayClient;
 import com.example.jtorrent.relay.RelayEndpoint;
+import com.example.jtorrent.relay.RelaySession;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.Socket;
@@ -13,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 /**
@@ -33,10 +36,16 @@ public final class SenderPaths {
      * @throws IOException if no relay connects the two
      */
     SenderLocator.Found open(byte[] tag) throws IOException;
+
+    /** Open a second logical session on the transfer connection, retaining its existing relay registration. */
+    default RelaySession coordinate(RelayClient client, byte[] sender, byte[] tag, Duration timeout) throws IOException {
+      return client.open(sender, tag, timeout);
+    }
   }
 
   private final byte[] senderNodeId;
   private final Dialer dialer;
+  private final AtomicReference<RelayClient> transfer = new AtomicReference<>();
   private final Supplier<PunchService> punch;
   private final Duration punchTime;
   private final RetryBackoff backoff;
@@ -94,7 +103,12 @@ public final class SenderPaths {
   public RelaySocket.Opener opener() {
     return (remote, timeoutMillis) -> {
       SenderLocator.Found found = dialer.open(RelayTags.transfer(random));
-      return new RelaySocket.Opened(found.session(), senderNodeId, found.client()::close);
+      RelayClient client = found.client();
+      transfer.set(client);
+      return new RelaySocket.Opened(found.session(), senderNodeId, () -> {
+        transfer.compareAndSet(client, null);
+        client.close();
+      });
     };
   }
 
@@ -128,26 +142,33 @@ public final class SenderPaths {
     if (service == null) {
       return Optional.empty();
     }
-    SenderLocator.Found found;
+    // The coordination goes over the connection the transfer has at that relay.
+    RelayClient client = transfer.get();
+    if (client == null) {
+      return Optional.empty();
+    }
+    RelaySession coordination;
     try {
-      found = dialer.open(RelayTags.punch(random));
+      coordination = dialer.coordinate(client, senderNodeId, RelayTags.punch(random), punchTime);
     } catch (IOException e) {
       return Optional.empty();
     }
     try {
-      Optional<Socket> socket = service.initiate(PunchService.channel(found.session()), punchTime);
+      Optional<Socket> socket = service.initiate(PunchService.channel(coordination), punchTime);
       if (socket.isEmpty() || !(socket.get().getRemoteSocketAddress() instanceof InetSocketAddress remote)) {
         socket.ifPresent(SenderPaths::closeQuietly);
         return Optional.empty();
       }
       senderAddresses.add(remote);
-      punched.put(remote, socket.get());
+      Socket previous = punched.put(remote, socket.get());
+      if (previous != null) {
+        closeQuietly(previous);
+      }
       return Optional.of(remote);
     } catch (IOException e) {
       return Optional.empty();
     } finally {
-      found.session().close();
-      found.client().close();
+      coordination.close();
     }
   }
 

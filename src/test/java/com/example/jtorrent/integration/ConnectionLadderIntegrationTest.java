@@ -140,17 +140,25 @@ class ConnectionLadderIntegrationTest {
         CountDownLatch gate = new CountDownLatch(1);
         NodeIdentity me = new IdentityStore(Path.of(receiverConfig.getStateDirectory())).loadOrCreate();
         List<RelayEndpoint> relays = ShareReceiver.relaysOf(link);
-        SenderLocator locator = new SenderLocator(null, me, Duration.ofSeconds(15));
-        receiver.sessions().setSenderPathsFactory(l -> new SenderPaths(l.nodeId(), tag -> {
-            if (RelayTags.isPunch(tag)) {
+        SenderLocator locator = new SenderLocator(null, Duration.ofSeconds(15));
+        receiver.sessions().setSenderPathsFactory(l -> new SenderPaths(l.nodeId(), new SenderPaths.Dialer() {
+            @Override
+            public SenderLocator.Found open(byte[] tag) throws java.io.IOException {
+                return locator.open(l.nodeId(), relays, tag);
+            }
+
+            @Override
+            public com.example.jtorrent.relay.RelaySession coordinate(com.example.jtorrent.relay.RelayClient client,
+                    byte[] sender, byte[] tag, Duration timeout) throws java.io.IOException {
+                assertThat(RelayTags.isPunch(tag)).isTrue();
                 try {
                     gate.await();
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     throw new java.io.IOException("interrupted");
                 }
+                return SenderPaths.Dialer.super.coordinate(client, sender, tag, timeout);
             }
-            return locator.open(l.nodeId(), relays, tag);
         }, () -> {
             receiver.sessions().startListening();
             return PunchServices.create("auto", receiver.sessions()::udpPort, receiverConfig::getPort, relays,
@@ -200,6 +208,9 @@ class ConnectionLadderIntegrationTest {
         assertThat(beforeSwitch).as("and was not finished").isLessThan(SIZE);
         assertReceivedIntact(session);
         assertThat(paths.get(0)).isEqualTo(PathKind.RELAY);
+        assertThat(paths.subList(paths.indexOf(PathKind.PUNCHED), paths.size()))
+                .as("ordinary rediscovery must not reopen the relay during a healthy direct transfer")
+                .doesNotContain(PathKind.RELAY);
         assertThat(pieces).as("every piece written exactly once").doesNotHaveDuplicates()
                 .hasSize(session.getTorrentFile().pieceCount());
     }

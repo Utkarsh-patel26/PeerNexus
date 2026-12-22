@@ -33,6 +33,7 @@ public final class DhtSettings {
     private long[] bootstrapBackoffMillis = DEFAULT_BOOTSTRAP_BACKOFF_MILLIS.clone();
     private PeriodicRunner timer = PeriodicRunner.system();
     private java.nio.file.Path stateFile;
+    private DhtBootstrap bootstrap;
     private com.example.jtorrent.utp.UdpPort sharedPort;
 
     private DhtSettings(SocketOpener socketOpener) {
@@ -87,7 +88,17 @@ public final class DhtSettings {
     }
 
     java.nio.file.Path stateFile() {
-        return stateFile;
+        return bootstrap == null ? stateFile : bootstrap.stateFile(stateFile);
+    }
+
+    /** Capture the destinations once, before the node opens its socket and loads its cache. */
+    public DhtSettings bootstrapNodes(List<String> entries) {
+        bootstrap = new DhtBootstrap(entries);
+        return this;
+    }
+
+    DhtBootstrap bootstrap() {
+        return bootstrap;
     }
 
     public DhtSettings clock(LongSupplier clock) {
@@ -147,7 +158,7 @@ public final class DhtSettings {
     }
 
     List<InetSocketAddress> fallbackBootstrap() {
-        return fallbackBootstrap;
+        return bootstrap != null && bootstrap.custom() ? List.of() : fallbackBootstrap;
     }
 
     long[] bootstrapBackoffMillis() {

@@ -1,15 +1,23 @@
 package com.example.jtorrent.dht;
 
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.UnknownHostException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.NavigableMap;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.function.Consumer;
 
 /**
  * Iterative Kademlia lookup (get_peers or find_node) with ALPHA queries in flight at once.
@@ -24,6 +32,8 @@ final class IterativeLookup {
     static final int K = RoutingTable.K;
     static final int ALPHA = 6;
     private static final int MAX_QUERIES = 2000;
+    private static final int MAX_CANDIDATES = 4096;
+    private static final int MAX_PEERS = 4096;
 
     /** Sends one KRPC query. */
     @FunctionalInterface
@@ -73,83 +83,103 @@ final class IterativeLookup {
      * @param onPeers receives the peers newly found by each answer, while the lookup is still going
      */
     static Result run(byte[] ownId, byte[] target, boolean forPeers, List<Contact> seeds,
-            Querier querier, java.util.function.Consumer<java.util.Collection<InetSocketAddress>> onPeers) {
-        Map<String, Candidate> candidates = new LinkedHashMap<>();
+            Querier querier, Consumer<Collection<InetSocketAddress>> onPeers) {
+        NavigableMap<byte[], Candidate> candidates = new TreeMap<>((a, b) -> RoutingTable.compareDistance(a, b, target));
         for (Contact seed : seeds) {
             add(candidates, ownId, seed);
         }
-        Set<InetSocketAddress> peers = new HashSet<>();
+        Set<InetSocketAddress> peers = new LinkedHashSet<>();
         Map<InetSocketAddress, byte[]> tokens = new HashMap<>();
         Map<String, Object> args = new HashMap<>();
         args.put(forPeers ? "info_hash" : "target", target);
         Map<Candidate, CompletableFuture<Map<String, Object>>> inFlight = new LinkedHashMap<>();
 
-        for (int asked = 0; asked < MAX_QUERIES;) {
-            List<Candidate> closest = sorted(candidates, target).stream()
-                    .filter(c -> c.state != State.FAILED).limit(K).toList();
-            for (Candidate candidate : closest) {
-                if (inFlight.size() >= ALPHA) {
+        String method = forPeers ? "get_peers" : "find_node";
+        try {
+            for (int asked = 0; !Thread.currentThread().isInterrupted();) {
+                int eligible = 0;
+                for (Candidate candidate : candidates.values()) {
+                    if (inFlight.size() >= ALPHA || asked == MAX_QUERIES) {
+                        break;
+                    }
+                    if (candidate.state == State.FAILED) {
+                        continue;
+                    }
+                    if (++eligible > K) {
+                        break;
+                    }
+                    if (candidate.state == State.NEW) {
+                        candidate.state = State.ASKED;
+                        asked++;
+                        inFlight.put(candidate, querier.query(candidate.contact.address, method, args));
+                    }
+                }
+                if (inFlight.isEmpty()) {
                     break;
                 }
-                if (candidate.state == State.NEW) {
-                    candidate.state = State.ASKED;
-                    asked++;
-                    inFlight.put(candidate, querier.query(candidate.contact.address,
-                            forPeers ? "get_peers" : "find_node", args));
-                }
+                awaitAnswer(inFlight);
+                absorbAnswers(inFlight, candidates, ownId, peers, tokens, onPeers);
             }
-            if (inFlight.isEmpty()) {
-                break;
-            }
-            // each future carries its own timeout, so this cannot wait forever
-            CompletableFuture.anyOf(inFlight.values().toArray(new CompletableFuture<?>[0]))
-                    .handle((v, t) -> null).join();
-
-            var done = inFlight.entrySet().iterator();
-            while (done.hasNext()) {
-                var entry = done.next();
-                CompletableFuture<Map<String, Object>> future = entry.getValue();
-                if (!future.isDone()) {
-                    continue;
-                }
-                done.remove();
-                Candidate candidate = entry.getKey();
-                if (future.isCompletedExceptionally()) {
-                    candidate.state = State.FAILED;
-                    continue;
-                }
-                candidate.state = State.ANSWERED;
-                int before = peers.size();
-                Set<InetSocketAddress> seen = new HashSet<>(peers);
-                absorb(future.join(), candidate, candidates, ownId, peers, tokens);
-                if (peers.size() > before) {
-                    List<InetSocketAddress> fresh = peers.stream().filter(p -> !seen.contains(p)).toList();
-                    onPeers.accept(fresh);
-                }
-            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } finally {
+            inFlight.values().forEach(future -> future.cancel(false));
         }
 
-        List<Contact> answered = sorted(candidates, target).stream()
+        List<Contact> answered = candidates.values().stream()
                 .filter(c -> c.state == State.ANSWERED).limit(K).map(c -> c.contact).toList();
         return new Result(answered, peers, tokens);
     }
 
-    private static void absorb(Map<String, Object> reply, Candidate from, Map<String, Candidate> candidates,
-            byte[] ownId, Set<InetSocketAddress> peers, Map<InetSocketAddress, byte[]> tokens) {
+    private static void awaitAnswer(Map<Candidate, CompletableFuture<Map<String, Object>>> inFlight)
+            throws InterruptedException {
+        try {
+            CompletableFuture.anyOf(inFlight.values().toArray(CompletableFuture<?>[]::new)).get();
+        } catch (CancellationException | ExecutionException ignored) {
+            // Failed replies are part of lookup convergence.
+        }
+    }
+
+    private static void absorbAnswers(Map<Candidate, CompletableFuture<Map<String, Object>>> inFlight,
+            NavigableMap<byte[], Candidate> candidates, byte[] ownId, Set<InetSocketAddress> peers,
+            Map<InetSocketAddress, byte[]> tokens, Consumer<Collection<InetSocketAddress>> onPeers) {
+        var done = inFlight.entrySet().iterator();
+        while (done.hasNext()) {
+            var entry = done.next();
+            var future = entry.getValue();
+            if (!future.isDone()) {
+                continue;
+            }
+            done.remove();
+            Candidate candidate = entry.getKey();
+            if (future.isCompletedExceptionally()) {
+                candidate.state = State.FAILED;
+                continue;
+            }
+            candidate.state = State.ANSWERED;
+            absorb(future.join(), candidate, candidates, ownId, peers, tokens, onPeers);
+        }
+    }
+
+    private static void absorb(Map<String, Object> reply, Candidate from, NavigableMap<byte[], Candidate> candidates,
+            byte[] ownId, Set<InetSocketAddress> peers, Map<InetSocketAddress, byte[]> tokens,
+            Consumer<Collection<InetSocketAddress>> onPeers) {
         if (reply.get("token") instanceof byte[] token) {
             tokens.put(from.contact.address, token);
         }
         if (reply.get("values") instanceof List<?> values) {
+            List<InetSocketAddress> fresh = new ArrayList<>();
             for (Object value : values) {
-                if (value instanceof byte[] compact && compact.length == 6) {
-                    try {
-                        byte[] ip = Arrays.copyOfRange(compact, 0, 4);
-                        int port = ((compact[4] & 0xFF) << 8) | (compact[5] & 0xFF);
-                        peers.add(new InetSocketAddress(java.net.InetAddress.getByAddress(ip), port));
-                    } catch (Exception e) {
-                        // skip a malformed peer
-                    }
+                if (peers.size() >= MAX_PEERS) {
+                    break;
                 }
+                InetSocketAddress peer = decodePeer(value);
+                if (peer != null && peers.add(peer)) {
+                    fresh.add(peer);
+                }
+            }
+            if (!fresh.isEmpty()) {
+                onPeers.accept(List.copyOf(fresh));
             }
         }
         if (reply.get("nodes") instanceof byte[] nodes) {
@@ -160,16 +190,44 @@ final class IterativeLookup {
         }
     }
 
-    private static void add(Map<String, Candidate> candidates, byte[] ownId, Contact contact) {
-        if (Arrays.equals(contact.id, ownId)) {
-            return;
+    private static InetSocketAddress decodePeer(Object value) {
+        if (!(value instanceof byte[] compact) || (compact.length != 6 && compact.length != 18)) {
+            return null;
         }
-        candidates.putIfAbsent(java.util.HexFormat.of().formatHex(contact.id), new Candidate(contact));
+        int addressLength = compact.length - 2;
+        int port = ((compact[addressLength] & 0xFF) << 8) | (compact[addressLength + 1] & 0xFF);
+        if (port == 0) {
+            return null;
+        }
+        try {
+            return new InetSocketAddress(InetAddress.getByAddress(Arrays.copyOf(compact, addressLength)), port);
+        } catch (UnknownHostException e) {
+            return null;
+        }
     }
 
-    private static List<Candidate> sorted(Map<String, Candidate> candidates, byte[] target) {
-        List<Candidate> list = new ArrayList<>(candidates.values());
-        list.sort((a, b) -> RoutingTable.compareDistance(a.contact.id, b.contact.id, target));
-        return list;
+    private static void add(NavigableMap<byte[], Candidate> candidates, byte[] ownId, Contact contact) {
+        if (Arrays.equals(contact.id, ownId) || candidates.containsKey(contact.id)) {
+            return;
+        }
+        if (candidates.size() >= MAX_CANDIDATES) {
+            var furthest = candidates.descendingMap().entrySet().iterator();
+            boolean replaced = false;
+            while (furthest.hasNext()) {
+                var entry = furthest.next();
+                if (candidates.comparator().compare(contact.id, entry.getKey()) >= 0) {
+                    return;
+                }
+                if (entry.getValue().state == State.NEW) {
+                    furthest.remove();
+                    replaced = true;
+                    break;
+                }
+            }
+            if (!replaced) {
+                return;
+            }
+        }
+        candidates.put(contact.id, new Candidate(contact));
     }
 }

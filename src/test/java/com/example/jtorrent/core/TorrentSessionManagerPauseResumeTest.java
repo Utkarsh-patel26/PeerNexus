@@ -19,6 +19,38 @@ class TorrentSessionManagerPauseResumeTest {
     Path tempDir;
 
     @Test
+    @Timeout(35)
+    void magnetRetriesAndCanResumeImmediatelyAfterFailure() throws Exception {
+        Config config = new Config();
+        config.setPort(TorrentFixture.freePort());
+        config.setDhtEnabled(false);
+        config.setStateDirectory(tempDir.resolve("state").toString());
+        TorrentSessionManager manager = new TorrentSessionManager(config);
+        try {
+            String link = "magnet:?xt=urn:btih:" + "a".repeat(40);
+            String hash = manager.addTorrent(link, tempDir.resolve("dl").toString(),
+                    torrent -> torrent.setFallbackTrackersEnabled(false));
+            TorrentSession session = manager.getSession(hash);
+            manager.startTorrent(hash);
+            for (int attempt = 1; attempt <= 2; attempt++) {
+                String status = "Retrying file list (" + attempt + " of 2)";
+                await().atMost(Duration.ofSeconds(8)).until(() -> status.equals(session.getMetadataStatus()));
+            }
+            await().atMost(Duration.ofSeconds(20)).until(() -> session.getMetadataError() != null && !session.isRunning());
+            assertThat(session.getMetadataError()).contains("Resume");
+            String failed = new com.example.jtorrent.web.TorrentController(manager).list();
+            assertThat(failed).contains("\"state\":\"ERROR\"", "Resume", "Magnet aaaaaaaa")
+                    .doesNotContain("Unknown", "\"state\":\"STOPPED\"");
+            manager.startTorrent(hash);
+            await().atMost(Duration.ofSeconds(8)).until(session::isRunning);
+            assertThat(session.getMetadataError()).isNull();
+            manager.pauseAll();
+        } finally {
+            manager.shutdown();
+        }
+    }
+
+    @Test
     @Timeout(120)
     void pauseAllStopsEveryRunningTorrentAndResumeAllStartsThemAgain() throws Exception {
         Config config = new Config();
@@ -51,6 +83,12 @@ class TorrentSessionManagerPauseResumeTest {
             assertThat(manager.resumeAll()).as("nothing left to resume").isZero();
 
             assertThat(manager.pauseAll()).isEqualTo(2);
+            for (int round = 0; round < 3; round++) {
+                assertThat(manager.resumeAll()).isEqualTo(2);
+                await().atMost(Duration.ofSeconds(10)).until(() -> manager.getAllSessions().stream()
+                        .allMatch(TorrentSession::isRunning));
+                assertThat(manager.pauseAll()).isEqualTo(2);
+            }
             await().atMost(Duration.ofSeconds(30)).until(() -> manager.getAllSessions().stream()
                     .noneMatch(TorrentSession::isRunning));
         } finally {

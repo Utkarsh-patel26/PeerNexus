@@ -13,6 +13,8 @@ public class FileEntry {
   private final List<byte[]> pathComponentsRaw;
   private final long length;
   private final List<String> originalComponents;
+  private final boolean originalPathAmbiguous;
+  private boolean padding;
 
   /**
    * Create a new file entry.
@@ -35,10 +37,16 @@ public class FileEntry {
    */
   public FileEntry(List<String> pathComponents, List<byte[]> pathComponentsRaw, long length,
       List<String> originalComponents) {
+    this(pathComponents, pathComponentsRaw, length, originalComponents, false);
+  }
+
+  FileEntry(List<String> pathComponents, List<byte[]> pathComponentsRaw, long length,
+      List<String> originalComponents, boolean originalPathAmbiguous) {
     this.pathComponents = pathComponents;
     this.pathComponentsRaw = pathComponentsRaw;
     this.length = length;
     this.originalComponents = originalComponents;
+    this.originalPathAmbiguous = originalPathAmbiguous;
   }
 
   /**
@@ -57,6 +65,7 @@ public class FileEntry {
     }
     this.length = length;
     this.originalComponents = this.pathComponents;
+    this.originalPathAmbiguous = false;
   }
 
   /**
@@ -83,7 +92,7 @@ public class FileEntry {
    * @return the file path
    */
   public String path() {
-    return String.join("/", pathComponents);
+    return pathComponents.size() == 1 ? pathComponents.get(0) : String.join("/", pathComponents);
   }
 
   /**
@@ -93,6 +102,22 @@ public class FileEntry {
    */
   public String originalPath() {
     return String.join("/", originalComponents);
+  }
+
+  /** Whether a previously seeded file may still live under its original name. */
+  public boolean canUseOriginalPath() {
+    return !originalPathAmbiguous && !originalComponents.equals(pathComponents);
+  }
+
+  /** Mark this entry as zeros that only align the next file to a piece (BEP 47). */
+  FileEntry asPadding() {
+    padding = true;
+    return this;
+  }
+
+  /** Whether this entry is only zeros between files. It is never stored or offered as a file. */
+  public boolean isPadding() {
+    return padding;
   }
 
   /**

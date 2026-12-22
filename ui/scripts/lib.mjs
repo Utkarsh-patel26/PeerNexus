@@ -16,7 +16,7 @@ const phone = { width: 390, height: 844 };
 export const screens = {
   dashboard: ['dashboard'], shares: ['shares'], party: ['party'], network: ['network'], settings: ['settings'],
   torrent: [`torrent/${H1}/overview`], 'torrent-files': [`torrent/${H1}/files`], 'torrent-peers': [`torrent/${H1}/peers`], 'torrent-trackers': [`torrent/${H1}/trackers`],
-  add: ['add'], 'add-files': [`add?link=${encodeURIComponent(MAGNET)}`], incoming: [`incoming?link=${encodeURIComponent(MAGNET)}`],
+  add: ['add'], 'add-files': [`add?link=${encodeURIComponent(MAGNET)}`, undefined, 'files'], incoming: [`incoming?link=${encodeURIComponent(MAGNET)}`],
   player: ['player'], setup: ['setup'], 'empty-torrents': ['dashboard', undefined, 'empty'], 'empty-shares': ['shares', undefined, 'empty'],
   palette: ['dashboard', undefined, 'palette'], toasts: ['dashboard', undefined, 'toast'], offline: ['dashboard', undefined, 'offline'], dropping: ['dashboard', undefined, 'drop'],
   phone: ['dashboard', phone], 'phone-torrent': [`torrent/${H1}/overview`, phone], 'phone-files': [`torrent/${H1}/files`, phone], 'phone-peers': [`torrent/${H1}/peers`, phone],
@@ -27,6 +27,8 @@ export const screens = {
 
 /** Extra URL parameters or a keystroke a screen needs, by its tag */
 const steps = {
+  // the sheet submits the link and leaves; the chooser opens when the file list is in
+  files: { after: (page) => page.locator('.add-sheet input[type=checkbox]').first().waitFor() },
   empty: { params: { empty: '1' } }, toast: { params: { toast: '1' } }, offline: { params: { offline: '1' } },
   palette: { after: (page) => page.keyboard.press('Control+k') },
   drop: { after: (page) => page.evaluate(() => { window.__peernexus.dragging = true; }) }
@@ -34,8 +36,11 @@ const steps = {
 export const desktop = { width: 1440, height: 900 };
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff' };
 
+// An isolated production build can be checked without replacing the desktop staging directory.
+export const uiDist = process.env.PEERNEXUS_UI_DIST || join(root, 'dist');
+
 export async function serve() {
-  const dist = join(root, 'dist');
+  const dist = uiDist;
   const server = createServer((req, res) => {
     const path = normalize(join(dist, req.url === '/' ? 'index.html' : decodeURIComponent(req.url.split('?')[0])));
     if (!path.startsWith(dist) || !existsSync(path)) return res.writeHead(404).end();
@@ -65,8 +70,9 @@ export async function open(page, base, theme, screen, { still = true, fx } = {})
   const params = new URLSearchParams({ theme, demo: '1', ...(step.params ?? {}) });
   if (still) params.set('still', '1');
   if (fx !== undefined) params.set('fx', String(fx));
+  // a full load each time: the parameters are read once at start, and some routes rewrite the address straight away
+  await page.goto('about:blank');
   await page.goto(`${base}#/${route}${route.includes('?') ? '&' : '?'}${params}`);
-  await page.reload();
   await page.waitForFunction((id) => document.documentElement.dataset.theme === id, theme);
   await page.evaluate(() => document.fonts.ready);
   // the demo engine answers from memory; give the first poll a moment, then do the step

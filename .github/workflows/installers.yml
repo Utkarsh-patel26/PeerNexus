@@ -153,7 +153,14 @@ jobs:
               c['bundle'] = b
           print(json.dumps(c))")"
           echo "tauri config: $config"
-          npx --yes @tauri-apps/cli@2 build --bundles ${{ matrix.bundles }} --config "$config"
+          # On the Mac runners hdiutil sometimes cannot eject its own disk image ("Resource busy"). Only that is tried again.
+          for attempt in 1 2 3; do
+            npx --yes @tauri-apps/cli@2 build --bundles ${{ matrix.bundles }} --config "$config" 2>&1 | tee tauri-build.log && break
+            if [ "$attempt" = 3 ] || ! grep -q "hdiutil: couldn't eject" tauri-build.log; then exit 1; fi
+            echo "::warning::hdiutil could not eject the disk image, trying again"
+            sleep 20
+            grep -o "couldn't eject \"disk[0-9]*\"" tauri-build.log | grep -o 'disk[0-9]*' | sort -u | while read -r disk; do hdiutil detach "/dev/$disk" -force || true; done
+          done
           mkdir -p installers
           find src-tauri/target/release/bundle -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.dmg' -o -name '*.msi' -o -name '*-setup.exe' -o -name '*.sig' -o -name '*.app.tar.gz' \) ! -name 'linuxdeploy*' -exec cp -v {} installers/ \;
           # the two Macs make a package of the same name: tell them apart by the target

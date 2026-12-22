@@ -1,9 +1,7 @@
 package com.example.jtorrent.web;
 
 import com.sun.net.httpserver.HttpExchange;
-import java.io.BufferedReader;
 import java.io.IOException;
-import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -14,9 +12,11 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BiFunction;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 
 public class RestRouter {
+    private static final int MAX_JSON_BYTES = 1024 * 1024;
+    // A supported 4 MiB torrent uses up to 5.34 MiB as base64, plus its JSON fields.
+    private static final int MAX_TORRENT_JSON_BYTES = 6 * 1024 * 1024;
 
     private final Map<String, List<Route>> routes;
     private final TorrentController torrentController;
@@ -41,7 +41,7 @@ public class RestRouter {
 
     private void registerRoutes() {
         register("GET", "/api/torrents", (ex, p) -> torrentController.list());
-        register("POST", "/api/torrents", (ex, p) -> torrentController.add(readBody(ex)));
+        register("POST", "/api/torrents", (ex, p) -> torrentController.add(readBody(ex, MAX_TORRENT_JSON_BYTES)));
         register("DELETE", "/api/torrents/{hash}", (ex, p) -> torrentController.remove(p.get("hash")));
         register("POST", "/api/torrents/{hash}/start", (ex, p) -> torrentController.start(p.get("hash")));
         register("POST", "/api/torrents/{hash}/stop", (ex, p) -> torrentController.stop(p.get("hash")));
@@ -73,7 +73,9 @@ public class RestRouter {
      */
     public void setManagement(ManagementController controller) {
         register("GET", "/api/torrents/{hash}", (ex, p) -> controller.details(p.get("hash")));
-        register("POST", "/api/torrents/{hash}/files/confirm", (ex, p) -> controller.confirmFiles(p.get("hash")));
+        register("POST", "/api/torrents/{hash}/reveal", (ex, p) -> controller.reveal(p.get("hash"), readBody(ex),
+                ex.getRemoteAddress() == null ? null : ex.getRemoteAddress().getAddress()));
+        register("POST", "/api/torrents/{hash}/files/confirm", (ex, p) -> controller.confirmFiles(p.get("hash"), readBody(ex)));
         register("PUT", "/api/torrents/{hash}/files/{index}",
                 (ex, p) -> controller.setFilePriority(p.get("hash"), p.get("index"), readBody(ex)));
         register("POST", "/api/torrents/{hash}/peers/ban", (ex, p) -> controller.banPeer(p.get("hash"), readBody(ex)));
@@ -221,11 +223,18 @@ public class RestRouter {
     }
 
     private String readBody(HttpExchange exchange) {
-        try (BufferedReader reader = new BufferedReader(
-                new InputStreamReader(exchange.getRequestBody(), StandardCharsets.UTF_8))) {
-            return reader.lines().collect(Collectors.joining("\n"));
+        return readBody(exchange, MAX_JSON_BYTES);
+    }
+
+    private String readBody(HttpExchange exchange, int limit) {
+        try {
+            byte[] body = exchange.getRequestBody().readNBytes(limit + 1);
+            if (body.length > limit) {
+                throw new HttpStatusException(413, "Request body exceeds " + limit + " bytes");
+            }
+            return new String(body, StandardCharsets.UTF_8);
         } catch (IOException e) {
-            return "";
+            throw new HttpStatusException(400, "Could not read request body");
         }
     }
 }

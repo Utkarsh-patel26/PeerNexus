@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { bytes, clock, eta, percent, rate, shortHash } from '../src/lib/fmt';
+import { bytes, clock, eta, percent, rate, recipientProgress, shortHash } from '../src/lib/fmt';
 
 describe('number formatting', () => {
+  it('converts recipient percentages to bar ratios without rounding the label down', () => {
+    for (let n = 0; n <= 100; n++) {
+      expect(recipientProgress(n)).toEqual({ ratio: n / 100, label: `${n}%` });
+    }
+  });
   it('bytes use binary units with sensible digits', () => {
     expect(bytes(0)).toBe('0 B');
     expect(bytes(202)).toBe('202 B');

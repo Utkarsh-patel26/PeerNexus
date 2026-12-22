@@ -16,6 +16,23 @@ import org.junit.jupiter.api.Test;
 class TorrentControllerContractTest {
 
     @Test
+    void aRemovedSessionDoesNotBreakTheQueueSnapshot() {
+        var manager = mock(TorrentSessionManager.class);
+        var old = mock(TorrentSession.class);
+        var first = mock(TorrentSession.class);
+        var second = mock(TorrentSession.class);
+        when(manager.getAllSessions()).thenReturn(List.of(first, old, second));
+        when(manager.hashOf(first)).thenReturn("a");
+        when(manager.hashOf(second)).thenReturn("b");
+        when(manager.queueOrder()).thenReturn(List.of("b", "a"));
+        var rows = (List<?>) JsonResponse.parse(new TorrentController(manager).list()).get("data");
+        assertThat(rows).hasSize(2);
+        assertThat(((Map<?, ?>) rows.getFirst()).get("queuePosition").toString()).isEqualTo("2");
+        assertThat(((Map<?, ?>) rows.getLast()).get("queuePosition").toString()).isEqualTo("1");
+        org.mockito.Mockito.verify(manager).queueOrder();
+    }
+
+    @Test
     void everyFieldCarriesTheLiveFigures() {
         TorrentSession session = mock(TorrentSession.class);
         TorrentFile torrent = mock(TorrentFile.class);

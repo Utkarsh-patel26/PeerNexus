@@ -36,7 +36,7 @@ jobs:
   analyze:
     name: CodeQL Analysis
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
 
     strategy:
       fail-fast: false
@@ -55,7 +55,7 @@ jobs:
           cache: maven
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@v3
+        uses: github/codeql-action/init@v4
         with:
           languages: ${{ matrix.language }}
           queries: +security-extended,security-and-quality
@@ -71,11 +71,11 @@ jobs:
               exit 1
             fi
             echo "Maven build failed (attempt $attempt); retrying after a short wait"
-            sleep $((attempt * 15))
+            sleep $((attempt * attempt * 60)) # Maven Central rate limits (429) outlast short waits
           done
 
       - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@v3
+        uses: github/codeql-action/analyze@v4
         with:
           category: "/language:${{ matrix.language }}"
           # SARIF results are automatically uploaded to the Security tab

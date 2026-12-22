@@ -62,22 +62,26 @@ class ExistingFilesTest {
                     Logger.getLogger("existing"), chokeTimer);
             Thread runner = run(session);
 
-            await().atMost(Duration.ofSeconds(30)).until(session::isComplete);
-            assertThat(tracker.announces().get(0).left()).as("announced as a seed").isZero();
+            try {
+                await().atMost(Duration.ofSeconds(30))
+                    .until(() -> session.isComplete() && !tracker.announces().isEmpty());
+                assertThat(tracker.announces().getFirst().left()).as("announced as a seed").isZero();
 
-            try (FakeLeecher leecher = new FakeLeecher(fixture.torrent.infoHash(), config.getPort())) {
-                leecher.sendInterested();
-                await().atMost(Duration.ofSeconds(30)).until(() -> {
-                    chokeTimer.fire();
-                    return leecher.isUnchoked();
-                });
-                for (int piece = 0; piece < PIECES; piece++) {
-                    leecher.request(piece, 0, PIECE);
+                try (FakeLeecher leecher = new FakeLeecher(fixture.torrent.infoHash(), config.getPort())) {
+                    leecher.sendInterested();
+                    await().atMost(Duration.ofSeconds(30)).until(() -> {
+                        chokeTimer.fire();
+                        return leecher.isUnchoked();
+                    });
+                    for (int piece = 0; piece < PIECES; piece++) {
+                        leecher.request(piece, 0, PIECE);
+                    }
+                    await().atMost(Duration.ofSeconds(30)).until(() -> leecher.bytesReceived() == (long) PIECES * PIECE);
                 }
-                await().atMost(Duration.ofSeconds(30)).until(() -> leecher.bytesReceived() == (long) PIECES * PIECE);
+            } finally {
+                session.stop();
+                runner.join(30_000);
             }
-            session.stop();
-            runner.join(30_000);
             assertThat(Files.readAllBytes(out.resolve("payload.bin"))).isEqualTo(fixture.content);
         }
     }
@@ -98,9 +102,12 @@ class ExistingFilesTest {
                         Logger.getLogger("damaged"), new ManualPeriodic());
                 Thread runner = run(session);
 
-                await().atMost(Duration.ofSeconds(60)).until(session::isComplete);
-                session.stop();
-                runner.join(30_000);
+                try {
+                    await().atMost(Duration.ofSeconds(60)).until(session::isComplete);
+                } finally {
+                    session.stop();
+                    runner.join(30_000);
+                }
 
                 assertThat(Files.readAllBytes(out.resolve("payload.bin"))).isEqualTo(fixture.content);
                 assertThat(seeder.requestedBlocks()).as("only the damaged piece was requested")

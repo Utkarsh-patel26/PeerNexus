@@ -12,6 +12,7 @@ import java.util.List;
 public class MagnetLink {
 
   private final byte[] infoHash;
+  private final String infoHashHex;
   private final String displayName;
   private final List<String> trackers;
 
@@ -29,6 +30,7 @@ public class MagnetLink {
     // Make defensive copies
     this.infoHash = new byte[20];
     System.arraycopy(infoHash, 0, this.infoHash, 0, 20);
+    this.infoHashHex = java.util.HexFormat.of().formatHex(this.infoHash);
     this.displayName = displayName;
     this.trackers = new ArrayList<>(trackers);
   }
@@ -49,6 +51,7 @@ public class MagnetLink {
     String[] params = query.split("&");
 
     byte[] infoHash = null;
+    boolean v2 = false;
     String displayName = null;
     List<String> trackers = new ArrayList<>();
 
@@ -70,7 +73,12 @@ public class MagnetLink {
 
       switch (key) {
         case "xt":
-          infoHash = parseInfoHash(value);
+          // a hybrid link names the same torrent twice; its v1 hash is the one used
+          if (value.startsWith("urn:btmh:")) {
+            v2 = true;
+          } else {
+            infoHash = parseInfoHash(value);
+          }
           break;
         case "dn":
           displayName = value;
@@ -84,6 +92,9 @@ public class MagnetLink {
       }
     }
 
+    if (infoHash == null && v2) {
+      throw new IllegalArgumentException(com.example.jtorrent.parser.TorrentFile.V2_ONLY);
+    }
     if (infoHash == null) {
       throw new IllegalArgumentException("Magnet URI missing xt parameter");
     }
@@ -217,11 +228,7 @@ public class MagnetLink {
    * @return 40-character hex string
    */
   public String getInfoHashHex() {
-    StringBuilder sb = new StringBuilder(40);
-    for (byte b : infoHash) {
-      sb.append(String.format("%02x", b & 0xFF));
-    }
-    return sb.toString();
+    return infoHashHex;
   }
 
   @Override

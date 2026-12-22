@@ -18,6 +18,11 @@ import java.util.Map;
  */
 public class TorrentFile {
 
+  /** Why a torrent or magnet link without v1 hashes is refused. */
+  public static final String V2_ONLY = "This is a BitTorrent v2-only torrent, which PeerNexus cannot download. "
+      + "Ask for a v1 or hybrid version.";
+  private static final int MAX_TREE_DEPTH = 100;
+
   private final Map<String, Object> rootDict;
   private final Map<String, Object> infoDict;
   private final byte[] infoHash;
@@ -27,7 +32,8 @@ public class TorrentFile {
   private final byte[] nameRaw;
   private final long totalLength;
   private final int pieceLength;
-  private final List<byte[]> pieces;
+  private final PieceHashes pieces;
+  private final String hashHex;
   private final List<FileEntry> files;
   private final URI primaryAnnounce;
   private final List<URI> announceList;
@@ -40,13 +46,14 @@ public class TorrentFile {
       byte[] nameRaw,
       long totalLength,
       int pieceLength,
-      List<byte[]> pieces,
+      PieceHashes pieces,
       List<FileEntry> files,
       URI primaryAnnounce,
       List<URI> announceList) {
     this.rootDict = rootDict;
     this.infoDict = infoDict;
     this.infoHash = infoHash;
+    this.hashHex = java.util.HexFormat.of().formatHex(infoHash);
     this.name = name;
     this.nameRaw = nameRaw;
     this.totalLength = totalLength;
@@ -92,93 +99,11 @@ public class TorrentFile {
    */
   @SuppressWarnings("unchecked")
   public static TorrentFile parse(byte[] data, PathSanitizer.TargetOs os) throws BencodeException {
-    BencodeParser parser = new BencodeParser(data);
-    Object parsed = parser.parse();
-
-    if (!(parsed instanceof Map)) {
-      throw new BencodeException("Torrent file must be a dictionary");
-    }
-
-    Map<String, Object> rootDict = (Map<String, Object>) parsed;
-
-    // Extract info dictionary
-    if (!rootDict.containsKey("info")) {
-      throw new BencodeException("Missing 'info' dictionary");
-    }
-
-    Object infoObj = rootDict.get("info");
-    if (!(infoObj instanceof Map)) {
+    var parsed = new BencodeParser(data).parseDictionaryWithValue("info");
+    Map<String, Object> rootDict = parsed.values();
+    if (!(rootDict.get("info") instanceof Map)) {
       throw new BencodeException("'info' must be a dictionary");
     }
-    Map<String, Object> infoDict = (Map<String, Object>) infoObj;
-
-    // Compute info hash from the exact bytes
-    final byte[] infoHash = computeInfoHash(data);
-
-    // Extract name
-    if (!infoDict.containsKey("name")) {
-      throw new BencodeException("Missing 'name' in info dictionary");
-    }
-    byte[] nameRaw = (byte[]) infoDict.get("name");
-    String name = new String(nameRaw, StandardCharsets.UTF_8);
-
-    // Extract piece length
-    if (!infoDict.containsKey("piece length")) {
-      throw new BencodeException("Missing 'piece length' in info dictionary");
-    }
-    int pieceLength = ((Long) infoDict.get("piece length")).intValue();
-
-    // Extract pieces
-    if (!infoDict.containsKey("pieces")) {
-      throw new BencodeException("Missing 'pieces' in info dictionary");
-    }
-    byte[] piecesData = (byte[]) infoDict.get("pieces");
-    if (piecesData.length % 20 != 0) {
-      throw new BencodeException("Pieces length must be multiple of 20");
-    }
-    List<byte[]> pieces = new ArrayList<>();
-    for (int i = 0; i < piecesData.length; i += 20) {
-      byte[] piece = new byte[20];
-      System.arraycopy(piecesData, i, piece, 0, 20);
-      pieces.add(piece);
-    }
-
-    // Extract files and total length
-    List<FileEntry> files = new ArrayList<>();
-    long totalLength;
-
-    if (infoDict.containsKey("files")) {
-      // Multi-file torrent
-      List<Object> filesList = (List<Object>) infoDict.get("files");
-      totalLength = 0;
-      for (Object fileObj : filesList) {
-        Map<String, Object> fileMap = (Map<String, Object>) fileObj;
-        long fileLength = (Long) fileMap.get("length");
-        totalLength += fileLength;
-
-        List<Object> pathList = (List<Object>) fileMap.get("path");
-        List<String> pathComponents = new ArrayList<>();
-        List<byte[]> pathComponentsRaw = new ArrayList<>();
-        for (Object pathObj : pathList) {
-          byte[] pathBytes = (byte[]) pathObj;
-          pathComponentsRaw.add(pathBytes);
-          pathComponents.add(new String(pathBytes, StandardCharsets.UTF_8));
-        }
-        files.add(new FileEntry(pathComponents, pathComponentsRaw, fileLength));
-      }
-    } else {
-      // Single-file torrent
-      if (!infoDict.containsKey("length")) {
-        throw new BencodeException("Missing 'length' for single-file torrent");
-      }
-      totalLength = (Long) infoDict.get("length");
-      List<String> pathComponents = Collections.singletonList(name);
-      List<byte[]> pathComponentsRaw = Collections.singletonList(nameRaw);
-      files.add(new FileEntry(pathComponents, pathComponentsRaw, totalLength));
-    }
-
-    PathSanitizer.Result safePaths = sanitize(files, os);
-    files = withSafePaths(files, safePaths);
 
     // Extract announce
     URI primaryAnnounce = null;
@@ -213,21 +138,7 @@ public class TorrentFile {
       announceList.add(primaryAnnounce);
     }
 
-    TorrentFile result = new TorrentFile(
-        rootDict,
-        infoDict,
-        infoHash,
-        name,
-        nameRaw,
-        totalLength,
-        pieceLength,
-        pieces,
-        files,
-        primaryAnnounce,
-        announceList);
-    result.infoBytes = infoBytesOf(data);
-    result.pathMapping = safePaths.changed();
-    return result;
+    return fromInfo(rootDict, parsed.encodedValue(), os, primaryAnnounce, announceList);
   }
 
   /**
@@ -267,81 +178,6 @@ public class TorrentFile {
 
     Map<String, Object> infoDict = (Map<String, Object>) parsedInfo;
 
-    // Compute info hash from the raw bytes
-    byte[] infoHash;
-    try {
-      // SHA-1 of the info dictionary is the torrent's identifier (BEP 3), not a security measure. See SECURITY.md.
-      MessageDigest sha1 = MessageDigest.getInstance("SHA-1");
-      infoHash = sha1.digest(infoDictBytes);
-    } catch (NoSuchAlgorithmException e) {
-      throw new BencodeException("SHA-1 not available", e);
-    }
-
-    // Extract name
-    if (!infoDict.containsKey("name")) {
-      throw new BencodeException("Missing 'name' in info dictionary");
-    }
-    byte[] nameRaw = (byte[]) infoDict.get("name");
-    String name = new String(nameRaw, StandardCharsets.UTF_8);
-
-    // Extract piece length
-    if (!infoDict.containsKey("piece length")) {
-      throw new BencodeException("Missing 'piece length' in info dictionary");
-    }
-    int pieceLength = ((Long) infoDict.get("piece length")).intValue();
-
-    // Extract pieces
-    if (!infoDict.containsKey("pieces")) {
-      throw new BencodeException("Missing 'pieces' in info dictionary");
-    }
-    byte[] piecesRaw = (byte[]) infoDict.get("pieces");
-    if (piecesRaw.length % 20 != 0) {
-      throw new BencodeException("Pieces length must be multiple of 20");
-    }
-
-    List<byte[]> pieces = new ArrayList<>();
-    for (int i = 0; i < piecesRaw.length; i += 20) {
-      byte[] hash = new byte[20];
-      System.arraycopy(piecesRaw, i, hash, 0, 20);
-      pieces.add(hash);
-    }
-
-    // Extract files
-    List<FileEntry> files = new ArrayList<>();
-    long totalLength = 0;
-
-    if (infoDict.containsKey("files")) {
-      // Multi-file torrent
-      List<Object> filesList = (List<Object>) infoDict.get("files");
-      for (Object fileObj : filesList) {
-        Map<String, Object> fileMap = (Map<String, Object>) fileObj;
-        long fileLength = (Long) fileMap.get("length");
-        totalLength += fileLength;
-
-        List<Object> pathList = (List<Object>) fileMap.get("path");
-        List<String> pathComponents = new ArrayList<>();
-        List<byte[]> pathComponentsRaw = new ArrayList<>();
-        for (Object pathObj : pathList) {
-          byte[] pathBytes = (byte[]) pathObj;
-          pathComponentsRaw.add(pathBytes);
-          pathComponents.add(new String(pathBytes, StandardCharsets.UTF_8));
-        }
-        files.add(new FileEntry(pathComponents, pathComponentsRaw, fileLength));
-      }
-    } else {
-      // Single-file torrent
-      if (!infoDict.containsKey("length")) {
-        throw new BencodeException("Missing 'length' for single-file torrent");
-      }
-      totalLength = (Long) infoDict.get("length");
-      List<String> pathComponents = Collections.singletonList(name);
-      List<byte[]> pathComponentsRaw = Collections.singletonList(nameRaw);
-      files.add(new FileEntry(pathComponents, pathComponentsRaw, totalLength));
-    }
-
-    PathSanitizer.Result safePaths = sanitize(files, os);
-    files = withSafePaths(files, safePaths);
-
     // Create a minimal root dictionary with info and trackers
     Map<String, Object> rootDict = new java.util.LinkedHashMap<>();
     rootDict.put("info", infoDict);
@@ -354,21 +190,141 @@ public class TorrentFile {
       rootDict.put("announce", primaryAnnounce.toString().getBytes(StandardCharsets.UTF_8));
     }
 
-    TorrentFile result = new TorrentFile(
-        rootDict,
-        infoDict,
-        infoHash,
-        name,
-        nameRaw,
-        totalLength,
-        pieceLength,
-        pieces,
-        files,
-        primaryAnnounce,
-        announceList);
-    result.infoBytes = infoDictBytes.clone();
+    return fromInfo(rootDict, infoDictBytes.clone(), os, primaryAnnounce, announceList);
+  }
+
+  @SuppressWarnings("unchecked")
+  private static TorrentFile fromInfo(Map<String, Object> rootDict, byte[] infoBytes, PathSanitizer.TargetOs os,
+      URI primaryAnnounce, List<URI> announceList) throws BencodeException {
+    Map<String, Object> infoDict = (Map<String, Object>) rootDict.get("info");
+    // Extract name
+    if (!infoDict.containsKey("name")) {
+      throw new BencodeException("Missing 'name' in info dictionary");
+    }
+    byte[] nameRaw = (byte[]) infoDict.get("name");
+    String name = new String(nameRaw, StandardCharsets.UTF_8);
+
+    if (!(infoDict.get("piece length") instanceof Long length) || length <= 0 || length > Integer.MAX_VALUE) {
+      throw new BencodeException("Invalid piece length");
+    }
+    int pieceLength = length.intValue();
+    Object version = infoDict.get("meta version");
+    if (version != null && !Long.valueOf(2).equals(version)) {
+      throw new BencodeException("Unsupported torrent version: " + version);
+    }
+    if (version != null && !infoDict.containsKey("pieces")) {
+      throw new BencodeException(V2_ONLY);
+    }
+    if (!(infoDict.get("pieces") instanceof byte[] hashes) || hashes.length % 20 != 0) {
+      throw new BencodeException("Missing or invalid v1 piece hashes");
+    }
+
+    // Extract files and total length
+    List<FileEntry> files = new ArrayList<>();
+    long totalLength;
+
+    if (infoDict.containsKey("files")) {
+      // Multi-file torrent
+      List<Object> filesList = (List<Object>) infoDict.get("files");
+      totalLength = 0;
+      for (Object fileObj : filesList) {
+        Map<String, Object> fileMap = (Map<String, Object>) fileObj;
+        long fileLength = (Long) fileMap.get("length");
+        if (fileLength < 0 || fileLength > Long.MAX_VALUE - totalLength) {
+          throw new BencodeException("Invalid combined file length");
+        }
+        totalLength += fileLength;
+
+        List<Object> pathList = (List<Object>) fileMap.get("path");
+        List<String> pathComponents = new ArrayList<>();
+        List<byte[]> pathComponentsRaw = new ArrayList<>();
+        for (Object pathObj : pathList) {
+          byte[] pathBytes = (byte[]) pathObj;
+          pathComponentsRaw.add(pathBytes);
+          pathComponents.add(new String(pathBytes, StandardCharsets.UTF_8));
+        }
+        FileEntry entry = new FileEntry(pathComponents, pathComponentsRaw, fileLength);
+        files.add(isPadding(fileMap) ? entry.asPadding() : entry);
+      }
+    } else {
+      // Single-file torrent
+      if (!infoDict.containsKey("length")) {
+        throw new BencodeException("Missing 'length' for single-file torrent");
+      }
+      totalLength = (Long) infoDict.get("length");
+      if (totalLength < 0) {
+        throw new BencodeException("Invalid file length");
+      }
+      List<String> pathComponents = Collections.singletonList(name);
+      List<byte[]> pathComponentsRaw = Collections.singletonList(nameRaw);
+      files.add(new FileEntry(pathComponents, pathComponentsRaw, totalLength));
+    }
+
+    long expected = totalLength == 0 ? 0 : (totalLength - 1) / pieceLength + 1;
+    if (hashes.length / 20 != expected) {
+      throw new BencodeException("Piece count does not match payload length");
+    }
+
+    if (version != null) {
+      requireSameFiles(infoDict.get("file tree"), files);
+    }
+
+    PathSanitizer.Result safePaths = sanitize(files, os);
+    files = withSafePaths(files, safePaths);
+
+    TorrentFile result = new TorrentFile(rootDict, infoDict, computeInfoHash(infoBytes), name, nameRaw,
+        totalLength, pieceLength, new PieceHashes(hashes), files, primaryAnnounce, announceList);
+    result.infoBytes = infoBytes;
     result.pathMapping = safePaths.changed();
     return result;
+  }
+
+  private static boolean isPadding(Map<String, Object> file) {
+    return file.get("attr") instanceof byte[] attributes
+        && new String(attributes, StandardCharsets.ISO_8859_1).indexOf('p') >= 0;
+  }
+
+  /**
+   * A hybrid torrent describes its files twice (BEP 52). Peers that use the other description must end up with the same
+   * files, so one that disagrees with itself is refused.
+   */
+  private static void requireSameFiles(Object tree, List<FileEntry> files) throws BencodeException {
+    Map<List<String>, Long> described = new java.util.HashMap<>();
+    collect(tree, new java.util.ArrayDeque<>(), described);
+    int real = 0;
+    for (FileEntry file : files) {
+      if (file.isPadding()) {
+        continue;
+      }
+      real++;
+      if (!Long.valueOf(file.length()).equals(described.get(file.pathComponents()))) {
+        throw new BencodeException("Damaged hybrid torrent: its v1 and v2 file lists differ at " + file.path());
+      }
+    }
+    if (real != described.size()) {
+      throw new BencodeException("Damaged hybrid torrent: its v1 and v2 file lists differ");
+    }
+  }
+
+  private static void collect(Object node, java.util.ArrayDeque<String> path, Map<List<String>, Long> found)
+      throws BencodeException {
+    if (!(node instanceof Map<?, ?> entries) || path.size() > MAX_TREE_DEPTH) {
+      throw new BencodeException("Damaged hybrid torrent: invalid v2 file tree");
+    }
+    for (Map.Entry<?, ?> entry : entries.entrySet()) {
+      String name = (String) entry.getKey();
+      if (name.isEmpty()) {
+        if (path.isEmpty() || !(entry.getValue() instanceof Map<?, ?> file)
+            || !(file.get("length") instanceof Long length)) {
+          throw new BencodeException("Damaged hybrid torrent: invalid v2 file tree");
+        }
+        found.put(List.copyOf(path), length);
+      } else {
+        path.addLast(name);
+        collect(entry.getValue(), path, found);
+        path.removeLast();
+      }
+    }
   }
 
   private static PathSanitizer.Result sanitize(List<FileEntry> files, PathSanitizer.TargetOs os)
@@ -388,17 +344,11 @@ public class TorrentFile {
     List<FileEntry> out = new ArrayList<>();
     for (int i = 0; i < files.size(); i++) {
       FileEntry file = files.get(i);
-      out.add(new FileEntry(safe.paths().get(i), file.pathComponentsRaw(), file.length(), file.pathComponents()));
+      FileEntry stored = new FileEntry(safe.paths().get(i), file.pathComponentsRaw(), file.length(),
+          file.pathComponents(), safe.renamedForCollision().contains(i));
+      out.add(file.isPadding() ? stored.asPadding() : stored);
     }
     return out;
-  }
-
-  private static byte[] infoBytesOf(byte[] data) throws BencodeException {
-    int[] range = new BencodeParser(data).findDictionaryValueRange("info");
-    if (range == null) {
-      throw new BencodeException("Could not find 'info' dictionary");
-    }
-    return java.util.Arrays.copyOfRange(data, range[0], range[1]);
   }
 
   /**
@@ -420,18 +370,12 @@ public class TorrentFile {
     return infoBytes.clone();
   }
 
-  private static byte[] computeInfoHash(byte[] data) throws BencodeException {
-    // Find the exact bytes of the info dictionary
-    BencodeParser parser = new BencodeParser(data);
-    int[] range = parser.findDictionaryValueRange("info");
+  /** A read-only view with its own position for a BEP 9 response. */
+  public java.nio.ByteBuffer infoView() {
+    return java.nio.ByteBuffer.wrap(infoBytes).asReadOnlyBuffer();
+  }
 
-    if (range == null) {
-      throw new BencodeException("Could not find 'info' dictionary");
-    }
-
-    byte[] infoBytes = new byte[range[1] - range[0]];
-    System.arraycopy(data, range[0], infoBytes, 0, infoBytes.length);
-
+  private static byte[] computeInfoHash(byte[] infoBytes) throws BencodeException {
     try {
       // SHA-1 of the info dictionary is the torrent's identifier (BEP 3), not a security measure. See SECURITY.md.
       MessageDigest sha1 = MessageDigest.getInstance("SHA-1");
@@ -465,11 +409,7 @@ public class TorrentFile {
    * @return hex string representation
    */
   public String infoHashHex() {
-    StringBuilder sb = new StringBuilder();
-    for (byte b : infoHash) {
-      sb.append(String.format("%02x", b));
-    }
-    return sb.toString();
+    return hashHex;
   }
 
   /**
@@ -523,7 +463,12 @@ public class TorrentFile {
    * @return list of 20-byte piece hashes
    */
   public List<byte[]> pieces() {
-    return Collections.unmodifiableList(pieces);
+    return pieces;
+  }
+
+  /** Packed v1 hashes shared with the verifier. */
+  public PieceHashes pieceHashes() {
+    return pieces;
   }
 
   /**

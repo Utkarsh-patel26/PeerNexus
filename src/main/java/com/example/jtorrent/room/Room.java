@@ -98,7 +98,10 @@ public final class Room implements AutoCloseable {
   private final Object sendLock = new Object();
   private final Map<String, Entry> members = new LinkedHashMap<>();
   private final Map<String, Conn> downlinks = new LinkedHashMap<>();
+  private final java.util.Set<Conn> pendingHellos = new java.util.HashSet<>();
   private final Map<String, Long> lastCounter = new java.util.HashMap<>();
+  // A lost HTTP response must not turn a retry into a second room broadcast.
+  private final Map<String, String> sentChats = new LinkedHashMap<>();
   private final CopyOnWriteArrayList<RoomListener> listeners = new CopyOnWriteArrayList<>();
   private final ExecutorService events = Executors.newSingleThreadExecutor(Thread.ofPlatform().daemon().name("room-events").factory());
   private final ScheduledExecutorService timers = timers();
@@ -295,9 +298,34 @@ public final class Room implements AutoCloseable {
    * @throws RoomException if it is empty or too long, if you send too fast, or if the room is not connected
    */
   public void say(String text) {
+    say(text, null);
+  }
+
+  /** Remember successful local submissions only, scoped to this room's lifetime. */
+  public void say(String text, String messageId) {
     String clean = cleanMessage(text, MAX_CHAT_BYTES, "A message");
-    broadcast(T_CHAT, clean.getBytes(StandardCharsets.UTF_8));
-    fire(new RoomEvent.Chat(self(), clean, clock.getAsLong()));
+    synchronized (sentChats) {
+      if (messageId != null) {
+        if (!messageId.matches("[a-zA-Z0-9_-]{1,64}")) {
+          throw new RoomException("Invalid chat message ID");
+        }
+        String previous = sentChats.get(messageId);
+        if (previous != null) {
+          if (!previous.equals(clean)) {
+            throw new RoomException("This message ID was already used for different text");
+          }
+          return;
+        }
+      }
+      broadcast(T_CHAT, clean.getBytes(StandardCharsets.UTF_8));
+      if (messageId != null) {
+        sentChats.put(messageId, clean);
+        if (sentChats.size() > 512) {
+          sentChats.remove(sentChats.keySet().iterator().next());
+        }
+      }
+      fire(new RoomEvent.Chat(self(), clean, clock.getAsLong()));
+    }
   }
 
   /**
@@ -398,23 +426,54 @@ public final class Room implements AutoCloseable {
   // ---- hosting ------------------------------------------------------------------------------------------------
 
   private void startHosting() {
-    transport.listen(tag, link -> Thread.ofPlatform().daemon().name("room-hello").start(() -> hello(link)));
-    long sweep = Math.max(20, options.heartbeatMillis / 2);
-    timers.scheduleWithFixedDelay(this::sweep, sweep, sweep, TimeUnit.MILLISECONDS);
+    transport.listen(tag, this::acceptHello);
+    synchronized (lock) {
+      if (!closed) {
+        long sweep = Math.max(20, options.heartbeatMillis / 2);
+        timers.scheduleWithFixedDelay(this::sweep, sweep, sweep, TimeUnit.MILLISECONDS);
+        return;
+      }
+    }
+    // Shutdown may have unregistered us before listen finished during host migration.
+    transport.unlisten(tag);
   }
 
-  private void hello(RoomTransport.Link link) {
-    Conn conn = new Conn(link);
-    var timeout = timers.schedule(conn::close, options.helloTimeoutMillis, TimeUnit.MILLISECONDS);
+  private void acceptHello(RoomTransport.Link link) {
+    synchronized (lock) {
+      if (!closed && !leaving && host && pendingHellos.size() < options.maxMembers) {
+        Conn conn = new Conn(link);
+        pendingHellos.add(conn);
+        var timeout = timers.schedule(() -> expireHello(conn), options.helloTimeoutMillis, TimeUnit.MILLISECONDS);
+        Thread.ofPlatform().daemon().name("room-hello").start(() -> hello(conn, timeout));
+        return;
+      }
+    }
+    link.close();
+  }
+
+  private void expireHello(Conn conn) {
+    synchronized (lock) {
+      if (!pendingHellos.remove(conn)) {
+        return;
+      }
+    }
+    conn.close();
+  }
+
+  private void hello(Conn conn, java.util.concurrent.Future<?> timeout) {
     try {
       Frame first = conn.read();
-      timeout.cancel(false);
+      synchronized (lock) {
+        if (!pendingHellos.remove(conn)) {
+          return; // timeout or shutdown owns the connection
+        }
+      }
       if (first == null || first.kind != K_HELLO) {
         conn.close();
         return;
       }
       RoomCodec.Opened opened = codec.open(first.body);
-      if (opened == null || opened.type() != T_HELLO || !Arrays.equals(opened.sender(), link.peerNodeId())
+      if (opened == null || opened.type() != T_HELLO || !Arrays.equals(opened.sender(), conn.link.peerNodeId())
           || opened.body().length < 2 || opened.body().length > 1 + MAX_NAME_BYTES) {
         LOG.debug("Refused a connection to the room: it is not sealed with the room key by the node that connected");
         conn.close();
@@ -424,7 +483,12 @@ public final class Room implements AutoCloseable {
       admit(conn, opened, cleanText(name, MAX_NAME_BYTES, "A name"));
     } catch (IOException | RoomException e) {
       LOG.debug("A connection to the room ended before it said hello: %s", e.getMessage());
+      synchronized (lock) {
+        pendingHellos.remove(conn);
+      }
       conn.close();
+    } finally {
+      timeout.cancel(false);
     }
   }
 
@@ -971,7 +1035,9 @@ public final class Room implements AutoCloseable {
     if (conn == null) {
       throw new RoomException("Not connected to the room right now");
     }
-    emit(conn, K_BROADCAST, type, body);
+    if (!emit(conn, K_BROADCAST, type, body) && type == T_CHAT) {
+      throw new RoomException("The connection closed before sending. Reconnect and retry.");
+    }
   }
 
   /** Seal a message with the next counter and queue it; the counter and the queue order agree. */
@@ -1197,6 +1263,8 @@ public final class Room implements AutoCloseable {
       }
       closed = true;
       host = false;
+      pendingHellos.forEach(Conn::close);
+      pendingHellos.clear();
       downlinks.values().forEach(Conn::close);
       downlinks.clear();
       if (uplink != null) {

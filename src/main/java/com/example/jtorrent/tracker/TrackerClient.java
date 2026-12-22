@@ -8,6 +8,13 @@ import java.net.URI;
  */
 public interface TrackerClient extends AutoCloseable {
 
+  /** Validate the authority before URL handling or DNS can substitute an unintended destination. */
+  static void checkDestination(URI uri) throws TrackerException {
+    if (uri.getHost() == null || uri.getHost().isBlank() || uri.getPort() == 0 || uri.getPort() > 65535) {
+      throw new TrackerException("Tracker needs a valid host and port");
+    }
+  }
+
   /**
    * Send an announce request to the tracker.
    *
@@ -60,7 +67,7 @@ public interface TrackerClient extends AutoCloseable {
       throw new IllegalArgumentException("Tracker URI must have a scheme");
     }
 
-    return switch (scheme.toLowerCase()) {
+    return switch (scheme.toLowerCase(java.util.Locale.ROOT)) {
       case "http", "https" -> new HttpTrackerClient(trackerUri);
       case "udp" -> new UdpTrackerClient(trackerUri);
       default -> throw new IllegalArgumentException("Unsupported tracker scheme: " + scheme);

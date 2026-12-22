@@ -27,6 +27,10 @@ public class TorrentQueueManager {
 
         boolean isComplete();
 
+        default boolean hasFailed() {
+            return false;
+        }
+
         void start();
 
         void stop();
@@ -38,6 +42,8 @@ public class TorrentQueueManager {
         boolean wanted;
         /** The queue has started it and has not stopped it since. */
         boolean started;
+        // A completion transition during a tick is accounted for on the next tick.
+        boolean seed;
         long startedAt;
 
         Entry(Queueable torrent) {
@@ -50,7 +56,7 @@ public class TorrentQueueManager {
     private final IntSupplier maxTotal;
     private final LongSupplier clock;
     /** In priority order, first is highest. */
-    private final Map<String, Entry> entries = new LinkedHashMap<>();
+    private final LinkedHashMap<String, Entry> entries = new LinkedHashMap<>();
 
     /**
      * Create a queue.
@@ -103,6 +109,9 @@ public class TorrentQueueManager {
             if (entry == null) {
                 return;
             }
+            if (!entry.torrent.isRunning() && entry.torrent.hasFailed()) {
+                entry.started = false;
+            }
             entry.wanted = true;
         }
         process();
@@ -129,78 +138,113 @@ public class TorrentQueueManager {
     }
 
     private boolean isActive(Entry entry, long now) {
-        return entry.started && (entry.torrent.isRunning() || now - entry.startedAt < STARTUP_GRACE_MS);
+        return entry.started && (entry.torrent.isRunning()
+                || (!entry.torrent.hasFailed() && now - entry.startedAt < STARTUP_GRACE_MS));
     }
 
-    /** Apply the limits: forget torrents that ended, stop the excess, start waiting ones in priority order. */
-    public synchronized void process() {
-        long now = clock.getAsLong();
+    /** Withdraw every request before stopping any torrent, so no waiting download inherits a slot. */
+    synchronized int releaseAll() {
+        int released = 0;
         for (Entry entry : entries.values()) {
-            if (entry.started && !isActive(entry, now)) {
+            if (entry.wanted || entry.torrent.isRunning()) {
+                released++;
+            }
+            entry.wanted = false;
+        }
+        for (Entry entry : entries.values()) {
+            if (entry.started || entry.torrent.isRunning()) {
                 entry.started = false;
-                entry.wanted = false; // it ended on its own (finished without seeding, or failed)
+                entry.torrent.stop();
             }
         }
-        enforceLimits(now);
-        for (Map.Entry<String, Entry> item : entries.entrySet()) {
+        return released;
+    }
+
+    /** A delayed start may have lost its slot, or the same hash may now name another registration. */
+    synchronized boolean hasSlot(String hash, Queueable torrent) {
+        Entry entry = entries.get(hash);
+        return entry != null && entry.torrent == torrent && entry.wanted && entry.started;
+    }
+
+    /** Apply one snapshot of the limits and active counts, including starts still in their grace period. */
+    public synchronized void process() {
+        long now = clock.getAsLong();
+        int downloadLimit = maxDownloads.getAsInt();
+        int seedLimit = maxSeeds.getAsInt();
+        int totalLimit = maxTotal.getAsInt();
+        int downloads = 0;
+        int seeds = 0;
+        for (Entry entry : entries.values()) {
+            if (!entry.started) {
+                continue;
+            }
+            if (!isActive(entry, now)) {
+                entry.started = false;
+                entry.wanted = false;
+            } else {
+                entry.seed = entry.torrent.isComplete();
+                if (entry.seed) {
+                    seeds++;
+                } else {
+                    downloads++;
+                }
+            }
+        }
+        // Apply the class limits before the combined limit. Otherwise we might stop an extra torrent.
+        downloads = trim(downloads, downloadLimit, false);
+        seeds = trim(seeds, seedLimit, true);
+        if (trim(downloads + seeds, totalLimit, null) < downloads + seeds) {
+            return; // all remaining slots are occupied
+        }
+        for (var item : entries.entrySet()) {
+            if (overLimit(downloads + seeds + 1, totalLimit)) {
+                break;
+            }
             Entry entry = item.getValue();
-            if (!entry.wanted || isActive(entry, now)) {
+            if (!entry.wanted || entry.started) {
                 continue;
             }
             boolean seed = entry.torrent.isComplete();
-            if (!hasRoomFor(seed, now)) {
+            if (seed ? overLimit(seeds + 1, seedLimit) : overLimit(downloads + 1, downloadLimit)) {
                 continue;
             }
             logger.info("Starting %s from the queue", item.getKey());
             entry.torrent.start();
             entry.started = true;
             entry.startedAt = now;
-        }
-    }
-
-    private void enforceLimits(long now) {
-        List<Map.Entry<String, Entry>> lowestFirst = new ArrayList<>(entries.entrySet());
-        java.util.Collections.reverse(lowestFirst);
-        stopWhile(lowestFirst, now, true, maxDownloads.getAsInt());
-        stopWhile(lowestFirst, now, false, maxSeeds.getAsInt());
-        stopWhile(lowestFirst, now, null, maxTotal.getAsInt());
-    }
-
-    /** Stop the lowest-priority active torrents of a kind (null = any) while there are more than {@code limit}. */
-    private void stopWhile(List<Map.Entry<String, Entry>> lowestFirst, long now, Boolean downloads, int limit) {
-        if (limit <= 0) {
-            return;
-        }
-        for (Map.Entry<String, Entry> item : lowestFirst) {
-            if (count(now, downloads) <= limit) {
-                return;
-            }
-            Entry entry = item.getValue();
-            if (isActive(entry, now) && (downloads == null || downloads != entry.torrent.isComplete())) {
-                logger.info("Stopping %s: over the active torrent limit", item.getKey());
-                entry.torrent.stop();
-                entry.started = false;
+            if (seed) {
+                seeds++;
+            } else {
+                downloads++;
             }
         }
     }
 
-    private int count(long now, Boolean downloads) {
-        int count = 0;
-        for (Entry entry : entries.values()) {
-            if (isActive(entry, now) && (downloads == null || downloads != entry.torrent.isComplete())) {
-                count++;
-            }
-        }
-        return count;
+    private static boolean overLimit(int active, int limit) {
+        return limit > 0 && active > limit;
     }
 
-    private boolean hasRoomFor(boolean seed, long now) {
-        int limit = seed ? maxSeeds.getAsInt() : maxDownloads.getAsInt();
-        if (limit > 0 && count(now, !seed) >= limit) {
-            return false;
+    /** Give up lowest-priority slots first. A null class includes both seeds and downloads. */
+    private int trim(int active, int limit, Boolean seed) {
+        if (overLimit(active, limit)) {
+            for (var item : entries.reversed().entrySet()) {
+                Entry entry = item.getValue();
+                if (entry.started && (seed == null || seed == entry.seed)) {
+                    logger.info("Stopping %s: over the active torrent limit", item.getKey());
+                    entry.torrent.stop();
+                    entry.started = false;
+                    if (--active == limit) {
+                        break;
+                    }
+                }
+            }
         }
-        int total = maxTotal.getAsInt();
-        return total <= 0 || count(now, null) < total;
+        return active;
+    }
+
+    synchronized void shutdown() {
+        releaseAll();
+        entries.clear();
     }
 
     /**

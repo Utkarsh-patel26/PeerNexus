@@ -3,10 +3,14 @@ package com.example.jtorrent.identity;
 import com.example.jtorrent.util.Base32;
 import com.example.jtorrent.util.Json;
 import java.io.IOException;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
 import java.security.KeyPair;
@@ -18,12 +22,15 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.locks.ReentrantLock;
 
 /** Keeps the node identity in the state directory. */
 public final class IdentityStore {
 
   public static final String FILE_NAME = "identity.json";
   private static final int VERSION = 1;
+  // An overlapping file lock in the same JVM throws instead of waiting for the owner.
+  private static final ReentrantLock PROCESS_LOCK = new ReentrantLock();
 
   private final Path file;
   private final OwnerOnlyFiles permissions;
@@ -44,11 +51,12 @@ public final class IdentityStore {
    * @throws IdentityCorruptedException if the file exists but cannot be trusted
    * @throws IOException if the file cannot be read or written
    */
-  public synchronized NodeIdentity loadOrCreate() throws IOException {
-    if (Files.exists(file)) {
+  public NodeIdentity loadOrCreate() throws IOException {
+    try {
       return read();
+    } catch (NoSuchFileException absent) {
+      return withFileLock(() -> Files.notExists(file, LinkOption.NOFOLLOW_LINKS) ? create() : read());
     }
-    return create();
   }
 
   /**
@@ -57,11 +65,36 @@ public final class IdentityStore {
    * @return the new identity
    * @throws IOException if the files cannot be written
    */
-  public synchronized NodeIdentity reset() throws IOException {
-    if (Files.exists(file)) {
-      Files.move(file, file.resolveSibling(FILE_NAME + ".bak"), StandardCopyOption.REPLACE_EXISTING);
+  public NodeIdentity reset() throws IOException {
+    return withFileLock(() -> {
+      if (!Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) {
+        Files.move(file, file.resolveSibling(FILE_NAME + ".bak"), StandardCopyOption.REPLACE_EXISTING);
+      }
+      return create();
+    });
+  }
+
+  private interface IdentityOperation {
+    NodeIdentity run() throws IOException;
+  }
+
+  @SuppressWarnings("try") // Closing the lock releases it after the operation.
+  private NodeIdentity withFileLock(IdentityOperation operation) throws IOException {
+    PROCESS_LOCK.lock();
+    try {
+      Path directory = file.toAbsolutePath().getParent();
+      if (Files.notExists(directory)) {
+        Files.createDirectories(directory);
+      }
+      // Keep the lock file in place so a waiting process always locks the same file.
+      try (FileChannel channel = FileChannel.open(file.resolveSibling(FILE_NAME + ".lock"),
+          StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
+          var lock = channel.lock()) {
+        return operation.run();
+      }
+    } finally {
+      PROCESS_LOCK.unlock();
     }
-    return create();
   }
 
   private NodeIdentity create() throws IOException {
@@ -84,17 +117,13 @@ public final class IdentityStore {
         Base64.getEncoder().encodeToString(identity.agreementPair().getPrivate().getEncoded()));
     doc.put("agreementPublic", Base32.encode(identity.agreementPublicKey()));
     Path dir = file.toAbsolutePath().getParent();
-    Files.createDirectories(dir);
-    Path temp = dir.resolve(FILE_NAME + ".tmp");
-    Files.deleteIfExists(temp);
-    Files.createFile(temp);
+    Path temp = Files.createTempFile(dir, ".identity-", ".tmp");
     try {
       permissions.restrict(temp); // before the keys are written
       Files.writeString(temp, Json.writePretty(doc), StandardCharsets.UTF_8);
       Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-    } catch (IOException | RuntimeException e) {
+    } finally {
       Files.deleteIfExists(temp);
-      throw e;
     }
   }
 

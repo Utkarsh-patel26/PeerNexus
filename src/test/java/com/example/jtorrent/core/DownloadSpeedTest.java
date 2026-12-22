@@ -49,6 +49,9 @@ class DownloadSpeedTest {
                     }
                 }, "speed-runner");
                 runner.setDaemon(true);
+                // the first sample is the start: a fast run is over before anyone looks at it a first time
+                java.util.List<long[]> samples = new java.util.ArrayList<>(); // {nanoTime, bytes}
+                samples.add(new long[] {System.nanoTime(), 0});
                 runner.start();
 
                 double mibPerSecond;
@@ -57,7 +60,6 @@ class DownloadSpeedTest {
                     // the rate of the best second, not the average of the run: a pause after every block caps every
                     // second of the run at its ceiling, while a runner that is busy with something else only drags
                     // some seconds down
-                    java.util.List<long[]> samples = new java.util.ArrayList<>(); // {nanoTime, bytes}
                     samples.add(new long[] {System.nanoTime(), session.getTotalDownloadedBytes()});
                     await().pollInterval(Duration.ofMillis(250)).atMost(Duration.ofSeconds(90)).until(() -> {
                         samples.add(new long[] {System.nanoTime(), session.getTotalDownloadedBytes()});

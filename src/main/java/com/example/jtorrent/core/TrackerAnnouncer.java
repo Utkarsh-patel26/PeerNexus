@@ -44,8 +44,10 @@ public final class TrackerAnnouncer {
 
     private static final Logger LOGGER = Logger.getLogger(TrackerAnnouncer.class);
 
-    /** Per-tracker bookkeeping; all access is synchronised on the instance. */
+    /** Per-tracker bookkeeping; the UI reads the last published snapshot even during a slow response. */
     private static final class State {
+        final java.util.concurrent.locks.ReentrantLock lock = new java.util.concurrent.locks.ReentrantLock();
+        volatile TrackerStatus snapshot;
         boolean started;
         boolean completedSent;
         boolean stoppedSent;
@@ -78,6 +80,21 @@ public final class TrackerAnnouncer {
         this.transport = transport;
     }
 
+    /** Show only the origin in diagnostics. Private trackers may embed credentials anywhere in the path. */
+    static String diagnosticOrigin(String url) {
+        try {
+            java.net.URI uri = java.net.URI.create(url);
+            String scheme = uri.getScheme();
+            if (uri.getHost() != null && ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)
+                    || "udp".equalsIgnoreCase(scheme))) {
+                return scheme + "://" + uri.getHost() + (uri.getPort() == -1 ? "" : ":" + uri.getPort());
+            }
+        } catch (IllegalArgumentException ignored) {
+            // URI exception messages also contain the input.
+        }
+        return "invalid tracker";
+    }
+
     /**
      * Transport that talks to real HTTP(S) and UDP trackers.
      *
@@ -85,19 +102,9 @@ public final class TrackerAnnouncer {
      */
     public static Transport defaultTransport() {
         return (url, request) -> {
-            if (url.startsWith("http://") || url.startsWith("https://")) {
-                try (com.example.jtorrent.tracker.HttpTrackerClient client =
-                        new com.example.jtorrent.tracker.HttpTrackerClient(java.net.URI.create(url))) {
-                    return client.announce(request);
-                }
+            try (var client = com.example.jtorrent.tracker.TrackerClient.create(java.net.URI.create(url))) {
+                return client.announce(request);
             }
-            if (url.startsWith("udp://")) {
-                try (com.example.jtorrent.tracker.UdpTrackerClient client =
-                        new com.example.jtorrent.tracker.UdpTrackerClient(java.net.URI.create(url))) {
-                    return client.announce(request);
-                }
-            }
-            throw new IllegalArgumentException("Unsupported tracker protocol: " + url);
         };
     }
 
@@ -113,7 +120,8 @@ public final class TrackerAnnouncer {
      */
     public Result announce(String trackerUrl, boolean needPeers, boolean force) throws Exception {
         State state = states.computeIfAbsent(trackerUrl, u -> new State());
-        synchronized (state) {
+        state.lock.lockInterruptibly();
+        try {
             long now = clock.getAsLong();
             if (!force && !isDue(state, needPeers, now)) {
                 return new Result(false, List.of(), 0, 0);
@@ -134,7 +142,7 @@ public final class TrackerAnnouncer {
                 throw e;
             }
             if (response == null || response.isFailure()) {
-                LOGGER.warn("Tracker %s rejected announce", trackerUrl);
+                LOGGER.warn("Tracker %s rejected announce", diagnosticOrigin(trackerUrl));
                 state.status = TrackerStatus.State.FAILED;
                 state.message = response == null ? "No answer" : response.failureReason();
                 EventBus.getInstance().publish(new TrackerResponseEvent(infoHash, trackerUrl, false, 0, state.message));
@@ -152,6 +160,10 @@ public final class TrackerAnnouncer {
             EventBus.getInstance().publish(
                     new TrackerResponseEvent(infoHash, trackerUrl, true, response.peers().size(), ""));
             return new Result(true, response.peers(), response.seeders(), response.leechers());
+        } finally {
+            state.snapshot = new TrackerStatus(trackerUrl, state.status, state.seeders, state.leechers, state.peers,
+                    state.lastAttemptMs, state.announces, state.message);
+            state.lock.unlock();
         }
     }
 
@@ -163,11 +175,9 @@ public final class TrackerAnnouncer {
         if (!state.started) {
             return elapsed >= MIN_RETRY_SECONDS * 1000L;
         }
-        if (elapsed >= state.intervalSeconds * 1000L) {
-            return true;
-        }
-        long earliest = Math.max(state.minIntervalSeconds, MIN_RETRY_SECONDS) * 1000L;
-        return needPeers && elapsed >= earliest;
+        long earliest = Math.max(state.minIntervalSeconds, MIN_RETRY_SECONDS);
+        long due = needPeers ? earliest : Math.max(state.intervalSeconds, earliest);
+        return elapsed >= due * 1000L;
     }
 
     /**
@@ -181,7 +191,8 @@ public final class TrackerAnnouncer {
             if (state == null) {
                 continue;
             }
-            synchronized (state) {
+            state.lock.lock();
+            try {
                 if (!state.started || state.completedSent) {
                     continue;
                 }
@@ -189,8 +200,11 @@ public final class TrackerAnnouncer {
                     transport.announce(url, request(AnnounceRequest.Event.COMPLETED));
                     state.completedSent = true;
                 } catch (Exception e) {
-                    LOGGER.warn("Completed announce to %s failed: %s", url, e.getMessage());
+                    LOGGER.warn("Completed announce to %s failed: %s", diagnosticOrigin(url),
+                            e.getClass().getSimpleName());
                 }
+            } finally {
+                state.lock.unlock();
             }
         }
     }
@@ -206,7 +220,13 @@ public final class TrackerAnnouncer {
             if (state == null) {
                 continue;
             }
-            synchronized (state) {
+            try {
+                state.lock.lockInterruptibly();
+            } catch (InterruptedException cancelled) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            try {
                 if (!state.started || state.stoppedSent) {
                     continue;
                 }
@@ -214,8 +234,11 @@ public final class TrackerAnnouncer {
                 try {
                     transport.announce(url, request(AnnounceRequest.Event.STOPPED));
                 } catch (Exception e) {
-                    LOGGER.warn("Stopped announce to %s failed: %s", url, e.getMessage());
+                    LOGGER.warn("Stopped announce to %s failed: %s", diagnosticOrigin(url),
+                            e.getClass().getSimpleName());
                 }
+            } finally {
+                state.lock.unlock();
             }
         }
     }
@@ -230,14 +253,8 @@ public final class TrackerAnnouncer {
         List<TrackerStatus> statuses = new java.util.ArrayList<>();
         for (String url : trackerUrls) {
             State state = states.get(url);
-            if (state == null) {
-                statuses.add(TrackerStatus.notContacted(url));
-                continue;
-            }
-            synchronized (state) {
-                statuses.add(new TrackerStatus(url, state.status, state.seeders, state.leechers, state.peers,
-                        state.lastAttemptMs, state.announces, state.message));
-            }
+            TrackerStatus last = state == null ? null : state.snapshot;
+            statuses.add(last == null ? TrackerStatus.notContacted(url) : last);
         }
         return statuses;
     }

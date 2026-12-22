@@ -24,6 +24,28 @@ class PieceManagerStreamingTest {
     }
 
     @Test
+    void streamSelectionSkipsExcludedFinishedUnavailableAndReservedPieces() {
+        var pieces = manager();
+        var levels = new int[20];
+        java.util.Arrays.fill(levels, 1);
+        levels[2] = 0;
+        pieces.setPieceLevels(levels);
+        pieces.setPriorityPieces(bits(1, 2, 3, 4, 5, 6, 99));
+        pieces.setPieceState(3, PieceState.COMPLETE);
+        BitSet peer = bits(2, 3, 4, 5, 6, 7);
+        var visited = new java.util.ArrayList<Integer>();
+        BlockInfo result = pieces.nextPriorityBlock(peer, (piece, offset) -> {
+            visited.add(piece);
+            return piece == 4;
+        });
+        assertThat(result.pieceIndex()).isEqualTo(5);
+        assertThat(visited).containsExactly(4, 5);
+        assertThat(pieces.nextPriorityBlock(peer, (i, offset) -> true)).isNull();
+        pieces.setPriorityPieces(null);
+        assertThat(pieces.nextPriorityBlock(peer, (i, offset) -> false)).isNull();
+    }
+
+    @Test
     void aPiecesFutureCompletesWhenItBecomesComplete() {
         PieceManager manager = manager();
         CompletableFuture<Void> future = manager.whenComplete(4);

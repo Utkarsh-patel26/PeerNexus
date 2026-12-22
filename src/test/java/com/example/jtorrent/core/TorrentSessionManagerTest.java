@@ -84,6 +84,16 @@ class TorrentSessionManagerTest {
         }
 
         @Test
+        void equivalentBase32AndEncodedHexLinksShareOneSession() throws Exception {
+            String hash = manager.addTorrent("magnet:?xt=urn:btih:" + "A".repeat(32), tempDir.toString());
+            assertEquals("00".repeat(20), hash);
+            assertNotNull(manager.getSession(hash));
+            assertThrows(IllegalStateException.class, () -> manager.addTorrent(
+                    "magnet:?xt=urn%3Abtih%3A" + hash, tempDir.toString()));
+            assertEquals(1, manager.getAllSessions().size());
+        }
+
+        @Test
         @DisplayName("Should reject invalid magnet link")
         void shouldRejectInvalidMagnetLink() {
             String invalidMagnet = "magnet:?xt=invalid";
@@ -141,6 +151,28 @@ class TorrentSessionManagerTest {
 
             Collection<TorrentSession> sessions = manager.getAllSessions();
             assertTrue(sessions.isEmpty());
+        }
+
+        @Test
+        void shutdownClosesTheSharedRegistryEvenWithNoSessions() {
+            var registry = manager.getConnectionManager();
+            registry.setMaxGlobalPeers(5);
+            assertTrue(registry.beginConnect("stopping"));
+            manager.shutdown();
+            assertEquals(0, registry.getHalfOpenCount());
+            assertFalse(registry.beginConnect("late"));
+            registry.endConnect("stopping");
+            assertEquals(0, registry.getHalfOpenCount());
+        }
+
+        @Test
+        void shutdownReleasesRegistrationsAndRejectsLateAdds() throws Exception {
+            String input = "magnet:?xt=urn:btih:" + "ab".repeat(20);
+            manager.addTorrent(input, tempDir.toString());
+            manager.shutdown();
+            assertTrue(manager.getAllSessions().isEmpty());
+            assertTrue(manager.queueOrder().isEmpty());
+            assertThrows(IllegalStateException.class, () -> manager.addTorrent(input, tempDir.toString()));
         }
 
         @Test

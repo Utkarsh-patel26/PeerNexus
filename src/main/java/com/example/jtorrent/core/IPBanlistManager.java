@@ -243,15 +243,20 @@ public class IPBanlistManager {
      * @param ip the IP address to ban
      */
     public void banIP(String ip) {
+        banAndSave(ip);
+    }
+
+    /** Apply the ban in memory and report whether it was also saved for the next launch. */
+    public boolean banAndSave(String ip) {
         BigInteger address = parse(ip);
         if (address == null) {
             logger.warn("Not an IP address, not banned: %s", ip);
-            return;
+            return false;
         }
         addSingle(address, true);
         totalEntries++;
         logger.info("Banned IP: %s", ip);
-        save();
+        return save();
     }
 
     /**
@@ -333,6 +338,12 @@ public class IPBanlistManager {
      * @return the 128-bit value (IPv4 as IPv4-mapped), or null if it is not an address literal
      */
     private static BigInteger parse(String text) {
+        InetAddress address = literal(text);
+        return address == null ? null : toNumber(address.getAddress());
+    }
+
+    /** Parse only a literal IPv4 or IPv6 address, without resolving a host name. */
+    public static InetAddress literal(String text) {
         if (text == null) {
             return null;
         }
@@ -347,14 +358,18 @@ public class IPBanlistManager {
                 }
                 bytes[i] = (byte) octet;
             }
-            return toNumber(bytes);
+            try {
+                return InetAddress.getByAddress(bytes);
+            } catch (UnknownHostException invalid) {
+                return null;
+            }
         }
         if (trimmed.indexOf(':') < 0 || !trimmed.matches("[0-9a-fA-F:.]+")) {
             return null;
         }
         try {
             // contains ':' and only address characters, so this is parsed as a literal and never looked up
-            return toNumber(InetAddress.getByName(trimmed).getAddress());
+            return InetAddress.getByName(trimmed);
         } catch (UnknownHostException e) {
             return null;
         }
@@ -400,9 +415,9 @@ public class IPBanlistManager {
     }
 
     /** Write the hand-made bans to the state file (atomic replace). */
-    private void save() {
+    private synchronized boolean save() {
         if (persistFile == null) {
-            return;
+            return false;
         }
         List<String> lines;
         synchronized (manual) {
@@ -412,10 +427,16 @@ public class IPBanlistManager {
             Path absolute = persistFile.toAbsolutePath();
             Files.createDirectories(absolute.getParent());
             Path temp = Files.createTempFile(absolute.getParent(), "banlist", ".tmp");
-            Files.write(temp, lines, StandardCharsets.ISO_8859_1);
-            Files.move(temp, absolute, StandardCopyOption.REPLACE_EXISTING);
+            try {
+                Files.write(temp, lines, StandardCharsets.ISO_8859_1);
+                Files.move(temp, absolute, StandardCopyOption.REPLACE_EXISTING);
+                return true;
+            } finally {
+                Files.deleteIfExists(temp);
+            }
         } catch (IOException e) {
             logger.warn("Could not save ban list to %s: %s", persistFile, e.getMessage());
+            return false;
         }
     }
 

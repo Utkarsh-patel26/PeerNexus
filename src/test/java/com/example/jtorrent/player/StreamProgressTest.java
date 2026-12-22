@@ -18,6 +18,40 @@ class StreamProgressTest {
 
     private static final int PIECE = 16_384;
 
+    @Test
+    void estimateCountsOnlyMissingPiecesFromNewPositionAndRequiresRate() throws Exception {
+        StreamProgress progress = progress();
+        source.complete(8);
+        assertThat(progress.bufferSeconds(7L * PIECE, 8, PIECE)).isEqualTo(2);
+        assertThat(progress.bufferSeconds(7L * PIECE, 8, 0)).isZero();
+        source.complete(9);
+        assertThat(progress.bufferSeconds(7L * PIECE, 8, 3L * PIECE)).isOne();
+        assertThat(progress.bufferSeconds(8L * PIECE, 8, PIECE)).isZero();
+    }
+
+    @Test
+    void theReasonForWaitingIsAboutTheFirstMissingPiece() throws Exception {
+        TorrentFixture fixture = TorrentFixture.create(Files.createDirectories(tempDir.resolve("src")), 10, PIECE,
+                "http://127.0.0.1:9/announce");
+        source = new DiskStreamSource(fixture, tempDir.resolve("dl"));
+        java.util.concurrent.atomic.AtomicBoolean alone = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.Set<Integer> offered = new java.util.HashSet<>(java.util.Set.of(3));
+        var view = org.mockito.Mockito.spy((com.example.jtorrent.streaming.StreamSource) source);
+        org.mockito.Mockito.doAnswer(i -> alone.get()).when(view).waitingForPeers();
+        org.mockito.Mockito.doAnswer(i -> offered.contains((Integer) i.getArgument(0))).when(view).offered(
+                org.mockito.ArgumentMatchers.anyInt());
+        StreamProgress progress = new StreamProgress(view, 0);
+
+        assertThat(progress.waitingFor(2L * PIECE, 8)).as("nobody has piece 2").isEqualTo("pieces");
+        source.complete(2);
+        assertThat(progress.waitingFor(2L * PIECE, 8)).as("piece 3 can be asked for").isNull();
+        alone.set(true);
+        assertThat(progress.waitingFor(2L * PIECE, 8)).isEqualTo("peers");
+        source.completeAll();
+        assertThat(progress.waitingFor(2L * PIECE, 8)).as("all there").isNull();
+        assertThat(progress.waitingFor(-1, 8)).isNull();
+    }
+
     @TempDir
     Path tempDir;
 

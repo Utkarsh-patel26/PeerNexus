@@ -7,6 +7,7 @@
   const title = $derived(!l ? '' : l.kind === 'magnet' ? 'Magnet link' : l.kind === 'peernexus' ? 'PeerNexus share' : '.torrent address');
   function add() {
     if (!l) return;
+    app.incoming = null;
     location.hash = `#/add?link=${encodeURIComponent(l.raw)}`;
   }
   function close() { app.incoming = null; location.hash = '#/dashboard'; }

@@ -36,7 +36,8 @@ class GuestSiteTest {
 
   private Path site() throws Exception {
     Path dir = Files.createDirectories(tempDir.resolve("guest"));
-    Files.writeString(dir.resolve("guest.html"), "<!doctype html><title>guest</title>");
+    Files.writeString(dir.resolve("guest.html"), "<!doctype html><html data-livekit=\"auto\"><title>guest</title>");
+    Files.writeString(dir.resolve("favicon.svg"), "<svg/>");
     Files.writeString(dir.resolve("guest.js"), "console.log('guest');");
     Files.writeString(dir.resolve("guest.css"), "body{}");
     Files.writeString(dir.resolve("secret.txt"), "not a page file");
@@ -93,7 +94,11 @@ class GuestSiteTest {
     assertThat(page.headers().firstValue("Content-Type").orElse("")).startsWith("text/html");
     assertThat(page.headers().firstValue("Content-Security-Policy").orElse("")).contains("script-src 'self'");
     assertThat(page.headers().firstValue("Referrer-Policy").orElse("")).isEqualTo("no-referrer");
-    assertThat(page.body()).contains("guest");
+    assertThat(page.body()).contains("guest", "data-livekit=\"off\"");
+    HttpResponse<String> icon = get(server.httpPort(), "/guest/favicon.svg");
+    assertThat(icon.statusCode()).isEqualTo(200);
+    assertThat(icon.headers().firstValue("Content-Type")).contains("image/svg+xml");
+    assertThat(icon.body()).isEqualTo("<svg/>");
     assertThat(get(server.httpPort(), "/guest/guest.js").body()).contains("console.log");
     assertThat(get(server.httpPort(), "/guest/secret.txt").statusCode()).isEqualTo(404);
     assertThat(get(server.httpPort(), "/guest/..%2foutside.js").statusCode()).isEqualTo(404);

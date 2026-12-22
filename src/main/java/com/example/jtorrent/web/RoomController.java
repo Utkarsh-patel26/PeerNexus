@@ -56,6 +56,10 @@ public class RoomController {
   public String create(String body) {
     Map<String, Object> request = body == null || body.isBlank() ? Map.of() : JsonResponse.parse(body);
     RoomService rooms = services.rooms();
+    if (Boolean.TRUE.equals(request.get("autoHost"))) {
+      return guarded(() -> JsonResponse.success(rooms.snapshot(rooms.createParty(text(request, "name"),
+          text(request, "displayName"), text(request, "relay")))));
+    }
     return guarded(() -> JsonResponse.success(rooms.snapshot(rooms.create(text(request, "name"),
         text(request, "displayName")))));
   }
@@ -73,6 +77,9 @@ public class RoomController {
       throw new HttpStatusException(400, "\"link\" is required");
     }
     RoomService rooms = services.rooms();
+    if (Boolean.TRUE.equals(request.get("useInviteRelay"))) {
+      return guarded(() -> JsonResponse.success(rooms.snapshot(rooms.joinParty(link, text(request, "displayName")))));
+    }
     return guarded(() -> JsonResponse.success(rooms.snapshot(rooms.join(link, text(request, "displayName")))));
   }
 
@@ -84,13 +91,18 @@ public class RoomController {
    * @return JSON envelope
    */
   public String say(String id, String body) {
-    String text = text(JsonResponse.parse(body), "text");
+    Map<String, Object> request = JsonResponse.parse(body);
+    String text = text(request, "text");
+    String messageId = text(request, "messageId");
+    if (request.containsKey("messageId") && messageId == null) {
+      throw new HttpStatusException(400, "A message ID cannot be empty");
+    }
     if (text == null) {
       throw new HttpStatusException(400, "\"text\" is required");
     }
     RoomService rooms = services.rooms();
     return guarded(() -> {
-      find(rooms, id).say(text);
+      find(rooms, id).say(text, messageId);
       return JsonResponse.success(Map.of("sent", true));
     });
   }

@@ -145,6 +145,81 @@ class ShareLifecycleTest {
     }
 
     @Test
+    void tighteningALimitStopsServingWithoutWaitingForTheTimer() throws Exception {
+        Share live = share();
+        live.finishedBy().add("198.51.100.1");
+        service.setTerms(live.infoHash(), new ShareTerms(null, 1));
+        assertThat(live.status()).isEqualTo(ShareStatus.EXPIRED);
+        assertThat(sessions.getSession(live.infoHash()).isRunning()).isFalse();
+        assertThat(new ShareStore(stateDir).load().get(0).status()).isEqualTo(ShareStatus.EXPIRED);
+    }
+
+    @Test
+    void restoredPausedShareCannotBeOverwrittenByCreatingItAgain() throws Exception {
+        Share original = share();
+        service.pause(original.infoHash());
+        tearDown();
+        start();
+        assertThatThrownBy(this::share).hasMessageContaining("already");
+        assertThat(service.shares()).hasSize(1);
+        assertThat(service.shares().get(0).status()).isEqualTo(ShareStatus.PAUSED);
+        service.resume(original.infoHash());
+        assertThat(sessions.getSession(original.infoHash())).isNotNull();
+    }
+
+    @Test
+    void repeatedRecordsRestoreOnlyOnceAndStayRemoved() throws Exception {
+        Share live = share();
+        tearDown();
+        ShareStore store = new ShareStore(stateDir);
+        var entry = store.load().get(0);
+        store.save(java.util.List.of(entry, entry));
+        start();
+        assertThat(service.shares()).hasSize(1);
+        service.unshare(live.infoHash());
+        assertThat(service.shares()).isEmpty();
+        assertThat(store.load()).isEmpty();
+    }
+
+    @Test
+    void pausedShareCannotStartAtItsDeadlineAfterRestart() throws Exception {
+        Share live = share();
+        service.setTerms(live.infoHash(), new ShareTerms(now.get().plusSeconds(10), 0));
+        service.pause(live.infoHash());
+        tearDown();
+        now.set(now.get().plusSeconds(10));
+        start();
+
+        assertThatThrownBy(() -> service.resume(live.infoHash())).isInstanceOf(IOException.class)
+                .hasMessageContaining("expired");
+        assertThat(sessions.getSession(live.infoHash())).isNull();
+        assertThat(service.shares().get(0).status()).isEqualTo(ShareStatus.EXPIRED);
+        assertThat(new ShareStore(stateDir).load().get(0).status()).isEqualTo(ShareStatus.EXPIRED);
+    }
+
+    @Test
+    void replacementLimitsSurviveRestartAndResumeOfExpiredShare() throws Exception {
+        Share live = share();
+        service.setTerms(live.infoHash(), new ShareTerms(null, 1));
+        live.finishedBy().add("198.51.100.1");
+        service.checkNow();
+        assertThat(live.status()).isEqualTo(ShareStatus.EXPIRED);
+
+        ShareTerms replacement = new ShareTerms(now.get().plusSeconds(60), 1);
+        service.setTerms(live.infoHash(), replacement);
+        tearDown();
+        start();
+        assertThat(sessions.getSession(live.infoHash())).isNull();
+        service.resume(live.infoHash());
+        Share renewed = service.shares().get(0);
+        assertThat(renewed.terms()).isEqualTo(replacement);
+        assertThat(renewed.finishedCount()).isZero();
+        renewed.finishedBy().add("198.51.100.2");
+        service.checkNow();
+        assertThat(renewed.status()).isEqualTo(ShareStatus.EXPIRED);
+    }
+
+    @Test
     void aShareStopsAfterTheNumberOfFinishedRecipientsYouAllowed() throws Exception {
         Share share = share();
         service.setTerms(share.infoHash(), new ShareTerms(null, 2));
@@ -156,6 +231,60 @@ class ShareLifecycleTest {
         share.finishedBy().add("198.51.100.2");
         service.checkNow();
         assertThat(share.status()).as("two of two").isEqualTo(ShareStatus.EXPIRED);
+    }
+
+    @Test
+    void copyBudgetSurvivesRestartAndExplicitRenewalResetsIt() throws Exception {
+        Share live = share();
+        live.finishedBy().add("198.51.100.1");
+        service.setTerms(live.infoHash(), new ShareTerms(null, 2));
+        tearDown();
+        start();
+        Share again = service.shares().get(0);
+        assertThat(service.info(again.infoHash()).finishedCount()).isOne();
+        again.finishedBy().add("198.51.100.2");
+        service.checkNow();
+        assertThat(again.status()).isEqualTo(ShareStatus.EXPIRED);
+        tearDown();
+        start();
+        assertThat(service.info(live.infoHash()).finishedCount()).isEqualTo(2);
+        service.resume(live.infoHash());
+        assertThat(service.info(live.infoHash()).finishedCount()).isZero();
+        assertThat(sessions.getSession(live.infoHash())).isNotNull();
+    }
+
+    @Test
+    void damagedRecordsDoNotBlockOtherSharesOrStartAsPublicShares() throws Exception {
+        Share live = share();
+        tearDown();
+        ShareStore store = new ShareStore(stateDir);
+        ShareStore.Entry valid = store.load().get(0);
+        var broken = new ShareStore.Entry("broken", valid.root(), valid.torrent(), valid.bytes(),
+                ShareStatus.SHARING, ShareTerms.NONE, 0, "zz".repeat(32), "cache");
+        var missing = new ShareStore.Entry("missing", valid.root(), valid.torrent(), valid.bytes(),
+                ShareStatus.SHARING, ShareTerms.NONE, 0, null, "cache");
+        var badPath = new ShareStore.Entry("badpath", "bad\0path", valid.torrent(), valid.bytes(),
+                ShareStatus.SHARING, ShareTerms.NONE, 0, null, null);
+        store.save(java.util.List.of(broken, missing, badPath, valid));
+        Path file = stateDir.resolve("shares.json");
+        Files.writeString(file, "[{\"status\":\"unknown\"},{\"status\":\"SHARING\",\"expiresAt\":\"oops\"},"
+                + Files.readString(file).substring(1));
+
+        start();
+
+        assertThat(service.shares()).extracting(Share::infoHash).containsExactly(live.infoHash());
+        assertThat(sessions.getSession(live.infoHash())).isNotNull();
+    }
+
+    @Test
+    void deadlinePassedWhileOfflinePreventsStartup() throws Exception {
+        Share live = share();
+        service.setTerms(live.infoHash(), new ShareTerms(now.get().plusSeconds(1), 0));
+        tearDown();
+        now.set(now.get().plusSeconds(2));
+        start();
+        assertThat(service.shares().get(0).status()).isEqualTo(ShareStatus.EXPIRED);
+        assertThat(sessions.getSession(live.infoHash())).isNull();
     }
 
     @Test
@@ -191,6 +320,9 @@ class ShareLifecycleTest {
                 .get();
         assertThat(stillPaused.status()).isEqualTo(ShareStatus.PAUSED);
         assertThat(sessions.getSession(paused.infoHash())).as("a paused share is not started").isNull();
+        service.resume(paused.infoHash());
+        assertThat(sessions.getSession(paused.infoHash())).isNotNull();
+        assertThat(stillPaused.status()).isEqualTo(ShareStatus.SHARING);
     }
 
     @Test

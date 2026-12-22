@@ -50,7 +50,7 @@
         <dependency>
             <groupId>org.assertj</groupId>
             <artifactId>assertj-core</artifactId>
-            <version>3.25.3</version>
+            <version>3.27.7</version>
             <scope>test</scope>
         </dependency>
         <dependency>
@@ -125,6 +125,9 @@
                     <forkCount>1</forkCount>
                     <reuseForks>true</reuseForks>
                     <argLine>@{argLine} -Xmx1536m</argLine>
+                    <systemPropertyVariables>
+                        <peernexus.claims.dir>${project.build.directory}/claims</peernexus.claims.dir>
+                    </systemPropertyVariables>
                     <environmentVariables>
                         <!-- the tests run the direct-buffer receive path, which is off by default -->
                         <PEERNEXUS_DIRECT_RECEIVE>on</PEERNEXUS_DIRECT_RECEIVE>
@@ -147,6 +150,9 @@
                     <forkCount>${it.forks}</forkCount>
                     <reuseForks>true</reuseForks>
                     <argLine>@{argLine} -Xmx1536m</argLine>
+                    <systemPropertyVariables>
+                        <peernexus.claims.dir>${project.build.directory}/claims</peernexus.claims.dir>
+                    </systemPropertyVariables>
                     <includes>
                         <include>${it.includes}</include>
                     </includes>

@@ -7,6 +7,7 @@ export interface PeerView {
   id: string; name: string; stream: MediaStream | null;
   muted: boolean; cameraOff: boolean; connection: RTCPeerConnectionState | 'new';
   quality: Quality; speaking: boolean; rttMs: number | null;
+  movieStream?: MediaStream;
   /** For the tooltip: where the negotiation stands */
   detail: string;
   /** 'relay' when the media goes through a TURN server, 'direct' when it goes straight, '' until known */
@@ -30,6 +31,8 @@ interface Link {
   batcher: CandidateBatcher; early: RTCIceCandidateInit[]; view: PeerView;
   /** The tracks added for the peer, so that they can be swapped when a device changes. */
   senders: RTCRtpSender[];
+  movieSenders: RTCRtpSender[];
+  remoteMovieId?: string;
   /** Whether our tracks are on this connection yet */
   attached: boolean;
 }
@@ -46,6 +49,35 @@ export class CallMesh {
   /** What the host shares, if anything (known to everyone through the room channel) */
   movie: { from: string; title: string } | null = null;
   private myMovie: string | null = null;
+  private sharedStream: MediaStream | null = null;
+
+  /** Movie tracks have independent senders so mute and camera controls only affect the call. */
+  async publishMovie(stream: MediaStream) {
+    if (this.sharedStream !== stream) await this.unpublishMovie();
+    this.sharedStream = stream;
+    for (const link of this.links.values()) this.attachMovie(link);
+  }
+
+  async addMovieTrack(track: MediaStreamTrack) {
+    if (!this.sharedStream?.getTracks().includes(track)) return;
+    for (const link of this.links.values()) this.attachMovie(link);
+  }
+
+  private attachMovie(link: Link) {
+    if (!this.sharedStream || !link.attached) return;
+    for (const track of this.sharedStream.getTracks()) {
+      if (!link.movieSenders.some(sender => sender.track === track)) {
+        link.movieSenders.push(link.pc.addTrack(track, this.sharedStream));
+      }
+    }
+  }
+
+  async unpublishMovie() {
+    this.sharedStream = null;
+    for (const link of this.links.values()) {
+      for (const sender of link.movieSenders.splice(0)) link.pc.removeTrack(sender);
+    }
+  }
   /** The subtitle line on screen in the shared movie, from whoever shares it */
   cue: string | null = null;
   private myCue: string | null = null;
@@ -110,6 +142,8 @@ export class CallMesh {
     if (!this.joined) return;
     this.signaller.send('*', { k: 'bye' });
     for (const id of [...this.links.keys()]) this.drop(id);
+    this.sharedStream = null;
+    this.movie = null;
     this.present.clear();
     this.local?.getTracks().forEach((t) => t.stop());
     this.local = null;
@@ -161,23 +195,26 @@ export class CallMesh {
     }
     if (!this.linksOn) return; // the media goes through the server: descriptions and candidates are not for us
     const link = this.link(from);
-    if (message.k === 'desc') await this.onDescription(link, message.description);
+    if (message.k === 'desc') await this.onDescription(link, message.description, message.movieStream);
     else await this.onCandidates(link, message.candidates);
   }
 
-  private async onDescription(link: Link, description: RTCSessionDescriptionInit) {
+  private async onDescription(link: Link, description: RTCSessionDescriptionInit, movieStream?: string) {
     const { pc } = link;
     if (description.type === 'answer' && pc.signalingState === 'stable') return; // an answer to an offer that is no longer open
     const collision = description.type === 'offer' && (link.makingOffer || pc.signalingState !== 'stable');
     link.ignoreOffer = !link.polite && collision;
     if (link.ignoreOffer) return;
     try {
+      link.remoteMovieId = movieStream;
+      if (link.view.movieStream?.id !== movieStream) link.view.movieStream = undefined;
       await pc.setRemoteDescription(description);
       if (description.type === 'offer' && !link.attached) this.attachTracks(link);
       for (const c of link.early.splice(0)) await pc.addIceCandidate(c).catch(() => {});
       if (description.type === 'offer') {
         await pc.setLocalDescription();
-        this.signaller.send(link.view.id, { k: 'desc', description: { type: pc.localDescription!.type, sdp: pc.localDescription!.sdp } });
+        this.signaller.send(link.view.id, { k: 'desc', description: { type: pc.localDescription!.type, sdp: pc.localDescription!.sdp },
+          ...(this.sharedStream ? { movieStream: this.sharedStream.id } : {}) });
       }
     } catch (e) { console.warn(`call: could not apply ${description.type} from ${link.view.id.slice(0, 6)}: ${(e as Error).message}`); }
   }
@@ -197,7 +234,7 @@ export class CallMesh {
     const pc = this.options.createPeer ? this.options.createPeer(config) : new RTCPeerConnection(config);
     const view: PeerView = { id, name: id.slice(0, 6), stream: null, muted: false, cameraOff: false, connection: 'new', quality: 'unknown', speaking: false, rttMs: null, detail: '', route: '' };
     const link: Link = {
-      pc, polite: isPolite(this.me, id), makingOffer: false, ignoreOffer: false, early: [], view, senders: [], attached: false,
+      pc, polite: isPolite(this.me, id), makingOffer: false, ignoreOffer: false, early: [], view, senders: [], movieSenders: [], attached: false,
       batcher: new CandidateBatcher((candidates) => this.signaller.send(id, { k: 'cand', candidates }), this.options.batchMs ?? 80)
     };
     this.links.set(id, link);
@@ -206,7 +243,8 @@ export class CallMesh {
     pc.onicecandidateerror = (e) => { const x = e as RTCPeerConnectionIceErrorEvent; if (x.errorCode >= 300) console.warn(`call: the server ${x.url} said ${x.errorCode} ${x.errorText}`); };
     pc.onnegotiationneeded = () => { void this.offer(link); };
     pc.ontrack = ({ streams, track }) => {
-      view.stream = streams[0] ?? view.stream ?? new MediaStream([track]);
+      if (link.remoteMovieId && streams[0]?.id === link.remoteMovieId) link.view.movieStream = streams[0];
+      else view.stream = streams[0] ?? view.stream ?? new MediaStream([track]);
       this.changed();
     };
     const detail = () => { view.detail = `signaling ${pc.signalingState}, ice ${pc.iceConnectionState}, gathering ${pc.iceGatheringState}`; this.changed(); };
@@ -226,12 +264,14 @@ export class CallMesh {
     try {
       link.makingOffer = true;
       await pc.setLocalDescription();
-      this.signaller.send(id, { k: 'desc', description: { type: pc.localDescription!.type, sdp: pc.localDescription!.sdp } });
+      this.signaller.send(id, { k: 'desc', description: { type: pc.localDescription!.type, sdp: pc.localDescription!.sdp },
+          ...(this.sharedStream ? { movieStream: this.sharedStream.id } : {}) });
     } catch (e) { console.warn(`call: could not offer to ${id.slice(0, 6)}: ${(e as Error).message}`); } finally { link.makingOffer = false; }
   }
 
   private attachTracks(link: Link) {
     link.attached = true;
+    this.attachMovie(link);
     if (!this.local) {
       // listen only: still ask for what the other sends
       if (!link.pc.getTransceivers?.().length) { link.pc.addTransceiver?.('audio', { direction: 'recvonly' }); link.pc.addTransceiver?.('video', { direction: 'recvonly' }); }

@@ -4,9 +4,13 @@ import com.example.jtorrent.parser.FileEntry;
 import com.example.jtorrent.parser.TorrentFile;
 import java.util.BitSet;
 import java.util.List;
+import java.util.function.IntPredicate;
 
 /** Maps positions inside one file of a torrent to pieces, and decides which pieces to download first for playback. */
 public class StreamingPieceSelector {
+
+  /** The pieces right after the playhead: when these are there, a jump is served from disk. */
+  private static final int NEEDED_SOON = 8;
 
   private final int pieceLength;
   private final int pieceCount;
@@ -96,6 +100,20 @@ public class StreamingPieceSelector {
       pieces.set(pieceAt(position), pieceAt(position + length - 1) + 1);
     }
     return pieces;
+  }
+
+  /**
+   * Whether the reader went somewhere else and needs data there soon, so that requests for the old place are only in
+   * the way. Reading on in order never gives up a piece that is still missing; a jump does, also inside the old window.
+   *
+   * @param previous the pieces that were wanted first until now
+   * @param next the pieces that are wanted first from now on
+   * @param have whether a piece is on disk
+   * @return true for a jump to a place that is not on disk yet
+   */
+  public static boolean jumped(BitSet previous, BitSet next, IntPredicate have) {
+    boolean leaves = previous.isEmpty() || previous.stream().anyMatch(piece -> !next.get(piece) && !have.test(piece));
+    return leaves && next.stream().limit(NEEDED_SOON).anyMatch(piece -> !have.test(piece));
   }
 
   /**

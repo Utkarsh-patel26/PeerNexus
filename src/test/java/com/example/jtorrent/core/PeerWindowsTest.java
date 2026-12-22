@@ -26,6 +26,28 @@ class PeerWindowsTest {
     }
 
     @Test
+    void samplingWorksBeforeTheClockOriginAndAcrossWraparound() {
+        for (long origin : new long[] {-60000 * MS, Long.MAX_VALUE - 100 * MS}) {
+            nanos[0] = origin;
+            PeerWindows windows = windows(8, 15_000);
+            feed(windows, 51, 5, 100);
+            assertThat(windows.sizeFor(PEER)).isEqualTo(16);
+        }
+    }
+
+    @Test
+    void aTimeoutCannotIncreaseASmallInitialQueue() {
+        PeerWindows windows = windows(2, 15_000);
+        windows.onTimeout(PEER);
+        assertThat(windows.sizeFor(PEER)).isEqualTo(2);
+        windows.setPeerQueueLimit(PEER, 1);
+        feed(windows, 100, 5, 100);
+        assertThat(windows.sizeFor(PEER)).isEqualTo(1);
+        windows.setPeerQueueLimit(PEER, 40);
+        assertThat(windows.sizeFor(PEER)).isEqualTo(1);
+    }
+
+    @Test
     void aNewPeerStartsAtExactlyTheConfiguredSize() {
         assertThat(windows(15, 15_000).sizeFor(PEER)).isEqualTo(15);
         assertThat(windows(2, 15_000).sizeFor(PEER)).isEqualTo(2);

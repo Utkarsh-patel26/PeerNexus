@@ -69,7 +69,20 @@ final class StaticSite implements HttpHandler {
         if (extension.equals("html")) {
             exchange.getResponseHeaders().set("Content-Security-Policy", POLICY);
         }
-        reply(exchange, 200, type, Files.readAllBytes(file), head);
+        long size = Files.size(file);
+        setRepresentationHeaders(exchange, type);
+        exchange.getResponseHeaders().set("Content-Length", Long.toString(size));
+        if (head || size == 0) {
+            exchange.sendResponseHeaders(200, -1);
+            exchange.close();
+        } else {
+            try (var input = Files.newInputStream(file)) {
+                exchange.sendResponseHeaders(200, size);
+                try (OutputStream out = exchange.getResponseBody()) {
+                    input.transferTo(out);
+                }
+            }
+        }
     }
 
     /** The file an address names, or null when it names none or tries to leave the folder. */
@@ -105,11 +118,7 @@ final class StaticSite implements HttpHandler {
     }
 
     private static void reply(HttpExchange exchange, int status, String type, byte[] body, boolean head) throws IOException {
-        var headers = exchange.getResponseHeaders();
-        headers.set("Content-Type", type);
-        headers.set("X-Content-Type-Options", "nosniff");
-        headers.set("Referrer-Policy", "no-referrer");
-        headers.set("X-Frame-Options", "DENY");
+        setRepresentationHeaders(exchange, type);
         exchange.sendResponseHeaders(status, head ? -1 : body.length);
         if (!head) {
             try (OutputStream out = exchange.getResponseBody()) {
@@ -118,5 +127,13 @@ final class StaticSite implements HttpHandler {
         } else {
             exchange.close();
         }
+    }
+
+    private static void setRepresentationHeaders(HttpExchange exchange, String type) {
+        var headers = exchange.getResponseHeaders();
+        headers.set("Content-Type", type);
+        headers.set("X-Content-Type-Options", "nosniff");
+        headers.set("Referrer-Policy", "no-referrer");
+        headers.set("X-Frame-Options", "DENY");
     }
 }

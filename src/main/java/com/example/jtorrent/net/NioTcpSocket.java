@@ -32,6 +32,7 @@ import java.util.concurrent.TimeUnit;
  */
 public final class NioTcpSocket extends Socket {
 
+  private final PeerTcpSource source;
   private volatile SocketChannel channel;
   private volatile int soTimeoutMillis;
   private volatile boolean closed;
@@ -43,7 +44,11 @@ public final class NioTcpSocket extends Socket {
 
   /** An unconnected socket; {@link #connect(SocketAddress, int)} makes the connection. */
   public NioTcpSocket() {
-    super();
+    this(PeerTcpSource.configured());
+  }
+
+  NioTcpSocket(PeerTcpSource source) {
+    this.source = source;
   }
 
   @Override
@@ -65,6 +70,7 @@ public final class NioTcpSocket extends Socket {
     SocketChannel opened = SocketChannel.open();
     try {
       // the connect waits as long as a plain socket's does (blocking, with the timeout), then the channel goes non-blocking
+      source.bind(opened.socket(), address);
       opened.socket().connect(address, timeout);
       opened.configureBlocking(false);
     } catch (IOException | RuntimeException e) {

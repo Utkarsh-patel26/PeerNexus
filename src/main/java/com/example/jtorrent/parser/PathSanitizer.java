@@ -5,7 +5,9 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.text.Normalizer;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -36,15 +38,15 @@ public final class PathSanitizer {
      */
     public static TargetOs current() {
       String name = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
-      if (name.contains("win")) {
-        return WINDOWS;
+      if (name.contains("mac") || name.contains("darwin")) {
+        return MACOS;
       }
-      return name.contains("mac") || name.contains("darwin") ? MACOS : LINUX;
+      return name.contains("win") ? WINDOWS : LINUX;
     }
   }
 
-  /** The sanitised paths (same order as the input) and the original path of every one that changed. */
-  public record Result(List<List<String>> paths, Map<String, String> changed) {
+  /** Sanitised paths, mappings for changed names, and indices whose original path is ambiguous on disk. */
+  public record Result(List<List<String>> paths, Map<String, String> changed, Set<Integer> renamedForCollision) {
   }
 
   static final int MAX_NAME = 255;
@@ -53,7 +55,7 @@ public final class PathSanitizer {
   private static final int MIN_CUT = 12;
   private static final int MAX_EXTENSION = 16;
   private static final Pattern DRIVE = Pattern.compile("^[A-Za-z]:.*", Pattern.DOTALL);
-  private static final Pattern DEVICE = Pattern.compile("(?i)^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$");
+  private static final Pattern DEVICE = Pattern.compile("(?i)^(CON|PRN|AUX|NUL|(?:COM|LPT)[1-9\u00b9\u00b2\u00b3])$");
 
   private PathSanitizer() {
   }
@@ -134,7 +136,10 @@ public final class PathSanitizer {
 
   /** Cut a name to the limit, keeping a short extension, with a suffix from the original so cut names stay distinct. */
   private static String cut(String name, int limit, TargetOs os, String original) {
-    String suffix = "~" + hash(original);
+    return cutWithSuffix(name, limit, os, "~" + hash(original));
+  }
+
+  private static String cutWithSuffix(String name, int limit, TargetOs os, String suffix) {
     int dot = name.lastIndexOf('.');
     String ext = dot > 0 && name.length() - dot <= MAX_EXTENSION ? name.substring(dot) : "";
     String stem = ext.isEmpty() ? name : name.substring(0, dot);
@@ -196,6 +201,8 @@ public final class PathSanitizer {
     }
     boolean caseless = os != TargetOs.LINUX;
     Set<String> taken = new HashSet<>();
+    Set<Integer> renamedForCollision = new HashSet<>();
+    Map<String, Integer> nextSuffix = new HashMap<>();
     List<List<String>> result = new ArrayList<>(safe);
     // names that were already fine keep them; the ones that had to change make way
     for (int pass = 0; pass < 2; pass++) {
@@ -205,9 +212,17 @@ public final class PathSanitizer {
           continue;
         }
         List<String> candidate = safe.get(i);
-        int attempt = 0;
-        while (!taken.add(key(candidate, caseless))) {
-          candidate = withSuffix(safe.get(i), "~" + hash(String.join("/", files.get(i)) + "#" + attempt++));
+        if (!taken.add(key(candidate, caseless))) {
+          List<String> original = files.get(i);
+          String originalName = String.join("/", original);
+          int attempt = nextSuffix.getOrDefault(originalName, 0);
+          // Names already tried for this input remain taken for the rest of the import.
+          do {
+            String suffix = "~" + hash(originalName + "#" + attempt++);
+            candidate = withSuffix(safe.get(i), original, os, suffix);
+          } while (!taken.add(key(candidate, caseless)));
+          nextSuffix.put(originalName, attempt);
+          renamedForCollision.add(i);
         }
         result.set(i, candidate);
       }
@@ -218,7 +233,7 @@ public final class PathSanitizer {
         changed.put(String.join("/", files.get(i)), String.join("/", result.get(i)));
       }
     }
-    return new Result(result, changed);
+    return new Result(result, changed, Set.copyOf(renamedForCollision));
   }
 
   private static String key(List<String> path, boolean caseless) {
@@ -226,23 +241,22 @@ public final class PathSanitizer {
     return caseless ? joined.toLowerCase(Locale.ROOT) : joined;
   }
 
-  private static List<String> withSuffix(List<String> path, String suffix) {
+  private static List<String> withSuffix(List<String> path, List<String> original, TargetOs os, String suffix) {
     List<String> out = new ArrayList<>(path);
-    String last = out.get(out.size() - 1);
-    int dot = last.lastIndexOf('.');
-    boolean hasExt = dot > 0 && last.length() - dot <= MAX_EXTENSION;
-    out.set(out.size() - 1, hasExt ? last.substring(0, dot) + suffix + last.substring(dot) : last + suffix);
-    return out;
+    int last = out.size() - 1;
+    int pathLimit = os == TargetOs.WINDOWS ? WINDOWS_MAX_PATH : OTHER_MAX_PATH;
+    int prefix = last == 0 ? 0 : String.join("/", out.subList(0, last)).length() + 1;
+    String name = out.get(last);
+    // Preserve the suffix even for a collision at the whole-path limit.
+    int budget = Math.min(MAX_NAME, Math.max(MIN_CUT, pathLimit - prefix));
+    out.set(last, cutWithSuffix(name, budget, os, suffix));
+    return prefix + out.get(last).length() <= pathLimit ? out : fitPath(out, original, os);
   }
 
   private static String hash(String text) {
     try {
       byte[] digest = MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
-      StringBuilder hex = new StringBuilder();
-      for (int i = 0; i < 4; i++) {
-        hex.append(String.format("%02x", digest[i]));
-      }
-      return hex.toString();
+      return HexFormat.of().formatHex(digest, 0, 4);
     } catch (NoSuchAlgorithmException e) {
       throw new IllegalStateException(e);
     }

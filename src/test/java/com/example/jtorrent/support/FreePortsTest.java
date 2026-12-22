@@ -4,8 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.net.DatagramSocket;
 import java.net.ServerSocket;
-import java.util.ArrayDeque;
-import java.util.Deque;
+import java.net.SocketException;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
@@ -14,40 +14,36 @@ class FreePortsTest {
 
     @Test
     void aPortThatIsTakenForUdpIsNotHandedOutEvenWhenItsTcpSideIsFree() throws Exception {
-        try (DatagramSocket udpHolder = new DatagramSocket(0)) {
+        try (DatagramSocket udpHolder = reserveUdpOnly()) {
             int busy = udpHolder.getLocalPort();
-            Deque<Integer> offered = new ArrayDeque<>();
-            offered.add(busy);
-            offered.addAll(freshPorts(20)); // some of these may have been handed out before in this run: there are many
-            int port = FreePorts.next(offered::pop);
+            assertThat(FreePorts.freeForBoth(busy)).isFalse();
+            AtomicInteger offers = new AtomicInteger();
+            int port = FreePorts.next(() -> offers.getAndIncrement() == 0 ? busy : FreePorts.askTheSystem());
             assertThat(port).isNotEqualTo(busy);
-            assertThat(offered).as("the busy one was offered first and refused").hasSizeLessThan(21);
+            assertThat(offers.get()).as("the busy one was offered first and refused").isGreaterThanOrEqualTo(2);
         }
     }
 
     @Test
     void aPortIsNeverHandedOutTwice() throws Exception {
         int first = FreePorts.next();
-        Deque<Integer> offered = new ArrayDeque<>();
-        offered.add(first);
-        offered.addAll(freshPorts(20));
-        int second = FreePorts.next(offered::pop);
+        AtomicInteger offers = new AtomicInteger();
+        int second = FreePorts.next(() -> offers.getAndIncrement() == 0 ? first : FreePorts.askTheSystem());
         assertThat(second).isNotEqualTo(first);
-        assertThat(offered).as("the first one was offered first and refused").hasSizeLessThan(21);
+        assertThat(offers.get()).as("the first one was offered first and refused").isGreaterThanOrEqualTo(2);
     }
 
-    /** Several different ports that are free right now (all held open at once, so they cannot repeat). */
-    private static java.util.List<Integer> freshPorts(int count) throws Exception {
-        java.util.List<ServerSocket> held = new java.util.ArrayList<>();
-        try {
-            for (int i = 0; i < count; i++) {
-                held.add(new ServerSocket(0));
-            }
-            return held.stream().map(ServerSocket::getLocalPort).toList();
-        } finally {
-            for (ServerSocket socket : held) {
-                socket.close();
+    private static DatagramSocket reserveUdpOnly() throws Exception {
+        // Reserve UDP first. An OS can offer an entire run of TCP ports that are busy for UDP.
+        for (int attempt = 0; attempt < 100; attempt++) {
+            DatagramSocket udp = new DatagramSocket(0);
+            try (ServerSocket tcp = new ServerSocket(udp.getLocalPort())) {
+                assertThat(tcp.getLocalPort()).isEqualTo(udp.getLocalPort());
+                return udp;
+            } catch (java.io.IOException busy) {
+                udp.close();
             }
         }
+        throw new SocketException("Could not reserve a UDP-only fixture port");
     }
 }

@@ -1,6 +1,7 @@
 package com.example.jtorrent.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.Mockito.mock;
 
@@ -41,10 +42,12 @@ class HeadlessServerParityTest {
     private FakeHttpTracker tracker;
     private String hash;
     private Path configFile;
+    private int initialStatsListeners;
     private final HttpClient client = HttpClient.newHttpClient();
 
     @BeforeEach
     void start() throws Exception {
+        initialStatsListeners = statsListeners();
         tracker = new FakeHttpTracker().withInterval(1800);
         Config config = new Config();
         config.setWebPort(0);
@@ -83,6 +86,74 @@ class HeadlessServerParityTest {
         await().atMost(Duration.ofSeconds(30)).until(() -> sessions.stream().noneMatch(
                 com.example.jtorrent.core.TorrentSession::isRunning));
         tracker.close();
+    }
+
+    private static int statsListeners() {
+        return com.example.jtorrent.events.EventBus.getInstance()
+                .getSubscriberCount(com.example.jtorrent.events.TransferStatsEvent.class);
+    }
+
+    @Test
+    @Timeout(600)
+    void batchedFileChoicesReachTheSessionInOriginalOrder() throws Exception {
+        boolean measure = Boolean.getBoolean("peernexus.measureSelection");
+        for (int count : List.of(1, 1000, 10000)) {
+            for (int trial = 0; trial < (measure ? 3 : 1); trial++) {
+                if (measure && count <= 1000 && trial % 2 == 0) {
+                    chooseFiles(count, trial, false);
+                }
+                chooseFiles(count, trial, true);
+                if (measure && count <= 1000 && trial % 2 == 1) {
+                    chooseFiles(count, trial, false);
+                }
+            }
+        }
+    }
+
+    private void chooseFiles(int count, int trial, boolean batch) throws Exception {
+        String name = "selection-" + count + "-" + trial + "-" + batch;
+        var files = java.util.stream.IntStream.range(0, count)
+                .mapToObj(i -> Map.of("length", 1, "path", List.of("file-" + i))).toList();
+        var info = Map.of("name", name, "files", files, "piece length", 16384, "pieces", new byte[20], "private", 1);
+        Path torrent = Files.write(tempDir.resolve(name + ".torrent"), com.example.jtorrent.parser.BencodeParser
+                .encode(Map.of("announce", tracker.announceUrl(), "info", info)));
+        String id = (String) data(call("POST", "/api/torrents", JsonResponse.toJson(Map.of("input", torrent.toString(),
+                "chooseFiles", true, "outputDir", tempDir.resolve(name).toString())))).get("hash");
+        var session = server.getSessionManager().getSession(id);
+        await().atMost(Duration.ofSeconds(30)).until(session::isAwaitingFileSelection);
+        String base = "/api/torrents/" + id + "/files/";
+        String body = batch ? JsonResponse.toJson(Map.of("expected", "2".repeat(count),
+                "priorities", "3" + "0".repeat(count - 1))) : "{}";
+        long start = System.nanoTime();
+        if (!batch) {
+            for (int i = 0; i < count; i++) {
+                data(call("PUT", base + i, JsonResponse.toJson(Map.of("priority", i == 0 ? "HIGH" : "SKIP"))));
+            }
+        }
+        data(call("POST", base + "confirm", body));
+        long elapsed = System.nanoTime() - start;
+        System.out.printf(java.util.Locale.ROOT, "Selection files=%d batch=%s trial=%d requests=%d ms=%.3f%n",
+                count, batch, trial, batch ? 1 : count + 1, elapsed / 1e6);
+        if (batch) {
+            data(call("POST", base + "confirm", body)); // identical retry must not start another download
+            var saved = com.example.jtorrent.persistence.DownloadState.load(tempDir.resolve("state/" + id + ".state"));
+            assertThat(saved.getFilePriorities()).hasSize(count);
+            assertThat(saved.getFilePriority(0)).isEqualTo(3);
+            if (count > 1) {
+                assertThat(saved.getFilePriority(count - 1)).isZero();
+            }
+        }
+        for (int i = 0; i < count; i++) {
+            assertThat(session.getFilePriority(i).level()).isEqualTo(i == 0 ? 3 : 0);
+        }
+        data(call("DELETE", "/api/torrents/" + id, null));
+    }
+
+    @Test
+    void shutdownReleasesTheIdleHeapObserver() {
+        await().atMost(Duration.ofSeconds(10)).until(() -> statsListeners() > initialStatsListeners);
+        server.stop();
+        assertThat(statsListeners()).isEqualTo(initialStatsListeners);
     }
 
     private static String json(Path path) {
@@ -188,11 +259,62 @@ class HeadlessServerParityTest {
     }
 
     @Test
+    void theSavedPathComesFromTheSessionAndAMissingOrUnknownFileIsRefused() throws Exception {
+        com.example.jtorrent.core.TorrentSession session = server.getSessionManager().getSession(hash);
+        assertThatThrownBy(() -> session.savedPath(0)).hasMessageContaining("not on disk");
+        // no peer will deliver it, so the test stands in for the download
+        Files.createDirectories(tempDir.resolve("out"));
+        Files.write(tempDir.resolve("out").resolve("payload.bin"), new byte[1]);
+
+        assertThat(session.savedPath(0)).isEqualTo(tempDir.resolve("out").resolve("payload.bin"));
+        assertThat(session.savedPath(-1)).isEqualTo(tempDir.resolve("out"));
+        // refusals only over HTTP: a success would open a window on the machine that runs the tests
+        for (String body : List.of("{\"index\": 1}", "{\"index\": -1}", "{\"index\": 0.5}",
+                "{\"index\": \"../x\"}")) {
+            assertThat(envelope(call("POST", "/api/torrents/" + hash + "/reveal", body))).as(body)
+                    .containsEntry("success", false);
+        }
+        assertThat(envelope(call("POST", "/api/torrents/" + "ab".repeat(20) + "/reveal", "{}")))
+                .containsEntry("success", false);
+    }
+
+    @Test
+    void anotherComputerCannotOpenAWindowHere() throws Exception {
+        String answer = new ManagementController(null).reveal(hash, "{}",
+                java.net.InetAddress.getByAddress(new byte[] {10, 0, 0, 9}));
+
+        assertThat(com.example.jtorrent.util.Json.parse(answer).toString()).contains("success=false");
+        assertThat(answer).contains("computer that runs PeerNexus");
+    }
+
+    @Test
     void anAddressCanBeBannedAndAPeerDisconnectedOverRest() throws Exception {
         Map<String, Object> banned = data(call("POST", "/api/torrents/" + hash + "/peers/ban",
                 "{\"ip\": \"203.0.113.9\"}"));
 
-        assertThat(banned).containsKey("closed");
+        assertThat(banned).containsKey("closed").containsEntry("saved", true);
+        String peers = "/api/torrents/" + hash + "/peers/";
+        assertThat(data(call("POST", peers + "ban", JsonResponse.toJson(Map.of("ip", "/[2001:db8::1]")))))
+                .containsEntry("saved", true);
+        var reopened = new com.example.jtorrent.core.IPBanlistManager(tempDir.resolve("state/banlist.txt"));
+        assertThat(reopened.isBanned("2001:db8::1")).isTrue();
+        for (String invalid : List.of("localhost", "127.1", "999.0.0.1", "1", "1.2.3.4:1", "[::1]:80")) {
+            assertThat(envelope(call("POST", peers + "ban", JsonResponse.toJson(Map.of("ip", invalid)))))
+                    .containsEntry("success", false);
+        }
+        for (Object invalid : List.of(0, -1, 65536, 1.5, "123", 4294967297L)) {
+            assertThat(envelope(call("POST", peers + "disconnect",
+                    JsonResponse.toJson(Map.of("ip", "127.0.0.1", "port", invalid)))))
+                    .containsEntry("success", false);
+        }
+        for (String invalid : List.of("localhost:80", "1.2.3.4:0", "::1:80", "/[::1]:65536")) {
+            assertThat(envelope(call("POST", peers + "disconnect", JsonResponse.toJson(Map.of("address", invalid)))))
+                    .containsEntry("success", false);
+        }
+        for (String stale : List.of("/127.0.0.1:9", "/[2001:db8::1]:65535", "[::1]:1")) {
+            assertThat(data(call("POST", peers + "disconnect", JsonResponse.toJson(Map.of("address", stale)))))
+                    .containsEntry("disconnected", false);
+        }
         assertThat(server.getSessionManager().getBanlist().isBanned(InetAddress.getByName("203.0.113.9"))).isTrue();
         Map<String, Object> disconnected = data(call("POST", "/api/torrents/" + hash + "/peers/disconnect",
                 "{\"address\": \"203.0.113.10:6881\"}"));
@@ -204,6 +326,9 @@ class HeadlessServerParityTest {
     @SuppressWarnings("unchecked")
     void allSettingsCanBeReadAndChangedWithTheSameValidationAsTheDialog() throws Exception {
         Map<String, Object> settings = data(call("GET", "/api/settings", null));
+        var fields = java.util.Arrays.stream(com.example.jtorrent.app.SettingsPresenter.Form.class.getRecordComponents())
+                .map(java.lang.reflect.RecordComponent::getName).toList();
+        assertThat(settings.keySet()).containsExactlyInAnyOrderElementsOf(fields);
         assertThat(settings).containsKeys("port", "maxUploadKBps", "dhtEnabled", "encryption", "maxActiveDownloads",
                 "logLevel").doesNotContainKey("webPassword");
 

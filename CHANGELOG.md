@@ -6,6 +6,24 @@ versions follow [Semantic Versioning](https://semver.org/). The version number l
 
 ## [Unreleased]
 
+### Added
+- Open a torrent's download folder, or show one of its files in it, from the torrent page.
+- Several `.torrent` files can be dropped or pasted at once and are reviewed one after another.
+- Optional HTTP proxy for trackers, and optional binding of peer connections to one address and interface.
+
+### Fixed
+- Downloads survive interrupted saves, a full disk and denied access, and resume only verified data.
+- Hybrid (v1 and v2) magnet links are accepted, padding files are not saved, and v2-only torrents say why they are refused.
+- A download through a relay no longer ends the connection your rooms and shares use at that relay, or the other way round.
+- The player page shows the volume, mute and speed mpv really has, and says why it is waiting: paused, no peers, or a part nobody has.
+- A jump in a film no longer hangs while mpv waits for a piece of the place it left.
+- Jumping around in a film: the last place chosen wins, also when the engine answers late, and the download drops the old place at once.
+- The desktop app starts its engine again after a crash; the tray menu has Restart engine.
+- Private magnet links stay private after a restart.
+- Two copies of the app can no longer write the same settings or the same files.
+- A paused torrent keeps its files after a restart: another torrent can no longer overwrite them.
+- The movie quality picker appears when a call moves to the server.
+
 ## [1.0.0] - 2026-12-18
 
 The first release with the new app: a Tauri desktop app around a native engine, with sharing, a player, watch parties and

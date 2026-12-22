@@ -27,6 +27,12 @@ export function eta(remaining: number, perSecond: number): string {
   return `${d}d ${Math.round((s - d * 86400) / 3600)}h`;
 }
 
+/** Share recipients arrive as whole percentages, while progress bars use a ratio. */
+export function recipientProgress(value: number) {
+  const whole = Math.max(0, Math.min(100, value));
+  return { ratio: whole / 100, label: `${whole}%` };
+}
+
 /** Whole percent; 100 only when it really is finished. */
 export function percent(ratio: number): string {
   const r = Math.max(0, Math.min(1, ratio));

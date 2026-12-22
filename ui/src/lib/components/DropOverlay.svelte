@@ -10,20 +10,28 @@
     const enter = (e: DragEvent) => { if (usable(e)) { depth++; app.dragging = true; e.preventDefault(); } };
     const over = (e: DragEvent) => { if (usable(e)) e.preventDefault(); };
     const leave = () => { depth = Math.max(0, depth - 1); if (depth === 0) app.dragging = false; };
-    const drop = async (e: DragEvent) => {
+    const drop = (e: DragEvent) => {
       if (!usable(e)) return;
       e.preventDefault();
       depth = 0;
       app.dragging = false;
       const files = [...(e.dataTransfer?.files ?? [])];
-      const torrent = files.find((f) => f.name.toLowerCase().endsWith('.torrent'));
-      if (torrent) { app.pendingFile = torrent; location.hash = '#/add'; return; }
-      if (files.length) { app.toast('error', `${files[0].name} is not a .torrent file`); return; }
+      if (files.length) { app.receiveFiles(files); return; }
       const text = e.dataTransfer?.getData('text/uri-list') || e.dataTransfer?.getData('text/plain') || '';
+      if (location.hash.startsWith('#/add') && !text.trim().startsWith('peernexus://room/')) {
+        window.dispatchEvent(new CustomEvent('torrentpaste', { detail: text }));
+        return;
+      }
       if (app.openLink(text)) location.hash = '#/incoming';
     };
+    const paste = (e: ClipboardEvent) => {
+      if (e.defaultPrevented || !e.clipboardData?.files.length) return;
+      e.preventDefault();
+      app.receiveFiles([...e.clipboardData.files]);
+    };
+    addEventListener('paste', paste);
     addEventListener('dragenter', enter); addEventListener('dragover', over); addEventListener('dragleave', leave); addEventListener('drop', drop);
-    return () => { removeEventListener('dragenter', enter); removeEventListener('dragover', over); removeEventListener('dragleave', leave); removeEventListener('drop', drop); };
+    return () => { removeEventListener('paste', paste); removeEventListener('dragenter', enter); removeEventListener('dragover', over); removeEventListener('dragleave', leave); removeEventListener('drop', drop); };
   });
 </script>
 

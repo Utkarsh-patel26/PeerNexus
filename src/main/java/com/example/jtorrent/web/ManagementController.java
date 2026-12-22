@@ -11,7 +11,6 @@ import com.example.jtorrent.parser.FileEntry;
 import com.example.jtorrent.parser.TorrentFile;
 import com.example.jtorrent.storage.FilePriority;
 import java.io.File;
-import java.lang.reflect.RecordComponent;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.util.ArrayList;
@@ -28,6 +27,7 @@ import java.util.Map;
 public class ManagementController {
 
   private final AppServices services;
+  private final com.example.jtorrent.platform.FileManager fileManager;
 
   /**
    * Create the controller.
@@ -35,7 +35,12 @@ public class ManagementController {
    * @param services the shared services
    */
   public ManagementController(AppServices services) {
+    this(services, new com.example.jtorrent.platform.FileManager());
+  }
+
+  ManagementController(AppServices services, com.example.jtorrent.platform.FileManager fileManager) {
     this.services = services;
+    this.fileManager = fileManager;
   }
 
   /**
@@ -53,6 +58,43 @@ public class ManagementController {
   }
 
   /**
+   * Show a torrent's folder, or one of its files, in this computer's file manager. The caller names a file by index
+   * only; the path comes from the session.
+   *
+   * @param hash info hash in hex
+   * @param body {@code {"index": n}} for one file, or empty for the folder
+   * @param client who asked: only this computer may, as the window opens here
+   * @return JSON envelope with the path that was shown
+   */
+  public String reveal(String hash, String body, InetAddress client) {
+    if (client == null || !client.isLoopbackAddress()) {
+      return JsonResponse.error("Folders can only be opened from the computer that runs PeerNexus");
+    }
+    TorrentSession session = services.sessions().getSession(hash);
+    if (session == null) {
+      return JsonResponse.error("Torrent not found");
+    }
+    try {
+      int index = -1;
+      if (body != null && !body.isBlank()) {
+        Object value = JsonResponse.parse(body).get("index");
+        if (value != null) {
+          if (!(value instanceof Number number) || number.doubleValue() != number.intValue()
+              || number.intValue() < 0) {
+            return JsonResponse.error("\"index\" must be a file number");
+          }
+          index = number.intValue();
+        }
+      }
+      java.nio.file.Path path = session.savedPath(index);
+      fileManager.show(path);
+      return JsonResponse.success(Map.of("path", path.toAbsolutePath().toString()));
+    } catch (java.io.IOException | IllegalArgumentException failure) {
+      return JsonResponse.error(failure.getMessage());
+    }
+  }
+
+  /**
    * Details of one torrent: files with progress and priority, trackers and the piece map.
    *
    * @param hash info hash in hex
@@ -66,11 +108,22 @@ public class ManagementController {
     TorrentFile torrent = services.sessions().torrentFileOf(hash);
     Map<String, Object> out = new LinkedHashMap<>();
     out.put("hash", hash);
+    out.put("contentDirectory", session.getContentDirectory().toAbsolutePath().toString());
+    if (session.isAwaitingFileSelection()) {
+      try {
+        out.put("usableBytes", session.usableDownloadBytes());
+      } catch (java.io.IOException failure) {
+        out.put("spaceError", failure.getMessage());
+      }
+    }
     out.put("name", torrent != null ? torrent.name() : session.getName());
     out.put("running", session.isRunning());
+    out.put("awaitingFiles", session.isAwaitingFileSelection());
     out.put("complete", session.isComplete());
     out.put("files", files(session, torrent));
     out.put("trackers", trackers(session, torrent));
+    out.put("connectingPeers", session.getConnectingPeerCount());
+    out.put("waitingPeers", session.getWaitingPeerCount());
     out.put("pieces", pieces(session, torrent));
     return JsonResponse.success(out);
   }
@@ -101,6 +154,13 @@ public class ManagementController {
       file.put("size", progress.get(i).size());
       file.put("progress", progress.get(i).progress());
       file.put("priority", session.getFilePriority(i).name());
+      if (entries != null && i < entries.size() && entries.get(i).isPadding()) {
+        file.put("padding", true);
+      }
+      String path = progress.get(i).path();
+      if (com.example.jtorrent.player.PlayableFiles.isPlayable(path)) {
+        file.put("media", com.example.jtorrent.player.PlayableFiles.isAudio(path) ? "audio" : "video");
+      }
       files.add(file);
     }
     return files;
@@ -147,12 +207,36 @@ public class ManagementController {
    * @return JSON envelope
    */
   public String confirmFiles(String hash) {
+    return confirmFiles(hash, "");
+  }
+
+  public String confirmFiles(String hash, String body) {
     TorrentSession session = services.sessions().getSession(hash);
     if (session == null) {
       return JsonResponse.error("Torrent not found");
     }
+    Map<String, Object> request = JsonResponse.parse(body);
+    if (!request.isEmpty()) {
+      if (request.size() != 2 || !(request.get("priorities") instanceof String priorities)
+          || !(request.get("expected") instanceof String expected)) {
+        return JsonResponse.error("Expected priorities and expected as strings in file order");
+      }
+      try {
+        session.commitSelection(expected, priorities);
+        return JsonResponse.success(Map.of("hash", hash, "status", "confirmed"));
+      } catch (java.util.ConcurrentModificationException changed) {
+        throw new HttpStatusException(409, changed.getMessage());
+      } catch (java.io.IOException failure) {
+        return JsonResponse.error(failure.getMessage());
+      }
+    }
     if (!session.isAwaitingFileSelection()) {
       return JsonResponse.error("This torrent is not waiting for a choice of files");
+    }
+    try {
+      session.checkSelectionCapacity();
+    } catch (java.io.IOException failure) {
+      return JsonResponse.error(failure.getMessage());
     }
     session.confirmFileSelection();
     return JsonResponse.success(Map.of("hash", hash, "status", "confirmed"));
@@ -178,10 +262,15 @@ public class ManagementController {
     } catch (IllegalArgumentException e) {
       return JsonResponse.error("priority must be one of SKIP, LOW, NORMAL, HIGH");
     }
-    int fileIndex = Integer.parseInt(index);
+    int fileIndex;
+    try {
+      fileIndex = Integer.parseInt(index);
+    } catch (NumberFormatException invalid) {
+      return JsonResponse.error("Invalid file index");
+    }
     TorrentFile torrent = services.sessions().torrentFileOf(hash);
     int fileCount = torrent == null ? 0 : Math.max(1, torrent.files().size());
-    if (torrent != null && fileIndex >= fileCount) {
+    if (fileIndex < 0 || fileIndex >= fileCount) {
       return JsonResponse.error("The torrent has no file " + fileIndex);
     }
     session.setFilePriority(fileIndex, priority);
@@ -200,16 +289,12 @@ public class ManagementController {
     if (session == null) {
       return JsonResponse.error("Torrent not found");
     }
-    Object ip = JsonResponse.parse(body).get("ip");
-    if (ip == null || String.valueOf(ip).isBlank()) {
-      return JsonResponse.error("ip is required");
+    InetAddress address = literal(JsonResponse.parse(body).get("ip"));
+    if (address == null) {
+      return JsonResponse.error("A literal IPv4 or IPv6 address is required");
     }
-    try {
-      InetAddress.getByName(String.valueOf(ip));
-    } catch (java.net.UnknownHostException e) {
-      return JsonResponse.error("Not an IP address: " + ip);
-    }
-    return JsonResponse.success(Map.of("closed", services.peerControl(session).banPeer(String.valueOf(ip))));
+    var result = services.sessions().banAddress(address);
+    return JsonResponse.success(Map.of("closed", result.closed(), "saved", result.saved()));
   }
 
   /**
@@ -224,18 +309,52 @@ public class ManagementController {
     if (session == null) {
       return JsonResponse.error("Torrent not found");
     }
-    String address = String.valueOf(JsonResponse.parse(body).get("address"));
-    int colon = address.lastIndexOf(':');
-    if (colon < 1) {
-      return JsonResponse.error("address must look like 203.0.113.10:6881");
+    Map<String, Object> request = JsonResponse.parse(body);
+    InetSocketAddress peer = endpoint(request);
+    if (peer == null) {
+      return JsonResponse.error("Use a literal IP address and a port from 1 to 65535");
     }
-    try {
-      InetSocketAddress peer = new InetSocketAddress(InetAddress.getByName(address.substring(0, colon)),
-          Integer.parseInt(address.substring(colon + 1)));
-      return JsonResponse.success(Map.of("disconnected", services.peerControl(session).disconnectPeer(peer)));
-    } catch (java.net.UnknownHostException | IllegalArgumentException e) {
-      return JsonResponse.error("Invalid address: " + address);
+    return JsonResponse.success(Map.of("disconnected", services.peerControl(session).disconnectPeer(peer)));
+  }
+
+  private static InetAddress literal(Object raw) {
+    if (!(raw instanceof String text)) {
+      return null;
     }
+    String ip = text.strip();
+    if (ip.startsWith("/")) {
+      ip = ip.substring(1);
+    }
+    if (ip.startsWith("[") && ip.endsWith("]") && ip.contains(":")) {
+      ip = ip.substring(1, ip.length() - 1);
+    }
+    return com.example.jtorrent.core.IPBanlistManager.literal(ip);
+  }
+
+  private static InetSocketAddress endpoint(Map<String, Object> request) {
+    InetAddress ip;
+    int port;
+    if (request.containsKey("ip") || request.containsKey("port")) {
+      if (!(request.get("port") instanceof Number n) || n.doubleValue() != n.intValue()) {
+        return null;
+      }
+      port = n.intValue();
+      ip = literal(request.get("ip"));
+    } else if (request.get("address") instanceof String address) {
+      int colon = address.lastIndexOf(':');
+      if (colon < 1 || !address.substring(colon + 1).matches("[0-9]{1,5}")) {
+        return null;
+      }
+      String host = address.substring(0, colon);
+      if (host.contains(":") && !host.endsWith("]")) {
+        return null;
+      }
+      ip = literal(host);
+      port = Integer.parseInt(address.substring(colon + 1));
+    } else {
+      return null;
+    }
+    return ip == null || port < 1 || port > 65535 ? null : new InetSocketAddress(ip, port);
   }
 
   /**
@@ -244,7 +363,9 @@ public class ManagementController {
    * @return JSON envelope
    */
   public String getSettings() {
-    return JsonResponse.success(toMap(new SettingsPresenter(services).load()));
+    synchronized (services.store()) {
+      return JsonResponse.success(toMap(new SettingsPresenter(services).load()));
+    }
   }
 
   /**
@@ -255,10 +376,28 @@ public class ManagementController {
    * @return JSON envelope; on invalid fields {@code errors} names each one
    */
   public String putSettings(String body) {
+    synchronized (services.store()) {
+      return mergeSettings(body);
+    }
+  }
+
+  private String mergeSettings(String body) {
     SettingsPresenter presenter = new SettingsPresenter(services);
     SettingsPresenter.Form current = presenter.load();
-    Map<String, Object> changes = JsonResponse.parse(body);
+    Map<String, Object> changes = new LinkedHashMap<>(JsonResponse.parse(body));
     Map<String, Object> merged = toMap(current);
+    if (changes.containsKey("expected")) {
+      Object baseline = changes.remove("expected");
+      if (!(baseline instanceof Map<?, ?> expected) || !expected.keySet().equals(changes.keySet())) {
+        return JsonResponse.error("Expected settings must match the edited fields");
+      }
+      for (String key : changes.keySet()) {
+        if (!java.util.Objects.equals(merged.get(key), expected.get(key))
+            && !java.util.Objects.equals(merged.get(key), changes.get(key))) {
+          return JsonResponse.error("An edited setting changed elsewhere. Revert to load the latest settings before editing again.");
+        }
+      }
+    }
     for (String key : changes.keySet()) {
       if (!merged.containsKey(key)) {
         return JsonResponse.error("Unknown setting: " + key);
@@ -279,30 +418,60 @@ public class ManagementController {
 
   private static Map<String, Object> toMap(SettingsPresenter.Form form) {
     Map<String, Object> map = new LinkedHashMap<>();
-    try {
-      for (RecordComponent component : SettingsPresenter.Form.class.getRecordComponents()) {
-        map.put(component.getName(), component.getAccessor().invoke(form));
-      }
-    } catch (ReflectiveOperationException e) {
-      throw new IllegalStateException(e);
-    }
+    // The native runtime cannot enumerate record components without reflection metadata.
+    map.put("port", form.port());
+    map.put("maxPeers", form.maxPeers());
+    map.put("connectionTimeoutSeconds", form.connectionTimeoutSeconds());
+    map.put("upnpEnabled", form.upnpEnabled());
+    map.put("maxUploadKBps", form.maxUploadKBps());
+    map.put("maxDownloadKBps", form.maxDownloadKBps());
+    map.put("uploadSlots", form.uploadSlots());
+    map.put("dhtEnabled", form.dhtEnabled());
+    map.put("dhtPort", form.dhtPort());
+    map.put("bootstrapNodes", form.bootstrapNodes());
+    map.put("downloadDirectory", form.downloadDirectory());
+    map.put("stateDirectory", form.stateDirectory());
+    map.put("autoStart", form.autoStart());
+    map.put("seedAfterComplete", form.seedAfterComplete());
+    map.put("logLevel", form.logLevel());
+    map.put("logFile", form.logFile());
+    map.put("pieceTimeoutSeconds", form.pieceTimeoutSeconds());
+    map.put("requestQueueSize", form.requestQueueSize());
+    map.put("streamPort", form.streamPort());
+    map.put("encryption", form.encryption());
+    map.put("maxActiveDownloads", form.maxActiveDownloads());
+    map.put("maxActiveSeeds", form.maxActiveSeeds());
+    map.put("maxActiveTorrents", form.maxActiveTorrents());
+    map.put("checkForUpdates", form.checkForUpdates());
     return map;
   }
 
   private static SettingsPresenter.Form form(Map<String, Object> values) {
-    RecordComponent[] components = SettingsPresenter.Form.class.getRecordComponents();
-    Object[] args = new Object[components.length];
-    Class<?>[] types = new Class<?>[components.length];
-    for (int i = 0; i < components.length; i++) {
-      types[i] = components[i].getType();
-      Object value = values.get(components[i].getName());
-      args[i] = types[i] == boolean.class ? Boolean.parseBoolean(String.valueOf(value)) : String.valueOf(value);
-    }
-    try {
-      return SettingsPresenter.Form.class.getDeclaredConstructor(types).newInstance(args);
-    } catch (ReflectiveOperationException e) {
-      throw new IllegalStateException(e);
-    }
+    return new SettingsPresenter.Form(
+        String.valueOf(values.get("port")),
+        String.valueOf(values.get("maxPeers")),
+        String.valueOf(values.get("connectionTimeoutSeconds")),
+        Boolean.parseBoolean(String.valueOf(values.get("upnpEnabled"))),
+        String.valueOf(values.get("maxUploadKBps")),
+        String.valueOf(values.get("maxDownloadKBps")),
+        String.valueOf(values.get("uploadSlots")),
+        Boolean.parseBoolean(String.valueOf(values.get("dhtEnabled"))),
+        String.valueOf(values.get("dhtPort")),
+        String.valueOf(values.get("bootstrapNodes")),
+        String.valueOf(values.get("downloadDirectory")),
+        String.valueOf(values.get("stateDirectory")),
+        Boolean.parseBoolean(String.valueOf(values.get("autoStart"))),
+        Boolean.parseBoolean(String.valueOf(values.get("seedAfterComplete"))),
+        String.valueOf(values.get("logLevel")),
+        String.valueOf(values.get("logFile")),
+        String.valueOf(values.get("pieceTimeoutSeconds")),
+        String.valueOf(values.get("requestQueueSize")),
+        String.valueOf(values.get("streamPort")),
+        String.valueOf(values.get("encryption")),
+        String.valueOf(values.get("maxActiveDownloads")),
+        String.valueOf(values.get("maxActiveSeeds")),
+        String.valueOf(values.get("maxActiveTorrents")),
+        Boolean.parseBoolean(String.valueOf(values.get("checkForUpdates"))));
   }
 
   /**

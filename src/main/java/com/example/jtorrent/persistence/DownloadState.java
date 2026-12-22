@@ -3,8 +3,15 @@ package com.example.jtorrent.persistence;
 import com.example.jtorrent.parser.BencodeException;
 import com.example.jtorrent.parser.BencodeParser;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.BitSet;
 import java.util.HashMap;
 import java.util.Map;
@@ -20,6 +27,11 @@ public class DownloadState {
   private final long totalBytes;
   private final int pieceCount;
   private final BitSet completedPieces;
+  private final String stateFileName;
+  private final java.util.concurrent.locks.ReentrantLock checkpointLock = new java.util.concurrent.locks.ReentrantLock();
+  private long revision;
+  private long savedRevision = -1;
+  private Path savedTarget;
   private long downloadedBytes;
   private long uploadedBytes;
   private long addedTime;
@@ -30,6 +42,7 @@ public class DownloadState {
   private String savePath;
   private String layout; // "rooted" or "legacy"; null in states written before the root folder existed
   private Map<Integer, BitSet> partialBlocks; // pieceIndex -> received blocks
+  private boolean adoptionPending;
   private int[] filePriorities; // Per-file priority (0=skip, 1=low, 2=normal, 3=high)
   private long lastActiveTime;
   private long seedingTime; // Total time spent seeding
@@ -55,10 +68,11 @@ public class DownloadState {
    */
   public DownloadState(byte[] infoHash, String torrentName, long totalBytes, int pieceCount) {
     this.infoHash = infoHash.clone();
+    this.stateFileName = java.util.HexFormat.of().formatHex(this.infoHash) + ".state";
     this.torrentName = torrentName;
     this.totalBytes = totalBytes;
     this.pieceCount = pieceCount;
-    this.completedPieces = new BitSet(pieceCount);
+    this.completedPieces = new BitSet();
     this.downloadedBytes = 0;
     this.uploadedBytes = 0;
     this.addedTime = System.currentTimeMillis();
@@ -74,9 +88,19 @@ public class DownloadState {
    *
    * @param pieceIndex piece index
    */
-  public void markPieceComplete(int pieceIndex) {
+  public synchronized void markPieceComplete(int pieceIndex) {
     if (!completedPieces.get(pieceIndex)) {
       completedPieces.set(pieceIndex);
+      revision++;
+    }
+  }
+
+  /** Account for a verified piece once, even if several hash workers finish at the same time. */
+  public synchronized void recordVerifiedPiece(int pieceIndex, int bytes) {
+    if (!completedPieces.get(pieceIndex)) {
+      completedPieces.set(pieceIndex);
+      revision++;
+      downloadedBytes += bytes;
     }
   }
 
@@ -85,8 +109,11 @@ public class DownloadState {
    *
    * @param pieceIndex piece index
    */
-  public void markPieceMissing(int pieceIndex) {
-    completedPieces.clear(pieceIndex);
+  public synchronized void markPieceMissing(int pieceIndex) {
+    if (completedPieces.get(pieceIndex)) {
+      completedPieces.clear(pieceIndex);
+      revision++;
+    }
   }
 
   /**
@@ -95,7 +122,7 @@ public class DownloadState {
    * @param pieceIndex piece index
    * @return true if complete
    */
-  public boolean isPieceComplete(int pieceIndex) {
+  public synchronized boolean isPieceComplete(int pieceIndex) {
     return completedPieces.get(pieceIndex);
   }
 
@@ -104,7 +131,7 @@ public class DownloadState {
    *
    * @return completed piece count
    */
-  public int getCompletedPieceCount() {
+  public synchronized int getCompletedPieceCount() {
     return completedPieces.cardinality();
   }
 
@@ -115,7 +142,7 @@ public class DownloadState {
    *
    * @return progress percentage
    */
-  public double getProgress() {
+  public synchronized double getProgress() {
     // Primary: use piece-based progress
     if (pieceCount > 0) {
       double pieceProgress = (double) completedPieces.cardinality() / pieceCount;
@@ -136,7 +163,7 @@ public class DownloadState {
    *
    * @return true if all pieces downloaded
    */
-  public boolean isComplete() {
+  public synchronized boolean isComplete() {
     return completedPieces.cardinality() == pieceCount;
   }
 
@@ -147,6 +174,39 @@ public class DownloadState {
    * @throws IOException if save fails
    */
   public void save(Path stateFile) throws IOException {
+    checkpoint(stateFile, false);
+  }
+
+  /** Periodic saves may skip a successful, unchanged checkpoint. Explicit saves always replace it. */
+  public boolean saveIfChanged(Path stateFile) throws IOException {
+    return checkpoint(stateFile, true);
+  }
+
+  private boolean checkpoint(Path stateFile, boolean onlyChanges) throws IOException {
+    Path target = stateFile.toAbsolutePath();
+    checkpointLock.lock();
+    try {
+      // Serialize writers, but let piece verification and stats advance while the filesystem is busy.
+      boolean exists = hasCheckpoint(target) && onlyChanges && target.equals(savedTarget);
+      long captured;
+      byte[] encoded;
+      synchronized (this) {
+        if (exists && savedRevision == revision) {
+          return false;
+        }
+        captured = revision;
+        encoded = encodeSnapshot();
+      }
+      replace(target, encoded);
+      savedTarget = target;
+      savedRevision = captured;
+      return true;
+    } finally {
+      checkpointLock.unlock();
+    }
+  }
+
+  private byte[] encodeSnapshot() throws IOException {
     Map<String, Object> state = new HashMap<>();
 
     // Basic info
@@ -154,6 +214,9 @@ public class DownloadState {
     state.put("torrentName", torrentName);
     state.put("totalBytes", totalBytes);
     state.put("pieceCount", (long) pieceCount);
+    if (adoptionPending) {
+      state.put("adoptionPending", 1L);
+    }
 
     // Progress
     state.put("completedPieces", completedPieces.toByteArray());
@@ -188,10 +251,45 @@ public class DownloadState {
     }
 
     try {
-      byte[] encoded = BencodeParser.encode(state);
-      Files.write(stateFile, encoded);
+      return BencodeParser.encode(state);
     } catch (BencodeException e) {
       throw new IOException("Failed to encode state", e);
+    }
+  }
+
+  /** Only a missing file means a fresh start. Inaccessible files and links must not be replaced. */
+  public static boolean hasCheckpoint(Path target) throws IOException {
+    try {
+      BasicFileAttributes attributes = Files.readAttributes(target, BasicFileAttributes.class,
+          LinkOption.NOFOLLOW_LINKS);
+      if (!attributes.isRegularFile() || attributes.isSymbolicLink()) {
+        throw new IOException("Expected a regular resume file at " + target);
+      }
+      return true;
+    } catch (NoSuchFileException absent) {
+      return false;
+    }
+  }
+
+  private static void replace(Path target, byte[] encoded) throws IOException {
+    Path temporary = Files.createTempFile(target.getParent(), ".resume-", ".tmp");
+    try {
+      try (FileChannel channel = FileChannel.open(temporary, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
+        ByteBuffer buffer = ByteBuffer.wrap(encoded);
+        while (buffer.hasRemaining()) {
+          channel.write(buffer);
+        }
+        channel.force(true);
+      }
+      // Never remove a valid checkpoint first on filesystems without atomic replacement.
+      Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+    } catch (IOException failure) {
+      try {
+        Files.deleteIfExists(temporary);
+      } catch (IOException cleanup) {
+        failure.addSuppressed(cleanup);
+      }
+      throw failure;
     }
   }
 
@@ -205,7 +303,10 @@ public class DownloadState {
   @SuppressWarnings("unchecked")
   public static DownloadState load(Path stateFile) throws IOException {
     try {
-      byte[] data = Files.readAllBytes(stateFile);
+      byte[] data;
+      try (var input = Files.newInputStream(stateFile, LinkOption.NOFOLLOW_LINKS)) {
+        data = input.readAllBytes();
+      }
       BencodeParser parser = new BencodeParser(data);
       Map<String, Object> state = (Map<String, Object>) parser.parse();
 
@@ -213,13 +314,21 @@ public class DownloadState {
       byte[] infoHash = (byte[]) state.get("infoHash");
       String torrentName = new String((byte[]) state.get("torrentName"));
       long totalBytes = (Long) state.get("totalBytes");
-      int pieceCount = ((Long) state.get("pieceCount")).intValue();
+      int pieceCount = Math.toIntExact((Long) state.get("pieceCount"));
+      if (pieceCount < 0 || totalBytes < 0) {
+        throw new IOException("Invalid resume dimensions");
+      }
 
       DownloadState downloadState = new DownloadState(infoHash, torrentName, totalBytes, pieceCount);
+
+      downloadState.adoptionPending = Long.valueOf(1).equals(state.get("adoptionPending"));
 
       // Progress
       byte[] completedPiecesBytes = (byte[]) state.get("completedPieces");
       downloadState.completedPieces.or(BitSet.valueOf(completedPiecesBytes));
+      if (downloadState.completedPieces.length() > pieceCount) {
+        throw new IOException("Saved pieces exceed the torrent size");
+      }
       downloadState.downloadedBytes = (Long) state.get("downloadedBytes");
       downloadState.uploadedBytes = (Long) state.get("uploadedBytes");
 
@@ -264,7 +373,8 @@ public class DownloadState {
       }
 
       return downloadState;
-    } catch (BencodeException e) {
+    } catch (BencodeException | ClassCastException | NullPointerException | IllegalArgumentException
+        | ArithmeticException e) {
       throw new IOException("Failed to decode state", e);
     }
   }
@@ -275,68 +385,91 @@ public class DownloadState {
    * @return state file name
    */
   public String getStateFileName() {
-    return bytesToHex(infoHash) + ".state";
-  }
-
-  /**
-   * Convert bytes to hex string.
-   */
-  private static String bytesToHex(byte[] bytes) {
-    StringBuilder sb = new StringBuilder(bytes.length * 2);
-    for (byte b : bytes) {
-      sb.append(String.format("%02x", b & 0xFF));
-    }
-    return sb.toString();
+    return stateFileName;
   }
 
   // Getters and setters
 
-  public byte[] getInfoHash() {
+  /**
+   * Whether this is the state of a torrent.
+   *
+   * @param hash its info hash
+   * @param pieces how many pieces it has
+   * @param bytes how long it is
+   * @return true when all three are the same
+   */
+  public synchronized boolean belongsTo(byte[] hash, int pieces, long bytes) {
+    return java.util.Arrays.equals(infoHash, hash) && getPieceCount() == pieces && getTotalBytes() == bytes;
+  }
+
+  /** What the saved data is called and how it is laid out, read at one moment. */
+  public record Payload(String layout, String name, long bytes) {
+  }
+
+  /**
+   * Where the saved data is.
+   *
+   * @return its layout (null for the old one), name and length
+   */
+  public synchronized Payload payload() {
+    return new Payload(getLayout(), getTorrentName(), getTotalBytes());
+  }
+
+  public synchronized byte[] getInfoHash() {
     return infoHash.clone();
   }
 
-  public String getTorrentName() {
+  public synchronized String getTorrentName() {
     return torrentName;
   }
 
-  public long getTotalBytes() {
+  public synchronized long getTotalBytes() {
     return totalBytes;
   }
 
-  public int getPieceCount() {
+  public synchronized int getPieceCount() {
     return pieceCount;
   }
 
-  public BitSet getCompletedPieces() {
+  public synchronized BitSet getCompletedPieces() {
     return (BitSet) completedPieces.clone();
   }
 
-  public long getDownloadedBytes() {
+  public synchronized long getDownloadedBytes() {
     return downloadedBytes;
   }
 
-  public void setDownloadedBytes(long downloadedBytes) {
-    this.downloadedBytes = downloadedBytes;
+  public synchronized void setDownloadedBytes(long downloadedBytes) {
+    if (this.downloadedBytes != downloadedBytes) {
+      revision++;
+      this.downloadedBytes = downloadedBytes;
+    }
   }
 
-  public long getUploadedBytes() {
+  public synchronized long getUploadedBytes() {
     return uploadedBytes;
   }
 
-  public void setUploadedBytes(long uploadedBytes) {
-    this.uploadedBytes = uploadedBytes;
+  public synchronized void setUploadedBytes(long uploadedBytes) {
+    if (this.uploadedBytes != uploadedBytes) {
+      revision++;
+      this.uploadedBytes = uploadedBytes;
+    }
   }
 
-  public long getAddedTime() {
+  public synchronized long getAddedTime() {
     return addedTime;
   }
 
-  public long getCompletedTime() {
+  public synchronized long getCompletedTime() {
     return completedTime;
   }
 
-  public void setCompletedTime(long completedTime) {
-    this.completedTime = completedTime;
+  public synchronized void setCompletedTime(long completedTime) {
+    if (this.completedTime != completedTime) {
+      revision++;
+      this.completedTime = completedTime;
+    }
   }
 
   /**
@@ -344,11 +477,14 @@ public class DownloadState {
    *
    * @return download status
    */
-  public DownloadStatus getStatus() {
+  public synchronized DownloadStatus getStatus() {
     return status;
   }
 
-  public void setStatus(DownloadStatus status) {
+  public synchronized void setStatus(DownloadStatus status) {
+    if (this.status != status || (status == DownloadStatus.COMPLETED && completedTime == 0)) {
+      revision++;
+    }
     this.status = status;
     if (status == DownloadStatus.COMPLETED && completedTime == 0) {
       completedTime = System.currentTimeMillis();
@@ -357,59 +493,85 @@ public class DownloadState {
 
   // Fast resume getters and setters
 
-  public String getSavePath() {
+  public synchronized String getSavePath() {
     return savePath;
   }
 
-  public void setSavePath(String savePath) {
-    this.savePath = savePath;
+  public synchronized void setSavePath(String savePath) {
+    if (!java.util.Objects.equals(this.savePath, savePath)) {
+      revision++;
+      this.savePath = savePath;
+    }
   }
 
   /** The on-disk layout recorded for this torrent, or null when a state written by an older version has none. */
-  public String getLayout() {
+  public synchronized String getLayout() {
     return layout;
   }
 
-  public void setLayout(String layout) {
-    this.layout = layout;
+  public synchronized void setLayout(String layout) {
+    if (!java.util.Objects.equals(this.layout, layout)) {
+      revision++;
+      this.layout = layout;
+    }
   }
 
-  public long getLastActiveTime() {
+  public synchronized long getLastActiveTime() {
     return lastActiveTime;
   }
 
-  public void setLastActiveTime(long lastActiveTime) {
-    this.lastActiveTime = lastActiveTime;
+  public synchronized void setLastActiveTime(long lastActiveTime) {
+    if (this.lastActiveTime != lastActiveTime) {
+      revision++;
+      this.lastActiveTime = lastActiveTime;
+    }
   }
 
-  public long getSeedingTime() {
+  public synchronized long getSeedingTime() {
     return seedingTime;
   }
 
-  public void setSeedingTime(long seedingTime) {
-    this.seedingTime = seedingTime;
+  public synchronized void setSeedingTime(long seedingTime) {
+    if (this.seedingTime != seedingTime) {
+      revision++;
+      this.seedingTime = seedingTime;
+    }
   }
 
-  public void addSeedingTime(long delta) {
+  public synchronized void addSeedingTime(long delta) {
+    revision++;
     this.seedingTime += delta;
   }
 
-  public int[] getFilePriorities() {
-    return filePriorities;
+  public synchronized boolean isAdoptionPending() {
+    return adoptionPending;
   }
 
-  public void setFilePriorities(int[] filePriorities) {
-    this.filePriorities = filePriorities;
+  /** A first selection saved before storage opened must still check pre-existing payload on restart. */
+  public synchronized void setAdoptionPending(boolean pending) {
+    if (adoptionPending != pending) {
+      adoptionPending = pending;
+      revision++;
+    }
   }
 
-  public int getFilePriority(int fileIndex) {
+  public synchronized int[] getFilePriorities() {
+    return filePriorities == null ? null : filePriorities.clone();
+  }
+
+  public synchronized void setFilePriorities(int[] filePriorities) {
+    revision++;
+    this.filePriorities = filePriorities == null ? null : filePriorities.clone();
+  }
+
+  public synchronized int getFilePriority(int fileIndex) {
     if (filePriorities == null || fileIndex >= filePriorities.length) {
       return 2; // NORMAL by default
     }
     return filePriorities[fileIndex];
   }
 
-  public void setFilePriority(int fileIndex, int priority) {
+  public synchronized void setFilePriority(int fileIndex, int priority) {
     if (filePriorities == null) {
       filePriorities = new int[fileIndex + 1];
       java.util.Arrays.fill(filePriorities, 2); // NORMAL
@@ -419,6 +581,7 @@ public class DownloadState {
       java.util.Arrays.fill(newPriorities, filePriorities.length, newPriorities.length, 2);
       filePriorities = newPriorities;
     }
+    revision++;
     filePriorities[fileIndex] = priority;
   }
 
@@ -428,7 +591,7 @@ public class DownloadState {
    * @param pieceIndex the piece index
    * @param blockIndex the block index within the piece
    */
-  public void markPartialBlock(int pieceIndex, int blockIndex) {
+  public synchronized void markPartialBlock(int pieceIndex, int blockIndex) {
     if (partialBlocks == null) {
       partialBlocks = new HashMap<>();
     }
@@ -441,8 +604,9 @@ public class DownloadState {
    * @param pieceIndex the piece index
    * @return bitset of received blocks, or null if none
    */
-  public BitSet getPartialBlocks(int pieceIndex) {
-    return partialBlocks != null ? partialBlocks.get(pieceIndex) : null;
+  public synchronized BitSet getPartialBlocks(int pieceIndex) {
+    BitSet blocks = partialBlocks == null ? null : partialBlocks.get(pieceIndex);
+    return blocks == null ? null : (BitSet) blocks.clone();
   }
 
   /**
@@ -450,7 +614,7 @@ public class DownloadState {
    *
    * @param pieceIndex the piece index
    */
-  public void clearPartialBlocks(int pieceIndex) {
+  public synchronized void clearPartialBlocks(int pieceIndex) {
     if (partialBlocks != null) {
       partialBlocks.remove(pieceIndex);
     }
@@ -459,12 +623,12 @@ public class DownloadState {
   /**
    * Update last active time to now.
    */
-  public void touch() {
-    this.lastActiveTime = System.currentTimeMillis();
+  public synchronized void touch() {
+    setLastActiveTime(System.currentTimeMillis());
   }
 
   @Override
-  public String toString() {
+  public synchronized String toString() {
     return String.format("DownloadState[%s: %.1f%% (%d/%d pieces), status=%s]",
         torrentName, getProgress() * 100, getCompletedPieceCount(), pieceCount, status);
   }

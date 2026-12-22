@@ -61,6 +61,18 @@ class FileChoiceRestTest {
     }
 
     @Test
+    void insufficientSpaceKeepsTheChooserOpenForRetry() throws Exception {
+        when(session.isAwaitingFileSelection()).thenReturn(true);
+        org.mockito.Mockito.doThrow(new java.io.IOException("Not enough free space"))
+                .doNothing().when(session).checkSelectionCapacity();
+        ManagementController api = new ManagementController(services);
+        assertThat(api.confirmFiles(HASH)).contains("Not enough free space");
+        verify(session, never()).confirmFileSelection();
+        assertThat(data(api.confirmFiles(HASH), true)).containsEntry("status", "confirmed");
+        verify(session).confirmFileSelection();
+    }
+
+    @Test
     void confirmingATorrentThatIsNotWaitingIsAnErrorAndChangesNothing() {
         when(session.isAwaitingFileSelection()).thenReturn(false);
 

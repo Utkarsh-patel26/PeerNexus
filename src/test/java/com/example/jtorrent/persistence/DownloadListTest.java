@@ -53,6 +53,23 @@ class DownloadListTest {
     }
 
     @Test
+    void batchPauseSurvivesSourceRegistrationAndIndividualResume() {
+        DownloadList list = new DownloadList(file());
+        String first = "a".repeat(40);
+        String second = "b".repeat(40);
+        Entry source = new Entry("link", "fixture", "/d");
+        list.put(first, source);
+        list.put(second, new Entry("file", "/fixture.torrent", "/d"));
+        list.setPaused(java.util.List.of(first, second), true);
+        list.put(first, source);
+        list.setPaused(java.util.List.of(second), false);
+        var entries = new DownloadList(file()).load();
+        assertThat(entries.get(first).paused()).isTrue();
+        assertThat(entries.get(second).paused()).isFalse();
+        assertThat(entries.keySet()).containsExactly(first, second);
+    }
+
+    @Test
     void aMissingFileIsAnEmptyList() {
         assertThat(new DownloadList(file()).load()).isEmpty();
     }

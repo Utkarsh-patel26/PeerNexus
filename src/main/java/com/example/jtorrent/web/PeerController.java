@@ -55,17 +55,26 @@ public class PeerController {
     private Map<String, Object> toJson(ActivePeer peer) {
         var conn = peer.getConnection();
         var stats = peer.getStats();
-        return Map.of(
-                "address", peer.getAddress().toString(),
-                "client", parseClientName(conn.remotePeerId()),
-                "downloadRate", peer.getDownloadRate(),
-                "uploadRate", stats != null ? stats.getUploadRateBytesPerSec() : 0.0,
-                "downloaded", stats != null ? stats.getTotalDownloaded() : 0L,
-                "uploaded", stats != null ? stats.getTotalUploaded() : 0L,
-                "isSeeder", conn.isPeerSeeder(),
-                "isChoking", conn.peerChoking(),
-                "isInterested", conn.peerInterested(),
-                "via", conn.pathKind().label());
+        var endpoint = peer.getAddress();
+        var result = new java.util.LinkedHashMap<String, Object>();
+        if (endpoint.getAddress() != null) {
+            String ip = endpoint.getAddress().getHostAddress();
+            result.put("ip", ip);
+            result.put("port", endpoint.getPort());
+            result.put("address", (ip.contains(":") ? "[" + ip + "]" : ip) + ":" + endpoint.getPort());
+        } else {
+            result.put("address", endpoint.toString());
+        }
+        result.put("client", parseClientName(conn.remotePeerId()));
+        result.put("downloadRate", peer.getDownloadRate());
+        result.put("uploadRate", stats != null ? stats.getUploadRateBytesPerSec() : 0.0);
+        result.put("downloaded", stats != null ? stats.getTotalDownloaded() : 0L);
+        result.put("uploaded", stats != null ? stats.getTotalUploaded() : 0L);
+        result.put("isSeeder", conn.isPeerSeeder());
+        result.put("isChoking", conn.peerChoking());
+        result.put("isInterested", conn.peerInterested());
+        result.put("via", conn.pathKind().label());
+        return result;
     }
 
     private String parseClientName(byte[] peerId) {

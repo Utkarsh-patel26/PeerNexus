@@ -28,6 +28,25 @@ class RequestSchedulerConcurrencyTest {
     private static final int BLOCK = PieceManager.BLOCK_SIZE;
 
     @Test
+    void schedulingReusesTheSnapshotUntilThePeersInventoryChanges() {
+        PeerConnection connection = new PeerConnection(new byte[20], new byte[20]);
+        connection.setPeerBitfield(BitSet.valueOf(new long[] {1}), 2);
+        ActivePeer peer = new ActivePeer(new InetSocketAddress("127.0.0.9", 6881), connection, null);
+        BitSet first = peer.schedulingBitfield();
+        assertThat(peer.schedulingBitfield()).isSameAs(first);
+        connection.updatePeerHasPiece(0, 2);
+        connection.updatePeerHasPiece(2, 2);
+        assertThat(peer.schedulingBitfield()).isSameAs(first);
+        assertThat(connection.isPeerSeeder()).isFalse();
+        connection.updatePeerHasPiece(1, 2);
+        assertThat(peer.schedulingBitfield().cardinality()).isEqualTo(2);
+        assertThat(first.cardinality()).isEqualTo(1);
+        assertThat(connection.isPeerSeeder()).isTrue();
+        peer.getBitfield().clear();
+        assertThat(peer.schedulingBitfield().cardinality()).isEqualTo(2);
+    }
+
+    @Test
     void aBlockBeingSentByOneThreadIsNotPickedByAnother() throws Exception {
         PieceManager pieces = new PieceManager(1, 4 * BLOCK, 4L * BLOCK);
         RequestScheduler scheduler = new RequestScheduler(new BlockRequestTracker(60_000L), pieces,

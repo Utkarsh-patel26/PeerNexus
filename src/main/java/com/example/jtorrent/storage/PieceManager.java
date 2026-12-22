@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
@@ -21,12 +22,18 @@ public final class PieceManager {
   private final Random random = new Random();
   private final Map<Integer, java.util.concurrent.CompletableFuture<Void>> completionFutures =
       new ConcurrentHashMap<>();
+  private volatile long playbackUntil;
   private volatile BitSet priorityPieces = new BitSet();
-  private volatile int[] pieceLevels;
+  // Published immutable mask for lock-free isWanted queries. Null means all pieces.
+  private volatile BitSet wantedPieces;
   /** The pieces of each wanted level, highest level first, so that the level to choose from is found without a scan. */
-  private volatile BitSet[] levelSets = new BitSet[0];
+  private BitSet[] levelSets = new BitSet[0];
   /** Pieces that are not complete: kept up to date by {@link #setPieceState}. */
   private final BitSet incomplete;
+  // Aliases incomplete until file priorities are enabled. Both are protected by lock.
+  private BitSet wantedIncomplete;
+  // Retain at most one mask per torrent. Concurrent selectors borrow distinct masks.
+  private final AtomicReference<BitSet> spareCandidates = new AtomicReference<>();
   private int completedCount;
   private int downloadingCount;
 
@@ -34,7 +41,12 @@ public final class PieceManager {
   private final int pieceLength;
   private final long totalLength;
   private final PieceState[] pieceStates;
+  // A null slot is implicit: all blocks for COMPLETE, none for a fresh or reset piece.
+  private static final BitSet EMPTY_BLOCKS = new BitSet(0);
   private final BitSet[] pieceBlockMaps;
+  // A complete seed contributes equally to every piece. Keep one offset and never mutate the marker.
+  private static final BitSet COMPLETE_SEED = new BitSet(0);
+  private int completeSeeds;
   private final int[] pieceAvailability;
   private final Map<String, BitSet> peerBitfields;
   private final ReadWriteLock lock = new ReentrantReadWriteLock();
@@ -49,17 +61,14 @@ public final class PieceManager {
     this.peerBitfields = new ConcurrentHashMap<>();
     this.incomplete = new BitSet(pieceCount);
     this.incomplete.set(0, pieceCount);
+    this.wantedIncomplete = incomplete;
 
-    // Initialize all pieces as missing
-    for (int i = 0; i < pieceCount; i++) {
-      pieceStates[i] = PieceState.MISSING;
-      pieceBlockMaps[i] = new BitSet(getBlockCount(i));
-    }
+    java.util.Arrays.fill(pieceStates, PieceState.MISSING);
   }
 
   public int getBlockCount(int pieceIndex) {
     int length = getPieceLength(pieceIndex);
-    return (length + BLOCK_SIZE - 1) / BLOCK_SIZE;
+    return (int) ((length + (long) BLOCK_SIZE - 1) / BLOCK_SIZE);
   }
 
   /** Returns actual length of piece (last piece may be smaller). */
@@ -101,6 +110,7 @@ public final class PieceManager {
    * @param pieces pieces wanted first (copied)
    */
   public void setPriorityPieces(BitSet pieces) {
+    playbackUntil = 0;
     this.priorityPieces = pieces == null ? new BitSet() : (BitSet) pieces.clone();
   }
 
@@ -117,13 +127,36 @@ public final class PieceManager {
     java.util.TreeMap<Integer, BitSet> byLevel = new java.util.TreeMap<>(java.util.Comparator.reverseOrder());
     if (levels != null) {
       for (int i = 0; i < pieceCount; i++) {
-        if (levels[i] > 0) {
-          byLevel.computeIfAbsent(levels[i], level -> new BitSet(pieceCount)).set(i);
+        int priority = levels[i];
+        if (priority > 0) {
+          byLevel.computeIfAbsent(priority, level -> new BitSet(pieceCount)).set(i);
         }
       }
     }
-    this.levelSets = byLevel.values().toArray(new BitSet[0]);
-    this.pieceLevels = levels == null ? null : levels.clone();
+    BitSet[] masks = byLevel.values().toArray(new BitSet[0]);
+    BitSet wanted = null;
+    if (levels != null) {
+      wanted = new BitSet(pieceCount);
+      for (BitSet mask : masks) {
+        wanted.or(mask);
+      }
+      if (wanted.cardinality() == pieceCount) {
+        wanted = null;
+      }
+    }
+    lock.writeLock().lock();
+    try {
+      if (wanted == null) {
+        wantedIncomplete = incomplete;
+      } else {
+        wantedIncomplete = (BitSet) wanted.clone();
+        wantedIncomplete.and(incomplete);
+      }
+      levelSets = masks.length > 1 ? masks : new BitSet[0];
+      wantedPieces = wanted;
+    } finally {
+      lock.writeLock().unlock();
+    }
   }
 
   /**
@@ -137,39 +170,35 @@ public final class PieceManager {
   }
 
   private boolean wanted(int piece) {
-    int[] levels = pieceLevels;
-    return levels == null || levels[piece] > 0;
+    BitSet mask = wantedPieces;
+    return mask == null || mask.get(piece);
   }
 
-  /**
-   * The pieces to choose a new one from: those the peer has that are not complete, of the highest level that has any
-   * (a level 0 piece is never chosen), without the ones in {@code exclude}. Built with word-wide set operations, so the
-   * cost does not depend on how many pieces the torrent has.
-   */
-  private BitSet candidates(BitSet peerBitfield, BitSet exclude) {
+  /** Whether a connected peer has the piece. */
+  public boolean offered(int pieceIndex) {
     lock.readLock().lock();
     try {
-      BitSet base = (BitSet) peerBitfield.clone();
-      base.and(incomplete);
-      if (pieceLevels == null) {
-        if (exclude != null) {
-          base.andNot(exclude);
-        }
-        return base;
-      }
-      for (BitSet level : levelSets) { // highest level first; a lower level waits until the higher ones are complete
-        BitSet chosen = (BitSet) level.clone();
-        chosen.and(base);
-        if (!chosen.isEmpty()) {
-          if (exclude != null) {
-            chosen.andNot(exclude);
-          }
-          return chosen;
-        }
-      }
-      return new BitSet();
+      return completeSeeds > 0 || pieceAvailability[pieceIndex] > 0;
     } finally {
       lock.readLock().unlock();
+    }
+  }
+
+  /** Under the read lock, choose the highest available level before applying in-flight exclusions. */
+  private void candidates(BitSet base, BitSet peerBitfield, BitSet exclude) {
+    base.clear();
+    base.or(wantedIncomplete);
+    base.and(peerBitfield);
+    if (levelSets.length > 1) {
+      for (BitSet level : levelSets) {
+        if (level.intersects(base)) {
+          base.and(level);
+          break;
+        }
+      }
+    }
+    if (exclude != null) {
+      base.andNot(exclude);
     }
   }
 
@@ -189,11 +218,11 @@ public final class PieceManager {
    * @return candidates in the order they should be requested
    */
   public List<Integer> getPriorityCandidates(BitSet peerBitfield) {
-    List<Integer> candidates = new ArrayList<>();
     BitSet wanted = priorityPieces;
     if (peerBitfield == null || wanted.isEmpty()) {
-      return candidates;
+      return List.of();
     }
+    List<Integer> candidates = new ArrayList<>();
     for (int i = wanted.nextSetBit(0); i >= 0 && i < pieceCount; i = wanted.nextSetBit(i + 1)) {
       if (peerBitfield.get(i) && wanted(i) && getPieceState(i) != PieceState.COMPLETE) {
         candidates.add(i);
@@ -217,6 +246,9 @@ public final class PieceManager {
     try {
       PieceState before = pieceStates[pieceIndex];
       pieceStates[pieceIndex] = state;
+      if (wantedPieces != null && wantedPieces.get(pieceIndex)) {
+        wantedIncomplete.set(pieceIndex, state != PieceState.COMPLETE);
+      }
       if (before == PieceState.COMPLETE) {
         completedCount--;
       } else if (before == PieceState.DOWNLOADING) {
@@ -232,12 +264,10 @@ public final class PieceManager {
         }
       }
       if (state == PieceState.COMPLETE) {
-        // Mark all blocks as received
-        pieceBlockMaps[pieceIndex].set(0, getBlockCount(pieceIndex));
+        pieceBlockMaps[pieceIndex] = null;
         waiting = completionFutures.remove(pieceIndex);
       } else if (state == PieceState.MISSING) {
-        // Clear all blocks
-        pieceBlockMaps[pieceIndex].clear();
+        pieceBlockMaps[pieceIndex] = null;
       }
     } finally {
       lock.writeLock().unlock();
@@ -251,8 +281,19 @@ public final class PieceManager {
   public boolean markBlockReceived(int pieceIndex, int blockOffset) {
     lock.writeLock().lock();
     try {
+      if (blockOffset < 0 || blockOffset >= getPieceLength(pieceIndex) || blockOffset % BLOCK_SIZE != 0
+          || pieceStates[pieceIndex] == PieceState.COMPLETE) {
+        return false;
+      }
       int blockIndex = blockOffset / BLOCK_SIZE;
-      pieceBlockMaps[pieceIndex].set(blockIndex);
+      BitSet blocks = pieceBlockMaps[pieceIndex];
+      if (blocks == null) {
+        blocks = new BitSet(getBlockCount(pieceIndex));
+        pieceBlockMaps[pieceIndex] = blocks;
+      } else if (blocks.get(blockIndex)) {
+        return false;
+      }
+      blocks.set(blockIndex);
 
       if (pieceStates[pieceIndex] == PieceState.MISSING) {
         setPieceState(pieceIndex, PieceState.DOWNLOADING);
@@ -260,7 +301,7 @@ public final class PieceManager {
 
       // Check if all blocks received
       int totalBlocks = getBlockCount(pieceIndex);
-      return pieceBlockMaps[pieceIndex].cardinality() == totalBlocks;
+      return blocks.cardinality() == totalBlocks;
     } finally {
       lock.writeLock().unlock();
     }
@@ -270,7 +311,9 @@ public final class PieceManager {
     lock.readLock().lock();
     try {
       int blockIndex = blockOffset / BLOCK_SIZE;
-      return pieceBlockMaps[pieceIndex].get(blockIndex);
+      return blockOffset >= 0 && blockOffset < getPieceLength(pieceIndex)
+          && (pieceStates[pieceIndex] == PieceState.COMPLETE
+              || (pieceBlockMaps[pieceIndex] != null && pieceBlockMaps[pieceIndex].get(blockIndex)));
     } finally {
       lock.readLock().unlock();
     }
@@ -280,7 +323,10 @@ public final class PieceManager {
     lock.readLock().lock();
     try {
       List<BlockInfo> missing = new ArrayList<>();
-      BitSet blockMap = pieceBlockMaps[pieceIndex];
+      if (pieceStates[pieceIndex] == PieceState.COMPLETE) {
+        return missing;
+      }
+      BitSet blockMap = pieceBlockMaps[pieceIndex] == null ? EMPTY_BLOCKS : pieceBlockMaps[pieceIndex];
       int totalBlocks = getBlockCount(pieceIndex);
 
       for (int i = 0; i < totalBlocks; i++) {
@@ -312,6 +358,43 @@ public final class PieceManager {
     boolean skip(int pieceIndex, int offset);
   }
 
+  /** During playback, reserve capacity for the current window. Expire it if reads stall. */
+  public void setPlaybackWindow(BitSet pieces) {
+    priorityPieces = (BitSet) pieces.clone();
+    playbackUntil = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(20);
+  }
+
+  /** A stalled or stopped reader must never freeze unrelated downloads indefinitely. */
+  public boolean fillingPlaybackWindow() {
+    long until = playbackUntil;
+    if (until == 0 || System.nanoTime() - until >= 0) {
+      return false;
+    }
+    lock.readLock().lock();
+    try {
+      return wantedIncomplete.intersects(priorityPieces);
+    } finally {
+      lock.readLock().unlock();
+    }
+  }
+
+  /** Find a stream block in priority order without allocating a list for each request. */
+  public BlockInfo nextPriorityBlock(BitSet peer, BlockFilter skip) {
+    BitSet priority = priorityPieces;
+    if (peer == null || priority.isEmpty()) {
+      return null;
+    }
+    for (int i = priority.nextSetBit(0); i >= 0 && i < pieceCount; i = priority.nextSetBit(i + 1)) {
+      if (peer.get(i) && wanted(i)) {
+        BlockInfo block = nextMissingBlock(i, skip);
+        if (block != null) {
+          return block;
+        }
+      }
+    }
+    return null;
+  }
+
   /**
    * The first missing block of a piece that the filter does not skip, found without building a list.
    *
@@ -320,20 +403,32 @@ public final class PieceManager {
    * @return the block, or null if every missing block is skipped or none is missing
    */
   public BlockInfo nextMissingBlock(int pieceIndex, BlockFilter skip) {
+    return nextMissingBlock(pieceIndex, 0, skip);
+  }
+
+  /** Search from a block hint and wrap once, so a gap before the hint can never strand a piece. */
+  public BlockInfo nextMissingBlock(int pieceIndex, int startBlock, BlockFilter skip) {
     lock.readLock().lock();
     try {
-      BitSet blockMap = pieceBlockMaps[pieceIndex];
+      if (pieceStates[pieceIndex] == PieceState.COMPLETE) {
+        return null;
+      }
+      BitSet blockMap = pieceBlockMaps[pieceIndex] == null ? EMPTY_BLOCKS : pieceBlockMaps[pieceIndex];
       int totalBlocks = getBlockCount(pieceIndex);
-      for (int i = blockMap.nextClearBit(0); i < totalBlocks; i = blockMap.nextClearBit(i + 1)) {
-        int offset = i * BLOCK_SIZE;
-        if (skip.skip(pieceIndex, offset)) {
-          continue;
+      for (int pass = 0; pass < (startBlock > 0 ? 2 : 1); pass++) {
+        int from = pass == 0 ? startBlock : 0;
+        int end = pass == 0 ? totalBlocks : Math.min(startBlock, totalBlocks);
+        for (int i = blockMap.nextClearBit(from); i < end; i = blockMap.nextClearBit(i + 1)) {
+          int offset = i * BLOCK_SIZE;
+          if (skip.skip(pieceIndex, offset)) {
+            continue;
+          }
+          int length = BLOCK_SIZE;
+          if (i == totalBlocks - 1) {
+            length = Math.min(BLOCK_SIZE, getPieceLength(pieceIndex) - offset);
+          }
+          return new BlockInfo(pieceIndex, offset, length);
         }
-        int length = BLOCK_SIZE;
-        if (i == totalBlocks - 1) {
-          length = Math.min(BLOCK_SIZE, getPieceLength(pieceIndex) - offset);
-        }
-        return new BlockInfo(pieceIndex, offset, length);
       }
       return null;
     } finally {
@@ -342,7 +437,7 @@ public final class PieceManager {
   }
 
   /**
-   * Whether a peer has any piece that is not complete yet.
+   * Whether a peer has any wanted piece that is not complete yet.
    *
    * @param peerBitfield the pieces the peer has
    * @return true if at least one of them is still needed
@@ -350,7 +445,7 @@ public final class PieceManager {
   public boolean needsAnyOf(BitSet peerBitfield) {
     lock.readLock().lock();
     try {
-      return peerBitfield != null && incomplete.intersects(peerBitfield);
+      return peerBitfield != null && wantedIncomplete.intersects(peerBitfield);
     } finally {
       lock.readLock().unlock();
     }
@@ -363,9 +458,14 @@ public final class PieceManager {
    * @return the piece, or -1 if every piece from there on is complete
    */
   public int nextIncompletePiece(int from) {
+    return nextIncompletePiece(from, false);
+  }
+
+  /** First incomplete piece at or after from, optionally ignoring skipped files. */
+  public int nextIncompletePiece(int from, boolean wantedOnly) {
     lock.readLock().lock();
     try {
-      int next = incomplete.nextSetBit(from);
+      int next = (wantedOnly ? wantedIncomplete : incomplete).nextSetBit(from);
       return next >= 0 && next < pieceCount ? next : -1;
     } finally {
       lock.readLock().unlock();
@@ -376,22 +476,35 @@ public final class PieceManager {
   public void updatePeerBitfield(String peerId, BitSet bitfield) {
     lock.writeLock().lock();
     try {
-      // Remove old availability if peer was known
-      BitSet old = peerBitfields.get(peerId);
-      if (old != null) {
-        for (int i = 0; i < pieceCount; i++) {
-          if (old.get(i)) {
-            pieceAvailability[i]--;
-          }
-        }
-      }
+      BitSet snapshot = bitfield.nextClearBit(0) >= pieceCount ? COMPLETE_SEED : (BitSet) bitfield.clone();
+      adjustAvailability(peerBitfields.put(peerId, snapshot), -1);
+      adjustAvailability(snapshot, 1);
+    } finally {
+      lock.writeLock().unlock();
+    }
+  }
 
-      // Add new availability
-      peerBitfields.put(peerId, (BitSet) bitfield.clone());
-      for (int i = 0; i < pieceCount; i++) {
-        if (bitfield.get(i)) {
-          pieceAvailability[i]++;
-        }
+  private void adjustAvailability(BitSet pieces, int delta) {
+    if (pieces == COMPLETE_SEED) {
+      completeSeeds += delta;
+    } else if (pieces != null) {
+      for (int i = pieces.nextSetBit(0); i >= 0 && i < pieceCount; i = pieces.nextSetBit(i + 1)) {
+        pieceAvailability[i] += delta;
+      }
+    }
+  }
+
+  /** A HAVE adds one source at most, and cannot recreate a disconnected peer. */
+  public void peerHasPiece(String peerId, int piece) {
+    if (piece < 0 || piece >= pieceCount) {
+      return;
+    }
+    lock.writeLock().lock();
+    try {
+      BitSet known = peerBitfields.get(peerId);
+      if (known != null && known != COMPLETE_SEED && !known.get(piece)) {
+        known.set(piece);
+        pieceAvailability[piece]++;
       }
     } finally {
       lock.writeLock().unlock();
@@ -401,20 +514,12 @@ public final class PieceManager {
   public void removePeer(String peerId) {
     lock.writeLock().lock();
     try {
-      BitSet bitfield = peerBitfields.remove(peerId);
-      if (bitfield != null) {
-        for (int i = 0; i < pieceCount; i++) {
-          if (bitfield.get(i)) {
-            pieceAvailability[i]--;
-          }
-        }
-      }
+      adjustAvailability(peerBitfields.remove(peerId), -1);
     } finally {
       lock.writeLock().unlock();
     }
   }
 
-  /** Selects piece using the given strategy; returns -1 if none suitable. */
   public int selectPiece(BitSet peerBitfield, PieceSelectionStrategy strategy) {
     return selectPiece(peerBitfield, strategy, null);
   }
@@ -431,19 +536,24 @@ public final class PieceManager {
     if (peerBitfield == null) {
       return -1;
     }
-    BitSet candidates = candidates(peerBitfield, exclude);
-    if (candidates.isEmpty()) {
-      return -1;
+    BitSet choices = spareCandidates.getAndSet(null);
+    if (choices == null) {
+      choices = new BitSet(pieceCount);
     }
-    switch (strategy) {
-      case RANDOM_FIRST:
-        return selectRandomPiece(candidates);
-      case SEQUENTIAL:
-      case ENDGAME:
-        return candidates.nextSetBit(0);
-      case RAREST_FIRST:
-      default:
-        return rarestOf(candidates);
+    lock.readLock().lock();
+    try {
+      candidates(choices, peerBitfield, exclude);
+      if (choices.isEmpty()) {
+        return -1;
+      }
+      return switch (strategy) {
+        case RANDOM_FIRST -> selectRandomPiece(choices);
+        case SEQUENTIAL, ENDGAME -> choices.nextSetBit(0);
+        case RAREST_FIRST -> rarestOf(choices);
+      };
+    } finally {
+      lock.readLock().unlock();
+      spareCandidates.set(choices);
     }
   }
 
@@ -455,8 +565,8 @@ public final class PieceManager {
   public PieceSelectionStrategy getRecommendedStrategy() {
     lock.readLock().lock();
     try {
-      int completed = getCompletedCount();
-      int missing = pieceCount - completed - getDownloadingCount();
+      int completed = completedCount;
+      int missing = pieceCount - completed - downloadingCount;
 
       // Random-first until we have at least one complete piece
       if (completed == 0) {
@@ -480,52 +590,45 @@ public final class PieceManager {
    * in the candidates on, the first one nobody has made progress on, or else the first candidate.
    */
   private int selectRandomPiece(BitSet candidates) {
-    lock.readLock().lock();
-    try {
-      int start = random.nextInt(pieceCount);
-      for (int pass = 0; pass < 2; pass++) {
-        int from = pass == 0 ? start : 0;
-        int to = pass == 0 ? pieceCount : start;
-        for (int i = candidates.nextSetBit(from); i >= 0 && i < to; i = candidates.nextSetBit(i + 1)) {
-          if (pieceStates[i] == PieceState.MISSING || pieceBlockMaps[i].isEmpty()) {
-            return i;
-          }
+    int start = random.nextInt(pieceCount);
+    for (int pass = 0; pass < 2; pass++) {
+      int from = pass == 0 ? start : 0;
+      int to = pass == 0 ? pieceCount : start;
+      for (int i = candidates.nextSetBit(from); i >= 0 && i < to; i = candidates.nextSetBit(i + 1)) {
+        if (pieceBlockMaps[i] == null || pieceBlockMaps[i].isEmpty()) {
+          return i;
         }
       }
-      return candidates.nextSetBit(0);
-    } finally {
-      lock.readLock().unlock();
     }
+    return candidates.nextSetBit(0);
   }
 
   private static final int RAREST_WINDOW = 2048;
 
   /** The candidate that the fewest peers have (the lowest index among equals), or -1. */
   private int rarestOf(BitSet candidates) {
-    lock.readLock().lock();
-    try {
-      int rarestPiece = -1;
-      int lowestAvailability = Integer.MAX_VALUE;
-      int looked = 0;
-      for (int i = candidates.nextSetBit(0); i >= 0 && i < pieceCount; i = candidates.nextSetBit(i + 1)) {
-        int availability = pieceAvailability[i];
-        if (availability < lowestAvailability) {
-          lowestAvailability = availability;
-          rarestPiece = i;
-          if (availability <= 1) {
-            break; // nothing is rarer than a piece one peer has
-          }
-        }
-        // A choice is made for every request; going through tens of thousands of pieces each time was the biggest
-        // use of CPU in a download. The rarest among the next few thousand is as good for the swarm.
-        if (++looked >= RAREST_WINDOW) {
-          break;
+    if (completeSeeds == peerBitfields.size()) {
+      return candidates.nextSetBit(0);
+    }
+    int rarestPiece = -1;
+    int lowestAvailability = Integer.MAX_VALUE;
+    int looked = 0;
+    for (int i = candidates.nextSetBit(0); i >= 0 && i < pieceCount; i = candidates.nextSetBit(i + 1)) {
+      int availability = pieceAvailability[i];
+      if (availability < lowestAvailability) {
+        lowestAvailability = availability;
+        rarestPiece = i;
+        if (availability == 0 || (completeSeeds == 0 && availability == 1)) {
+          break; // no partial peer has this piece, or the offering peer is the only source
         }
       }
-      return rarestPiece;
-    } finally {
-      lock.readLock().unlock();
+      // A choice is made for every request; going through tens of thousands of pieces each time was the biggest
+      // use of CPU in a download. The rarest among the next few thousand is as good for the swarm.
+      if (++looked >= RAREST_WINDOW) {
+        break;
+      }
     }
+    return rarestPiece;
   }
 
   /**
@@ -562,19 +665,9 @@ public final class PieceManager {
    * @return true if all pieces complete
    */
   public boolean isComplete() {
-    int[] levels = pieceLevels;
-    if (levels == null) {
-      return getCompletedCount() == pieceCount;
-    }
     lock.readLock().lock();
     try {
-      // only the pieces not complete are looked at (the set shrinks as the download goes on), not all of them
-      for (int i = incomplete.nextSetBit(0); i >= 0 && i < pieceCount; i = incomplete.nextSetBit(i + 1)) {
-        if (levels[i] > 0) {
-          return false;
-        }
-      }
-      return true;
+      return wantedIncomplete.isEmpty();
     } finally {
       lock.readLock().unlock();
     }
@@ -606,12 +699,8 @@ public final class PieceManager {
   public BitSet getCompleteBitfield() {
     lock.readLock().lock();
     try {
-      BitSet result = new BitSet(pieceCount);
-      for (int i = 0; i < pieceCount; i++) {
-        if (pieceStates[i] == PieceState.COMPLETE) {
-          result.set(i);
-        }
-      }
+      BitSet result = (BitSet) incomplete.clone();
+      result.flip(0, pieceCount);
       return result;
     } finally {
       lock.readLock().unlock();

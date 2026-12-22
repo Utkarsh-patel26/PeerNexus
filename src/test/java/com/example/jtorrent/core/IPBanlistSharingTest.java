@@ -18,6 +18,15 @@ class IPBanlistSharingTest {
     @TempDir
     Path tempDir;
 
+    @Test
+    void saveFailureReportsMemoryOnlyBanAndPreservesTheOtherFile() throws Exception {
+        Path blocked = Files.writeString(tempDir.resolve("not-a-directory"), "keep");
+        IPBanlistManager bans = new IPBanlistManager(blocked.resolve("banlist.txt"));
+        assertThat(bans.banAndSave("192.0.2.1")).isFalse();
+        assertThat(bans.isBanned("192.0.2.1")).isTrue();
+        assertThat(Files.readString(blocked)).isEqualTo("keep");
+    }
+
     private Config config(String name) throws Exception {
         Config config = new Config();
         config.setStateDirectory(Files.createDirectories(tempDir.resolve(name)).toString());

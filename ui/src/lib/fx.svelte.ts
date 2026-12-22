@@ -15,7 +15,7 @@ class Fx {
   level = $state(initialLevel());
   reduced = $state(matchMedia('(prefers-reduced-motion: reduce)').matches);
   hidden = $state(document.hidden);
-  /** No input for a minute: the art goes still until the user moves again. */
+  /** Ambient art rests after a short pause in input and resumes on interaction. */
   idle = $state(false);
   /** A window that is not in front does not animate either. */
   focused = $state(document.hasFocus());

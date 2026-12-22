@@ -50,6 +50,67 @@ class StreamingReadTest {
         manager = new StreamingManager(0);
     }
 
+    @Test
+    void newestPlayerRangeInterruptsOldWaitWithoutCancellingTheSharedPiece() throws Exception {
+        var stream = manager.startStreaming("aa", source, 0);
+        stream.playback(10_800_000);
+        long first = stream.beginRange();
+        var waiting = pool.submit(() -> stream.readRange(first, 0, 512));
+        assertThat(source.awaitWaiter(5, TimeUnit.SECONDS)).isTrue();
+        long forward = stream.beginRange();
+        assertThatThrownBy(() -> waiting.get(5, TimeUnit.SECONDS)).hasCauseInstanceOf(java.io.IOException.class);
+        source.complete(2);
+        assertThat(stream.readRange(forward, 2L * PIECE, 512)).hasSize(512);
+        assertThat(source.lastPriority().get(0)).isFalse();
+        long back = stream.beginRange();
+        source.complete(0);
+        assertThat(stream.readRange(back, 0, 512)).hasSize(512);
+        assertThatThrownBy(() -> stream.readRange(forward, 2L * PIECE, 512)).isInstanceOf(java.io.IOException.class);
+        assertThat(source.lastPriority().get(0)).isTrue();
+        stream.endPlayback();
+        assertThat(source.lastPriority().isEmpty()).isTrue();
+        assertThat(stream.beginRange()).isZero();
+    }
+
+    /** mpv acts on a seek only when the read it is in returns: without its piece it would stay where it is for ever. */
+    @Test
+    void aSeekKeepsTheReadThePlayerIsBlockedOnAliveButDoesNotLetItTakeTheWindowBack() throws Exception {
+        var stream = manager.startStreaming("aa", source, 0);
+        stream.playback(10_800_000);
+        long token = stream.beginRange();
+        var blocked = pool.submit(() -> stream.readRange(token, 0, 512));
+        assertThat(source.awaitWaiter(5, TimeUnit.SECONDS)).isTrue();
+
+        stream.prioritize(2L * PIECE, 512);
+        assertThat(source.lastPriority()).as("the blocked read and the new place").isEqualTo(BitSet.valueOf(new long[] {0b101}));
+        source.complete(0);
+        assertThat(blocked.get(5, TimeUnit.SECONDS)).hasSize(512);
+        assertThat(source.lastPriority().nextSetBit(0)).as("then only the new place").isEqualTo(2);
+
+        var goingOn = pool.submit(() -> stream.readRange(token, PIECE, 512));
+        org.awaitility.Awaitility.await().until(() -> source.lastPriority().get(1));
+        assertThat(source.lastPriority().get(2)).as("the new place stays wanted").isTrue();
+        assertThat(stream.bufferOffset()).isEqualTo(2L * PIECE);
+
+        long there = stream.beginRange();
+        assertThatThrownBy(() -> goingOn.get(5, TimeUnit.SECONDS)).hasCauseInstanceOf(java.io.IOException.class);
+        source.complete(2);
+        assertThat(stream.readRange(there, 2L * PIECE, 512)).hasSize(512);
+        assertThat(source.lastPriority().get(1)).isFalse();
+    }
+
+    @Test
+    void ordinaryWorkResumesAfterTheWindowIsVerified() throws Exception {
+        BitSet window = new BitSet();
+        window.set(2, 4);
+        source.pieceManager().setPlaybackWindow(window);
+        assertThat(source.pieceManager().fillingPlaybackWindow()).isTrue();
+        source.complete(2);
+        assertThat(source.pieceManager().fillingPlaybackWindow()).isTrue();
+        source.complete(3);
+        assertThat(source.pieceManager().fillingPlaybackWindow()).isFalse();
+    }
+
     @AfterEach
     void tearDown() throws Exception {
         pool.shutdownNow();

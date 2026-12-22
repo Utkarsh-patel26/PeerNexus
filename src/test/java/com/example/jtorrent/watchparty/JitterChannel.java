@@ -59,11 +59,14 @@ final class JitterChannel implements PartyChannel, AutoCloseable {
         return inner.toMember(nodeId, type, body);
     }
 
-    private synchronized long nextDelay() {
+    private synchronized void deliver(Runnable event) {
+        if (delayed.isShutdown()) {
+            return;
+        }
         long now = System.nanoTime() / 1_000_000;
         long at = Math.max(now + min + random.nextInt((int) (max - min + 1)), lastDelivery);
         lastDelivery = at;
-        return at - now;
+        delayed.schedule(event, at - now, TimeUnit.MILLISECONDS);
     }
 
     @Override
@@ -71,23 +74,23 @@ final class JitterChannel implements PartyChannel, AutoCloseable {
         inner.setReceiver(new Receiver() {
             @Override
             public void message(byte[] sender, int type, byte[] body, boolean direct) {
-                delayed.schedule(() -> receiver.message(sender, type, body, direct), nextDelay(), TimeUnit.MILLISECONDS);
+                deliver(() -> receiver.message(sender, type, body, direct));
             }
 
             @Override
             public void memberReady(byte[] nodeId) {
-                delayed.schedule(() -> receiver.memberReady(nodeId), nextDelay(), TimeUnit.MILLISECONDS);
+                deliver(() -> receiver.memberReady(nodeId));
             }
 
             @Override
             public void hostChanged(boolean iAmHost) {
-                delayed.schedule(() -> receiver.hostChanged(iAmHost), nextDelay(), TimeUnit.MILLISECONDS);
+                deliver(() -> receiver.hostChanged(iAmHost));
             }
         });
     }
 
     @Override
-    public void close() {
+    public synchronized void close() {
         delayed.shutdownNow();
     }
 }

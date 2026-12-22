@@ -103,7 +103,7 @@ class SenderLocatorTest {
     }
 
     private SenderLocator locator(DhtNode dht) {
-        return new SenderLocator(dht, recipient, Duration.ofSeconds(5));
+        return new SenderLocator(dht, Duration.ofSeconds(5));
     }
 
     @Test
@@ -123,6 +123,62 @@ class SenderLocatorTest {
         found.session().send("hello sender".getBytes(StandardCharsets.UTF_8));
         assertThat(new String(atSender.receive(Duration.ofSeconds(10)), StandardCharsets.UTF_8))
                 .isEqualTo("hello sender");
+    }
+
+    /** A relay ends the older of two connections of one node: a download must not cost the one that carries the rooms. */
+    @Test
+    void downloadsThroughARelayLeaveEachOtherAndTheRegisteredConnectionAlone() throws Exception {
+        RelayEndpoint endpoint = relay();
+        senderAt(endpoint);
+        RelayClient registered = RelayClient.connect(endpoint, recipient, new RelayClient.Incoming() {
+            @Override
+            public boolean accept(byte[] fromNodeId, byte[] tag) {
+                return false;
+            }
+
+            @Override
+            public void opened(RelaySession session, byte[] fromNodeId, byte[] tag) {
+                session.close();
+            }
+        }, null);
+        open.add(registered);
+
+        SenderLocator.Found first = locator(null).open(sender.nodeId(), List.of(endpoint), new byte[32]);
+        open.add(first.client());
+        SenderLocator.Found second = locator(null).open(sender.nodeId(), List.of(endpoint), new byte[32]);
+        open.add(second.client());
+
+        assertThat(registered.open(sender.nodeId(), new byte[32], Duration.ofSeconds(10)).isClosed()).isFalse();
+        for (SenderLocator.Found found : List.of(first, second)) {
+            RelaySession atSender = senderSessions.poll(10, TimeUnit.SECONDS);
+            assertThat(atSender).isNotNull();
+            atSender.send(new byte[] {7});
+            assertThat(found.session().receive(Duration.ofSeconds(10))).containsExactly(7);
+        }
+    }
+
+    @Test
+    void failedDirectUpgradeLeavesTheOngoingRelayedTransferUsable() throws Exception {
+        RelayEndpoint endpoint = relay();
+        senderAt(endpoint);
+        var punch = org.mockito.Mockito.mock(com.example.jtorrent.holepunch.PunchService.class);
+        SenderPaths paths = SenderPaths.through(sender.nodeId(), List.of(endpoint), locator(null), () -> punch);
+        var transfer = paths.opener().open(paths.relayAddress(), 5_000);
+        try {
+            RelaySession remote = senderSessions.poll(5, TimeUnit.SECONDS);
+            assertThat(remote).isNotNull();
+            transfer.session().send(new byte[] {1});
+            assertThat(remote.receive(Duration.ofSeconds(5))).containsExactly(1);
+            assertThat(paths.punchDirect()).isEmpty();
+            assertThat(senderSessions.poll(5, TimeUnit.SECONDS)).as("coordination opened separately").isNotNull();
+            transfer.session().send(new byte[] {2});
+            assertThat(remote.receive(Duration.ofSeconds(5))).containsExactly(2);
+            assertThat(relays.get(0).registeredNodes()).isEqualTo(2);
+        } finally {
+            transfer.session().close();
+            transfer.onClose().run();
+            paths.close();
+        }
     }
 
     @Test

@@ -24,7 +24,7 @@ import java.util.Map;
  * firewalls that only let web traffic out. Everything the other side sends is treated as hostile: the HTTP head, the
  * frame headers and the lengths are bounded and checked before any buffer is made.
  */
-final class WebSocketSocket extends Socket {
+public final class WebSocketSocket extends Socket {
 
   /** The most one incoming WebSocket message may carry; relay frames are far smaller. */
   static final int MAX_MESSAGE = 128 * 1024;
@@ -151,7 +151,13 @@ final class WebSocketSocket extends Socket {
     }
   }
 
-  private static String accept(String key) {
+  /**
+   * The answer to a client's key in the opening handshake.
+   *
+   * @param key the client's {@code Sec-WebSocket-Key}
+   * @return the {@code Sec-WebSocket-Accept} value
+   */
+  public static String accept(String key) {
     try {
       return Base64.getEncoder().encodeToString(
           // RFC 6455 fixes SHA-1 for the opening handshake's accept key; it is not a security measure.

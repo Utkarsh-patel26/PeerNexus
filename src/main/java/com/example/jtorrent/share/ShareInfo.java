@@ -37,6 +37,11 @@ public record ShareInfo(String infoHash, String name, String path, ShareStatus s
   public record Peer(String address, String via, double uploadRate, int percent) {
   }
 
+  static String endpoint(java.net.InetSocketAddress address) {
+    String host = address.isUnresolved() ? address.getHostString() : address.getAddress().getHostAddress();
+    return (host.contains(":") ? "[" + host + "]" : host) + ":" + address.getPort();
+  }
+
   /**
    * The share as a JSON-ready tree.
    *

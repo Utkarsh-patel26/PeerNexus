@@ -13,14 +13,14 @@ import java.net.InetSocketAddress;
  * Upload logic for sending PIECE messages to peers.
  */
 public class UploadHandler {
-    private final DiskManager diskManager;
+    private final Message.PieceReader blockReader;
     private final PieceManager pieceManager;
     private final TransferStats transferStats;
     private final Logger logger;
 
     public UploadHandler(DiskManager diskManager, PieceManager pieceManager,
             TransferStats transferStats, Logger logger) {
-        this.diskManager = diskManager;
+        this.blockReader = diskManager::readBlockFully;
         this.pieceManager = pieceManager;
         this.transferStats = transferStats;
         this.logger = logger;
@@ -47,6 +47,11 @@ public class UploadHandler {
             return false;
         }
 
+        if (offset < 0 || length < 1 || length > PieceManager.BLOCK_SIZE
+                || offset > pieceManager.getPieceLength(pieceIndex) - length) {
+            return false;
+        }
+
         PieceState pieceState = pieceManager.getPieceState(pieceIndex);
         if (pieceState != PieceState.COMPLETE) {
             logger.debug("Peer %s requested incomplete piece %d", peerAddress, pieceIndex);
@@ -54,29 +59,16 @@ public class UploadHandler {
         }
 
         try {
-            byte[] blockData = diskManager.readBlock(pieceIndex, offset, length);
-            if (blockData == null || blockData.length == 0) {
-                logger.debug("Failed to read block for REQUEST from %s", peerAddress);
-                return false;
-            }
-
-            // Send PIECE: [index(4) | begin(4) | block data]
-            byte[] piecePayload = new byte[8 + blockData.length];
-            java.nio.ByteBuffer pieceBuf = java.nio.ByteBuffer.wrap(piecePayload);
-            pieceBuf.putInt(pieceIndex);
-            pieceBuf.putInt(offset);
-            pieceBuf.put(blockData);
-
-            peer.send(new Message(Message.PIECE, piecePayload));
+            peer.send(Message.piece(pieceIndex, offset, length, blockReader));
 
             // Track upload stats
             if (stats != null) {
-                stats.recordUpload(blockData.length);
+                stats.recordUpload(length);
             }
             if (chokerStats != null) {
-                chokerStats.recordUpload(blockData.length);
+                chokerStats.recordUpload(length);
             }
-            transferStats.recordUpload(blockData.length);
+            transferStats.recordUpload(length);
 
             return true;
 

@@ -55,7 +55,7 @@ final class PeerWindows {
         double minRttMillis = -1; // the round trip without queueing: what the bandwidth-delay product is made of
         long minRttAt;
         double rate; // bytes per second, smoothed
-        long sampleStart = -1;
+        long sampleStart;
         long sampleBytes;
         int roundBlocks;
         double roundStartRate;
@@ -111,14 +111,15 @@ final class PeerWindows {
         Window w = window(peer);
         synchronized (w) {
             double rtt = Math.max(1, roundTripMillis);
-            w.srttMillis = w.srttMillis < 0 ? rtt : 0.875 * w.srttMillis + 0.125 * rtt;
             long now = nanos.getAsLong();
+            if (w.srttMillis < 0) {
+                // nanoTime has an arbitrary origin and can be negative.
+                w.sampleStart = now;
+            }
+            w.srttMillis = w.srttMillis < 0 ? rtt : 0.875 * w.srttMillis + 0.125 * rtt;
             if (w.minRttMillis < 0 || rtt < w.minRttMillis || now - w.minRttAt > MIN_RTT_AGE_NANOS) {
                 w.minRttMillis = rtt;
                 w.minRttAt = now;
-            }
-            if (w.sampleStart < 0) {
-                w.sampleStart = now;
             }
             w.sampleBytes += bytes;
             double elapsed = now - w.sampleStart;
@@ -143,8 +144,8 @@ final class PeerWindows {
             } else if (w.rate > 0) {
                 // the round trip WITHOUT queueing: with the smoothed one, the delay our own requests cause would raise
                 // the window, which would raise the delay, until the peer's limit
-                int target = (int) Math.ceil(w.rate * (w.minRttMillis / 1000.0) / BLOCK * HEADROOM) + 2;
-                w.size = Math.max(FLOOR, Math.min(Math.min(target, w.cap), Math.max(w.size * 2, FLOOR)));
+                int target = (int) (Math.ceil(w.rate * (w.minRttMillis / 1000.0) / BLOCK * HEADROOM) + 2);
+                w.size = Math.min(w.cap, Math.max(FLOOR, Math.min(target, w.size * 2)));
             }
         }
     }
@@ -158,7 +159,7 @@ final class PeerWindows {
         Window w = window(peer);
         synchronized (w) {
             w.slowStart = false;
-            w.size = Math.max(FLOOR, w.size / 2);
+            w.size = Math.min(w.size, Math.max(FLOOR, w.size / 2));
         }
     }
 

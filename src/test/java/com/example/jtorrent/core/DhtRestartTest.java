@@ -39,6 +39,7 @@ class DhtRestartTest {
         config = new Config();
         config.setPort(TorrentFixture.freePort());
         config.setDhtEnabled(true);
+        config.setListenAddress("127.0.0.1");
         config.setDhtPort(firstPort);
         config.setDhtBootstrapNodes(List.of());
         config.setStateDirectory(Files.createDirectories(tempDir.resolve("state")).toString());
@@ -99,6 +100,12 @@ class DhtRestartTest {
 
             await().atMost(Duration.ofSeconds(30)).until(() -> session.getDhtWorkingNodes().contains(otherAddress));
             assertThat(session.getDhtPort()).as("same port, node restarted or re-bootstrapped").isEqualTo(firstPort);
+
+            int generation = session.getDhtGeneration();
+            config.setDhtBootstrapNodes(List.of());
+            manager.applyConfigLimits();
+            await().atMost(Duration.ofSeconds(10)).until(() -> session.getDhtGeneration() > generation);
+            assertThat(session.getDhtWorkingNodes()).doesNotContain(otherAddress);
         }
     }
 
@@ -114,6 +121,18 @@ class DhtRestartTest {
         manager.applyConfigLimits();
 
         await().atMost(Duration.ofSeconds(30)).until(() -> session.getDhtPort() == firstPort);
+    }
+
+    @Test
+    void sharedDhtMovesToTheReplacementSocketEvenWhenThePortIsUnchanged() {
+        config.setDhtPort(config.getPort());
+        manager.applyConfigLimits();
+        await().atMost(Duration.ofSeconds(10)).until(() -> session.getDhtPort() == config.getPort());
+        int generation = session.getDhtGeneration();
+        config.setListenAddress("127.0.0.2");
+        manager.applyConfigLimits();
+        await().atMost(Duration.ofSeconds(10)).until(() -> session.getDhtGeneration() > generation);
+        assertThat(session.getDhtPort()).isEqualTo(config.getPort());
     }
 
     @Test

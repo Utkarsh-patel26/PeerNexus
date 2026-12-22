@@ -4,7 +4,6 @@ import com.example.jtorrent.core.TorrentSession;
 import com.example.jtorrent.core.TorrentSessionManager;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Collectors;
 
 public class TorrentController {
 
@@ -15,18 +14,31 @@ public class TorrentController {
     }
 
     public String list() {
-        List<Map<String, Object>> torrents = sessionManager.getAllSessions().stream()
-                .map(this::toJson)
-                .collect(Collectors.toList());
+        List<String> order = sessionManager.queueOrder();
+        Map<String, Integer> positions = java.util.HashMap.newHashMap(order.size());
+        for (int i = 0; i < order.size(); i++) {
+            positions.put(order.get(i), i + 1);
+        }
+        List<Map<String, Object>> torrents = new java.util.ArrayList<>(order.size());
+        for (TorrentSession session : sessionManager.getAllSessions()) {
+            String hash = sessionManager.hashOf(session);
+            if (hash != null) {
+                // A session removed during iteration must not invalidate the rest of the response.
+                torrents.add(toJson(session, hash, positions.getOrDefault(hash, 0)));
+            }
+        }
         return JsonResponse.success(torrents);
     }
 
-    public String add(String body) {
+    public synchronized String add(String body) {
         try {
             Map<String, Object> request = JsonResponse.parse(body);
             String input = (String) request.get("input");
             String link = (String) request.get("link");
-            String outputDir = (String) request.getOrDefault("outputDir", "./downloads");
+            String outputDir = (String) request.get("outputDir");
+            if (outputDir == null || outputDir.isBlank()) {
+                outputDir = sessionManager.getConfig().getDownloadDirectory();
+            }
 
             if (link != null && !link.isEmpty()) {
                 com.example.jtorrent.share.ShareReceiver receiver =
@@ -52,7 +64,7 @@ public class TorrentController {
                 sessionManager.remember(held, new com.example.jtorrent.persistence.DownloadList.Entry(
                         magnet ? "magnet" : "file",
                         magnet ? input : java.nio.file.Path.of(input).toAbsolutePath().toString(),
-                        java.nio.file.Path.of(outputDir).toAbsolutePath().toString()));
+                        java.nio.file.Path.of(outputDir).toAbsolutePath().toString(), false, true));
                 sessionManager.startTorrent(held);
                 return JsonResponse.success(Map.of("hash", held, "status", "added"));
             }
@@ -88,6 +100,9 @@ public class TorrentController {
             throw new IllegalArgumentException("The .torrent file is too large (the limit is 4 MB)");
         }
         com.example.jtorrent.parser.TorrentFile torrent = com.example.jtorrent.parser.TorrentFile.parse(bytes);
+        if (sessionManager.getSession(torrent.infoHashHex()) != null) {
+            throw new IllegalArgumentException("This torrent is already in your downloads.");
+        }
         java.nio.file.Path folder = java.nio.file.Path.of(sessionManager.getConfig().getStateDirectory(), "uploads");
         java.nio.file.Files.createDirectories(folder);
         java.nio.file.Path file = folder.resolve(torrent.infoHashHex() + ".torrent");
@@ -142,15 +157,15 @@ public class TorrentController {
         }
     }
 
-    private Map<String, Object> toJson(TorrentSession session) {
-        // A torrent waiting in the queue has not loaded its metadata yet
-        String hash = sessionManager.hashOf(session);
+    private Map<String, Object> toJson(TorrentSession session, String hash, int queuePosition) {
         var downloadState = session.getDownloadState();
         var torrentFile = session.getTorrentFile();
         long totalSize = torrentFile == null ? 0 : torrentFile.totalLength();
         long downloaded = downloadState == null ? 0 : downloadState.getDownloadedBytes();
         double progress = totalSize > 0 ? (double) downloaded / totalSize : 0.0;
-        String state = sessionManager.isQueued(hash) ? "QUEUED"
+        String error = session.isRunning() ? null : session.getSessionError();
+        String state = error != null ? "ERROR"
+                : sessionManager.isQueued(hash) ? "QUEUED"
                 : session.isAwaitingFileSelection() ? "AWAITING_FILES"
                 : session.isComplete() ? "COMPLETED" : (session.isRunning() ? "DOWNLOADING" : "STOPPED");
 
@@ -165,7 +180,14 @@ public class TorrentController {
                 "progress", progress,
                 "state", state,
                 "peers", session.getConnectedPeerCount()));
-        json.put("queuePosition", sessionManager.queueOrder().indexOf(hash) + 1);
+        json.put("queuePosition", queuePosition);
+        String status = session.getMetadataStatus();
+        if (status != null) {
+            json.put("metadataStatus", status);
+        }
+        if (error != null) {
+            json.put("error", error);
+        }
         return json;
     }
 }

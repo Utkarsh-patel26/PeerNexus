@@ -33,20 +33,22 @@ public final class SenderLocator {
 
   private static final Logger logger = Logger.getLogger(SenderLocator.class);
 
-  private final DhtNode dht;
-  private final NodeIdentity me;
+  private final java.util.function.Supplier<DhtNode> currentDht;
   private final Duration perRelayTimeout;
 
   /**
    * Create a locator.
    *
    * @param dht the DHT to look records up in, or null to use the link's relays only
-   * @param me this node's keys, to register at the relay
    * @param perRelayTimeout how long to wait for one relay to connect and the sender to answer
    */
-  public SenderLocator(DhtNode dht, NodeIdentity me, Duration perRelayTimeout) {
-    this.dht = dht;
-    this.me = me;
+  public SenderLocator(DhtNode dht, Duration perRelayTimeout) {
+    this(perRelayTimeout, () -> dht);
+  }
+
+  /** Follow the application's current DHT even for a link opened before the settings changed. */
+  public SenderLocator(Duration perRelayTimeout, java.util.function.Supplier<DhtNode> currentDht) {
+    this.currentDht = currentDht;
     this.perRelayTimeout = perRelayTimeout;
   }
 
@@ -57,11 +59,12 @@ public final class SenderLocator {
    * @return the record, empty when none is published or it cannot be read
    */
   public Optional<SenderRecord> lookup(byte[] senderNodeId) {
+    DhtNode dht = currentDht.get();
     if (dht == null) {
       return Optional.empty();
     }
     Optional<MutableItem> item = dht.getMutable(senderNodeId, RecordPublisher.SALT);
-    if (item.isEmpty()) {
+    if (item.isEmpty() || currentDht.get() != dht) {
       return Optional.empty();
     }
     try {
@@ -107,7 +110,8 @@ public final class SenderLocator {
   private Optional<Found> through(RelayEndpoint relay, byte[] senderNodeId, byte[] tag, boolean fromDht) {
     RelayClient client = null;
     try {
-      client = RelayClient.connect(relay, me, new RelayClient.Incoming() {
+      // not under our own keys: that would end the connection our rooms and shares use, and its return would end this one
+      client = RelayClient.connect(relay, NodeIdentity.temporary(), new RelayClient.Incoming() {
         @Override
         public boolean accept(byte[] fromNodeId, byte[] requestTag) {
           return false;

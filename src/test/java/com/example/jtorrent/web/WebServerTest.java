@@ -9,6 +9,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -45,6 +46,21 @@ class WebServerTest {
     @Nested
     @DisplayName("Construction Tests")
     class ConstructionTests {
+
+        @Test
+        void requestWorkersRetireWhenQuietAndRestartForTheNextRequest() throws Exception {
+            try (var requests = WebServer.requestExecutor()) {
+                assertTrue(requests.allowsCoreThreadTimeOut());
+                assertEquals(2, requests.getKeepAliveTime(TimeUnit.MINUTES));
+                assertEquals(128, requests.getQueue().remainingCapacity());
+                requests.setKeepAliveTime(50, TimeUnit.MILLISECONDS);
+                Thread first = requests.submit(Thread::currentThread).get(5, TimeUnit.SECONDS);
+                org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(5))
+                        .until(() -> requests.getPoolSize() == 0);
+                Thread next = requests.submit(Thread::currentThread).get(5, TimeUnit.SECONDS);
+                assertNotSame(first, next);
+            }
+        }
 
         @Test
         @DisplayName("Should create web server with config")

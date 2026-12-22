@@ -66,6 +66,25 @@ class DhtPingBootstrapTest {
 
     @Test
     @Timeout(20)
+    void resolvesAConfiguredFallbackWhenBootstrapNeedsIt() throws Exception {
+        try (DhtNode target = new DhtNode(settings())) {
+            InetSocketAddress address = addressOf(target);
+            var fallback = InetSocketAddress.createUnresolved(address.getHostString(), address.getPort());
+            try (DhtNode node = new DhtNode(settings().fallbackBootstrap(List.of(fallback)))) {
+                assertThat(node.bootstrap(List.of())).isTrue();
+                assertThat(node.getWorkingNodes()).contains(address);
+            }
+        }
+    }
+
+    @Test
+    void fallbackConfigurationDoesNotResolvePublicNames() {
+        assertThat(DhtNode.getFallbackBootstrapNodes()).isNotEmpty()
+            .allMatch(InetSocketAddress::isUnresolved);
+    }
+
+    @Test
+    @Timeout(20)
     void bootstrapReturnsFalseWhenNoNodeAnswersAndContactsNoPublicHost() throws Exception {
         int unusedPort;
         try (DatagramSocket probe = new DatagramSocket(0, InetAddress.getLoopbackAddress())) {

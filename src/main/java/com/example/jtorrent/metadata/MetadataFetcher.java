@@ -11,15 +11,12 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.Callable;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -32,6 +29,11 @@ import java.util.concurrent.TimeoutException;
  */
 public class MetadataFetcher {
 
+  // Reserve space across concurrent fetches, leaving room for the parsed dictionary and payload buffers.
+  static final int MAX_METADATA_BYTES = 16 * 1024 * 1024;
+  private static final java.util.concurrent.Semaphore METADATA_BUDGET = new java.util.concurrent.Semaphore(
+      Math.clamp(Runtime.getRuntime().maxMemory() / 4, MAX_METADATA_BYTES, 64 * 1024 * 1024));
+  static final int REQUEST_WINDOW = 16;
   private static final int MAX_MESSAGES_BEFORE_HANDSHAKE = 20;
   private static final int UT_METADATA_LOCAL_ID = 1; // Our local ID for ut_metadata
 
@@ -123,106 +125,67 @@ public class MetadataFetcher {
    * @throws IOException if metadata cannot be fetched
    */
   public byte[] fetchMetadata(List<InetSocketAddress> peers) throws IOException {
+    return fetchMetadata(peers, new java.util.HashSet<>(), () -> true);
+  }
+
+  /** Keep the attempt history local to one magnet and give fresh candidates the next available slot. */
+  public byte[] fetchMetadata(List<InetSocketAddress> peers, java.util.Set<InetSocketAddress> attempted,
+      java.util.function.BooleanSupplier active) throws IOException {
     if (peers == null || peers.isEmpty()) {
       throw new IOException("No peers available for metadata fetch");
     }
 
-    int parallelPeers = config.getMetadataParallelPeers();
+    int parallelPeers = Math.min(peers.size(), Math.clamp(config.getMetadataParallelPeers(), 1, 32));
     logger.info("Starting metadata exchange with %d initial peer(s) (max %d concurrent attempts)...",
         peers.size(), parallelPeers);
 
-    // Create thread pool for parallel fetching
-    ExecutorService executor = Executors.newFixedThreadPool(parallelPeers);
-    List<Future<byte[]>> futures = new ArrayList<>();
-    List<InetSocketAddress> attemptedPeers = new ArrayList<>();
-
+    ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+    var completed = new ExecutorCompletionService<byte[]>(executor);
+    Map<Future<byte[]>, InetSocketAddress> pending = new HashMap<>();
+    var candidates = peers.iterator();
+    long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(4L * config.getMetadataConnectTimeoutMs());
+    IOException failure = null;
     try {
-      // Submit fetch tasks for each peer
-      for (InetSocketAddress peer : peers) {
-        attemptedPeers.add(peer);
-        Future<byte[]> future = executor.submit(new Callable<byte[]>() {
-          @Override
-          public byte[] call() throws Exception {
-            logger.info("Attempting metadata fetch from peer: %s", peer);
-            return fetchFromPeer(peer);
-          }
-        });
-        futures.add(future);
-      }
-
-      // Poll futures and return first successful result
-      IOException lastException = null;
-      long startTime = System.currentTimeMillis();
-      long totalTimeout = config.getMetadataConnectTimeoutMs() * 4; // Allow time for retries
-
-      while (!futures.isEmpty()) {
-        // Check for overall timeout
-        if (System.currentTimeMillis() - startTime > totalTimeout) {
-          logger.warn("Overall metadata fetch timeout exceeded (%d ms)", totalTimeout);
-          break;
+      while (candidates.hasNext() || !pending.isEmpty()) {
+        if (!active.getAsBoolean()) {
+          throw new IOException("Metadata fetch cancelled");
         }
-
-        // Check each future
-        for (int i = futures.size() - 1; i >= 0; i--) {
-          Future<byte[]> future = futures.get(i);
-          InetSocketAddress peer = attemptedPeers.get(i);
-
-          try {
-            // Try to get result with short timeout (non-blocking check)
-            if (future.isDone()) {
-              byte[] metadata = future.get(100, TimeUnit.MILLISECONDS);
-              if (metadata != null) {
-                logger.info("Successfully fetched metadata (%d bytes) from %s",
-                    metadata.length, peer);
-
-                // Cancel remaining tasks
-                for (Future<byte[]> f : futures) {
-                  f.cancel(true);
-                }
-
-                return metadata;
-              } else {
-                logger.debug("Peer %s returned null metadata", peer);
-                futures.remove(i);
-                attemptedPeers.remove(i);
-              }
-            }
-
-          } catch (ExecutionException e) {
-            logger.warn("Failed to fetch metadata from %s: %s",
-                peer, e.getCause() != null ? e.getCause().getMessage() : e.getMessage());
-            lastException = new IOException("Metadata fetch failed from " + peer, e.getCause());
-            futures.remove(i);
-            attemptedPeers.remove(i);
-
-          } catch (TimeoutException e) {
-            // Future not ready yet, continue polling
-            continue;
-
-          } catch (Exception e) {
-            logger.warn("Unexpected error fetching from %s: %s", peer, e.getMessage());
-            lastException = new IOException("Metadata fetch failed from " + peer, e);
-            futures.remove(i);
-            attemptedPeers.remove(i);
-          }
+        if (System.nanoTime() >= deadline) {
+          var timeout = new java.net.SocketTimeoutException("Overall metadata fetch timeout exceeded");
+          timeout.initCause(failure);
+          throw timeout;
         }
-
-        // Small sleep to avoid busy-waiting
+        while (pending.size() < parallelPeers && candidates.hasNext()) {
+          InetSocketAddress peer = candidates.next();
+          attempted.add(peer);
+          int retries = peers.size() > parallelPeers ? 0 : config.getMetadataConnectRetries();
+          pending.put(completed.submit(() -> fetchFromPeer(peer, retries)), peer);
+        }
+        long remaining = deadline - System.nanoTime();
+        Future<byte[]> result = completed.poll(Math.min(remaining, TimeUnit.MILLISECONDS.toNanos(500)),
+            TimeUnit.NANOSECONDS);
+        if (result == null) {
+          continue;
+        }
+        InetSocketAddress peer = pending.remove(result);
         try {
-          Thread.sleep(100);
-        } catch (InterruptedException e) {
-          Thread.currentThread().interrupt();
-          throw new IOException("Metadata fetch interrupted", e);
+          byte[] metadata = result.get();
+          if (metadata != null) {
+            logger.info("Successfully fetched metadata (%d bytes) from %s", metadata.length, peer);
+            return metadata;
+          }
+        } catch (ExecutionException e) {
+          failure = new IOException("Metadata fetch failed from " + peer, e.getCause());
+          logger.warn("Failed to fetch metadata from %s: %s", peer, e.getCause().getMessage());
         }
       }
-
-      // All peers failed
-      if (lastException != null) {
-        throw lastException;
-      } else {
-        throw new IOException("Failed to fetch metadata from all " + peers.size() + " peers");
+      if (failure != null) {
+        throw failure;
       }
-
+      throw new IOException("Failed to fetch metadata from all " + peers.size() + " peers");
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IOException("Metadata fetch interrupted", e);
     } finally {
       // Shutdown executor
       executor.shutdownNow();
@@ -241,29 +204,25 @@ public class MetadataFetcher {
    * @return metadata bytes, or null if peer doesn't support ut_metadata
    * @throws IOException if connection or protocol error occurs
    */
-  private byte[] fetchFromPeer(InetSocketAddress peer) throws IOException {
+  private byte[] fetchFromPeer(InetSocketAddress peer, int retries) throws IOException {
     try {
-      return fetchFromPeer(peer, null);
+      return fetchFromPeer(peer, null, true, retries);
     } catch (RedialOverNoise redial) {
       logger.info("%s is a PeerNexus node; fetching the metadata over Noise", peer);
       try {
-        return fetchFromPeer(peer, redial.nodeId);
+        return fetchFromPeer(peer, redial.nodeId, true, retries);
       } catch (IOException e) {
         logger.info("%s did not answer over Noise (%s); asking it in the clear", peer, e.getMessage());
-        return fetchFromPeer(peer, null, false);
+        return fetchFromPeer(peer, null, false, retries);
       }
     }
   }
 
-  private byte[] fetchFromPeer(InetSocketAddress peer, byte[] learnedNodeId) throws IOException {
-    return fetchFromPeer(peer, learnedNodeId, true);
-  }
-
-  private byte[] fetchFromPeer(InetSocketAddress peer, byte[] learnedNodeId, boolean mayRedial) throws IOException {
+  private byte[] fetchFromPeer(InetSocketAddress peer, byte[] learnedNodeId, boolean mayRedial, int retries)
+      throws IOException {
     try (PeerConnection conn = new PeerConnection(infoHash, peerId)) {
       // Connect to peer with retry logic
       int timeout = config.getMetadataConnectTimeoutMs();
-      int retries = config.getMetadataConnectRetries();
       logger.info("Connecting to peer %s for metadata exchange (timeout=%dms, retries=%d)...",
           peer, timeout, retries);
       conn.setEncryptionMode(config.getEncryption());
@@ -349,11 +308,20 @@ public class MetadataFetcher {
           peer, peerUtMetadataId, metadataSize);
 
       // Download metadata pieces
-      byte[] metadata = downloadMetadata(conn, peerUtMetadataId, metadataSize);
-
-      // Verify metadata hash
-      if (!verifyMetadata(metadata)) {
-        throw new IOException("Metadata hash verification failed");
+      if (metadataSize > MAX_METADATA_BYTES) {
+        throw new IOException("Metadata exceeds the 16 MiB exchange limit");
+      }
+      if (!METADATA_BUDGET.tryAcquire(metadataSize)) {
+        throw new IOException("Concurrent metadata download budget exhausted");
+      }
+      byte[] metadata;
+      try {
+        metadata = downloadMetadata(conn, peerUtMetadataId, metadataSize);
+        if (!verifyMetadata(metadata)) {
+          throw new IOException("Metadata hash verification failed");
+        }
+      } finally {
+        METADATA_BUDGET.release(metadataSize);
       }
 
       logger.info("METADATA FETCH SUCCESS from %s (size = %d bytes)", peer, metadata.length);
@@ -393,36 +361,27 @@ public class MetadataFetcher {
    * @throws TimeoutException if timeout occurs
    * @throws BencodeException if parsing fails
    */
-  private byte[] downloadMetadata(PeerConnection conn, int peerUtMetadataId, int metadataSize)
+  byte[] downloadMetadata(PeerConnection conn, int peerUtMetadataId, int metadataSize)
       throws IOException, TimeoutException, BencodeException {
 
     int pieceCount = MetadataMessage.calculatePieceCount(metadataSize);
     logger.info("Downloading %d metadata piece(s) (%d bytes total)", pieceCount, metadataSize);
 
-    // Track received pieces
-    Map<Integer, byte[]> pieces = new ConcurrentHashMap<>();
-    Set<Integer> requested = ConcurrentHashMap.newKeySet();
-
-    // Request all pieces
-    for (int i = 0; i < pieceCount; i++) {
-      MetadataMessage request = MetadataMessage.createRequest(i);
-      ExtendedMessage extMsg = request.toExtendedMessage(peerUtMetadataId);
-      conn.send(extMsg.toMessage());
-      requested.add(i);
-      logger.info("Requesting metadata piece %d/%d...", i + 1, pieceCount);
-    }
-
-    // Receive pieces
-    long startTime = System.currentTimeMillis();
-    int pieceTimeout = config.getMetadataPieceTimeoutMs();
-    long totalTimeout = pieceTimeout * pieceCount;
-
-    while (pieces.size() < pieceCount) {
-      // Check timeout
-      if (System.currentTimeMillis() - startTime > totalTimeout) {
-        throw new TimeoutException(String.format(
-            "Metadata download timeout after %d ms (received %d/%d pieces)",
-            totalTimeout, pieces.size(), pieceCount));
+    byte[] metadata = new byte[metadataSize];
+    var received = new java.util.BitSet(pieceCount);
+    int outstanding = 0;
+    int next = 0;
+    int count = 0;
+    long timeoutMillis = (long) config.getMetadataPieceTimeoutMs() * pieceCount;
+    long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+    while (count < pieceCount) {
+      if (deadline - System.nanoTime() <= 0) {
+        throw new TimeoutException("Metadata download timeout after " + timeoutMillis + " ms (received "
+            + count + "/" + pieceCount + " pieces)");
+      }
+      while (next < pieceCount && outstanding < REQUEST_WINDOW) {
+        conn.send(MetadataMessage.createRequest(next++).toExtendedMessage(peerUtMetadataId).toMessage());
+        outstanding++;
       }
 
       // Receive message
@@ -453,36 +412,26 @@ public class MetadataFetcher {
 
       if (metaMsg.getMsgType() == MetadataMessage.DATA) {
         int pieceIndex = metaMsg.getPiece();
-        byte[] pieceData = metaMsg.getData();
-
-        if (pieceData != null && pieceIndex >= 0 && pieceIndex < pieceCount) {
-          pieces.put(pieceIndex, pieceData);
-          logger.info("Received metadata piece %d/%d (%d bytes)",
-              pieceIndex + 1, pieceCount, pieceData.length);
-        } else {
-          logger.warn("Invalid metadata piece received: index=%d, data=%s",
-              pieceIndex, pieceData != null ? pieceData.length + " bytes" : "null");
+        if (pieceIndex < 0 || pieceIndex >= next) {
+          throw new IOException("Unexpected metadata piece " + pieceIndex);
         }
+        if (received.get(pieceIndex)) {
+          continue;
+        }
+        int offset = pieceIndex * MetadataMessage.PIECE_SIZE;
+        int expected = Math.min(MetadataMessage.PIECE_SIZE, metadataSize - offset);
+        byte[] data = metaMsg.getData();
+        if (data == null || data.length != expected
+            || (metaMsg.getTotalSize() != 0 && metaMsg.getTotalSize() != metadataSize)) {
+          throw new IOException("Inconsistent metadata size for piece " + pieceIndex);
+        }
+        System.arraycopy(data, 0, metadata, offset, expected);
+        received.set(pieceIndex);
+        count++;
+        outstanding--;
       }
     }
 
-    // Reassemble metadata
-    logger.info("Metadata complete. Reassembling %d pieces into %d bytes...", pieceCount, metadataSize);
-    byte[] metadata = new byte[metadataSize];
-    int offset = 0;
-
-    for (int i = 0; i < pieceCount; i++) {
-      byte[] piece = pieces.get(i);
-      if (piece == null) {
-        throw new IOException("Missing metadata piece " + i);
-      }
-
-      int length = Math.min(piece.length, metadataSize - offset);
-      System.arraycopy(piece, 0, metadata, offset, length);
-      offset += length;
-    }
-
-    logger.info("Metadata reassembly complete");
     return metadata;
   }
 

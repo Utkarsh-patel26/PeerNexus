@@ -27,7 +27,15 @@ What each carries (and what the build checks, `.github/workflows/installers.yml`
 * one running copy: starting the app again (or clicking a link) hands the link to the open one and brings its window forward;
 * a tray icon: closing the window leaves the app running (downloads and seeding go on), the tray menu has Open and Quit.
 
-`packaging/fetch-tools.sh src-tauri/tools` fetches mpv and FFmpeg for the system it runs on; mpv and FFmpeg stay separate programs in their own folders (GPL): PeerNexus never links them.
+Windows NSIS and MSI builds require both media programs. Build FFmpeg with
+`bash packaging/build-ffmpeg.sh ffmpeg-out` in MSYS2 or restore the matching Windows
+FFmpeg workflow artifact. Run `bash packaging/check-ffmpeg.sh ffmpeg-out/ffmpeg.exe`,
+then `FFMPEG_DIR=ffmpeg-out bash packaging/fetch-tools.sh src-tauri/tools` from the repository root.
+Keep the entire tools directory, including licenses and build information, in any staging copy.
+The Windows Tauri beforeBundleCommand runs `src-tauri/verify-media.mjs` even for
+standalone bundling. It checks the required files and starts both executables to verify their versions.
+The shell launches mpv and FFmpeg as separate processes. Quit PeerNexus from the tray
+before restarting after an update so the engine picks up the new tool paths.
 The installers are **not code-signed** (a decision for this personal project, see below). Windows SmartScreen and macOS
 Gatekeeper warn on first start.
 

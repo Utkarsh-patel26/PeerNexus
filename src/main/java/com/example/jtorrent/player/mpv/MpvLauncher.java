@@ -134,6 +134,12 @@ public final class MpvLauncher {
     command.add("--no-terminal");
     command.add("--input-ipc-server=" + ipcAddress);
     command.add("--title=" + options.title());
+    if (options.windowId() == 0 && options.withControls()
+        && System.getProperty("os.name").startsWith("Windows")) {
+      command.add("--force-window=immediate");
+      command.add("--focus-on=all");
+      command.add("--ontop=yes");
+    }
     if (options.windowId() != 0) {
       command.add("--wid=" + options.windowId());
     }
@@ -205,6 +211,10 @@ public final class MpvLauncher {
       }
     };
     IpcTransport transport = windows ? new NamedPipeTransport(address) : new UnixSocketTransport(Path.of(address));
-    return new MpvBackend(new RetryingTransport(transport, process, Duration.ofSeconds(15)), process, timeouts);
+    MpvBackend backend = new MpvBackend(new RetryingTransport(transport, process, Duration.ofSeconds(15)), process, timeouts);
+    if (windows && options.windowId() == 0 && options.withControls()) {
+      backend.releaseInitialTopmost();
+    }
+    return backend;
   }
 }

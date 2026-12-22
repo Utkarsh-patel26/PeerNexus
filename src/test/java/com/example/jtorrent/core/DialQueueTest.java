@@ -8,6 +8,8 @@ import java.net.InetSocketAddress;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 class DialQueueTest {
@@ -41,6 +43,65 @@ class DialQueueTest {
         for (InetSocketAddress expected : peers) {
             assertThat(queue.poll()).isEqualTo(expected);
         }
+    }
+
+    @Test
+    void boundedOffersReuseCapacityAfterAWorkerTakesAPeer() throws Exception {
+        DialQueue queue = new DialQueue(() -> null, () -> 6881);
+        assertThat(queue.offer(peer(1), 2)).isTrue();
+        assertThat(queue.offer(peer(1), 2)).isFalse();
+        assertThat(queue.offer(peer(2), 2)).isTrue();
+        assertThat(queue.offer(peer(3), 2)).isFalse();
+        assertThat(queue.poll()).isEqualTo(peer(1));
+        assertThat(queue.offer(peer(3), 2)).isTrue();
+        assertThat(queue.size()).isEqualTo(2);
+    }
+
+    @Test
+    void changingLocalAddressOrPortReranksWaitingPeers() throws Exception {
+        InetAddress address = InetAddress.getByName("198.51.100.7");
+        AtomicReference<InetAddress> mine = new AtomicReference<>(address);
+        AtomicInteger port = new AtomicInteger(6881);
+        DialQueue queue = new DialQueue(mine::get, port::get);
+        List<InetSocketAddress> remaining = new ArrayList<>();
+        for (int i = 1; i <= 50; i++) {
+            InetSocketAddress candidate = new InetSocketAddress(address, 6800 + i);
+            remaining.add(candidate);
+            queue.add(candidate);
+        }
+        assertHighest(queue, remaining, mine.get(), port.get());
+        port.set(7099);
+        assertHighest(queue, remaining, mine.get(), port.get());
+        mine.set(InetAddress.getByName("203.0.113.1"));
+        assertHighest(queue, remaining, mine.get(), port.get());
+        mine.set(null);
+        assertThat(queue.poll()).isEqualTo(remaining.getFirst());
+    }
+
+    private static void assertHighest(DialQueue queue, List<InetSocketAddress> remaining, InetAddress mine, int port) {
+        InetSocketAddress expected = remaining.stream().max(Comparator.comparingLong(
+            candidate -> PeerPriority.priority(mine, port, candidate.getAddress(), candidate.getPort()))).orElseThrow();
+        assertThat(queue.poll()).isEqualTo(expected);
+        remaining.remove(expected);
+    }
+
+    @Test
+    void newEntriesJoinTheCurrentRankingAndEqualScoresKeepArrivalOrder() throws Exception {
+        InetAddress mine = InetAddress.getByName("198.51.100.7");
+        DialQueue queue = new DialQueue(() -> mine, () -> 6881);
+        InetSocketAddress unresolved = InetSocketAddress.createUnresolved("example.invalid", 6881);
+        InetAddress remote = InetAddress.getByName("203.0.113.8");
+        InetSocketAddress first = new InetSocketAddress(remote, 6882);
+        InetSocketAddress second = new InetSocketAddress(remote, 6883);
+        InetSocketAddress third = new InetSocketAddress(remote, 6884);
+        queue.add(unresolved);
+        queue.add(first);
+        queue.add(second);
+        assertThat(queue.poll()).isEqualTo(first);
+        queue.add(third);
+        assertThat(queue.poll()).isEqualTo(second);
+        assertThat(queue.poll()).isEqualTo(third);
+        assertThat(queue.poll()).isEqualTo(unresolved);
     }
 
     @Test

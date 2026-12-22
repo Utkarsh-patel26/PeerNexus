@@ -38,6 +38,72 @@ class PeerConnectionManagerLimitsTest {
     }
 
     @Test
+    void rankingFollowsUpdatedScoresIncludingPeersOutsideTheOldTopSet() {
+        for (int i = 1; i <= 5; i++) {
+            assertThat(register(i, "ranked")).isTrue();
+        }
+        var peers = manager.getTopPeers(5);
+        for (int i = 0; i < peers.size(); i++) {
+            peers.get(i).setCombinedScore(10 + i);
+        }
+        assertThat(manager.getTopPeers(2)).containsExactly(peers.get(4), peers.get(3));
+        peers.getFirst().setCombinedScore(99);
+        assertThat(manager.getTopPeers(2)).containsExactly(peers.getFirst(), peers.get(4));
+    }
+
+    @Test
+    void cleanupMeasuresBothDirectionsBeforeEvictingAndExpiresStalledPeers() {
+        var now = new java.util.concurrent.atomic.AtomicLong(1);
+        PeerStats download = new PeerStats("download", peer(1), now::get);
+        PeerStats upload = new PeerStats("upload", peer(2), now::get);
+        PeerStats stalled = new PeerStats("stalled", peer(3), now::get);
+        for (PeerStats stats : java.util.List.of(download, upload, stalled)) {
+            assertThat(manager.registerPeer(stats.getAddress(), mock(PeerConnection.class), stats, "a")).isTrue();
+        }
+
+        for (int round = 0; round < 3; round++) {
+            now.addAndGet(25_000);
+            download.recordDownload(512 * 1024);
+            upload.recordUpload(16 * 1024);
+            now.addAndGet(5_000);
+            manager.cleanup();
+            assertThat(manager.getTopPeers(3)).extracting(p -> p.stats)
+                    .containsExactlyInAnyOrder(download, upload);
+            assertThat(upload.getIdleTime()).isEqualTo(5_000);
+        }
+
+        now.addAndGet(30_000);
+        manager.cleanup();
+        assertThat(manager.getConnectionCount()).isZero();
+    }
+
+    @Test
+    void theSameEndpointCanServeTwoSwarmsAndALateCloseDoesNotRemoveItsReplacement() throws Exception {
+        InetSocketAddress address = peer(1);
+        PeerStats stats = new PeerStats(address.toString(), address);
+        PeerConnection first = mock(PeerConnection.class);
+        PeerConnection other = mock(PeerConnection.class);
+        PeerConnection replacement = mock(PeerConnection.class);
+        assertThat(manager.registerPeer(address, first, stats, "a")).isTrue();
+        assertThat(manager.registerPeer(address, other, stats, "b")).isTrue();
+        assertThat(manager.registerPeer(address, replacement, stats, "a")).isFalse();
+        assertThat(manager.getConnectionCount()).isEqualTo(2);
+        manager.removeTorrent("a");
+        org.mockito.Mockito.verify(first).close();
+        org.mockito.Mockito.verify(other, org.mockito.Mockito.never()).close();
+        assertThat(manager.registerPeer(address, replacement, stats, "a")).isTrue();
+        manager.removeConnection("a", address, first, "stale worker");
+        assertThat(manager.getConnectionCount("a")).isEqualTo(1);
+        assertThat(manager.getConnectionCount("b")).isEqualTo(1);
+        org.mockito.Mockito.verify(replacement, org.mockito.Mockito.never()).close();
+        manager.removeConnection("a", address, replacement, "done");
+        manager.removeTorrent("b");
+        assertThat(manager.getConnectionCount()).isZero();
+        org.mockito.Mockito.verify(replacement).close();
+        org.mockito.Mockito.verify(other).close();
+    }
+
+    @Test
     void aPeerThatScoresAboutAsWellAsANewcomerIsNotClosedToMakeRoomForIt() {
         manager.setMaxPeersPerTorrent("a", 1);
         InetSocketAddress address = peer(1);
@@ -103,6 +169,20 @@ class PeerConnectionManagerLimitsTest {
     }
 
     @Test
+    void closingATorrentDuringHandshakeDoesNotLoseItsReservation() {
+        manager.setMaxHalfOpen(2);
+        assertThat(manager.beginConnect("a")).isTrue();
+        manager.removeTorrent("a");
+        assertThat(manager.beginConnect("a")).isTrue();
+        assertThat(manager.beginConnect("b")).isFalse();
+        manager.endConnect("a");
+        assertThat(manager.beginConnect("b")).isTrue();
+        manager.endConnect("a");
+        manager.endConnect("b");
+        assertThat(manager.getHalfOpenCount()).isZero();
+    }
+
+    @Test
     void theHalfOpenLimitCapsConnectionsInProgress() {
         manager.setMaxHalfOpen(2);
         manager.setMaxPeersPerTorrent("a", 50);
@@ -111,6 +191,8 @@ class PeerConnectionManagerLimitsTest {
         assertThat(manager.beginConnect("a")).isTrue();
         assertThat(manager.beginConnect("a")).as("two half-open already").isFalse();
         assertThat(manager.getHalfOpenCount()).isEqualTo(2);
+        assertThat(manager.getHalfOpenCount("a")).isEqualTo(2);
+        assertThat(manager.getHalfOpenCount("b")).isZero();
 
         manager.endConnect("a");
         assertThat(manager.beginConnect("a")).isTrue();

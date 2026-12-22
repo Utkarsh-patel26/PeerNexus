@@ -1,21 +1,22 @@
 package com.example.jtorrent.core;
 
 import java.net.InetSocketAddress;
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 /**
- * Asks every place that can name peers (each tracker, the DHT) at the same time and hands the peers on as each one
- * answers, so a download starts with the first answer instead of after the slowest. A source that fails or hangs costs
- * nothing but its own answer.
+ * Runs independent discovery sources concurrently and publishes each new peer as it arrives.
  */
 final class PeerDiscovery {
+
+    static final int MAX_WORKERS = 8;
+    static final int MAX_RESULTS = 4096;
 
     /** One place to ask. */
     interface Source {
@@ -59,64 +60,104 @@ final class PeerDiscovery {
     }
 
     /**
-     * Ask all sources at once.
+     * Ask sources in parallel with a fixed bound on outstanding network operations.
      *
      * @param sources the sources
      * @param onPeers called with the peers of each source as it answers (one call at a time, never with an empty list)
      * @param observer told about each source's progress, or null
-     * @param timeoutMillis how long to wait for slow sources in all; those still waiting then are left to finish alone
+     * @param timeoutMillis shared deadline, after which unfinished work is interrupted and results are ignored
      * @return every peer found by the sources that answered in time, in the order they arrived
      */
     static Set<InetSocketAddress> run(List<Source> sources, Consumer<Collection<InetSocketAddress>> onPeers,
             Observer observer, long timeoutMillis) {
-        Set<InetSocketAddress> all = new LinkedHashSet<>();
-        Object lock = new Object();
-        CountDownLatch done = new CountDownLatch(sources.size());
-        List<Thread> threads = new ArrayList<>();
-        for (Source source : sources) {
-            threads.add(Thread.ofVirtual().name("discover-" + source.name()).start(() -> {
+        if (sources.isEmpty()) {
+            return Set.of();
+        }
+        class Results {
+            final Set<InetSocketAddress> all = new LinkedHashSet<>();
+            final java.util.concurrent.locks.ReentrantLock lock = new java.util.concurrent.locks.ReentrantLock();
+            volatile boolean closed;
+
+            void add(Collection<InetSocketAddress> batch) {
+                // Keep delivery ordered without pinning a virtual worker if the recipient waits on logging or a lock.
+                lock.lock();
                 try {
-                    if (observer != null) {
-                        observer.asked(source.name());
+                    if (closed || batch.isEmpty()) {
+                        return;
                     }
-                    Collection<InetSocketAddress> found = source.find(early -> {
-                        if (early.isEmpty()) {
-                            return;
+                    var fresh = new java.util.ArrayList<InetSocketAddress>();
+                    for (var peer : batch) {
+                        if (all.size() >= MAX_RESULTS) {
+                            break;
                         }
-                        if (observer != null) {
-                            observer.streamed(source.name(), early.size());
-                        }
-                        synchronized (lock) {
-                            all.addAll(early);
-                            onPeers.accept(List.copyOf(early));
-                        }
-                    });
-                    if (observer != null) {
-                        observer.answered(source.name(), found.size());
-                    }
-                    if (!found.isEmpty()) {
-                        synchronized (lock) {
-                            all.addAll(found);
-                            onPeers.accept(List.copyOf(found));
+                        if (all.add(peer)) {
+                            fresh.add(peer);
                         }
                     }
-                } catch (Exception e) {
-                    if (observer != null) {
-                        observer.failed(source.name(), e);
+                    if (!fresh.isEmpty()) {
+                        onPeers.accept(fresh);
+                    }
+                } finally {
+                    lock.unlock();
+                }
+            }
+        }
+        var results = new Results();
+        int workers = Math.min(sources.size(), MAX_WORKERS);
+        CountDownLatch done = new CountDownLatch(workers);
+        AtomicInteger next = new AtomicInteger();
+        var threads = new Thread[workers];
+        for (int i = 0; i < workers; i++) {
+            threads[i] = Thread.ofVirtual().name("discover-" + i).start(() -> {
+                try {
+                    while (!results.closed && !Thread.currentThread().isInterrupted()) {
+                        int index = next.getAndIncrement();
+                        if (index >= sources.size()) {
+                            break;
+                        }
+                        Source source = sources.get(index);
+                        try {
+                            if (observer != null) {
+                                observer.asked(source.name());
+                            }
+                            Collection<InetSocketAddress> found = source.find(early -> {
+                                if (observer != null && !early.isEmpty()) {
+                                    observer.streamed(source.name(), early.size());
+                                }
+                                results.add(early);
+                            });
+                            if (observer != null) {
+                                observer.answered(source.name(), found.size());
+                            }
+                            results.add(found);
+                        } catch (Exception e) {
+                            if (observer != null) {
+                                observer.failed(source.name(), e);
+                            }
+                        }
                     }
                 } finally {
                     done.countDown();
                 }
-            }));
+            });
         }
         try {
             done.await(timeoutMillis, TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            threads.forEach(Thread::interrupt);
+        } finally {
+            results.lock.lock();
+            try {
+                results.closed = true;
+            } finally {
+                results.lock.unlock();
+            }
+            if (done.getCount() > 0) {
+                for (Thread thread : threads) {
+                    thread.interrupt();
+                }
+            }
         }
-        synchronized (lock) {
-            return new LinkedHashSet<>(all);
-        }
+        return results.all;
     }
 }

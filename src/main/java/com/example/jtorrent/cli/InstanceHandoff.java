@@ -10,9 +10,13 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
@@ -105,24 +109,44 @@ public final class InstanceHandoff implements AutoCloseable {
     new SecureRandom().nextBytes(random);
     String token = HexFormat.of().formatHex(random);
     Path file = stateDirectory.resolve(FILE);
+    InstanceHandoff handoff = new InstanceHandoff(file, server, token, onLink);
     try {
-      Files.deleteIfExists(file);
-      try {
-        Files.createFile(file, java.nio.file.attribute.PosixFilePermissions.asFileAttribute(
-            PosixFilePermissions.fromString("rw-------")));
-      } catch (UnsupportedOperationException e) {
-        Files.createFile(file);
-      }
-      Files.writeString(file, server.getLocalPort() + "\n" + token + "\n", StandardCharsets.UTF_8);
+      updateRegistration(handoff, true);
     } catch (IOException e) {
       server.close();
       throw e;
     }
-    InstanceHandoff handoff = new InstanceHandoff(file, server, token, onLink);
     Thread thread = new Thread(handoff::acceptLoop, "instance-handoff");
     thread.setDaemon(true);
     thread.start();
     return handoff;
+  }
+
+  // A previous daemon may exit after the next daemon has published its endpoint.
+  private static synchronized void updateRegistration(InstanceHandoff owner, boolean publish) throws IOException {
+    Path file = owner.file;
+    try (var guard = FileChannel.open(file.resolveSibling("instance.guard"), StandardOpenOption.CREATE,
+        StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS); var lock = guard.lock()) {
+      String registration = owner.server.getLocalPort() + "\n" + owner.token + "\n";
+      if (!publish) {
+        if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) && Files.size(file) == registration.length()
+            && Files.readString(file, StandardCharsets.UTF_8).equals(registration)) {
+          Files.deleteIfExists(file);
+        }
+        return;
+      }
+      Path directory = file.toAbsolutePath().getParent();
+      Path stage = directory.getFileSystem().supportedFileAttributeViews().contains("posix")
+          ? Files.createTempFile(directory, ".instance-", ".tmp",
+              PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
+          : Files.createTempFile(directory, ".instance-", ".tmp");
+      try {
+        Files.writeString(stage, registration, StandardCharsets.UTF_8);
+        Files.move(stage, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+      } finally {
+        Files.deleteIfExists(stage);
+      }
+    }
   }
 
   private void acceptLoop() {
@@ -144,12 +168,12 @@ public final class InstanceHandoff implements AutoCloseable {
     if (line != null) {
       int space = line.indexOf(' ');
       if (space > 0 && sameToken(line.substring(0, space)) && isOpenable(line.substring(space + 1))) {
-        accepted = true;
         String link = line.substring(space + 1).strip();
         try {
           onLink.accept(link);
+          accepted = true;
         } catch (RuntimeException e) {
-          logger.warn("Opening a link handed over by another start failed: %s", e.getMessage());
+          logger.warn("Link delivery failed. Open the PeerNexus window and retry.");
         }
       }
     }
@@ -213,7 +237,7 @@ public final class InstanceHandoff implements AutoCloseable {
       // already closed
     }
     try {
-      Files.deleteIfExists(file);
+      updateRegistration(this, false);
     } catch (IOException e) {
       // a stale file only makes a later forward() fail to connect, which it handles
     }

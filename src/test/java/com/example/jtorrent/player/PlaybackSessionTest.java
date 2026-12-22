@@ -46,6 +46,19 @@ class PlaybackSessionTest {
                 "movie.mkv", List.of(new PlaybackSession.SubtitleSource("English.srt", "http://127.0.0.1:1/stream/aa/1")));
     }
 
+    @Test
+    void aThreeHourMovieMovesItsWindowOnForwardAndBackwardSeeks() throws Exception {
+        backend.duration = 10_800_000;
+        session.seek(3_600_000);
+        assertThat(source.lastPriority().nextSetBit(0)).isEqualTo(13);
+        session.seek(5_400_000);
+        assertThat(source.lastPriority().nextSetBit(0)).isEqualTo(20);
+        session.seek(900_000);
+        assertThat(source.lastPriority().nextSetBit(0)).isEqualTo(3);
+        session.close();
+        assertThat(source.lastPriority().isEmpty()).isTrue();
+    }
+
     @AfterEach
     void tearDown() throws Exception {
         manager.stop();

@@ -14,7 +14,9 @@ public class ActivePeer {
     private final PeerStats stats;
     private int consecutiveFailures = 0;
     private long lastRequestTime = 0;
-    private boolean deprioritized = false;
+    private volatile boolean deprioritized = false;
+    private long snapshotRevision = -1;
+    private BitSet snapshot;
 
     public ActivePeer(InetSocketAddress address, PeerConnection connection, PeerStats stats) {
         this.address = address;
@@ -36,6 +38,16 @@ public class ActivePeer {
 
     public BitSet getBitfield() {
         return connection.getPeerBitfield();
+    }
+
+    /** A read-only snapshot shared by the scheduler threads until the next HAVE or BITFIELD. */
+    synchronized BitSet schedulingBitfield() {
+        long revision = connection.bitfieldRevision();
+        if (revision != snapshotRevision) {
+            snapshot = getBitfield();
+            snapshotRevision = revision;
+        }
+        return snapshot;
     }
 
     public boolean isPeerChoking() {

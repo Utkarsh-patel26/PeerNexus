@@ -18,10 +18,9 @@ import com.example.jtorrent.parser.FileEntry;
 import com.example.jtorrent.parser.TorrentFile;
 import com.example.jtorrent.tracker.AnnounceRequest;
 import com.example.jtorrent.tracker.AnnounceResponse;
-import com.example.jtorrent.tracker.HttpTrackerClient;
+import com.example.jtorrent.tracker.TrackerClient;
 import com.example.jtorrent.tracker.PeerEndpoint;
 import com.example.jtorrent.tracker.TrackerException;
-import com.example.jtorrent.tracker.UdpTrackerClient;
 import com.example.jtorrent.util.BuildInfo;
 import com.example.jtorrent.util.FormatUtils;
 import java.io.File;
@@ -134,6 +133,11 @@ public final class Cli {
     }
 
     private int dispatch(String[] args) throws Exception {
+        String link = InstanceHandoff.linkOf(List.of(args));
+        if (link != null) {
+            return com.example.jtorrent.web.ProfileLock.runWriter(ConfigStore.DEFAULT_FILE, true, link,
+                    () -> download(new Invocation("get", List.of(link), List.of())));
+        }
         if (args.length == 0) {
             server.launch(List.of());
             return 0;
@@ -339,6 +343,24 @@ public final class Cli {
     }
 
     private int execute(Invocation invocation) throws Exception {
+        if (invocation.command().equals("download") && !new File(invocation.positionals().get(0)).isFile()) {
+            err.println("Error: Torrent file not found: " + invocation.positionals().get(0));
+            return 1;
+        }
+        if (invocation.command().equals("play") && option(invocation, "--file") != null
+                && Integer.parseInt(option(invocation, "--file")) < 1) {
+            err.println("Error: --file counts from 1");
+            return 2;
+        }
+        return switch (invocation.command()) {
+            case "password", "id", "download", "magnet", "get", "play", "bench" ->
+                    com.example.jtorrent.web.ProfileLock.runWriter(LaunchOptions.configFile(invocation.options()),
+                            !invocation.command().equals("password"), null, () -> executeOwned(invocation));
+            default -> executeOwned(invocation);
+        };
+    }
+
+    private int executeOwned(Invocation invocation) throws Exception {
         return switch (invocation.command()) {
             case "download", "magnet", "get" -> download(invocation);
             case "play" -> play(invocation);
@@ -369,10 +391,6 @@ public final class Cli {
             }
         }
         boolean magnet = invocation.command().equals("magnet") || get;
-        if (!magnet && !new File(input).isFile()) {
-            err.println("Error: Torrent file not found: " + input);
-            return 1;
-        }
         ConfigStore store = new ConfigStore(LaunchOptions.configFile(invocation.options()));
         Config config = store.load();
         LaunchOptions.apply(config, invocation.options());
@@ -523,10 +541,6 @@ public final class Cli {
         String input = invocation.positionals().get(0);
         String fileOption = option(invocation, "--file");
         int chosen = fileOption == null ? 0 : Integer.parseInt(fileOption);
-        if (fileOption != null && chosen < 1) {
-            err.println("Error: --file counts from 1");
-            return 2;
-        }
         AppServices services = AppServices.open(LaunchOptions.configFile(invocation.options()), invocation.options());
         com.example.jtorrent.player.PlayerService player = services.player();
         try {
@@ -950,7 +964,7 @@ public final class Cli {
         }
         com.example.jtorrent.identity.NodeIdentity me = new com.example.jtorrent.identity.IdentityStore(
                 Path.of(config.getStateDirectory())).loadOrCreate();
-        com.example.jtorrent.share.SenderLocator locator = new com.example.jtorrent.share.SenderLocator(recordDht, me,
+        com.example.jtorrent.share.SenderLocator locator = new com.example.jtorrent.share.SenderLocator(recordDht,
                 java.time.Duration.ofSeconds(15));
         java.util.concurrent.atomic.AtomicReference<com.example.jtorrent.holepunch.PunchService> punch =
                 new java.util.concurrent.atomic.AtomicReference<>();
@@ -978,9 +992,14 @@ public final class Cli {
         if (session.isAwaitingFileSelection()) {
             List<String> paths = new java.util.ArrayList<>();
             List<Long> sizes = new java.util.ArrayList<>();
-            for (com.example.jtorrent.parser.FileEntry file : session.getTorrentFile().files()) {
-                paths.add(file.path());
-                sizes.add(file.length());
+            List<Integer> indexes = new java.util.ArrayList<>();
+            List<com.example.jtorrent.parser.FileEntry> files = session.getTorrentFile().files();
+            for (int i = 0; i < files.size(); i++) {
+                if (!files.get(i).isPadding()) {
+                    paths.add(files.get(i).path());
+                    sizes.add(files.get(i).length());
+                    indexes.add(i);
+                }
             }
             out.println(session.getTorrentFile().name() + ":");
             FileChoice.describe(paths, sizes).forEach(out::println);
@@ -1000,7 +1019,7 @@ public final class Cli {
                     java.util.BitSet chosen = FileChoice.parse(line, paths.size());
                     for (int i = 0; i < paths.size(); i++) {
                         if (!chosen.get(i)) {
-                            session.setFilePriority(i, com.example.jtorrent.storage.FilePriority.SKIP);
+                            session.setFilePriority(indexes.get(i), com.example.jtorrent.storage.FilePriority.SKIP);
                         }
                     }
                     session.confirmFileSelection();
@@ -1119,6 +1138,9 @@ public final class Cli {
                 out.println("Tracker: " + uri);
             }
             for (FileEntry entry : torrent.files()) {
+                if (entry.isPadding()) {
+                    continue;
+                }
                 out.println("File: " + entry.path() + " (" + FormatUtils.formatSize(entry.length()) + ")");
             }
             out.println("Validation: OK");
@@ -1148,20 +1170,10 @@ public final class Cli {
             return 2;
         }
         TorrentFile torrent = TorrentFile.parse(file);
-        URI uri = new URI(tracker);
         AnnounceRequest request = new AnnounceRequest(torrent.infoHash(), FormatUtils.generatePeerId(), 6881, 0, 0,
                 torrent.totalLength(), AnnounceRequest.Event.STARTED);
-        try {
-            AnnounceResponse response;
-            if ("udp".equalsIgnoreCase(uri.getScheme())) {
-                try (UdpTrackerClient client = new UdpTrackerClient(uri)) {
-                    response = client.announce(request);
-                }
-            } else {
-                try (HttpTrackerClient client = new HttpTrackerClient(uri)) {
-                    response = client.announce(request);
-                }
-            }
+        try (TrackerClient client = TrackerClient.create(URI.create(tracker))) {
+            AnnounceResponse response = client.announce(request);
             if (response.isFailure()) {
                 err.println("Tracker returned failure: " + response.failureReason());
                 return 1;
@@ -1176,6 +1188,9 @@ public final class Cli {
             return 0;
         } catch (TrackerException e) {
             err.println("Tracker error: " + e.getMessage());
+            return 1;
+        } catch (IllegalArgumentException invalid) {
+            err.println("Invalid tracker address. Use an HTTP, HTTPS or UDP tracker");
             return 1;
         }
     }

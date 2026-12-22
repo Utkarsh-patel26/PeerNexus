@@ -107,7 +107,7 @@ def macos_footprint(pid):
     return float(match.group(1)) * {"B": 1, "KB": 1024, "MB": 1048576, "GB": 1073741824}[match.group(2)]
 
 
-def sample(processes, primed):
+def sample(processes, primed, cpu_by_role=None):
     """(resident MB, CPU % of one core since the last call, names, private MB) summed over the processes."""
     rss, cpu, names, private = 0, 0.0, [], 0
     for process in processes:
@@ -117,6 +117,9 @@ def sample(processes, primed):
             usage = process.cpu_percent(None)  # the first call of a process answers 0.0: it only starts the clock
             if process.pid in primed:
                 cpu += usage
+                if cpu_by_role is not None:
+                    role = app_memory.kind(process)
+                    cpu_by_role[role] = cpu_by_role.get(role, 0.0) + usage
             primed.add(process.pid)
             names.append(process.name())
         except psutil.Error:
@@ -142,6 +145,43 @@ def close_window_to_tray(pid):
     for hwnd in handles:
         user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
     return len(handles)
+
+
+def engines(app):
+    """The engine processes the app runs (peernexus or peernexus-sha, not the shell itself)."""
+    found = []
+    for process in psutil.Process(app.pid).children(recursive=True):
+        try:
+            if process.name().lower().removesuffix(".exe") in ("peernexus", "peernexus-sha"):
+                found.append(process)
+        except psutil.Error:
+            pass
+    return found
+
+
+def crash_engine(app, problems):
+    """End the engine the hard way. The app must start one new engine, which has its downloads again."""
+    before = engines(app)
+    if len(before) != 1:
+        problems.append(f"expected one engine before the crash, found {len(before)}")
+        return None
+    known = {t["hash"]: t.get("progress") for t in call("GET", "/api/torrents").get("data") or []}
+    killed_at = time.time()
+    before[0].kill()
+    before[0].wait(10)
+    wait_for_engine(app, 30)
+    seconds = round(time.time() - killed_at, 1)
+    after = engines(app)
+    if len(after) != 1 or after[0].pid == before[0].pid:
+        problems.append(f"expected one new engine after the crash, found {[p.pid for p in after]}")
+    restored = {}
+    end = time.time() + 30
+    while time.time() < end and restored != known:  # a restored download is checked against the disk before it counts
+        restored = {t["hash"]: t.get("progress") for t in call("GET", "/api/torrents").get("data") or []}
+        time.sleep(0.5)
+    if restored != known:
+        problems.append(f"the downloads after the crash differ: {known} became {restored}")
+    return seconds
 
 
 def wait_for_engine(app, timeout):
@@ -180,12 +220,11 @@ def main():
     work = tempfile.mkdtemp(prefix="pn-desktop-")
     data_dir = os.path.join(work, "data")
     os.makedirs(data_dir)
-    with open(os.path.join(data_dir, "config.json"), "w") as f:
-        json.dump({"port": loadtest.free_port(), "dhtEnabled": False, "stateDirectory": os.path.join(work, "state")}, f)
 
     payload = os.urandom(args.size_mb * 1024 * 1024)
     pieces = b"".join(hashlib.sha1(payload[i:i + loadtest.PIECE]).digest() for i in range(0, len(payload), loadtest.PIECE))
-    info = {"name": "payload.bin", "length": len(payload), "piece length": loadtest.PIECE, "pieces": pieces}
+    info = {"name": "payload.bin", "length": len(payload), "piece length": loadtest.PIECE, "pieces": pieces,
+            "private": 1}
     info_hash = hashlib.sha1(loadtest.bencode(info)).digest()
     tracker_ports = []
     tracker = loadtest.serve_tracker(tracker_ports)  # bound first: a seeder could otherwise take the port
@@ -207,11 +246,17 @@ def main():
     threading.Thread(target=run_loop, daemon=True).start()
     ready.wait(30)
     tracker_ports.extend(seeders.ports)
+    # chosen after the seeders are bound: one of them could otherwise take it, and /health then reports the engine as down
+    with open(os.path.join(data_dir, "config.json"), "w") as f:
+        json.dump({"port": loadtest.free_port(), "dhtEnabled": False, "pexEnabled": False,
+                   "lsdEnabled": False, "upnpEnabled": False,
+                   "stateDirectory": os.path.join(work, "state")}, f)
 
     with socket.socket() as probe:  # something else on the port would answer for the app, and the numbers would be its
         if probe.connect_ex(("127.0.0.1", PORT)) == 0:
             raise SystemExit(f"port {PORT} is in use: stop whatever listens on it (an engine from an earlier run?)")
     env = dict(os.environ, PEERNEXUS_PASSWORD=PASSWORD, PEERNEXUS_DATA_DIR=data_dir,
+               PEERNEXUS_SKIP_PROTOCOL_REGISTRATION="1",
                WEBVIEW2_USER_DATA_FOLDER=os.path.join(work, "webview"))  # a profile of its own: a leftover web view of an earlier run held the user's
     log = open(os.path.join(work, "app.log"), "wb")
     started_at = time.time()
@@ -229,15 +274,18 @@ def main():
             sample(family(root, started_at), primed)
             time.sleep(1)
         rss_readings, cpu_readings, names, private_readings = [], [], [], []
+        cpu_by_role = {}
         for _ in range(10):
             time.sleep(1)
-            rss, cpu, names, private = sample(family(root, started_at), primed)
+            rss, cpu, names, private = sample(family(root, started_at), primed, cpu_by_role)
             rss_readings.append(rss)
             cpu_readings.append(cpu)
             private_readings.append(private)
         result["idle_rss_mb"] = round(statistics.median(rss_readings), 1)
         result["idle_private_mb"] = round(statistics.median(private_readings), 1)
         result["idle_cpu_pct"] = round(statistics.mean(cpu_readings), 1)
+        result["idle_cpu_breakdown_pct"] = {role: round(value / len(cpu_readings), 2)
+                                             for role, value in sorted(cpu_by_role.items())}
         result["idle_processes"] = sorted(set(names))
         parts = {}
         for process in family(root, started_at):
@@ -308,6 +356,7 @@ def main():
             result["tray_private_breakdown_mb"] = {k: round(v, 1) for k, v in sorted(tray_parts.items(), key=lambda kv: -kv[1])}
             if any("webview" in n.lower() for n in names):
                 problems.append(f"the web view still runs after the window was closed to the tray: {sorted(set(names))}")
+        result["engine_back_after_crash_s"] = crash_engine(app, problems)
     except BaseException:
         log.flush()
         print("what the app said:", open(os.path.join(work, "app.log"), encoding="utf-8", errors="replace").read()[-4000:],

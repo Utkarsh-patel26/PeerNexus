@@ -16,6 +16,8 @@ public final class Share {
   private volatile Path cache;
   private volatile ShareTerms terms = ShareTerms.NONE;
   private final java.util.Set<String> finishedBy = java.util.concurrent.ConcurrentHashMap.newKeySet();
+  // Keep only the aggregate across restarts so peer addresses stay in memory.
+  private volatile int priorFinished;
 
   Share(String infoHash, Path root, Path torrentFile, long totalBytes, List<String> warnings, ShareStatus status) {
     this.infoHash = infoHash;
@@ -63,7 +65,20 @@ public final class Share {
     this.terms = terms;
   }
 
-  /** The peers seen holding the whole share (by address), counted once however long they stay. */
+  void restoreFinished(int count) {
+    priorFinished = Math.max(0, count);
+  }
+
+  int finishedCount() {
+    return (int) Math.min(Integer.MAX_VALUE, (long) priorFinished + finishedBy.size());
+  }
+
+  void resetFinished() {
+    priorFinished = 0;
+    finishedBy.clear();
+  }
+
+  /** Addresses counted during this run. */
   java.util.Set<String> finishedBy() {
     return finishedBy;
   }

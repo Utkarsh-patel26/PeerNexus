@@ -5,7 +5,7 @@
 
 1. Links: every relative link of every Markdown file points at a file that exists, and a #fragment at a heading that
    exists in that file (the way GitHub makes them).
-2. Commands: every `java -jar .../peernexus.jar <command> ...` example in README.md names a command and flags that the
+2. Commands: every `java -jar .../peernexus.jar <command> ...` example in the README and reference uses flags that the
    program's own --help lists (so a renamed command or flag breaks the build), and the offline examples are RUN:
    --version, create, validate-torrent, id.
 Exit status 1 with one line per problem.
@@ -87,7 +87,10 @@ def help_text(jar):
 
 
 def readme_examples():
-    text = open(os.path.join(ROOT, "README.md"), encoding="utf-8").read()
+    text = "\n".join(
+        open(os.path.join(ROOT, path), encoding="utf-8").read()
+        for path in ("README.md", "docs/reference.md")
+    )
     out = []
     for block in re.findall(r"```(?:bash|sh|shell)?\n(.*?)```", text, flags=re.S):
         joined = re.sub(r"\\\n\s*", " ", block)

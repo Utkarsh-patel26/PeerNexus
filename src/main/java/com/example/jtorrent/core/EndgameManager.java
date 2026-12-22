@@ -4,10 +4,8 @@ import com.example.jtorrent.logging.Logger;
 import com.example.jtorrent.storage.BlockInfo;
 import com.example.jtorrent.storage.BlockRequestTracker;
 import com.example.jtorrent.storage.PieceManager;
-import com.example.jtorrent.storage.PieceState;
 import java.net.InetSocketAddress;
 import java.util.BitSet;
-import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -59,11 +57,8 @@ public class EndgameManager {
         for (int pass = 0; pass < 2; pass++) {
             int from = pass == 0 ? start : 0;
             int to = pass == 0 ? Integer.MAX_VALUE : start;
-            for (int piece = pieceManager.nextIncompletePiece(from); piece >= 0 && piece < to;
-                    piece = pieceManager.nextIncompletePiece(piece + 1)) {
-                if (!pieceManager.isWanted(piece)) {
-                    continue;
-                }
+            for (int piece = pieceManager.nextIncompletePiece(from, true); piece >= 0 && piece < to;
+                    piece = pieceManager.nextIncompletePiece(piece + 1, true)) {
                 if (pieceManager.nextMissingBlock(piece, requestTracker::isRequested) != null) {
                     unrequestedHint = piece;
                     return false; // a block nobody was asked for
@@ -87,7 +82,7 @@ public class EndgameManager {
     }
 
     /**
-     * A block this peer can be asked for in addition to those already outstanding: the oldest outstanding block the peer
+     * A block this peer can be asked for in addition to those already outstanding: the first eligible outstanding block the peer
      * has not been asked for and that fewer than three peers have been asked for.
      *
      * @param peer the peer to ask
@@ -98,17 +93,15 @@ public class EndgameManager {
         if (!active.get() || peerBitfield == null) {
             return Optional.empty();
         }
-        for (int piece = peerBitfield.nextSetBit(0); piece >= 0 && piece < pieceManager.getPieceCount();
-                piece = peerBitfield.nextSetBit(piece + 1)) {
-            if (pieceManager.getPieceState(piece) == PieceState.COMPLETE || !pieceManager.isWanted(piece)) {
+        for (int piece = pieceManager.nextIncompletePiece(0, true); piece >= 0;
+                piece = pieceManager.nextIncompletePiece(piece + 1, true)) {
+            if (!peerBitfield.get(piece)) {
                 continue;
             }
-            List<BlockInfo> missing = pieceManager.getMissingBlocks(piece);
-            for (BlockInfo block : missing) {
-                List<InetSocketAddress> askedOf = requestTracker.requestersOf(block.pieceIndex(), block.offset());
-                if (!askedOf.isEmpty() && askedOf.size() < MAX_REQUESTERS && !askedOf.contains(peer)) {
-                    return Optional.of(block);
-                }
+            BlockInfo block = pieceManager.nextMissingBlock(piece,
+                    (p, offset) -> !requestTracker.canDuplicate(p, offset, peer, MAX_REQUESTERS));
+            if (block != null) {
+                return Optional.of(block);
             }
         }
         return Optional.empty();

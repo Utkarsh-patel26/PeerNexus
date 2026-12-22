@@ -60,7 +60,7 @@ class PunchCoordinatorTest {
     @Test
     void theInitiatorStartsHalfAMeasuredRoundTripAfterSendingSyncAndTheResponderWhenItArrives() throws Exception {
         AtomicLong clock = new AtomicLong();
-        Pipe a = new Pipe(clock, 40_000_000); // 40 ms each way: the initiator measures 80 ms
+        Pipe a = new Pipe(clock, 40_000_000); // 40 ms on the return leg, zero on the outbound leg
         Pipe b = new Pipe(clock, 0);
         a.other = b;
         b.other = a;
@@ -70,6 +70,7 @@ class PunchCoordinatorTest {
             task.run();
         }, () -> {
             try {
+                clock.addAndGet(TimeUnit.SECONDS.toNanos(3)); // gathering is outside the timed exchange
                 return addresses("203.0.113.1");
             } catch (Exception e) {
                 throw new IllegalStateException(e);
@@ -97,6 +98,7 @@ class PunchCoordinatorTest {
 
         PunchCoordinator.Go mine = initiatorGo.get(1, TimeUnit.SECONDS);
         PunchCoordinator.Go theirs = responderGo.get(1, TimeUnit.SECONDS);
+        assertThat(mine.roundTripMillis()).as("ignore three seconds spent gathering candidates").isEqualTo(40);
         assertThat(delays).hasSize(1);
         assertThat(delays.get(0)[0]).as("half of the measured round trip").isEqualTo(mine.roundTripMillis() / 2)
                 .isGreaterThanOrEqualTo(20);

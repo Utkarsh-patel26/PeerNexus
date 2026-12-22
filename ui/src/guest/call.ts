@@ -49,6 +49,7 @@ export class GuestCall {
   /** The relay's answer: where the call server is and a token for this guest. Null when the relay has none. */
   private async token(): Promise<{ url: string; token: string } | null> {
     const base = this.room.relayUrl.replace(/\/+$/, '').replace(/^ws/, 'http');
+    if (document.documentElement.dataset.livekit === 'off' && new URL(base).origin === location.origin) return null;
     const answer = await fetch(`${base}/livekit/${this.room.link.idText}/${this.room.myNodeIdText}`, { cache: 'no-store' }).catch(() => null);
     if (!answer || !answer.ok) return null;
     const body = (await answer.json()) as { url?: string; token?: string };

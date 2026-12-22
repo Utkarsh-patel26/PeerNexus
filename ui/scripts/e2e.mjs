@@ -7,7 +7,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
-import { root } from './lib.mjs';
+import { uiDist } from './lib.mjs';
 
 const jar = process.env.PEERNEXUS_JAR;
 if (!jar || !existsSync(jar)) { console.error('PEERNEXUS_JAR must name the daemon jar'); process.exit(2); }
@@ -32,7 +32,7 @@ const torrentPath = join(work, 'e2e-sample.torrent');
 writeFileSync(torrentPath, torrent);
 
 const daemon = spawn('java', ['-jar', jar, 'serve', '--config', config, '--port', String(PORT), '--ws-port', String(WS),
-  '--bind', '127.0.0.1', '--password', PASSWORD, '--ui-dir', join(root, 'dist')], { stdio: ['ignore', 'pipe', 'pipe'] });
+  '--bind', '127.0.0.1', '--password', PASSWORD, '--ui-dir', uiDist], { stdio: ['ignore', 'pipe', 'pipe'] });
 // a relay on the loopback for the watch-party room
 const relay = spawn('java', ['-cp', jar, 'com.example.jtorrent.relay.RelayMain', '--bind', '127.0.0.1', '--tcp-port', String(PORT + 20),
   '--udp-port', String(PORT + 20), '--http-port', String(PORT + 21), '--ws-port', String(PORT + 22)], { stdio: 'ignore' });
@@ -71,9 +71,22 @@ try {
   await page.getByLabel('Engine password').waitFor({ timeout: 15000 });
   check(true, 'without the password the page asks for it');
   await page.getByLabel('Engine password').fill('wrong');
+  // Unlock replaces the form while the refresh is pending. Observe both replies
+  // before checking the replacement and starting the next attempt.
+  const rejected = ['/api/torrents', '/api/stats'].map((path) =>
+    page.waitForResponse((r) => r.url() === base + path && r.request().headers().authorization !== undefined,
+      { timeout: 15000 }));
   await page.getByRole('button', { name: 'Unlock' }).click();
+  const replies = await Promise.all(rejected);
   await page.getByLabel('Engine password').waitFor({ timeout: 15000 });
-  check(await page.getByLabel('Engine password').isVisible(), 'a wrong password keeps asking');
+  check(replies.every((r) => r.status() === 401) && await page.getByLabel('Engine password').isVisible(), 'a wrong password keeps asking');
+  // A missing banner alone cannot distinguish a connected stream from a stopped one.
+  const network = await page.context().newCDPSession(page);
+  await network.send('Network.enable');
+  let streamOpened = false;
+  network.on('Network.webSocketHandshakeResponseReceived', ({ response }) => {
+    if (response.status === 101) streamOpened = true;
+  });
   await page.getByLabel('Engine password').fill(PASSWORD);
   await page.getByRole('button', { name: 'Unlock' }).click();
   await page.getByText('Nothing here yet', { exact: false }).first().waitFor({ timeout: 20000 }).catch(() => {});
@@ -82,7 +95,10 @@ try {
   problems.length = 0; // the refused tries before the right password are expected
   // the event stream must be open with that password
   await page.waitForFunction(() => !document.body.innerText.toLowerCase().includes('reconnecting'), null, { timeout: 20000 });
-  check(true, 'the event stream connects (no reconnecting banner)');
+  const deadline = Date.now() + 15000;
+  while (!streamOpened && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+  check(streamOpened, 'the event stream connects after unlock');
+  await network.detach();
 
   // add the .torrent file through the sheet
   await page.goto(`${base}/?ws=${WS}#/add`);
@@ -92,7 +108,10 @@ try {
   await page.getByText('e2e-sample.bin').first().waitFor({ timeout: 20000 });
   check(true, 'the file-choice sheet lists the file from the torrent');
   await page.getByRole('button', { name: 'Start download' }).click();
-  await page.waitForFunction(() => /#\/torrent\//.test(location.hash), null, { timeout: 20000 });
+  await page.waitForFunction(() => /^#\/torrent\/[a-f0-9]{40}\/overview$/i.test(location.hash), null, { timeout: 20000 });
+  await page.getByRole('button', { name: 'Pause', exact: true }).waitFor();
+  await page.getByRole('tab', { name: 'Overview' }).waitFor();
+  check(true, 'confirmation opens the active torrent overview');
   await page.goto(`${base}/?ws=${WS}#/dashboard`);
   await page.getByText('e2e-sample.bin').first().waitFor({ timeout: 20000 });
   check(true, 'the torrent is on the dashboard');

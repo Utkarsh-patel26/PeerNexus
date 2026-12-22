@@ -37,6 +37,8 @@ class SettingsPresenterTest {
         levelBefore = Logger.getGlobalLevel();
         logFileBefore = Logger.getLogFile();
         Config initial = new Config();
+        initial.setListenAddress("127.0.0.1");
+        initial.setLsdEnabled(false);
         initial.setStateDirectory(tempDir.resolve("state").toString());
         initial.setDownloadDirectory(tempDir.resolve("dl").toString());
         initial.setStreamPort(TorrentFixture.freePort());
@@ -141,6 +143,22 @@ class SettingsPresenterTest {
     }
 
     @Test
+    void profileSwitchSurvivesFurtherSavesAndCanBeCancelledBeforeRestart() throws Exception {
+        Form original = presenter.load();
+        Form proposed = changed();
+        Result result = presenter.apply(proposed);
+        assertThat(result.ok()).isTrue();
+        assertThat(result.message()).contains("Restart");
+        assertThat(presenter.load().stateDirectory()).isEqualTo(proposed.stateDirectory());
+        assertThat(presenter.apply(presenter.load()).ok()).isTrue();
+        services.store().save(services.config());
+        assertThat(services.config().copy().getStateDirectory()).isEqualTo(original.stateDirectory());
+        assertThat(fileOnDisk().getStateDirectory()).isEqualTo(proposed.stateDirectory());
+        assertThat(presenter.apply(original).ok()).isTrue();
+        assertThat(fileOnDisk().getStateDirectory()).isEqualTo(original.stateDirectory());
+    }
+
+    @Test
     void speedLimitsReachTheSharedLimiterWhileTheAppRuns() throws Exception {
         presenter.apply(changed());
 
@@ -150,13 +168,21 @@ class SettingsPresenterTest {
 
     @Test
     void peerLimitsReachTheTorrentsThatAreAlreadyRunning() throws Exception {
-        try (FakeHttpTracker tracker = new FakeHttpTracker().withInterval(1800)) {
+        try (FakeHttpTracker tracker = new FakeHttpTracker().withInterval(1800);
+             var router = new com.example.jtorrent.dht.DhtNode(com.example.jtorrent.dht.DhtSettings.loopback());
+             var gateway = new com.example.jtorrent.support.FakeIgdGateway()) {
+            services.config().setDhtBootstrapNodes(java.util.List.of("127.0.0.1:" + router.getPort()));
+            services.sessions().usePortMapping(new com.example.jtorrent.network.PortMappingService.Endpoints(
+                    "127.0.0.1", gateway.ssdpPort(), 300, 1000, java.util.Optional::empty, 1, 1, 100),
+                    new com.example.jtorrent.support.ManualPeriodic());
             TorrentFixture fixture = TorrentFixture.create(Files.createDirectories(tempDir.resolve("src")), 3, 16384,
                     tracker.announceUrl());
             TorrentSession session = services.addDownload(fixture.torrentPath.toString(),
                     tempDir.resolve("dl").toString());
             String hash = fixture.torrent.infoHashHex();
-            await().atMost(Duration.ofSeconds(60)).until(() -> session.isRunning() && session.getTorrentFile() != null);
+            await().atMost(Duration.ofSeconds(60)).until(() -> session.isRunning()
+                    && session.getTorrentFile() != null && session.getDownloadState() != null
+                    && !tracker.announces().isEmpty()); // announced: from here on a stop saves the state
             Form form = changed();
 
             Result result = presenter.apply(form);
@@ -164,6 +190,11 @@ class SettingsPresenterTest {
             assertThat(result.ok()).as(result.errors().toString()).isTrue();
             assertThat(services.sessions().getConnectionManager().getMaxPeersPerTorrent(hash)).isEqualTo(33);
             session.stop();
+            assertThat(gateway.searches()).isEmpty();
+            assertThat(gateway.calls()).isEmpty();
+            assertThat(tempDir.resolve("state").resolve(hash + ".state")).isNotEmptyFile();
+            assertThat(tempDir.resolve("new-state")).doesNotExist();
+            assertThat(fileOnDisk().getStateDirectory()).isEqualTo(form.stateDirectory());
         }
     }
 

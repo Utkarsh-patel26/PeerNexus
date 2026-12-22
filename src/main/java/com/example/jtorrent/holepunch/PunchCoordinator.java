@@ -98,8 +98,10 @@ public final class PunchCoordinator {
     for (int i = 0; i < nonce.length; i++) {
       nonce[i] = (byte) random.nextInt(256);
     }
+    // Gathering local addresses can take seconds. None of that time is relay latency.
+    byte[] hello = new PunchMessage(PunchMessage.HELLO, nonce, local.get()).encode();
     long sentAt = nanos.getAsLong();
-    channel.send(new PunchMessage(PunchMessage.HELLO, nonce, local.get()).encode());
+    channel.send(hello);
     PunchMessage answer = PunchMessage.decode(channel.receive(timeout)).orElseThrow(
         () -> new IOException("The other node did not answer the punch request"));
     long roundTripMillis = (nanos.getAsLong() - sentAt) / 1_000_000;
@@ -119,13 +121,15 @@ public final class PunchCoordinator {
    * @throws IOException if the initiator does not continue in time or sends something else
    */
   public void respond(Duration timeout, Consumer<Go> go) throws IOException {
+    // The coordination session is already open. Gather in parallel with the initiator, before its HELLO.
+    List<Candidate> candidates = local.get();
     Optional<PunchMessage> hello = PunchMessage.decode(channel.receive(timeout));
     if (hello.isEmpty() || hello.get().type() != PunchMessage.HELLO) {
       throw new IOException("Expected a punch request");
     }
     byte[] nonce = hello.get().nonce();
     List<Candidate> remote = Candidate.inOrderToTry(hello.get().candidates());
-    channel.send(new PunchMessage(PunchMessage.HELLO, nonce, local.get()).encode());
+    channel.send(new PunchMessage(PunchMessage.HELLO, nonce, candidates).encode());
     Optional<PunchMessage> sync = PunchMessage.decode(channel.receive(timeout));
     if (sync.isEmpty() || sync.get().type() != PunchMessage.SYNC || !Arrays.equals(sync.get().nonce(), nonce)) {
       throw new IOException("Expected the signal to start punching");

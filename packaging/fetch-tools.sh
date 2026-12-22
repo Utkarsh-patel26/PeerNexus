@@ -15,7 +15,11 @@ work="$(mktemp -d)"
 mkdir -p "$dest"
 
 # mpv: the existing script puts it in <work>/content/mpv
-content="$(bash "$here/fetch-mpv.sh" "$work/mpv" || true)"
+content="$(bash "$here/fetch-mpv.sh" "$work/mpv")"
+if [ "$system" = windows ] && { [ -z "$content" ] || [ ! -s "$content/mpv/mpv.exe" ]; }; then
+  echo "Windows installers require the pinned mpv.exe" >&2
+  exit 1
+fi
 if [ -n "$content" ] && [ -d "$content/mpv" ]; then
   rm -rf "$dest/mpv"
   cp -R "$content/mpv" "$dest/mpv"
@@ -28,6 +32,10 @@ fi
 # (.github/actions/ffmpeg) into $FFMPEG_DIR (default ffmpeg-out) before this runs; without it the installer has no FFmpeg
 # and the app looks for one on the PATH (README, "Watch party").
 built="${FFMPEG_DIR:-ffmpeg-out}"
+if [ "$system" = windows ] && [ ! -s "$built/ffmpeg.exe" ]; then
+  echo "Windows installers require ffmpeg.exe in $built" >&2
+  exit 1
+fi
 exe="$built/ffmpeg"; [ -f "$built/ffmpeg.exe" ] && exe="$built/ffmpeg.exe"
 if [ ! -f "$exe" ]; then
   echo "ffmpeg: not bundled for $system (no build in $built)"

@@ -117,4 +117,17 @@ class ConfigJsonTest {
         String text = Files.readString(file, StandardCharsets.UTF_8);
         assertThat(text).startsWith("{\n  \"port\": ").contains("us\u00e9r");
     }
+
+    @Test
+    void aFailedReplacePreservesTheTargetAndCleansUpItsTemporaryFile() throws Exception {
+        Path blocked = Files.createDirectory(tempDir.resolve("config.json"));
+        Path existing = Files.writeString(blocked.resolve("keep.txt"), "existing contents");
+
+        assertThatThrownBy(() -> new ConfigStore(blocked).save(new Config())).isInstanceOf(IOException.class);
+
+        assertThat(Files.readString(existing)).isEqualTo("existing contents");
+        try (Stream<Path> files = Files.list(tempDir)) {
+            assertThat(files.toList()).containsExactly(blocked);
+        }
+    }
 }

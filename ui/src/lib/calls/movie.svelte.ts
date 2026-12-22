@@ -41,8 +41,7 @@ class HostMovie {
       const reply = await app.client.post<{ movie: Shared }>(`/api/rooms/${roomId}/movie`, { path });
       this.info = reply.movie;
       this.title = reply.movie.name;
-      calls.announceMovie(reply.movie.name); // everyone's page moves to the call server
-      if (!(await calls.whenServer())) throw new Error('this room\'s relay has no call server, so a movie cannot be sent to the others');
+      calls.announceMovie(reply.movie.name);
       this.transcoded = false;
       await this.play(reply.movie.url);
       this.sharing = true;
@@ -61,8 +60,7 @@ class HostMovie {
     this.error = null; this.busy = true; this.roomId = roomId;
     try {
       if (!navigator.mediaDevices?.getDisplayMedia) throw new Error('this browser cannot share a screen; use a recent Chrome, Edge or Firefox');
-      calls.announceMovie('Screen share'); // everyone's page moves to the call server
-      if (!(await calls.whenServer())) throw new Error('this room\'s relay has no call server, so a screen cannot be sent to the others');
+      calls.announceMovie('Screen share');
       const stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: true });
       this.captured = stream;
       this.title = 'Screen share';
@@ -128,12 +126,19 @@ class HostMovie {
   private published: unknown = null;
   private unwatch: (() => void) | null = null;
 
-  /** Send the stream through the call's server as it is now (waiting for one), and again whenever the call gets a new server. */
+  /** Use the configured media server when available, or the existing direct call links. */
   private async publish(stream: MediaStream) {
-    const sfu = await calls.whenServer();
-    if (!sfu) throw new Error('the call has no connection to the server to send the movie through');
+    const sfu = await calls.whenServer() ?? calls.directPublisher;
+    if (this.captured !== stream) return;
+    if (!sfu) throw new Error('Join a call to share the movie.');
     await sfu.publishMovie(stream);
     this.published = sfu;
+    if (sfu === calls.directPublisher) {
+      stream.addEventListener('addtrack', e => {
+        if (this.captured === stream && this.published === sfu) void sfu.addMovieTrack(e.track);
+      });
+      return;
+    }
     stream.addEventListener('addtrack', (e) => { void (this.published as { addMovieTrack(t: MediaStreamTrack): Promise<void> } | null)?.addMovieTrack((e as MediaStreamTrackEvent).track); });
     this.unwatch?.();
     this.unwatch = calls.onServer((next) => {

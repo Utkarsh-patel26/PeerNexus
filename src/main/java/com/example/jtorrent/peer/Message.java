@@ -1,5 +1,6 @@
 package com.example.jtorrent.peer;
 
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 
@@ -22,6 +23,8 @@ public class Message {
   public static final int EXTENDED = 20;
   public static final int KEEP_ALIVE = -1;
 
+  // Outgoing requests and pieces own a complete wire frame. Public accessors still return copies.
+  private static final int WIRE_HEADER = 5;
   private final int type;
   private byte[] payload;
   private int offset; // the payload is payload[offset..]: a message can sit in the frame it was read into
@@ -242,7 +245,7 @@ public class Message {
   public static Message have(int pieceIndex) {
     ByteBuffer buf = ByteBuffer.allocate(4);
     buf.putInt(pieceIndex);
-    return new Message(HAVE, buf.array());
+    return new Message(HAVE, buf.array(), 0, false);
   }
 
   /**
@@ -264,11 +267,9 @@ public class Message {
    * @return REQUEST message
    */
   public static Message request(int index, int begin, int length) {
-    ByteBuffer buf = ByteBuffer.allocate(12);
-    buf.putInt(index);
-    buf.putInt(begin);
-    buf.putInt(length);
-    return new Message(REQUEST, buf.array());
+    ByteBuffer frame = ByteBuffer.allocate(WIRE_HEADER + 12);
+    frame.putInt(13).put((byte) REQUEST).putInt(index).putInt(begin).putInt(length);
+    return new Message(REQUEST, frame.array(), WIRE_HEADER, false);
   }
 
   /**
@@ -280,11 +281,36 @@ public class Message {
    * @return PIECE message
    */
   public static Message piece(int index, int begin, byte[] block) {
-    ByteBuffer buf = ByteBuffer.allocate(8 + block.length);
-    buf.putInt(index);
-    buf.putInt(begin);
-    buf.put(block);
-    return new Message(PIECE, buf.array());
+    ByteBuffer frame = pieceFrame(index, begin, block.length);
+    frame.put(block);
+    return new Message(PIECE, frame.array(), WIRE_HEADER, false);
+  }
+
+  /** Supplies the complete block directly into its outbound frame. */
+  @FunctionalInterface
+  public interface PieceReader {
+    void read(int index, int begin, byte[] destination, int offset, int length) throws IOException;
+  }
+
+  /**
+   * Create a PIECE message by reading its data into the frame. A failed read produces no message.
+   *
+   * @param index piece index
+   * @param begin byte offset within piece
+   * @param length number of block bytes to read
+   * @param reader source that fills the supplied span without retaining the array
+   * @return PIECE message
+   * @throws IOException if the reader cannot supply the complete block
+   */
+  public static Message piece(int index, int begin, int length, PieceReader reader) throws IOException {
+    ByteBuffer frame = pieceFrame(index, begin, length);
+    reader.read(index, begin, frame.array(), frame.position(), length);
+    return new Message(PIECE, frame.array(), WIRE_HEADER, false);
+  }
+
+  private static ByteBuffer pieceFrame(int index, int begin, int length) {
+    ByteBuffer frame = ByteBuffer.allocate(WIRE_HEADER + 8 + length);
+    return frame.putInt(9 + length).put((byte) PIECE).putInt(index).putInt(begin);
   }
 
   /**
@@ -300,7 +326,7 @@ public class Message {
     buf.putInt(index);
     buf.putInt(begin);
     buf.putInt(length);
-    return new Message(CANCEL, buf.array());
+    return new Message(CANCEL, buf.array(), 0, false);
   }
 
   /**
@@ -312,7 +338,7 @@ public class Message {
   public static Message port(int port) {
     ByteBuffer buf = ByteBuffer.allocate(2);
     buf.putShort((short) port);
-    return new Message(PORT, buf.array());
+    return new Message(PORT, buf.array(), 0, false);
   }
 
   /**
@@ -447,6 +473,14 @@ public class Message {
    * @return serialized message
    */
   public byte[] serialize() {
+    return offset == WIRE_HEADER ? payload.clone() : wireBytes();
+  }
+
+  /** Read only for the duration of a synchronous send. */
+  byte[] wireBytes() {
+    if (offset == WIRE_HEADER) {
+      return payload;
+    }
     if (type == KEEP_ALIVE) {
       return new byte[] {0, 0, 0, 0};
     }

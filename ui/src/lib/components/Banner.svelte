@@ -1,7 +1,16 @@
 <script lang="ts">
   import { app } from '../store.svelte';
+  import { fx } from '../fx.svelte';
   import Icon from './Icon.svelte';
   let password = $state('');
+  let retryIn = $state(0);
+  $effect(() => {
+    if (app.connection !== 'reconnecting' || fx.hidden) return;
+    const update = () => { retryIn = app.client.nextRetryIn; };
+    update();
+    const timer = setInterval(update, 1000);
+    return () => clearInterval(timer);
+  });
   function unlock(e: SubmitEvent) {
     e.preventDefault();
     app.client.setPassword(password);
@@ -13,7 +22,7 @@
 {#if app.connection === 'reconnecting'}
   <div class="banner bad" role="alert">
     <Icon name="offline" size={18} />
-    <div class="msg"><b>Engine disconnected.</b> Reconnecting{app.retryIn > 0 ? ` in ${app.retryIn} s` : '…'} <span class="muted">Downloads keep running while the engine is up; this window shows them again once it answers.</span></div>
+    <div class="msg"><b>Engine disconnected.</b> Reconnecting{retryIn > 0 ? ` in ${retryIn} s` : '…'} <span class="muted">Downloads resume when the desktop app restarts it, or choose Restart engine in its tray menu.</span></div>
     <button class="btn small" onclick={() => app.client.retryNow()}><Icon name="refresh" size={14} /> Try now</button>
   </div>
 {:else if app.connection === 'locked'}

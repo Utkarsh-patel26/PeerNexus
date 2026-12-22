@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ApiError, backoffMs, Client, type Transport } from '../src/lib/engine/client';
 import type { Connection, EngineEvent } from '../src/lib/engine/types';
 
@@ -31,6 +31,27 @@ function fake() {
 }
 
 describe('engine client', () => {
+  it('reports the remaining delay after a hidden interval and clears it on manual retry', () => {
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(100);
+    try {
+      const f = fake();
+      const c = new Client({ wsUrl: 'ws://x/', transport: f.transport, timers: f.clock });
+      c.connect();
+      c.attempt = 4;
+      f.socket().close();
+      expect(c.nextRetryIn).toBe(8);
+      clock.mockReturnValue(6250);
+      expect(c.nextRetryIn).toBe(2);
+      c.retryNow();
+      expect(c.nextRetryIn).toBe(0);
+      f.socket().close();
+      c.close();
+      expect(c.nextRetryIn).toBe(0);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it('unwraps the data of a successful answer and sends the path as given', async () => {
     const f = fake();
     f.answers.push(json({ success: true, data: { totalTorrents: 3 } }));
@@ -72,6 +93,37 @@ describe('engine client', () => {
     c.setPassword('x');
     expect(c.connection).toBe('connecting');
     expect(seen).toEqual(['locked', 'connecting']);
+  });
+
+  it('keeps the unlock form on a late stream close and resumes events after HTTP accepts the password', async () => {
+    const f = fake();
+    const c = new Client({ wsUrl: 'ws://x:8081/', transport: f.transport, timers: f.clock });
+    c.connect();
+    const rejected = f.socket();
+    f.answers.push(new Response('', { status: 401 }), new Response('', { status: 401 }));
+    await expect(c.get('/api/stats')).rejects.toMatchObject({ status: 401 });
+    rejected.close();
+    expect(c.connection).toBe('locked');
+    expect(f.timers).toHaveLength(0);
+    c.setPassword('wrong');
+    await expect(c.get('/api/stats')).rejects.toMatchObject({ status: 401 });
+    expect(c.connection).toBe('locked');
+    expect(f.sockets()).toBe(1);
+    c.setPassword('accepted');
+    await Promise.all([c.get('/api/stats'), c.get('/api/torrents')]);
+    expect(f.sockets()).toBe(2);
+    expect(f.protocols[1]).toHaveLength(1);
+    expect(c.connection).toBe('online');
+  });
+
+  it('ignores a delayed refusal from an earlier unlock attempt', async () => {
+    const f = fake();
+    const c = new Client({ transport: f.transport });
+    f.answers.push(new Response('', { status: 401 }));
+    const pending = c.get('/api/stats');
+    c.setPassword('next');
+    await expect(pending).rejects.toMatchObject({ status: 401 });
+    expect(c.connection).toBe('connecting');
   });
 
   it('an unreachable engine means "reconnecting", and the next good answer means "online"', async () => {

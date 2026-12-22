@@ -481,7 +481,15 @@ class PieceVerifierTest {
         }
 
         @Test
-        @DisplayName("Some pieces throw IO errors")
+        void recheckPropagatesAccessFailureWithoutInvalidatingThePiece() throws IOException {
+            when(diskManager.pieceDigest(0, PIECE_SIZE))
+                    .thenThrow(new java.nio.file.AccessDeniedException("payload"));
+            assertThrows(java.nio.file.AccessDeniedException.class, verifier::recheckAllPieces);
+            verify(pieceManager, org.mockito.Mockito.never()).setPieceState(0, PieceState.MISSING);
+        }
+
+        @Test
+        @DisplayName("Absent pieces are missing")
         void testSomePiecesThrowIO() throws IOException {
             for (int i = 0; i < PIECE_COUNT; i++) {
                 if (i < 5) {
@@ -489,7 +497,7 @@ class PieceVerifierTest {
                     when(diskManager.pieceDigest(i, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(data));
                 } else {
                     when(diskManager.pieceDigest(i, PIECE_SIZE))
-                            .thenThrow(new IOException("Not found"));
+                            .thenThrow(new java.nio.file.NoSuchFileException("payload"));
                 }
             }
 
@@ -772,16 +780,17 @@ class PieceVerifierTest {
         @DisplayName("Concurrent verification of different pieces")
         @Timeout(value = 5, unit = TimeUnit.SECONDS)
         void testConcurrentDifferentPieces() throws Exception {
-            int threads = 10;
+            int threads = Math.min(10, PIECE_COUNT);
             ExecutorService executor = Executors.newFixedThreadPool(threads);
             CountDownLatch latch = new CountDownLatch(threads);
             AtomicInteger successCount = new AtomicInteger(0);
 
-            for (int i = 0; i < threads && i < PIECE_COUNT; i++) {
+            // every answer before the first thread: a mock must not be used while it is being set up
+            for (int i = 0; i < threads; i++) {
+                when(diskManager.pieceDigest(i, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(createTestData(i)));
+            }
+            for (int i = 0; i < threads; i++) {
                 final int pieceIndex = i;
-                byte[] data = createTestData(pieceIndex);
-                when(diskManager.pieceDigest(pieceIndex, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(data));
-
                 executor.submit(() -> {
                     try {
                         if (verifier.verifyPiece(pieceIndex)) {
@@ -796,10 +805,7 @@ class PieceVerifierTest {
             }
 
             assertTrue(latch.await(3, TimeUnit.SECONDS));
-            // In concurrent execution, all threads should eventually succeed
-            assertTrue(successCount.get() >= Math.min(threads, PIECE_COUNT) - 3,
-                    "Expected at least " + (Math.min(threads, PIECE_COUNT) - 3) + " successes, got "
-                            + successCount.get());
+            assertEquals(threads, successCount.get());
             executor.shutdown();
         }
 
@@ -904,7 +910,7 @@ class PieceVerifierTest {
             // Second half missing (IO errors)
             for (int i = PIECE_COUNT / 2; i < PIECE_COUNT; i++) {
                 when(diskManager.pieceDigest(i, PIECE_SIZE))
-                        .thenThrow(new IOException("Not downloaded"));
+                        .thenThrow(new java.io.EOFException("Not downloaded"));
             }
 
             int valid = verifier.recheckAllPieces();

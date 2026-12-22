@@ -82,6 +82,43 @@ public final class StreamProgress {
   }
 
   /**
+   * What keeps the first missing piece from coming.
+   *
+   * @param offset where playback is, in bytes
+   * @param window how many pieces from there count as needed
+   * @return {@code "peers"}, {@code "pieces"}, or null when nothing is missing or it can be asked for
+   */
+  public String waitingFor(long offset, int window) {
+    if (offset < 0 || offset >= selector.fileLength()) {
+      return null;
+    }
+    int first = selector.pieceAt(offset);
+    for (int piece = first; piece <= selector.lastPiece() && piece < first + window; piece++) {
+      if (!source.hasPiece(piece)) {
+        return source.waitingForPeers() ? "peers" : source.offered(piece) ? null : "pieces";
+      }
+    }
+    return null;
+  }
+
+  /** Estimated seconds for the unverified pieces in the current buffer, zero when unavailable. */
+  public long bufferSeconds(long offset, int window, long rate) {
+    if (rate <= 0 || offset < 0 || offset >= selector.fileLength() || window <= 0) {
+      return 0;
+    }
+    long pieceLength = source.torrentFile().pieceLength();
+    long missing = 0;
+    int first = selector.pieceAt(offset);
+    int end = (int) Math.min((long) selector.lastPiece() + 1, (long) first + window);
+    for (int piece = first; piece < end; piece++) {
+      if (!source.hasPiece(piece)) {
+        missing += Math.min(pieceLength, source.torrentFile().totalLength() - piece * pieceLength);
+      }
+    }
+    return missing == 0 ? 0 : 1 + (missing - 1) / rate;
+  }
+
+  /**
    * The share of the file that is on disk.
    *
    * @return 0.0 to 1.0

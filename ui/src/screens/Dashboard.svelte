@@ -12,11 +12,11 @@
 
   const filters = [['all', 'All'], ['down', 'Downloading'], ['done', 'Complete'], ['stopped', 'Paused']] as const;
   let filter = $state<(typeof filters)[number][0]>('all');
+  const q = $derived(app.query.trim().toLowerCase());
   const list = $derived(
-    app.torrents.filter((t) => {
-      const q = app.query.trim().toLowerCase();
+    !q && filter === 'all' ? app.torrents : app.torrents.filter((t) => {
       if (q && !t.name.toLowerCase().includes(q)) return false;
-      return filter === 'all' || (filter === 'down' && (t.state === 'DOWNLOADING' || t.state === 'QUEUED')) || (filter === 'done' && t.state === 'COMPLETED') || (filter === 'stopped' && t.state === 'STOPPED');
+      return filter === 'all' || (filter === 'down' && (t.state === 'DOWNLOADING' || t.state === 'QUEUED')) || (filter === 'done' && t.state === 'COMPLETED') || (filter === 'stopped' && (t.state === 'STOPPED' || t.state === 'ERROR'));
     })
   );
   const s = $derived(app.stats);
@@ -28,7 +28,7 @@
   <Empty kind="torrents" />
 {:else}
   <Hero title="Dashboard" kicker={s ? `${s.activeTorrents} downloading · ${s.seedingTorrents} complete · ${s.totalTorrents} torrents` : 'Waiting for the engine'} sub={s ? `${rate(s.downloadRate)} down, ${rate(s.uploadRate)} up, ${s.totalPeers} peers.` : ''} sfx="GO!">
-    {#snippet actions()}<a class="btn" href="#/add"><Icon name="link" size={16} /> Add magnet</a><a class="btn primary" href="#/add"><Icon name="plus" size={16} /> Add torrent</a>{/snippet}
+    {#snippet actions()}<a class="btn" href="#/add"><Icon name="link" size={16} /> Add magnet</a><a class="btn primary" href="#/add"><Icon name="plus" size={16} /> Add torrent{#if app.inbox.files.length} ({app.inbox.files.length} queued){/if}</a>{/snippet}
   </Hero>
 
   <div class="grid cols-4">
@@ -47,13 +47,16 @@
         <tbody>
           {#each list as t, i (t.hash)}
             <tr class:sel={i === 0} class="link" onclick={() => (location.hash = `#/torrent/${t.hash}/overview`)}>
-              <td><a class="tname" href={`#/torrent/${t.hash}/overview`} title={t.name}>{t.name}</a><div class="muted sub">{bytes(t.size)} · ratio {t.downloaded ? (t.uploaded / t.downloaded).toFixed(2) : '0.00'}</div></td>
+              <td><a class="tname" href={`#/torrent/${t.hash}/overview`} title={t.name}>{t.name}</a><div class="muted sub">{#if t.error || t.metadataStatus}{t.error ?? t.metadataStatus}{:else if !t.size && t.state === 'STOPPED'}Resume to get the file list{:else}{bytes(t.size)} · ratio {t.downloaded ? (t.uploaded / t.downloaded).toFixed(2) : '0.00'}{/if}</div></td>
               <td>
                 <Bar value={t.progress} active={t.state === 'DOWNLOADING'} tone={t.state === 'COMPLETED' ? 'done' : t.state === 'STOPPED' ? 'paused' : ''} />
                 <div class="muted sub">{percent(t.progress)} · {eta(t.size - t.downloaded, t.downloadRate)}</div>
               </td>
               <td class="num">{rate(t.downloadRate)}</td><td class="num">{rate(t.uploadRate)}</td><td class="num peers-col">{t.peers}</td>
-              <td><Status state={t.state} /></td>
+              <td><Status state={t.state} metadataStatus={t.metadataStatus} />
+                {#if t.state === 'ERROR' || (!t.size && t.state === 'STOPPED')}
+                  <button class="btn small" onclick={(e) => { e.stopPropagation(); void app.resume(t.hash, !t.size); }}>Resume</button>
+                {/if}</td>
             </tr>
           {:else}
             <tr><td colspan="6" class="muted">{!app.loaded ? 'Waiting for the engine…' : app.query ? `Nothing called “${app.query}”.` : 'Nothing in this view.'}</td></tr>

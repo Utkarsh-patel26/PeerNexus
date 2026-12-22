@@ -53,6 +53,7 @@ public class Config {
   // Path settings
   private String downloadDirectory = DEFAULT_DOWNLOAD_DIR;
   private String stateDirectory = DEFAULT_STATE_DIR;
+  private String nextStateDirectory;
 
   // Feature toggles
   private boolean dhtEnabled = DEFAULT_DHT_ENABLED;
@@ -269,7 +270,7 @@ public class Config {
     map.put("maxUploadKBps", maxUploadBytesPerSec / 1024);
     map.put("maxDownloadKBps", maxDownloadBytesPerSec / 1024);
     map.put("downloadDirectory", downloadDirectory);
-    map.put("stateDirectory", stateDirectory);
+    map.put("stateDirectory", getConfiguredStateDirectory());
     map.put("seedAfterComplete", seedAfterComplete);
     map.put("dhtEnabled", dhtEnabled);
     map.put("pexEnabled", pexEnabled);
@@ -325,7 +326,7 @@ public class Config {
    *
    * @return list of bootstrap nodes
    */
-  private static List<String> getDefaultBootstrapNodes() {
+  public static List<String> getDefaultBootstrapNodes() {
     List<String> nodes = new ArrayList<>();
     nodes.add("router.bittorrent.com:6881");
     nodes.add("dht.transmissionbt.com:6881");
@@ -419,6 +420,17 @@ public class Config {
 
   public void setStateDirectory(String stateDirectory) {
     this.stateDirectory = stateDirectory;
+    nextStateDirectory = null;
+  }
+
+  /** Profile saved in the settings file. Running services keep using getStateDirectory(). */
+  public String getConfiguredStateDirectory() {
+    return nextStateDirectory == null ? stateDirectory : nextStateDirectory;
+  }
+
+  /** Leave the current identity, queue, shares and checkpoints together until restart. */
+  public void setStateDirectoryForNextStart(String directory) {
+    nextStateDirectory = stateDirectory.equals(directory) ? null : directory;
   }
 
   /**
@@ -824,6 +836,7 @@ public class Config {
     copy.maxDownloadBytesPerSec = this.maxDownloadBytesPerSec;
     copy.downloadDirectory = this.downloadDirectory;
     copy.stateDirectory = this.stateDirectory;
+    copy.nextStateDirectory = this.nextStateDirectory;
     copy.dhtEnabled = this.dhtEnabled;
     copy.seedAfterComplete = this.seedAfterComplete;
     copy.pexEnabled = this.pexEnabled;
@@ -878,6 +891,7 @@ public class Config {
     this.maxDownloadBytesPerSec = other.maxDownloadBytesPerSec;
     this.downloadDirectory = other.downloadDirectory;
     this.stateDirectory = other.stateDirectory;
+    this.nextStateDirectory = other.nextStateDirectory;
     this.dhtEnabled = other.dhtEnabled;
     this.seedAfterComplete = other.seedAfterComplete;
     this.pexEnabled = other.pexEnabled;

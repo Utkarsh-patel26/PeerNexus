@@ -10,6 +10,50 @@ class PieceManagerSelectionTest {
 
     private static final int PIECE = 65536;
 
+    @Test
+    void peerEligibilityTracksSkipsResetsAndRestoredPriorities() {
+        PieceManager pieces = manager(4);
+        int[] levels = {0, 3, 0, 1};
+        pieces.setPieceLevels(levels);
+        levels[0] = 2;
+        assertThat(pieces.needsAnyOf(of(0, 2))).isFalse();
+        assertThat(pieces.needsAnyOf(of(3))).isTrue();
+        assertThat(pieces.selectPiece(of(1, 3), PieceSelectionStrategy.SEQUENTIAL, of(1))).isEqualTo(-1);
+        pieces.setPieceState(1, PieceState.COMPLETE);
+        pieces.setPieceState(3, PieceState.COMPLETE);
+        assertThat(pieces.isComplete()).isTrue();
+        assertThat(pieces.needsAnyOf(of(0, 1, 2, 3))).isFalse();
+        pieces.resetPiece(2);
+        assertThat(pieces.isComplete()).isTrue();
+        pieces.resetPiece(1);
+        assertThat(pieces.isComplete()).isFalse();
+        assertThat(pieces.needsAnyOf(of(1))).isTrue();
+        pieces.setPieceLevels(new int[4]);
+        assertThat(pieces.isComplete()).isTrue();
+        pieces.setPieceLevels(null);
+        assertThat(pieces.needsAnyOf(of(2))).isTrue();
+        assertThat(pieces.needsAnyOf(of(3))).isFalse();
+        assertThat(pieces.getCompleteBitfield()).isEqualTo(of(3));
+    }
+
+    @Test
+    void concurrentSelectorsKeepIndependentMasks() {
+        PieceManager pieces = manager(4096);
+        java.util.stream.IntStream.range(0, 32).parallel().forEach(i -> {
+            int index = i * 127;
+            BitSet peer = of(index, index + 1);
+            BitSet excluded = of(index);
+            for (int round = 0; round < 500; round++) {
+                int selected = pieces.selectPiece(peer, PieceSelectionStrategy.SEQUENTIAL, excluded);
+                if (selected != index + 1) {
+                    throw new AssertionError("Unexpected selection " + selected);
+                }
+            }
+            assertThat(peer).isEqualTo(of(index, index + 1));
+            assertThat(excluded).isEqualTo(of(index));
+        });
+    }
+
     private static PieceManager manager(int pieces) {
         return new PieceManager(pieces, PIECE, (long) pieces * PIECE);
     }
@@ -20,6 +64,73 @@ class PieceManagerSelectionTest {
             set.set(piece);
         }
         return set;
+    }
+
+    @Test
+    void hintedBlockWalkWrapsAndStillHonorsPendingWritesAndShortTail() {
+        int block = PieceManager.BLOCK_SIZE;
+        PieceManager pieces = new PieceManager(1, 4 * block, 3 * block + 7L);
+        pieces.markBlockReceived(0, block);
+        BlockInfo tail = pieces.nextMissingBlock(0, 2, (p, offset) -> offset == 2 * block);
+        assertThat(tail.offset()).isEqualTo(3 * block);
+        assertThat(tail.length()).isEqualTo(7);
+        pieces.markBlockReceived(0, tail.offset());
+        assertThat(pieces.nextMissingBlock(0, 2, (p, offset) -> offset == 2 * block).offset()).isZero();
+        assertThat(pieces.nextMissingBlock(0, 4, (p, offset) -> true)).isNull();
+    }
+
+    @Test
+    void completeSeedReplacementPreservesPartialCountsAndSnapshots() {
+        PieceManager pieces = manager(4);
+        BitSet all = of(0, 1, 2, 3);
+        pieces.updatePeerBitfield("a", all);
+        pieces.updatePeerBitfield("b", all);
+        all.clear();
+        pieces.peerHasPiece("a", 0);
+        pieces.updatePeerBitfield("b", of(0, 1, 3));
+        assertThat(pieces.selectPiece(of(0, 1, 2, 3), PieceSelectionStrategy.RAREST_FIRST)).isEqualTo(2);
+        pieces.updatePeerBitfield("a", of(1, 2, 3));
+        pieces.updatePeerBitfield("b", of(0, 1, 2, 3));
+        assertThat(pieces.selectPiece(of(0, 1, 2, 3), PieceSelectionStrategy.RAREST_FIRST)).isZero();
+        pieces.peerHasPiece("a", 0);
+        pieces.removePeer("b");
+        pieces.removePeer("b");
+        pieces.updatePeerBitfield("c", of(0, 1));
+        assertThat(pieces.selectPiece(of(0, 1, 2, 3), PieceSelectionStrategy.RAREST_FIRST)).isEqualTo(2);
+    }
+
+    @Test
+    void incrementalHaveAndDisconnectUpdateRarityExactlyOnce() {
+        PieceManager pieces = manager(3);
+        pieces.updatePeerBitfield("seed", of(0, 1, 2));
+        pieces.updatePeerBitfield("other", of(1));
+        pieces.peerHasPiece("other", 0);
+        pieces.peerHasPiece("other", 0);
+        pieces.peerHasPiece("other", 3);
+        assertThat(pieces.selectPiece(of(0, 1, 2), PieceSelectionStrategy.RAREST_FIRST)).isEqualTo(2);
+        pieces.removePeer("other");
+        pieces.peerHasPiece("other", 0);
+        assertThat(pieces.selectPiece(of(0, 1, 2), PieceSelectionStrategy.RAREST_FIRST)).isZero();
+    }
+
+    @Test
+    void partialMapsSurviveTransitionsAndOnlyTheLastNewBlockTriggersVerification() {
+        PieceManager pieces = new PieceManager(2, 32768, 32769);
+        assertThat(pieces.getMissingBlocks(0)).hasSize(2);
+        assertThat(pieces.markBlockReceived(0, 16384)).isFalse();
+        assertThat(pieces.markBlockReceived(0, 0)).isTrue();
+        assertThat(pieces.markBlockReceived(0, 0)).isFalse();
+        pieces.setPieceState(0, PieceState.COMPLETE);
+        assertThat(pieces.getMissingBlocks(0)).isEmpty();
+        assertThat(pieces.nextMissingBlock(0, (p, o) -> false)).isNull();
+        assertThat(pieces.hasBlock(0, 16384)).isTrue();
+        assertThat(pieces.markBlockReceived(1, 0)).isTrue();
+        pieces.setPieceState(1, PieceState.COMPLETE);
+        assertThat(pieces.getCompleteBitfield()).isEqualTo(of(0, 1));
+        pieces.resetPiece(0);
+        assertThat(pieces.hasBlock(0, 0)).isFalse();
+        assertThat(pieces.getCompleteBitfield()).isEqualTo(of(1));
+        assertThat(pieces.getMissingBlocks(0)).hasSize(2);
     }
 
     @Test

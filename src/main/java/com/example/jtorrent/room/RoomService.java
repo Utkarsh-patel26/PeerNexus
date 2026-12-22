@@ -47,10 +47,12 @@ public final class RoomService implements AutoCloseable {
 
   private static final class Tracked {
     final Room room;
+    final PartyConnection connection;
     final Deque<Map<String, Object>> history = new ArrayDeque<>();
     final CallSignal.Reassembler signals = new CallSignal.Reassembler();
 
-    Tracked(Room room) {
+    Tracked(Room room, PartyConnection connection) {
+      this.connection = connection;
       this.room = room;
     }
   }
@@ -107,6 +109,80 @@ public final class RoomService implements AutoCloseable {
    */
   public String defaultName() {
     return "Guest-" + com.example.jtorrent.util.Base32.encode(identity.nodeId()).substring(0, 4);
+  }
+
+  /** Use an existing web relay when configured. Otherwise host on the private LAN on demand. */
+  public synchronized Room createParty(String name, String displayName, String relay) {
+    List<URI> configured = relays.get();
+    URI remote = null;
+    if (relay != null) {
+      try {
+        var endpoint = com.example.jtorrent.relay.RelayEndpoint.parse(relay);
+        URI input = URI.create(relay);
+        if (!endpoint.scheme().equals("wss") || !endpoint.path().equals("/relay")
+            || input.getUserInfo() != null || input.getQuery() != null || input.getFragment() != null) {
+          throw new IllegalArgumentException();
+        }
+        remote = endpoint.linkAddress().orElseThrow();
+      } catch (IllegalArgumentException e) {
+        throw new RoomException("Enter a PeerNexus relay such as wss://your-relay.example/relay");
+      }
+    }
+    if (!configured.isEmpty() && (remote == null || configured.contains(remote))) {
+      return create(name, displayName);
+    }
+    if (!rooms.isEmpty()) {
+      throw new RoomException("Leave the current party before hosting another one.");
+    }
+    PartyConnection connection = new PartyConnection(identity);
+    try {
+      URI address = remote;
+      if (address == null) {
+        address = connection.host(PartyConnection.localAddress());
+      } else {
+        connection.connect(List.of(address));
+      }
+      Room room = Room.create(identity, displayName == null ? defaultName() : displayName, name,
+          List.of(address), connection.transport, options);
+      track(room, connection);
+      return room;
+    } catch (java.io.IOException | IllegalArgumentException e) {
+      connection.close();
+      throw new RoomException(e.getMessage(), e);
+    } catch (RuntimeException e) {
+      connection.close();
+      throw e;
+    }
+  }
+
+  /** A previous invitation's connection must never route a new invitation to the wrong host. */
+  public synchronized Room joinParty(String link, String displayName) {
+    RoomLink parsed;
+    try {
+      parsed = RoomLink.parse(link);
+    } catch (RoomLinkException e) {
+      throw new RoomException(e.getMessage(), e);
+    }
+    if (!rooms.isEmpty()) {
+      throw new RoomException("Leave the current party before joining another one.");
+    }
+    if (!java.util.Collections.disjoint(relays.get(), parsed.relays())) {
+      return join(link, displayName);
+    }
+    PartyConnection connection = new PartyConnection(identity);
+    try {
+      connection.connect(parsed.relays());
+      Room room = Room.join(parsed, identity, displayName == null ? defaultName() : displayName,
+          connection.transport, options);
+      track(room, connection);
+      return room;
+    } catch (java.io.IOException | IllegalArgumentException e) {
+      connection.close();
+      throw new RoomException(e.getMessage(), e);
+    } catch (RuntimeException e) {
+      connection.close();
+      throw e;
+    }
   }
 
   /**
@@ -190,7 +266,13 @@ public final class RoomService implements AutoCloseable {
     if (tracked == null) {
       return false;
     }
-    tracked.room.leave();
+    try {
+      tracked.room.leave();
+    } finally {
+      if (tracked.connection != null) {
+        tracked.connection.close();
+      }
+    }
     return true;
   }
 
@@ -205,6 +287,8 @@ public final class RoomService implements AutoCloseable {
     out.put("id", room.id());
     out.put("name", room.name());
     out.put("host", room.isHost());
+    Tracked tracked = rooms.get(room.id());
+    out.put("localParty", tracked != null && tracked.connection != null && tracked.connection.local());
     out.put("epoch", room.epoch());
     out.put("locked", room.isLocked());
     out.put("closed", room.isClosed());
@@ -223,7 +307,6 @@ public final class RoomService implements AutoCloseable {
       members.add(entry);
     }
     out.put("members", members);
-    Tracked tracked = rooms.get(room.id());
     List<Object> messages = new ArrayList<>();
     if (tracked != null) {
       synchronized (tracked.history) {
@@ -389,7 +472,11 @@ public final class RoomService implements AutoCloseable {
   }
 
   private void track(Room room) {
-    Tracked tracked = new Tracked(room);
+    track(room, null);
+  }
+
+  private void track(Room room, PartyConnection connection) {
+    Tracked tracked = new Tracked(room, connection);
     rooms.put(room.id(), tracked);
     room.addListener(event -> onEvent(tracked, event));
   }
@@ -435,7 +522,9 @@ public final class RoomService implements AutoCloseable {
       case RoomEvent.Closed closed -> {
         message.put("event", "closed");
         message.put("reason", closed.reason());
-        rooms.remove(room.id(), tracked);
+        if (rooms.remove(room.id(), tracked) && tracked.connection != null) {
+          tracked.connection.close();
+        }
       }
       case RoomEvent.Message other -> {
         if (other.type() == CallSignal.TYPE) {

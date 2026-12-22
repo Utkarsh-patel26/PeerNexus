@@ -16,6 +16,10 @@ import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.UserPrincipal;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
@@ -43,12 +47,43 @@ class IdentityStoreTest {
     @Test
     void theIdentitySurvivesARestart() throws Exception {
         NodeIdentity first = new IdentityStore(dir).loadOrCreate();
-        NodeIdentity second = new IdentityStore(dir).loadOrCreate();
+        Path restored = Files.createDirectory(dir.resolve("restored"));
+        Files.copy(dir.resolve("identity.json"), restored.resolve("identity.json"));
+        NodeIdentity second = new IdentityStore(restored).loadOrCreate();
 
         assertThat(second).isNotNull();
         assertThat(second.nodeId()).isEqualTo(first.nodeId());
         assertThat(second.agreementPublicKey()).isEqualTo(first.agreementPublicKey());
         assertThat(NodeIdentity.verify(first.nodeId(), new byte[] {1}, second.sign(new byte[] {1}))).isTrue();
+        assertThat(restored.resolve("identity.json.lock")).doesNotExist();
+    }
+
+    @Test
+    void concurrentFirstRunsLoadTheSameIdentity() throws Exception {
+        int callers = 8;
+        var start = new CyclicBarrier(callers);
+        try (var workers = Executors.newFixedThreadPool(callers)) {
+            List<Future<NodeIdentity>> results = new java.util.ArrayList<>();
+            for (int i = 0; i < callers; i++) {
+                results.add(workers.submit(() -> {
+                    start.await(10, TimeUnit.SECONDS);
+                    return new IdentityStore(dir).loadOrCreate();
+                }));
+            }
+            List<NodeIdentity> identities = new java.util.ArrayList<>();
+            for (Future<NodeIdentity> result : results) {
+                identities.add(result.get(10, TimeUnit.SECONDS));
+            }
+            NodeIdentity saved = new IdentityStore(dir).loadOrCreate();
+            for (NodeIdentity identity : identities) {
+                assertThat(identity.nodeId()).isEqualTo(saved.nodeId());
+                assertThat(identity.agreementPublicKey()).isEqualTo(saved.agreementPublicKey());
+            }
+        }
+        try (var files = Files.list(dir)) {
+            assertThat(files.map(path -> path.getFileName().toString()).toList())
+                    .containsExactlyInAnyOrder("identity.json", "identity.json.lock");
+        }
     }
 
     @Test

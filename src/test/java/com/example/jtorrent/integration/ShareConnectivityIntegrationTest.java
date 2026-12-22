@@ -186,7 +186,7 @@ class ShareConnectivityIntegrationTest {
             EventBus.getInstance().subscribe(PeerPathEvent.class, listener);
             NodeIdentity me = new IdentityStore(Path.of(recipientConfig.getStateDirectory())).loadOrCreate();
             List<com.example.jtorrent.relay.RelayEndpoint> relays = ShareReceiver.relaysOf(link);
-            SenderLocator locator = new SenderLocator(null, me, Duration.ofSeconds(15));
+            SenderLocator locator = new SenderLocator(null, Duration.ofSeconds(15));
             recipient.sessions().setSenderPathsFactory(l -> new SenderPaths(l.nodeId(),
                     tag -> locator.open(l.nodeId(), relays, tag), () -> {
                         punchAttempts.incrementAndGet();

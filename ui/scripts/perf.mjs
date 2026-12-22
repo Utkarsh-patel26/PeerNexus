@@ -4,9 +4,9 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { launch, newPage, root, serve, themes } from './lib.mjs';
+import { launch, newPage, serve, themes, uiDist } from './lib.mjs';
 
-const dist = join(root, 'dist', 'assets');
+const dist = join(uiDist, 'assets');
 const gz = (f) => gzipSync(readFileSync(join(dist, f))).length;
 const files = readdirSync(dist);
 const js = files.filter((f) => f.endsWith('.js'));
@@ -26,6 +26,7 @@ const sample = async () => new Map((await cdp.send('SystemInfo.getProcessInfo'))
 const used = (a, b) => [...b].reduce((sum, [id, t]) => sum + (a.has(id) ? t - a.get(id) : 0), 0);
 
 const rows = [];
+const initialAssets = new Set();
 for (const theme of themes) {
   const row = { theme };
   for (const mode of ['active', 'settled', 'off']) {
@@ -45,6 +46,8 @@ for (const theme of themes) {
     row[`cpu_${mode}`] = windows.sort((x, y) => x - y)[1];
     row[`anim_${mode}`] = await running(page);
     if (mode === 'active') {
+      const assets = await page.evaluate(() => performance.getEntriesByType('resource').map(e => new URL(e.name).pathname.split('/').pop()));
+      for (const file of assets) initialAssets.add(file);
       row.fonts = await page.evaluate(() => performance.getEntriesByType('resource').filter((e) => /\.woff2?$/.test(e.name)).reduce((n, e) => n + e.encodedBodySize, 0));
       await page.evaluate(() => { Object.defineProperty(document, 'hidden', { get: () => true, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); });
       await wait(page, 500);
@@ -60,19 +63,20 @@ server.close();
 
 const jsGz = js.reduce((s, f) => s + gz(f), 0);
 const cssGz = css.reduce((s, f) => s + gz(f), 0);
+const initialGz = [...js, ...css].filter(f => initialAssets.has(f)).reduce((s, f) => s + gz(f), 0);
 const fontDisk = files.filter((f) => /\.woff2?$/.test(f)).reduce((s, f) => s + statSync(join(dist, f)).size, 0);
 const md = [
   '# Bundle and idle cost', '',
-  `Measured by \`npm run perf\` on the built page (headless ${process.platform}, software rendering, so the CPU figures are an upper bound for a machine with a GPU).`, '',
+  `Measured by \`npm run perf\` on the built page (${process.platform}, ${process.env.PERF_HEADED === "1" ? "headed" : "headless"}).`, '',
   '## Bundle', '',
   '| Part | Size |', '|---|---|',
   `| JavaScript (gzip) | ${kb(jsGz)} KB |`, `| CSS (gzip) | ${kb(cssGz)} KB |`,
-  `| Everything the first paint needs (JS + CSS, gzip) | ${kb(jsGz + cssGz)} KB |`,
-  `| All bundled fonts on disk (12 families, woff + woff2) | ${kb(fontDisk)} KB |`, '',
-  'Budget: JavaScript + CSS under 100 KB gzip. Fonts are loaded only for the theme in use (column "Fonts fetched").', '',
+  `| Dashboard JS + CSS fetched (gzip) | ${kb(initialGz)} KB |`,
+  `| All bundled fonts on disk (12 families) | ${kb(fontDisk)} KB |`, '',
+  'The dashboard budget is 100 KB gzip for JavaScript and CSS combined. Fonts are loaded only for the theme in use (column "Fonts fetched").', '',
   'Run-to-run noise on this machine is several percentage points; read the figures as orders of magnitude, not exact values.', '',
   '## Idle CPU on the dashboard, one core = 100 %', '',
-  '| Theme | Effects 70, in use | ambient animations running | Settled (no input for 60 s) | Effects 0 | Fonts fetched | Animations running while hidden |', '|---|---|---|---|---|---|---|',
+  '| Theme | Effects 70, in use | ambient animations running | Settled | Effects 0 | Fonts fetched | Animations running while hidden |', '|---|---|---|---|---|---|---|',
   ...rows.map((r) => `| ${r.theme} | ${r.cpu_active.toFixed(1)} % | ${r.anim_active} | ${r.cpu_settled.toFixed(1)} % | ${r.cpu_off.toFixed(1)} % | ${kb(r.fonts)} KB | ${r.hiddenAnimations} |`), ''
 ];
 console.log(md.join('\n'));

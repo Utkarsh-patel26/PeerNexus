@@ -46,6 +46,7 @@ tmp/
 
 # Torrent test files
 *.torrent
+!src/test/resources/**/*.torrent
 debian.torrent
 ubuntu.torrent
 archlinux.torrent
@@ -97,6 +98,8 @@ src-tauri/gen/
 # scratch scripts for measuring and debugging the UI
 ui/scripts/_*.mjs
 src-tauri/binaries/
+src-tauri/tools/mpv/
+src-tauri/tools/ffmpeg/
 src-tauri/dev-sidecar/target/
 docs/bench/runs/**/*.jfr
 __pycache__/

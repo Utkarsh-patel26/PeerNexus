@@ -74,6 +74,7 @@ function buildRoom(myName: string) {
   let micOff = false, camOff = false;
   const leave = el('button', { type: 'button', 'data-testid': 'guest-leave' }, 'Leave');
   const form = el('form', { class: 'chat-form' }, input, send);
+  const sendError = el('p', { class: 'error', role: 'alert' });
   let room: GuestRoom | null = null;
 
   const line = (who: string, text: string, own = false) => {
@@ -98,7 +99,15 @@ function buildRoom(myName: string) {
     event.preventDefault();
     const text = input.value.trim();
     if (!text || !room) return;
-    room.sendChat(text);
+    try {
+      room.sendChat(text);
+    } catch (error) {
+      sendError.textContent = (error as Error).message;
+      send.textContent = 'Retry';
+      return;
+    }
+    sendError.textContent = '';
+    send.textContent = 'Send';
     line(myName, text, true);
     input.value = '';
   });
@@ -160,7 +169,14 @@ function buildRoom(myName: string) {
     react(from: Member | null, emoji: string) { fly(emoji); notice.textContent = ''; void from; },
     message(from: Member | null, type: number, body: Uint8Array) { call?.onRoomMessage(from, type, body); },
     notice(text: string) { notice.textContent = text; },
-    closed(reason: string) { show(reason === 'left' ? 'You left the room. You can close this page.' : `The room is closed for you: ${reason}`, reason === 'left' ? 'info' : 'error'); }
+    closed(reason: string) {
+      show(reason === 'left' ? 'You left the room. You can close this page.' : `The room is closed for you: ${reason}`, reason === 'left' ? 'info' : 'error');
+      if (input.value && reason !== 'left') {
+        input.readOnly = true;
+        input.setAttribute('aria-label', 'Unsent message');
+        root.querySelector('main')?.append(el('p', {}, 'Copy your unsent message before rejoining.'), input);
+      }
+    }
   };
 
   return {
@@ -184,7 +200,7 @@ function buildRoom(myName: string) {
         el('section', { class: 'call' }, callStatus, el('div', { class: 'row' }, joinCall, mic, cam, leaveCall), tiles),
         el('div', { class: 'cols' },
           el('aside', {}, el('h2', {}, 'In the room'), members),
-          el('section', { class: 'chat' }, el('h2', {}, 'Chat'), log, form, reactions)),
+          el('section', { class: 'chat' }, el('h2', {}, 'Chat'), log, form, sendError, reactions)),
         floating));
     }
   };
