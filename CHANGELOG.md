@@ -14,6 +14,7 @@ versions follow [Semantic Versioning](https://semver.org/). The version number l
 ### Fixed
 - Downloads survive interrupted saves, a full disk and denied access, and resume only verified data.
 - Hybrid (v1 and v2) magnet links are accepted, padding files are not saved, and v2-only torrents say why they are refused.
+- Jumping around in a film: the last place chosen wins, also when the engine answers late, and the download drops the old place at once.
 - The desktop app starts its engine again after a crash; the tray menu has Restart engine.
 - Private magnet links stay private after a restart.
 - Two copies of the app can no longer write the same settings or the same files.

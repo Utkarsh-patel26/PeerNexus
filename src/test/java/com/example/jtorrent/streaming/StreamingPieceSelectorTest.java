@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.example.jtorrent.support.TorrentFixture;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.BitSet;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -69,5 +70,29 @@ class StreamingPieceSelectorTest {
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new StreamingPieceSelector(fixture.torrent, -1, 1))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    private static BitSet window(int first) {
+        BitSet set = new BitSet();
+        set.set(first, first + 50); // five minutes of a two hour film in 1200 pieces
+        return set;
+    }
+
+    @Test
+    void jumpsThroughAFilmDropTheOldPlaceButReadingOnAndJumpsToSavedPartsDoNot() {
+        BitSet have = new BitSet();
+        int minute = 10;
+        int[] minutes = {0, 10, 60, 65, 63, 90, 120, 10};
+        for (int i = 1; i < minutes.length; i++) {
+            assertThat(StreamingPieceSelector.jumped(window(minutes[i - 1] * minute), window(minutes[i] * minute), have::get))
+                    .as("%d to %d", minutes[i - 1], minutes[i]).isTrue();
+        }
+        assertThat(StreamingPieceSelector.jumped(window(600), window(603), have::get)).as("a skip inside the window").isTrue();
+
+        have.set(600, 640);
+        assertThat(StreamingPieceSelector.jumped(window(600), window(603), have::get)).as("reading on").isFalse();
+        assertThat(StreamingPieceSelector.jumped(window(600), window(639), have::get)).as("at the edge of the buffer").isFalse();
+        assertThat(StreamingPieceSelector.jumped(window(900), window(600), have::get)).as("back to a saved part").isFalse();
+        assertThat(StreamingPieceSelector.jumped(window(900), window(638), have::get)).as("nearly at its end").isTrue();
     }
 }

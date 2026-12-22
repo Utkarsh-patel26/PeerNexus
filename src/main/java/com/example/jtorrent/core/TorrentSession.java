@@ -1300,8 +1300,8 @@ public class TorrentSession implements PeerControl, TransferView {
         BitSet previous = manager.getPriorityPieces();
         manager.setPlaybackWindow(pieces);
         RequestScheduler scheduler = requestScheduler;
-        int first = pieces.nextSetBit(0);
-        if (scheduler != null && !previous.get(first) && !hasPiece(first)) {
+        if (scheduler != null
+            && com.example.jtorrent.streaming.StreamingPieceSelector.jumped(previous, pieces, this::hasPiece)) {
           for (var request : scheduler.releaseOutside(pieces)) {
             cancelDuplicateRequests(List.of(request.getPeer()), request.getPieceIndex(),
                 request.getOffset(), request.getLength());

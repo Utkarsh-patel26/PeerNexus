@@ -42,6 +42,7 @@ public final class PlaybackSession implements AutoCloseable {
   private final StreamingSession stream;
   private Runnable unsubscribe = () -> { };
   private final PlayerBackend backend;
+  private final Object seekLock = new Object();
   private final String url;
   private final String fileName;
   private final List<SubtitleSource> subtitles;
@@ -140,8 +141,10 @@ public final class PlaybackSession implements AutoCloseable {
    * @throws PlayerException if the player does not answer
    */
   public void seek(long positionMillis) throws PlayerException {
-    prioritizeAt(positionMillis);
-    backend.seek(positionMillis);
+    synchronized (seekLock) { // two seeks at once must not leave the download at one place and the player at the other
+      prioritizeAt(positionMillis);
+      backend.seek(positionMillis);
+    }
   }
 
   /**
@@ -151,8 +154,10 @@ public final class PlaybackSession implements AutoCloseable {
    * @throws PlayerException if the player does not answer or the data does not arrive
    */
   public void seekAndPlay(long positionMillis) throws PlayerException {
-    prioritizeAt(positionMillis);
-    backend.seekAndPlay(positionMillis);
+    synchronized (seekLock) {
+      prioritizeAt(positionMillis);
+    }
+    backend.seekAndPlay(positionMillis); // may wait for the data; a newer seek must not wait for it
   }
 
   private void prioritizeAt(long positionMillis) {

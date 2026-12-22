@@ -67,6 +67,64 @@ class MpvBackendTest {
         assertThat(backend.positionMillis()).isEqualTo(5_000);
     }
 
+    private CompletableFuture<Void> seekAndPlay(long millis) {
+        long before = mpv.count("seek");
+        CompletableFuture<Void> seeking = CompletableFuture.runAsync(() -> {
+            try {
+                backend.seekAndPlay(millis);
+            } catch (PlayerException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        await().atMost(Duration.ofSeconds(5)).until(() -> mpv.count("seek") == before + 1);
+        return seeking;
+    }
+
+    private long unpauses() {
+        return mpv.commands().stream().filter(c -> c.equals(java.util.List.of("set_property", "pause", false))).count();
+    }
+
+    @Test
+    void aNewerSeekEndsTheWaitOfTheOlderOneAndOnlyTheNewestStartsPlaying() throws Exception {
+        backend.load("http://x/1", 0);
+        mpv.holdRestart();
+        CompletableFuture<Void> first = seekAndPlay(10_000);
+        CompletableFuture<Void> second = seekAndPlay(60_000);
+
+        first.get(5, TimeUnit.SECONDS);
+        assertThat(unpauses()).isZero();
+        assertThat(second).isNotDone();
+        assertThat(backend.positionMillis()).as("the place that was asked for last").isEqualTo(60_000);
+
+        mpv.releaseRestart();
+        second.get(5, TimeUnit.SECONDS);
+        assertThat(unpauses()).isEqualTo(1);
+    }
+
+    @Test
+    void aPauseDuringTheSeekIsNotUndoneWhenTheDataArrives() throws Exception {
+        backend.load("http://x/1", 0);
+        mpv.holdRestart();
+        CompletableFuture<Void> seeking = seekAndPlay(10_000);
+        backend.pause();
+        mpv.releaseRestart();
+
+        seeking.get(5, TimeUnit.SECONDS);
+        assertThat(unpauses()).isZero();
+    }
+
+    @Test
+    void untilTheSeekIsDoneThePositionIsTheOneAskedForWhateverMpvStillReports() throws Exception {
+        backend.load("http://x/1", 0);
+        mpv.holdRestart();
+        backend.seek(90_000);
+        mpv.push("time-pos", 3.0);
+        assertThat(backend.positionMillis()).isEqualTo(90_000);
+
+        mpv.releaseRestart();
+        await().atMost(Duration.ofSeconds(5)).until(() -> backend.positionMillis() == 3_000);
+    }
+
     @Test
     void loadDoesNotReturnBeforeTheStateIsPausedForEveryoneWhoListens() throws Exception {
         java.util.concurrent.CountDownLatch inListener = new java.util.concurrent.CountDownLatch(1);

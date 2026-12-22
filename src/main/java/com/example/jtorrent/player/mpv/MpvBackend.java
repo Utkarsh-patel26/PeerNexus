@@ -78,6 +78,12 @@ public final class MpvBackend implements PlayerBackend {
   private volatile boolean paused = true;
   private volatile boolean buffering;
   private volatile boolean seeking;
+  /** Where the seek under way goes, or -1: mpv may still tell the old time until it is there. */
+  private volatile long seekTarget = -1;
+  private final Object seekLock = new Object();
+  private final Object playLock = new Object();
+  /** Changes when a newer request decides whether to play, so that an overtaken {@link #seekAndPlay} does not. */
+  private long playRequests;
   private long displayedSeconds = -1;
   private volatile int bufferPercent = -1;
   private volatile List<Track> audio = List.of();
@@ -182,6 +188,9 @@ public final class MpvBackend implements PlayerBackend {
       }
       case "playback-restart" -> {
         seeking = false;
+        if (seekStarted.get()) {
+          seekTarget = -1;
+        }
         showLoading(0);
         CountDownLatch waiting = restart.get();
         if (waiting != null && seekStarted.get()) {
@@ -190,6 +199,7 @@ public final class MpvBackend implements PlayerBackend {
       }
       case "end-file" -> {
         seeking = false;
+        seekTarget = -1;
         buffering = false;
         showLoading(0);
         endOfFile(message);
@@ -465,28 +475,54 @@ public final class MpvBackend implements PlayerBackend {
 
   @Override
   public void pause() throws PlayerException {
-    command("set_property", "pause", true);
+    synchronized (playLock) {
+      playRequests++;
+      command("set_property", "pause", true);
+    }
   }
 
   @Override
   public void seek(long positionMillis) throws PlayerException {
     requireNonNegative(positionMillis);
-    command("seek", seconds(positionMillis), "absolute+exact");
+    sendSeek(positionMillis);
+  }
+
+  private void sendSeek(long positionMillis) throws PlayerException {
+    synchronized (seekLock) {
+      seekStarted.set(false);
+      seekTarget = positionMillis;
+      try {
+        command("seek", seconds(positionMillis), "absolute+exact");
+      } catch (PlayerException e) {
+        seekTarget = -1;
+        throw e;
+      }
+    }
   }
 
   @Override
   public void seekAndPlay(long positionMillis) throws PlayerException {
     requireNonNegative(positionMillis);
+    long mine;
+    synchronized (playLock) {
+      mine = ++playRequests;
+    }
     seekAndWait(positionMillis);
-    command("set_property", "pause", false);
+    synchronized (playLock) {
+      if (mine == playRequests) {
+        command("set_property", "pause", false);
+      }
+    }
   }
 
   private void seekAndWait(long positionMillis) throws PlayerException {
     CountDownLatch done = new CountDownLatch(1);
-    seekStarted.set(false);
-    restart.set(done);
-    command("seek", seconds(positionMillis), "absolute+exact");
+    CountDownLatch overtaken = restart.getAndSet(done);
+    if (overtaken != null) {
+      overtaken.countDown(); // its place is not wanted any more
+    }
     try {
+      sendSeek(positionMillis);
       if (!done.await(timeouts.seek().toMillis(), TimeUnit.MILLISECONDS)) {
         throw new PlayerException("The data at " + seconds(positionMillis) + " s did not arrive in time");
       }
@@ -528,6 +564,10 @@ public final class MpvBackend implements PlayerBackend {
   public long positionMillis() {
     if (state == PlayerState.IDLE || state == PlayerState.LOADING || state == PlayerState.FAILED) {
       return state == PlayerState.FAILED ? positionMillis : 0;
+    }
+    long target = seekTarget;
+    if (target >= 0) {
+      return target;
     }
     try {
       if (command("get_property", "time-pos") instanceof Number seconds) {

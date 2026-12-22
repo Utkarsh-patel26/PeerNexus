@@ -49,6 +49,8 @@ jobs:
         run: npm run build
       - name: Layout checks in a real browser (one-line names, no sideways scroll, fonts, QR)
         run: npm run verify
+      - name: Metadata recovery, and seeking faster than the engine answers
+        run: npm run verify:metadata
       - name: "Accessibility (axe-core on every screen in every theme at desktop and phone widths, 0 violations)"
         run: npm run a11y
       - name: "Keyboard only (a visible ring and a name on every Tab stop, the palette from the keyboard)"

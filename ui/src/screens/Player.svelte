@@ -6,6 +6,7 @@
   import Icon from '../lib/components/Icon.svelte';
   import { visiblePoll } from '../lib/visiblePoll';
   import { app } from '../lib/store.svelte';
+  import { Freshness, latestOnly } from '../lib/latest';
   import { clock } from '../lib/fmt';
   import type { PlayerState } from '../lib/engine/types';
 
@@ -13,12 +14,12 @@
   let volume = $state(80);
   let dragging = $state(false);
   let pendingSeek = $state<number | null>(null);
-  let seekSequence = 0;
+  const fresh = new Freshness();
   let drag = $state(0);
 
   $effect(() => {
     let alive = true;
-    const load = async () => { try { const s = await app.client.get<PlayerState>('/api/player'); if (alive) { p = s; app.player = s; } } catch { /* the banner says the engine is away */ } };
+    const load = async () => { const current = fresh.ask(); try { const s = await app.client.get<PlayerState>('/api/player'); if (alive && current()) { p = s; app.player = s; } } catch { /* the banner says the engine is away */ } };
     const stop = visiblePoll(load, 1000);
     return () => { alive = false; stop(); };
   });
@@ -29,16 +30,18 @@
   const pos = $derived(dragging ? drag : (pendingSeek ?? p?.positionMs ?? 0));
   const frac = $derived(dur > 0 ? Math.min(1, pos / dur) : 0);
   const ranges = $derived((p?.downloaded as [number, number][] | undefined) ?? []);
-  const call = (label: string, path: string, body: unknown = {}) => app.act(label, async () => { p = await app.client.post<PlayerState>(path, body); });
+  const call = (label: string, path: string, body: unknown = {}) => app.act(label, async () => {
+    const current = fresh.command();
+    const s = await app.client.post<PlayerState>(path, body);
+    if (current()) p = s;
+  });
+  const seek = latestOnly<number>((positionMs) => call('Seek', '/api/player/seek', { positionMs }));
   const toggle = () => call(playing ? 'Pause' : 'Play', playing ? '/api/player/pause' : '/api/player/resume');
   function commit(e: Event) {
     const v = Number((e.currentTarget as HTMLInputElement).value);
     dragging = false;
-    const sequence = ++seekSequence;
     pendingSeek = Math.round(v * dur);
-    void call('Seek', '/api/player/seek', { positionMs: pendingSeek }).finally(() => {
-      if (sequence === seekSequence) pendingSeek = null;
-    });
+    void seek(pendingSeek).then((last) => { if (last) pendingSeek = null; });
   }
   const select = (kind: 'audio' | 'subtitle', id: number) => call(kind === 'audio' ? 'Audio track' : 'Subtitles', `/api/player/${kind}`, { id });
 </script>

@@ -16,15 +16,22 @@ try {
     const row = { ...app.torrents[0], name: 'Test magnet', size: 0, state: 'ERROR', error: 'File list timed out. Click Resume.' };
     const get = app.client.get.bind(app.client);
     const player = { state: 'playing', positionMs: 0, durationMs: 7200000, buffering: false };
+    window.seeks = [];
     window.setBuffer = patch => Object.assign(player, patch);
     app.client.get = async path => {
       if (path === '/api/torrents') return [{ ...row }];
-      if (path === '/api/player') return { ...player };
+      if (path === '/api/player') {
+        const asked = { ...player };
+        if (window.slowPoll) await new Promise(done => { window.answerPoll = done; });
+        return asked;
+      }
       const data = await get(path);
       return path === `/api/torrents/${row.hash}` ? { ...data, files: [] } : data;
     };
     app.client.post = async (path, body) => {
       if (path === '/api/player/seek') {
+        window.seeks.push(Math.round(body.positionMs / 60000)); // the slider has 1000 steps
+        if (window.slowSeeks) await new Promise(done => { window.answerSeek = done; });
         window.setBuffer({ positionMs: body.positionMs, buffering: true, bufferPercent: 25, bufferEtaSeconds: 7 });
         return { ...player };
       }
@@ -52,6 +59,28 @@ try {
   assert.ok(await page.getByText('Loading 1:00:00').isVisible());
   await page.evaluate(() => window.setBuffer({ buffering: false }));
   await page.getByText('Loading 1:00:00').waitFor({ state: 'hidden' });
+  // jumps faster than the engine answers: it gets the first and the last, and the page shows the last all the time
+  const slider = page.getByRole('slider', { name: 'Seek', exact: true });
+  const shown = () => slider.evaluate(s => Math.round(Number(s.value) * 120));
+  await page.evaluate(() => { window.seeks = []; window.slowSeeks = true; window.slowPoll = true; });
+  await page.waitForFunction(() => window.answerPoll); // asked before the jumps, answered after them
+  for (const minute of [10, 60, 65, 90, 120, 10, 30]) {
+    await slider.evaluate((s, value) => {
+      s.value = String(value);
+      s.dispatchEvent(new Event('input', { bubbles: true }));
+      s.dispatchEvent(new Event('change', { bubbles: true }));
+    }, minute / 120);
+    assert.equal(await shown(), minute);
+  }
+  await page.evaluate(() => { window.slowPoll = false; window.answerPoll(); });
+  assert.equal(await shown(), 30, 'an old status moved the slider');
+  await page.evaluate(() => window.answerSeek());
+  await page.waitForFunction(() => window.seeks.length === 2);
+  assert.equal(await shown(), 30, 'the answer to an old seek moved the slider');
+  await page.evaluate(() => { window.slowSeeks = false; window.answerSeek(); });
+  await page.getByText(/about 7s remaining|Buffer 25%/).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.seeks), [10, 30]);
+  assert.equal(await shown(), 30);
   assert.deepEqual(errors, []);
   await context.close();
   console.log('Metadata recovery and seek feedback passed');

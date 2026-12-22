@@ -22,7 +22,7 @@
 {#if app.connection === 'reconnecting'}
   <div class="banner bad" role="alert">
     <Icon name="offline" size={18} />
-    <div class="msg"><b>Engine disconnected.</b> Reconnecting{retryIn > 0 ? ` in ${retryIn} s` : '…'} <span class="muted">The desktop app starts it again by itself, and downloads go on from what was saved. If it stays away, choose Restart engine in the tray menu.</span></div>
+    <div class="msg"><b>Engine disconnected.</b> Reconnecting{retryIn > 0 ? ` in ${retryIn} s` : '…'} <span class="muted">The desktop app starts it again by itself. If not, use Restart engine in the tray menu.</span></div>
     <button class="btn small" onclick={() => app.client.retryNow()}><Icon name="refresh" size={14} /> Try now</button>
   </div>
 {:else if app.connection === 'locked'}
