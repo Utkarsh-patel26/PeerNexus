@@ -29,7 +29,17 @@ public class RequestScheduler {
     // as soon as its last block is in, and a bad piece has one peer to blame). Switched off by PEERNEXUS_PIECE_AFFINITY=off.
     private volatile boolean affinity = !"off".equalsIgnoreCase(System.getenv("PEERNEXUS_PIECE_AFFINITY"));
     private final java.util.Map<Integer, InetSocketAddress> pieceOwner = new java.util.HashMap<>();
-    private final java.util.Map<InetSocketAddress, Integer> ownedPiece = new java.util.HashMap<>();
+    // Only a hint. Timeouts invalidate it and selection falls back to the prefix before abandoning a piece.
+    private static final class OwnedPiece {
+        final int index;
+        int nextBlock;
+
+        OwnedPiece(int index) {
+            this.index = index;
+        }
+    }
+
+    private final java.util.Map<InetSocketAddress, OwnedPiece> ownedPiece = new java.util.HashMap<>();
     private final java.util.BitSet fullyRequested = new java.util.BitSet();
     private final java.util.concurrent.ConcurrentLinkedQueue<Integer> released =
             new java.util.concurrent.ConcurrentLinkedQueue<>();
@@ -41,7 +51,8 @@ public class RequestScheduler {
     private final Logger logger;
     private final EndgameManager endgame;
     private final PeerWindows windows;
-    private volatile java.util.function.BiPredicate<Integer, Integer> pendingWrite = (piece, offset) -> false;
+    private volatile PieceManager.BlockFilter pendingWrite = (piece, offset) -> false;
+    private final PieceManager.BlockFilter reservationFilter = this::reserved;
     private final java.util.function.LongSupplier clockMillis;
 
     /**
@@ -94,16 +105,19 @@ public class RequestScheduler {
      *
      * @param pendingWrite whether a block (piece, offset) is waiting for the disk
      */
-    public void setPendingWrites(java.util.function.BiPredicate<Integer, Integer> pendingWrite) {
+    public void setPendingWrites(PieceManager.BlockFilter pendingWrite) {
         this.pendingWrite = pendingWrite;
     }
 
     /** Switch whole-piece affinity on or off (for the measurement in the tests). */
     void useAffinity(boolean on) {
-        synchronized (reservationLock) {
+        reservationLock.lock();
+        try {
             affinity = on;
             pieceOwner.clear();
             ownedPiece.clear();
+        } finally {
+            reservationLock.unlock();
         }
     }
 
@@ -141,8 +155,11 @@ public class RequestScheduler {
      * @param peer the peer
      */
     public void peerGone(InetSocketAddress peer) {
-        synchronized (reservationLock) {
+        reservationLock.lock();
+        try {
             disown(peer);
+        } finally {
+            reservationLock.unlock();
         }
         if (windows != null) {
             windows.forget(peer);
@@ -178,11 +195,6 @@ public class RequestScheduler {
             return;
         }
 
-        if (activePeers.isEmpty()) {
-            logger.debug("[SCHEDULER] No active peers available for requests");
-            return;
-        }
-
         // Clean up stale requests - remove INDIVIDUAL stale requests, not all from peer
         // This is more efficient and doesn't punish peers for single slow responses
         List<BlockRequest> staleRequests = requestTracker.getStaleRequests();
@@ -204,6 +216,10 @@ public class RequestScheduler {
         }
         if (staleCount > 0) {
             logger.info("[SCHEDULER] Cleaned up %d stale requests", staleCount);
+        }
+
+        if (activePeers.isEmpty()) {
+            return;
         }
 
         // Fill pipeline to goal
@@ -274,7 +290,8 @@ public class RequestScheduler {
      * @param activePeer The peer to send request to
      * @return true if request was issued, false otherwise
      */
-    private final Object reservationLock = new Object();
+    // On Java 21 a monitor pins the virtual peer worker while the piece map is waiting for a disk write.
+    private final java.util.concurrent.locks.ReentrantLock reservationLock = new java.util.concurrent.locks.ReentrantLock();
 
     private boolean issueRequestToPeer(ActivePeer activePeer) {
         if (activePeer == null) {
@@ -297,7 +314,7 @@ public class RequestScheduler {
         }
 
         // Get peer's bitfield
-        java.util.BitSet peerBitfield = activePeer.getBitfield();
+        java.util.BitSet peerBitfield = activePeer.schedulingBitfield();
         if (peerBitfield == null) {
             logger.debug("[ISSUE_REQUEST] Peer %s has no bitfield", peerAddress);
             return false; // No bitfield yet
@@ -307,9 +324,15 @@ public class RequestScheduler {
         // thread both issue requests, and a block picked by one must never be picked by the other
         BlockInfo block;
         BlockRequest request;
-        synchronized (reservationLock) {
+        reservationLock.lock();
+        try {
+            // Both the tick and the receiver may have observed the same free slot.
+            if (requestTracker.getRequestCount(peerAddress) >= queueSizeFor(peerAddress)
+                    || requestTracker.getTotalRequestCount() >= pipelineGoal() || activePeer.isPeerChoking()) {
+                return false;
+            }
             block = nextRegularBlock(peerBitfield, peerAddress);
-            if (block == null && endgame.update()) {
+            if (block == null && !pieceManager.fillingPlaybackWindow() && endgame.update()) {
                 // every remaining block is already requested: ask this peer for one somebody else was asked for
                 block = endgame.duplicateBlockFor(peerAddress, peerBitfield).orElse(null);
                 if (block != null) {
@@ -325,17 +348,16 @@ public class RequestScheduler {
             if (!requestTracker.addRequest(request)) {
                 return false; // a limit is reached: asking anyway would send the same block again and again
             }
+            OwnedPiece mine = ownedPiece.get(peerAddress);
+            if (mine != null && mine.index == block.pieceIndex()) {
+                mine.nextBlock = block.offset() / PieceManager.BLOCK_SIZE + 1;
+            }
+        } finally {
+            reservationLock.unlock();
         }
 
-        // Create and send REQUEST message
-        byte[] payload = new byte[12];
-        java.nio.ByteBuffer buf = java.nio.ByteBuffer.wrap(payload);
-        buf.putInt(block.pieceIndex());
-        buf.putInt(block.offset());
-        buf.putInt(block.length());
-
         try {
-            peer.send(new Message(Message.REQUEST, payload));
+            peer.send(Message.request(block.pieceIndex(), block.offset(), block.length()));
             transferStats.recordDownloadRequest();
 
             activePeer.setLastRequestTime(System.currentTimeMillis());
@@ -346,8 +368,11 @@ public class RequestScheduler {
             return true;
 
         } catch (IOException e) {
-            synchronized (reservationLock) {
+            reservationLock.lock();
+            try {
                 requestTracker.cancelRequest(request);
+            } finally {
+                reservationLock.unlock();
             }
             logger.warn("[ISSUE_REQUEST] FAILED to send REQUEST to peer %s: %s", peerAddress, e.getMessage());
             activePeer.recordFailure();
@@ -355,27 +380,48 @@ public class RequestScheduler {
         }
     }
 
+    /** Free slots left over from the previous playhead without cancelling verified or pending writes. */
+    public List<BlockRequest> releaseOutside(java.util.BitSet window) {
+        List<BlockRequest> dropped = new java.util.ArrayList<>();
+        reservationLock.lock();
+        try {
+            for (BlockRequest request : requestTracker.getAllRequests()) {
+                if (!window.get(request.getPieceIndex()) && requestTracker.cancelRequest(request)) {
+                    dropped.add(request);
+                }
+            }
+        } finally {
+            reservationLock.unlock();
+        }
+        return dropped;
+    }
+
     /** The next block nobody has been asked for, by priority and the piece selection strategy; null if there is none. */
     private BlockInfo nextRegularBlock(java.util.BitSet peerBitfield, InetSocketAddress peerAddress) {
         // pieces that got a request dropped (a timeout, a peer that left) have blocks to ask for again
         for (Integer piece; (piece = released.poll()) != null;) {
+            InetSocketAddress owner = pieceOwner.get(piece);
+            if (owner != null) {
+                ownedPiece.get(owner).nextBlock = 0;
+            }
             if (fullyRequested.get(piece)) {
                 fullyRequested.clear(piece);
                 startedPieces.add(piece);
             }
         }
         // Pieces a stream is waiting for come first, lowest index first
-        for (int priorityPiece : pieceManager.getPriorityCandidates(peerBitfield)) {
-            BlockInfo block = firstUnrequestedBlock(priorityPiece);
-            if (block != null) {
-                return block;
-            }
+        BlockInfo priorityBlock = pieceManager.nextPriorityBlock(peerBitfield, reservationFilter);
+        if (priorityBlock != null) {
+            return priorityBlock;
+        }
+        if (pieceManager.fillingPlaybackWindow()) {
+            return null;
         }
         // the peer goes on with the piece it is on
-        Integer mine = affinity ? ownedPiece.get(peerAddress) : null;
+        OwnedPiece mine = affinity ? ownedPiece.get(peerAddress) : null;
         if (mine != null) {
-            if (peerBitfield.get(mine) && pieceManager.isWanted(mine)) {
-                BlockInfo block = firstUnrequestedBlock(mine);
+            if (peerBitfield.get(mine.index) && pieceManager.isWanted(mine.index)) {
+                BlockInfo block = pieceManager.nextMissingBlock(mine.index, mine.nextBlock, reservationFilter);
                 if (block != null) {
                     return block;
                 }
@@ -447,20 +493,20 @@ public class RequestScheduler {
         }
         disown(peer);
         pieceOwner.put(piece, peer);
-        ownedPiece.put(peer, piece);
+        ownedPiece.put(peer, new OwnedPiece(piece));
     }
 
     private void disown(InetSocketAddress peer) {
-        Integer piece = ownedPiece.remove(peer);
+        OwnedPiece piece = ownedPiece.remove(peer);
         if (piece != null) {
-            pieceOwner.remove(piece, peer);
+            pieceOwner.remove(piece.index, peer);
         }
     }
 
     private void disownPiece(int piece) {
         InetSocketAddress peer = pieceOwner.remove(piece);
         if (peer != null) {
-            ownedPiece.remove(peer, piece);
+            ownedPiece.remove(peer);
         }
     }
 
@@ -470,30 +516,40 @@ public class RequestScheduler {
      * @param pieceIndex the piece
      */
     public void pieceReset(int pieceIndex) {
-        synchronized (reservationLock) {
+        reservationLock.lock();
+        try {
             excluded.clear(pieceIndex);
             fullyRequested.clear(pieceIndex);
             startedPieces.remove(pieceIndex);
             disownPiece(pieceIndex);
+            endgame.reset();
+        } finally {
+            reservationLock.unlock();
         }
     }
 
     /** Forget which pieces were started (after a recheck the picture of what is missing is new). */
     public void resetAll() {
-        synchronized (reservationLock) {
+        reservationLock.lock();
+        try {
             excluded.clear();
             fullyRequested.clear();
             startedPieces.clear();
             pieceOwner.clear();
             ownedPiece.clear();
+        } finally {
+            reservationLock.unlock();
         }
         endgame.reset();
     }
 
     /** First missing block of a piece that nobody has been asked for yet, or null. */
     private BlockInfo firstUnrequestedBlock(int pieceIndex) {
-        return pieceManager.nextMissingBlock(pieceIndex,
-                (piece, offset) -> requestTracker.isRequested(piece, offset) || pendingWrite.test(piece, offset));
+        return pieceManager.nextMissingBlock(pieceIndex, reservationFilter);
+    }
+
+    private boolean reserved(int piece, int offset) {
+        return requestTracker.isRequested(piece, offset) || pendingWrite.skip(piece, offset);
     }
 
     /**

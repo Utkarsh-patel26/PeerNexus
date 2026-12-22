@@ -20,13 +20,14 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 /**
  * Makes shares: hashes a file or folder where it is (nothing is copied) and serves it, and notices when it changes.
  * The hashing runs on the given executor in constant memory, reports progress and can be cancelled.
  */
-public final class ShareService {
+public final class ShareService implements AutoCloseable {
 
   private static final Logger logger = Logger.getLogger(ShareService.class);
   private static final long CHECK_PERIOD_MILLIS = 60_000;
@@ -38,8 +39,13 @@ public final class ShareService {
   private final Config config;
   private final Clock clock;
   private final Executor executor;
-  private final List<Watched> watched = new CopyOnWriteArrayList<>();
+  private final CopyOnWriteArrayList<Watched> watched = new CopyOnWriteArrayList<>();
   private final ShareStore store;
+  private List<ShareStore.Entry> savedShares = new java.util.ArrayList<>();
+  private final Runnable cancelCheck;
+  private final AtomicBoolean closed = new AtomicBoolean();
+  private final java.util.Set<ShareJob> queued = java.util.concurrent.ConcurrentHashMap.newKeySet();
+  private final java.util.Set<String> publishing = java.util.concurrent.ConcurrentHashMap.newKeySet();
   private volatile java.util.function.BiConsumer<Share, String> finishedListener = (share, peer) -> { };
 
   /**
@@ -59,7 +65,21 @@ public final class ShareService {
     this.executor = executor;
     this.store = new ShareStore(Path.of(config.getStateDirectory()));
     restore();
-    periodic.schedule(CHECK_PERIOD_MILLIS, this::checkNow);
+    cancelCheck = periodic.schedule(CHECK_PERIOD_MILLIS, this::checkNow);
+  }
+
+  /** Stop the periodic checks. The application owns the hashing executor and active torrent sessions. */
+  @Override
+  public void close() {
+    if (closed.compareAndSet(false, true)) {
+      for (ShareJob job : queued) {
+        if (queued.remove(job)) {
+          job.cancel();
+          job.result().cancel(false);
+        }
+      }
+      cancelCheck.run();
+    }
   }
 
   /**
@@ -72,7 +92,15 @@ public final class ShareService {
    */
   public ShareJob createShare(Path fileOrFolder, ShareOptions options, Consumer<Progress> listener) {
     ShareJob job = new ShareJob();
-    executor.execute(() -> {
+    queued.add(job);
+    if (closed.get()) {
+      queued.remove(job);
+      throw new IllegalStateException("The share service is closed");
+    }
+    Runnable task = () -> {
+      if (!queued.remove(job)) {
+        return;
+      }
       try {
         Share share = make(fileOrFolder, options, listener, job);
         job.result().complete(share);
@@ -83,11 +111,22 @@ public final class ShareService {
       } catch (Exception e) {
         job.result().completeExceptionally(e);
       }
-    });
+    };
+    try {
+      executor.execute(task);
+    } catch (RuntimeException rejected) {
+      queued.remove(job);
+      throw rejected;
+    }
     return job;
   }
 
   private Share make(Path input, ShareOptions options, Consumer<Progress> listener, ShareJob job) throws Exception {
+    java.util.function.BooleanSupplier cancelled = () -> closed.get() || job.isCancelled()
+        || Thread.currentThread().isInterrupted();
+    if (cancelled.getAsBoolean()) {
+      throw new TorrentCreator.CancelledException();
+    }
     if (!Files.exists(input, LinkOption.NOFOLLOW_LINKS)) {
       throw new IOException("This does not exist: " + input);
     }
@@ -107,6 +146,7 @@ public final class ShareService {
     Path cache = null;
     byte[] key = null;
     boolean finished = false;
+    String reserved = null;
     try {
       ShareFingerprint before = ShareFingerprint.capture(root);
       Files.createDirectories(sharesDir);
@@ -123,13 +163,13 @@ public final class ShareService {
               + FormatUtils.formatSize(needed) + " in " + cacheParent + ", where only " + FormatUtils.formatSize(free)
               + " is free");
         }
-        PrivateShareFiles.Encrypted encrypted = PrivateShareFiles.encrypt(root, cacheParent, key, job::isCancelled);
+        PrivateShareFiles.Encrypted encrypted = PrivateShareFiles.encrypt(root, cacheParent, key, cancelled);
         cache = encrypted.folder();
         payload = cache;
         plainBytes = encrypted.plainBytes();
       }
       TorrentCreator creator = new TorrentCreator.Builder().setPieceSize(options.pieceSize())
-          .setPrivate(options.privateShare()).setCancellation(job::isCancelled).build();
+          .setPrivate(options.privateShare()).setCancellation(cancelled).build();
       Instant started = clock.instant();
       creator.createTorrent(payload, temp, (done, total, status) -> {
         Progress progress = Progress.at(done, total, Duration.between(started, clock.instant()));
@@ -138,19 +178,24 @@ public final class ShareService {
           listener.accept(progress);
         }
       });
-      if (job.isCancelled()) {
+      if (cancelled.getAsBoolean()) {
         throw new TorrentCreator.CancelledException();
       }
       TorrentFile torrent = TorrentFile.parse(temp.toFile());
       if (torrent.totalLength() == 0) {
         throw new IOException(root + " has no data to share (it is empty)");
       }
-      List<String> changed = before.differences(ShareFingerprint.capture(root));
+      ShareFingerprint afterHashing = ShareFingerprint.capture(root);
+      List<String> changed = before.differences(afterHashing);
       if (!changed.isEmpty()) {
         throw new IOException("The content changed while it was being hashed: " + changed.get(0));
       }
       String hash = torrent.infoHashHex();
-      if (sessions.getSession(hash) != null) {
+      if (!publishing.add(hash)) {
+        throw new IOException("This content is already being shared (" + hash + ")");
+      }
+      reserved = hash;
+      if (sessions.getSession(hash) != null || watched.stream().anyMatch(w -> w.share().infoHash().equals(hash))) {
         throw new IOException("This content is already in the list (" + hash + ")");
       }
       torrentPath = sharesDir.resolve(hash + ".torrent");
@@ -182,36 +227,50 @@ public final class ShareService {
       Share share = new Share(hash, root, torrentPath, encrypted ? plainBytes : torrent.totalLength(), warnings,
           ShareStatus.SHARING);
       share.privateData(key, cache);
-      watched.add(new Watched(share, ShareFingerprint.capture(root)));
+      watched.add(new Watched(share, afterHashing));
       persist();
       finished = true;
       return share;
     } finally {
-      if (!finished) {
-        Files.deleteIfExists(temp);
-        if (torrentPath != null) {
-          Files.deleteIfExists(torrentPath);
+      try {
+        if (!finished) {
+          discardIncompleteShare(temp, torrentPath, statePath, cache, sharesDir);
         }
-        if (statePath != null) {
-          Files.deleteIfExists(statePath);
-        }
-        if (cache != null) {
-          PrivateShareFiles.delete(cache);
-        }
-        try (var left = Files.list(sharesDir)) {
-          if (left.findAny().isEmpty()) {
-            Files.deleteIfExists(sharesDir);
-          }
-        } catch (IOException e) {
-          logger.warn("Could not tidy %s: %s", sharesDir, e.getMessage());
+      } finally {
+        if (reserved != null) {
+          publishing.remove(reserved);
         }
       }
+    }
+  }
+
+  private static void discardIncompleteShare(Path temp, Path torrentPath, Path statePath, Path cache,
+      Path sharesDir) throws IOException {
+    Files.deleteIfExists(temp);
+    if (torrentPath != null) {
+      Files.deleteIfExists(torrentPath);
+    }
+    if (statePath != null) {
+      Files.deleteIfExists(statePath);
+    }
+    if (cache != null) {
+      PrivateShareFiles.delete(cache);
+    }
+    try (var left = Files.list(sharesDir)) {
+      if (left.findAny().isEmpty()) {
+        Files.deleteIfExists(sharesDir);
+      }
+    } catch (IOException e) {
+      logger.warn("Could not tidy %s: %s", sharesDir, e.getMessage());
     }
   }
 
   /** Compare every share with the disk now; a changed one stops being served; an expired one stops too. */
   public void checkNow() {
     for (Watched entry : watched) {
+      if (closed.get()) {
+        return;
+      }
       Share share = entry.share();
       if (share.status() != ShareStatus.SHARING) {
         continue;
@@ -228,13 +287,11 @@ public final class ShareService {
       } catch (IOException e) {
         changed = List.of(share.root() + " cannot be read: " + e.getMessage());
       }
+      if (closed.get()) {
+        return;
+      }
       if (!changed.isEmpty()) {
-        share.status(ShareStatus.CONTENT_CHANGED);
-        try {
-          sessions.stopTorrent(share.infoHash());
-        } catch (Exception e) {
-          logger.error("Could not stop the changed share %s: %s", share.infoHash(), e.getMessage());
-        }
+        stopServing(share, ShareStatus.CONTENT_CHANGED);
         logger.warn("Share %s stopped, content changed: %s", share.infoHash(), changed.get(0));
       }
     }
@@ -306,7 +363,7 @@ public final class ShareService {
     if (terms.expiresAt() != null && !clock.instant().isBefore(terms.expiresAt())) {
       return true;
     }
-    return terms.maxCopies() > 0 && share.finishedBy().size() >= terms.maxCopies();
+    return terms.maxCopies() > 0 && share.finishedCount() >= terms.maxCopies();
   }
 
   private void stopServing(Share share, ShareStatus status) {
@@ -358,7 +415,17 @@ public final class ShareService {
    * @param terms the date and the number of copies
    */
   public void setTerms(String infoHash, ShareTerms terms) {
-    find(infoHash).share().terms(terms);
+    Share share = find(infoHash).share();
+    share.terms(terms);
+    if (share.status() == ShareStatus.SHARING && expired(share)) {
+      stopServing(share, ShareStatus.EXPIRED);
+      return;
+    }
+    if (share.status() == ShareStatus.EXPIRED) {
+      // A replacement allowance starts a new period, but only resume may start serving.
+      share.resetFinished();
+      share.status(ShareStatus.PAUSED);
+    }
     persist();
   }
 
@@ -392,14 +459,22 @@ public final class ShareService {
       persist();
       throw new IOException("The content changed after it was shared: " + changed.get(0));
     }
-    if (share.status() == ShareStatus.EXPIRED) {
-      share.terms(ShareTerms.NONE);
-      share.finishedBy().clear();
+    if (share.status() == ShareStatus.PAUSED && expired(share)) {
+      share.status(ShareStatus.EXPIRED);
+      persist();
+      throw new IOException("The share expired while paused. Set new limits or resume again without limits.");
     }
     try {
+      if (sessions.getSession(infoHash) == null) {
+        registerShare(share);
+      }
       sessions.startTorrent(infoHash);
     } catch (Exception e) {
       throw new IOException("Could not start the share: " + e.getMessage(), e);
+    }
+    if (share.status() == ShareStatus.EXPIRED) {
+      share.terms(ShareTerms.NONE);
+      share.resetFinished();
     }
     share.status(ShareStatus.SHARING);
     persist();
@@ -421,8 +496,7 @@ public final class ShareService {
     } catch (Exception e) {
       throw new IOException("Could not stop the share: " + e.getMessage(), e);
     }
-    watched.remove(entry);
-    persist();
+    forget(entry);
     awaitStopped(running);
     Files.deleteIfExists(entry.share().torrentFile());
     Files.deleteIfExists(Path.of(config.getStateDirectory()).resolve(infoHash + ".state"));
@@ -472,45 +546,105 @@ public final class ShareService {
         java.util.BitSet held = peer.getBitfield();
         bitfields.add(held);
         double peerRate = peer.getStats() == null ? 0 : peer.getStats().getUploadRateBytesPerSec();
-        int percent = held == null || pieces == 0 ? 0 : (int) (100L * held.cardinality() / pieces);
-        peers.add(new ShareInfo.Peer(peer.getAddress().getAddress().getHostAddress() + ":" + peer.getAddress().getPort(),
+        int percent = ShareStats.percent(held, pieces);
+        peers.add(new ShareInfo.Peer(ShareInfo.endpoint(peer.getAddress()),
             peer.getConnection().pathKind().label(), peerRate, percent));
       }
     }
+    int copies = ShareStats.copies(bitfields, pieces);
+    int availability = copies == peers.size() ? copies : ShareStats.availability(bitfields, pieces);
     return new ShareInfo(infoHash, share.root().getFileName().toString(), share.root().toString(), share.status(),
-        share.totalBytes(), peers, rate, uploaded, ShareStats.copies(bitfields, pieces), share.finishedBy().size(),
-        ShareStats.availability(bitfields, pieces), ShareStats.safeToGoOffline(bitfields, pieces), share.terms(), share.isPrivate());
+        share.totalBytes(), peers, rate, uploaded, copies, share.finishedCount(),
+        availability, copies > 0, share.terms(), share.isPrivate());
   }
 
-  private void persist() {
-    List<ShareStore.Entry> entries = new java.util.ArrayList<>();
-    for (Watched entry : watched) {
-      Share share = entry.share();
-      entries.add(new ShareStore.Entry(share.infoHash(), share.root().toString(), share.torrentFile().toString(),
-          share.totalBytes(), share.status(), share.terms(), share.finishedBy().size(),
-          share.contentKey() == null ? null : java.util.HexFormat.of().formatHex(share.contentKey()),
-          share.cache() == null ? null : share.cache().toString()));
-    }
+  private synchronized void forget(Watched entry) throws IOException {
+    watched.remove(entry);
     try {
-      store.save(entries);
+      commitShares();
+    } catch (IOException failure) {
+      if (entry.share().status() == ShareStatus.SHARING) {
+        entry.share().status(ShareStatus.PAUSED);
+      }
+      watched.addIfAbsent(entry);
+      throw failure;
+    }
+  }
+
+  private synchronized void persist() {
+    try {
+      commitShares();
     } catch (IOException e) {
       logger.warn("Could not save the list of shares: %s", e.getMessage());
     }
   }
 
+  private void commitShares() throws IOException {
+    List<ShareStore.Entry> entries = new java.util.ArrayList<>();
+    for (Watched entry : watched) {
+      Share share = entry.share();
+      byte[] key = share.contentKey();
+      entries.add(new ShareStore.Entry(share.infoHash(), share.root().toString(), share.torrentFile().toString(),
+          share.totalBytes(), share.status(), share.terms(), share.finishedCount(),
+          key == null ? null : java.util.HexFormat.of().formatHex(key),
+          share.cache() == null ? null : share.cache().toString()));
+    }
+    store.commit(savedShares, entries);
+    savedShares = entries;
+  }
+
+  private void registerShare(Share share) throws Exception {
+    boolean encrypted = share.isPrivate();
+    Path payload = encrypted ? share.cache() : share.root().toAbsolutePath();
+    sessions.addTorrent(share.torrentFile().toString(), payload.getParent().toString(), session -> {
+      session.setFallbackTrackersEnabled(false);
+      session.setPrivateShare(encrypted);
+    });
+  }
+
   /** Bring back the shares of an earlier run: they are served again unless paused, expired or changed. */
   private void restore() {
+    var restored = new java.util.HashSet<String>();
     for (ShareStore.Entry entry : store.load()) {
-      Path root = Path.of(entry.root());
-      Path torrent = Path.of(entry.torrent());
+      if (restored.contains(entry.infoHash())) {
+        store.preserveBeforeSave();
+        continue;
+      }
+      Path root;
+      Path torrent;
+      Path cache = null;
+      byte[] key = null;
+      try {
+        root = Path.of(entry.root());
+        torrent = Path.of(entry.torrent());
+        if (entry.key() != null || entry.cache() != null) {
+          if (entry.key() == null || entry.key().length() != 2 * PrivateCipher.KEY_LENGTH
+              || entry.cache() == null || entry.cache().isBlank()) {
+            store.preserveBeforeSave();
+            logger.warn("Skipping an incomplete private share");
+            continue;
+          }
+          key = java.util.HexFormat.of().parseHex(entry.key());
+          cache = Path.of(entry.cache());
+        }
+      } catch (IllegalArgumentException invalidEntry) {
+        // Path and hex parsing errors can contain private data.
+        store.preserveBeforeSave();
+        logger.warn("Skipping a share with an invalid path or private key");
+        continue;
+      }
       if (!Files.exists(root) || !Files.isRegularFile(torrent)) {
         continue;
       }
       ShareStatus status = entry.status() == ShareStatus.HASHING ? ShareStatus.SHARING : entry.status();
       Share share = new Share(entry.infoHash(), root, torrent, entry.bytes(), List.of(), status);
       share.terms(entry.terms());
-      if (entry.key() != null && entry.cache() != null) {
-        share.privateData(java.util.HexFormat.of().parseHex(entry.key()), Path.of(entry.cache()));
+      share.restoreFinished(entry.finished());
+      if (status == ShareStatus.SHARING && expired(share)) {
+        share.status(ShareStatus.EXPIRED);
+      }
+      if (key != null) {
+        share.privateData(key, cache);
       }
       ShareFingerprint fingerprint;
       try {
@@ -518,15 +652,12 @@ public final class ShareService {
       } catch (IOException e) {
         continue;
       }
+      restored.add(entry.infoHash());
+      savedShares.add(entry);
       watched.add(new Watched(share, fingerprint));
-      if (status == ShareStatus.SHARING && sessions.getSession(entry.infoHash()) == null) {
+      if (share.status() == ShareStatus.SHARING && sessions.getSession(entry.infoHash()) == null) {
         try {
-          boolean encrypted = share.isPrivate();
-          sessions.addTorrent(torrent.toString(),
-              (encrypted ? share.cache().getParent() : root.toAbsolutePath().getParent()).toString(), session -> {
-                session.setFallbackTrackersEnabled(false);
-                session.setPrivateShare(encrypted);
-              });
+          registerShare(share);
           sessions.startTorrent(entry.infoHash());
         } catch (Exception e) {
           logger.warn("Could not bring back share %s: %s", entry.infoHash(), e.getMessage());

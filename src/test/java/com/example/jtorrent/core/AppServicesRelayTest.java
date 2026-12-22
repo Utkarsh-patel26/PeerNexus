@@ -40,6 +40,7 @@ class AppServicesRelayTest {
         config.setDownloadDirectory(tempDir.resolve("downloads").toString());
         config.setRelays(relays);
         services = AppServices.create(new ConfigStore(tempDir.resolve("config.json")), config);
+        services.useRecordDht(() -> null);
         return services;
     }
 
@@ -121,6 +122,66 @@ class AppServicesRelayTest {
             assertThat(record.relays()).containsExactly(address);
         } finally {
             network.forEach(com.example.jtorrent.dht.DhtNode::close);
+        }
+    }
+
+    @Test
+    void liveSettingsMoveSenderRecordsWithoutReconnectingTheRelay() throws Exception {
+        relay = new RelayServer(RelayConfig.defaults().bindAddress("127.0.0.1").ports(0, 0, 0).ipRates(0, 0));
+        relay.start();
+        String address = "tcp://127.0.0.1:" + relay.tcpPort();
+        services(List.of(address));
+        services.useRecordDht(null); // exercise the owned lookup node
+        Config config = services.config();
+        config.setListenAddress("127.0.0.1");
+        config.setPort(com.example.jtorrent.support.TorrentFixture.freePort());
+        config.setLsdEnabled(false);
+        config.setDhtEnabled(false);
+        services.shares();
+        var locator = services.senderLocator();
+        var me = new com.example.jtorrent.identity.IdentityStore(tempDir.resolve("state")).loadOrCreate();
+        byte[] salt = com.example.jtorrent.share.RecordPublisher.SALT;
+        await().atMost(Duration.ofSeconds(10)).until(() -> relay.registeredNodes() == 1);
+        long registrations = relay.registrationsTotal();
+        try (var first = new com.example.jtorrent.dht.DhtNode(com.example.jtorrent.dht.DhtSettings.loopback());
+             var second = new com.example.jtorrent.dht.DhtNode(com.example.jtorrent.dht.DhtSettings.loopback())) {
+            config.setDhtBootstrapNodes(List.of("127.0.0.1:" + first.getPort()));
+            config.setDhtEnabled(true);
+            services.applyRuntimeSettings();
+            await().atMost(Duration.ofSeconds(10)).until(() -> first.getMutable(me.nodeId(), salt).isPresent());
+            assertThat(locator.lookup(me.nodeId()).orElseThrow().relays()).containsExactly(address);
+            var old = first.getWorkingNodes().getFirst();
+
+            config.setDhtBootstrapNodes(List.of("127.0.0.1:" + second.getPort()));
+            services.applyRuntimeSettings();
+            await().atMost(Duration.ofSeconds(10)).until(() -> second.getMutable(me.nodeId(), salt).isPresent());
+            var current = second.getWorkingNodes().getFirst();
+            if (old.getPort() != current.getPort()) {
+                try (var released = new java.net.DatagramSocket(old.getPort())) {
+                    assertThat(released.isBound()).isTrue();
+                }
+            }
+            config.setDhtEnabled(false);
+            services.applyRuntimeSettings();
+            assertThat(locator.lookup(me.nodeId())).isEmpty();
+            try (var released = new java.net.DatagramSocket(current.getPort())) {
+                assertThat(released.isBound()).isTrue();
+            }
+            assertThat(relay.registrationsTotal()).isEqualTo(registrations);
+        }
+    }
+
+    @Test
+    void borrowedNodesRemainOwnedByTheirProviderWhenLookupStops() throws Exception {
+        services(List.of());
+        try (var borrowed = new com.example.jtorrent.dht.DhtNode(com.example.jtorrent.dht.DhtSettings.loopback());
+             var peer = new com.example.jtorrent.dht.DhtNode(com.example.jtorrent.dht.DhtSettings.loopback())) {
+            services.useRecordDht(() -> borrowed);
+            services.config().setDhtEnabled(true);
+            services.senderLocator();
+            services.config().setDhtEnabled(false);
+            services.applyRuntimeSettings();
+            assertThat(borrowed.ping(new java.net.InetSocketAddress("127.0.0.1", peer.getPort()))).isTrue();
         }
     }
 

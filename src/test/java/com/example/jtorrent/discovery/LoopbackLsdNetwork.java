@@ -17,6 +17,16 @@ import java.util.concurrent.atomic.AtomicInteger;
 public final class LoopbackLsdNetwork {
 
     private final List<Member> members = new CopyOnWriteArrayList<>();
+    private final String host;
+
+    public LoopbackLsdNetwork() {
+        this(LsdMessage.IPV4_HOST);
+    }
+
+    /** Simulate the requested multicast group's host header over local UDP. */
+    public LoopbackLsdNetwork(String host) {
+        this.host = host;
+    }
 
     /**
      * Join the network.
@@ -41,7 +51,7 @@ public final class LoopbackLsdNetwork {
 
         @Override
         public String host() {
-            return LsdMessage.IPV4_HOST;
+            return host;
         }
 
         @Override

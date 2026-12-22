@@ -8,6 +8,22 @@ import static org.junit.jupiter.api.Assertions.*;
 class MessageTest {
 
     @Test
+    void outboundFramesRemainStableAcrossPublicCopies() {
+        byte[] data = {10, 11};
+        Message piece = Message.piece(1, 2, data);
+        data[0] = 0;
+        byte[] expected = {0, 0, 0, 11, 7, 0, 0, 0, 1, 0, 0, 0, 2, 10, 11};
+        assertArrayEquals(expected, piece.wireBytes());
+        assertSame(piece.wireBytes(), piece.wireBytes());
+        piece.serialize()[4] = 0;
+        assertArrayEquals(expected, piece.wireBytes());
+        assertArrayEquals(new byte[] {10, 11}, piece.pieceBlock());
+        Message request = Message.request(1, 2, 3);
+        assertArrayEquals(new int[] {1, 2, 3}, request.requestParams());
+        assertArrayEquals(new Message(Message.REQUEST, request.payload()).serialize(), request.wireBytes());
+    }
+
+    @Test
     @DisplayName("Create CHOKE message")
     void testCreateChoke() {
         Message msg = new Message(Message.CHOKE, new byte[0]);

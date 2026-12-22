@@ -165,8 +165,7 @@ public class ExtendedMessage {
       throw new IllegalStateException("Not a handshake message");
     }
 
-    BencodeParser parser = new BencodeParser(payload);
-    Object parsed = parser.parse();
+    Object parsed = BencodeParser.parseHandshake(payload);
 
     if (!(parsed instanceof Map)) {
       throw new BencodeException("Handshake must be a dictionary");
@@ -220,7 +219,8 @@ public class ExtendedMessage {
 
     Object sizeObj = handshake.get("metadata_size");
     if (sizeObj instanceof Long) {
-      return ((Long) sizeObj).intValue();
+      long size = (Long) sizeObj;
+      return size > Integer.MAX_VALUE || size < 0 ? -1 : (int) size;
     } else if (sizeObj instanceof Integer) {
       return (Integer) sizeObj;
     }

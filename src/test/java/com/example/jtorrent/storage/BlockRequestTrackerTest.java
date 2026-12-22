@@ -8,8 +8,43 @@ import static org.junit.jupiter.api.Assertions.*;
 @DisplayName("BlockRequestTracker Tests")
 class BlockRequestTrackerTest {
 
+    @Test
+    void emptyTickDoesNotConsumeTheNextTimeoutScan() {
+        var tracker = new BlockRequestTracker(100);
+        tracker.setClock(() -> 2000);
+        assertTrue(tracker.getStaleRequests().isEmpty());
+        var delayed = new BlockRequest(1, 0, 16384, PEER1, 1500);
+        assertTrue(tracker.addRequest(delayed));
+        assertEquals(java.util.List.of(delayed), tracker.getStaleRequests());
+        assertTrue(tracker.cancelRequest(delayed));
+        assertTrue(tracker.getStaleRequests().isEmpty());
+    }
+
     private static final InetSocketAddress PEER1 = new InetSocketAddress("127.0.0.1", 6881);
     private static final InetSocketAddress PEER2 = new InetSocketAddress("127.0.0.1", 6882);
+
+    @Test
+    void deliveryRetiresEveryDuplicateWithoutReleasingOrRemovingTheNextBlock() {
+        var tracker = new BlockRequestTracker();
+        tracker.setReleaseListener(piece -> fail("successful delivery released a piece"));
+        var first = new BlockRequest(8, 0, 16384, PEER1);
+        var second = new BlockRequest(8, 0, 16384, PEER2);
+        var retry = new BlockRequest(8, 0, 16384, PEER1);
+        var next = new BlockRequest(8, 16384, 16384, PEER1);
+        for (var request : java.util.List.of(first, second, retry, next)) {
+            assertTrue(tracker.addRequest(request));
+        }
+        assertEquals(java.util.List.of(PEER1), tracker.fulfillBlock(8, 0, PEER2));
+        assertTrue(first.isFulfilled() && second.isFulfilled() && retry.isFulfilled());
+        assertFalse(tracker.cancelRequest(retry));
+        assertTrue(tracker.fulfillBlock(8, 0, PEER1).isEmpty());
+        assertEquals(0, tracker.getRequestCount(PEER2));
+        assertEquals(1, tracker.getRequestCount(PEER1));
+        assertEquals(1, tracker.getTotalRequestCount());
+        assertSame(next, tracker.findRequest(8, 16384, PEER1));
+        assertTrue(tracker.fulfillBlock(8, 16384, PEER1).isEmpty());
+        assertEquals(0, tracker.getTotalRequestCount());
+    }
 
     @Test
     @DisplayName("Create block request tracker")

@@ -20,7 +20,7 @@ public final class AppServices {
   private StreamingManager streaming;
   private com.example.jtorrent.share.ShareService shares;
   private java.util.concurrent.ExecutorService shareExecutor;
-  private com.example.jtorrent.relay.HomeRelay homeRelay;
+  private volatile com.example.jtorrent.relay.HomeRelay homeRelay;
   private com.example.jtorrent.relay.NetworkWatcher networkWatcher;
   private com.example.jtorrent.share.RecordPublisher recordPublisher;
   private com.example.jtorrent.holepunch.PunchService punchService;
@@ -33,7 +33,11 @@ public final class AppServices {
   private volatile com.example.jtorrent.relay.RelayClient guestRelay;
   private java.util.function.Supplier<java.util.List<java.net.InetAddress>> punchAddresses =
       com.example.jtorrent.holepunch.CandidateGatherer::interfaceAddresses;
-  private com.example.jtorrent.dht.DhtNode ownedRecordDht;
+  private volatile com.example.jtorrent.dht.DhtNode activeRecordDht;
+  private boolean recordDhtRequested;
+  private Thread recordRejoin;
+  private java.util.function.Function<com.example.jtorrent.dht.DhtNode,
+      com.example.jtorrent.share.RecordPublisher> publisherFactory;
   private java.util.function.Supplier<com.example.jtorrent.dht.DhtNode> recordDhtSource;
   private java.util.function.Supplier<java.util.Set<String>> networkAddresses =
       com.example.jtorrent.relay.NetworkWatcher::systemAddresses;
@@ -103,11 +107,15 @@ public final class AppServices {
     com.example.jtorrent.cli.LaunchOptions.apply(config, overrides);
     LoggingSettings.apply(config);
     AppServices services = new AppServices(store, config);
-    // the application keeps its downloads between runs; services made by tests do not
-    services.sessions.setDownloadList(new com.example.jtorrent.persistence.DownloadList(
-        Path.of(config.getStateDirectory(), "downloads.json")));
-    services.sessions.restoreDownloads();
+    services.restoreDownloads();
     return services;
+  }
+
+  /** Attach the active profile once, before accepting commands for a persistent application. */
+  public void restoreDownloads() {
+    sessions.setDownloadList(new com.example.jtorrent.persistence.DownloadList(
+        Path.of(config.getStateDirectory(), "downloads.json")));
+    sessions.restoreDownloads();
   }
 
   public ConfigStore store() {
@@ -221,12 +229,10 @@ public final class AppServices {
           });
         }
       };
-      com.example.jtorrent.dht.DhtNode dht = recordDht();
-      if (dht != null) {
-        recordPublisher = new com.example.jtorrent.share.RecordPublisher(dht, identity,
-            () -> senderRecord(endpoints), PeriodicRunner.system(), System::currentTimeMillis);
-        recordPublisher.start();
-      }
+      publisherFactory = dht -> new com.example.jtorrent.share.RecordPublisher(dht, identity,
+          () -> senderRecord(endpoints), PeriodicRunner.system(), System::currentTimeMillis);
+      recordDhtRequested = true;
+      refreshRecordDht();
       homeRelay = new com.example.jtorrent.relay.HomeRelay(endpoints, identity, declineAll,
           new com.example.jtorrent.relay.HomeRelay.Options().listener(
               new com.example.jtorrent.relay.HomeRelay.Listener() {
@@ -601,31 +607,67 @@ public final class AppServices {
   public synchronized com.example.jtorrent.share.SenderLocator senderLocator() throws IOException {
     com.example.jtorrent.identity.NodeIdentity identity =
         new com.example.jtorrent.identity.IdentityStore(Path.of(config.getStateDirectory())).loadOrCreate();
-    return new com.example.jtorrent.share.SenderLocator(recordDht(), identity, java.time.Duration.ofSeconds(15));
+    recordDhtRequested = true;
+    refreshRecordDht();
+    return new com.example.jtorrent.share.SenderLocator(identity, java.time.Duration.ofSeconds(15),
+        () -> activeRecordDht);
   }
 
-  /** The DHT node that publishes and reads sender records; null when DHT is switched off. */
-  private com.example.jtorrent.dht.DhtNode recordDht() {
+  /** Update lookup and publication together without reconnecting a healthy home relay. */
+  private synchronized void refreshRecordDht() {
+    if (!recordDhtRequested) {
+      return;
+    }
     if (!config.isDhtEnabled()) {
-      return null;
+      stopRecordDht();
+      return;
     }
-    if (recordDhtSource != null) {
-      return recordDhtSource.get();
+    if (activeRecordDht != null && recordDhtSource == null
+        && !activeRecordDht.usesBootstrapNodes(config.getDhtBootstrapNodes())) {
+      stopRecordDht();
     }
-    if (ownedRecordDht == null) {
-      ownedRecordDht = com.example.jtorrent.share.RecordLookup.open(config);
+    if (activeRecordDht == null) {
+      activeRecordDht = recordDhtSource == null ? com.example.jtorrent.share.RecordLookup.open(config)
+          : recordDhtSource.get();
     }
-    return ownedRecordDht;
+    var node = activeRecordDht;
+    if (node != null && recordPublisher == null && publisherFactory != null) {
+      var publisher = publisherFactory.apply(node);
+      recordPublisher = publisher;
+      publisher.start();
+      if (homeRelay != null) {
+        // Re-enabling DHT does not produce another relay-connected callback.
+        recordRejoin = Thread.ofVirtual().name("record-rejoin").start(() -> {
+          if (node.awaitFirstContact(15_000) && activeRecordDht == node) {
+            publisher.publishNow();
+          }
+        });
+      }
+    }
+  }
+
+  private void stopRecordDht() {
+    var old = activeRecordDht;
+    activeRecordDht = null;
+    if (recordRejoin != null) {
+      recordRejoin.interrupt();
+      recordRejoin = null;
+    }
+    if (old != null && recordDhtSource == null) {
+      old.close();
+    }
+    if (recordPublisher != null) {
+      recordPublisher.close();
+      recordPublisher = null;
+    }
   }
 
   /** What this node tells the DHT: its home relay first, then the other configured relays (up to four). */
   private com.example.jtorrent.share.SenderRecord senderRecord(
       java.util.List<com.example.jtorrent.relay.RelayEndpoint> endpoints) {
     java.util.List<String> relays = new java.util.ArrayList<>();
-    com.example.jtorrent.relay.HomeRelay home;
-    synchronized (this) {
-      home = homeRelay;
-    }
+    // Publication holds the publisher lock. Do not take the service lock in reverse order.
+    com.example.jtorrent.relay.HomeRelay home = homeRelay;
     if (home != null) {
       home.endpoint().ifPresent(endpoint -> relays.add(endpoint.url()));
     }
@@ -746,6 +788,12 @@ public final class AppServices {
    * @return number of entries loaded
    */
   public int importBlocklist(java.io.File file) {
+    synchronized (store) {
+      return importAndSaveBlocklist(file);
+    }
+  }
+
+  private int importAndSaveBlocklist(java.io.File file) {
     int entries = sessions.importBlocklist(file);
     if (entries > 0) {
       try {
@@ -760,6 +808,7 @@ public final class AppServices {
   /** Make everything that is already running follow the shared configuration: logging, speed and connection limits. */
   public void applyRuntimeSettings() {
     LoggingSettings.apply(config);
+    refreshRecordDht();
     sessions.applyConfigLimits();
   }
 
@@ -781,6 +830,9 @@ public final class AppServices {
   }
 
   public synchronized void shutdown() {
+    if (shares != null) {
+      shares.close();
+    }
     if (movies != null) {
       movies.close();
       movies = null;
@@ -809,14 +861,9 @@ public final class AppServices {
       networkWatcher.close();
       networkWatcher = null;
     }
-    if (recordPublisher != null) {
-      recordPublisher.close();
-      recordPublisher = null;
-    }
-    if (ownedRecordDht != null) {
-      ownedRecordDht.close();
-      ownedRecordDht = null;
-    }
+    recordDhtRequested = false;
+    publisherFactory = null;
+    stopRecordDht();
     if (homeRelay != null) {
       homeRelay.close();
       homeRelay = null;

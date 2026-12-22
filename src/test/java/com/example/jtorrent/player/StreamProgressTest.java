@@ -18,6 +18,17 @@ class StreamProgressTest {
 
     private static final int PIECE = 16_384;
 
+    @Test
+    void estimateCountsOnlyMissingPiecesFromNewPositionAndRequiresRate() throws Exception {
+        StreamProgress progress = progress();
+        source.complete(8);
+        assertThat(progress.bufferSeconds(7L * PIECE, 8, PIECE)).isEqualTo(2);
+        assertThat(progress.bufferSeconds(7L * PIECE, 8, 0)).isZero();
+        source.complete(9);
+        assertThat(progress.bufferSeconds(7L * PIECE, 8, 3L * PIECE)).isOne();
+        assertThat(progress.bufferSeconds(8L * PIECE, 8, PIECE)).isZero();
+    }
+
     @TempDir
     Path tempDir;
 

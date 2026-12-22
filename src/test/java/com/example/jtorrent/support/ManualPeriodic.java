@@ -9,7 +9,10 @@ import java.util.concurrent.CopyOnWriteArrayList;
  */
 public final class ManualPeriodic implements PeriodicRunner {
 
-    private final List<Runnable> tasks = new CopyOnWriteArrayList<>();
+    private record Scheduled(long periodMillis, Runnable task) {
+    }
+
+    private final List<Scheduled> tasks = new CopyOnWriteArrayList<>();
     private volatile long lastPeriodMillis = -1;
     private final List<Long> periods = new CopyOnWriteArrayList<>();
 
@@ -17,14 +20,24 @@ public final class ManualPeriodic implements PeriodicRunner {
     public Runnable schedule(long periodMillis, Runnable task) {
         lastPeriodMillis = periodMillis;
         periods.add(periodMillis);
-        tasks.add(task);
-        return () -> tasks.remove(task);
+        Scheduled scheduled = new Scheduled(periodMillis, task);
+        tasks.add(scheduled);
+        return () -> tasks.remove(scheduled);
     }
 
     /** Run every scheduled task once, as if one period had elapsed. */
     public void fire() {
-        for (Runnable task : tasks) {
-            task.run();
+        for (Scheduled scheduled : tasks) {
+            scheduled.task().run();
+        }
+    }
+
+    /** Run one round of the timers with the given period. */
+    public void fire(long periodMillis) {
+        for (Scheduled scheduled : tasks) {
+            if (scheduled.periodMillis() == periodMillis) {
+                scheduled.task().run();
+            }
         }
     }
 

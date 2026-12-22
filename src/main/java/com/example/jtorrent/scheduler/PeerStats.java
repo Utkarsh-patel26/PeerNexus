@@ -85,7 +85,9 @@ public class PeerStats {
   public void recordUpload(long bytes) {
     uploadedBytes.addAndGet(bytes);
     uploadRate.record(bytes);
-    lastUploadTime.set(clock.getAsLong());
+    long now = clock.getAsLong();
+    lastUploadTime.set(now);
+    lastActivityTime = now;
   }
 
   /**

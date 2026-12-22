@@ -353,8 +353,11 @@ class MpvBackendTest {
         backend.load("http://x/1", 0);
 
         mpv.push("eof-reached", true);
-        await().atMost(Duration.ofSeconds(5)).until(() -> backend.state() == PlayerState.ENDED);
-        assertThat(events).anyMatch(e -> e instanceof PlayerEvent.Ended);
+        // The state is published before the event thread dispatches Ended to listeners.
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
+            assertThat(backend.state()).isEqualTo(PlayerState.ENDED);
+            assertThat(events).anyMatch(e -> e instanceof PlayerEvent.Ended);
+        });
 
         mpv.push("eof-reached", false);
         await().atMost(Duration.ofSeconds(5)).until(() -> backend.state() == PlayerState.PAUSED);

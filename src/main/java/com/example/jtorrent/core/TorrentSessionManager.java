@@ -24,12 +24,15 @@ public final class TorrentSessionManager {
 
     private final Config config;
     private final Map<String, TorrentSession> sessions = new ConcurrentHashMap<>();
+    private final PayloadReservations payloads = new PayloadReservations();
     private final ExecutorService executor;
+    private java.util.Set<String> lastNetworkAddresses;
+    private volatile boolean closed; // shutdown also prevents a concurrent listener restart
     private final EventBus eventBus;
     private final BandwidthLimiter bandwidthLimiter;
     private final PeerConnectionManager connectionManager;
     private InboundListener listener;
-    private final Map<String, com.example.jtorrent.parser.TorrentFile> knownTorrents = new java.util.concurrent.ConcurrentHashMap<>();
+    private boolean listenerRequested;
     private final TorrentQueueManager queue;
     private final java.util.concurrent.ScheduledExecutorService queueTicker = java.util.concurrent.Executors
             .newSingleThreadScheduledExecutor(r -> {
@@ -39,6 +42,8 @@ public final class TorrentSessionManager {
             });
 
     private volatile com.example.jtorrent.persistence.DownloadList downloadList;
+    // Order explicit queue changes and their saved pause flags without blocking scheduler ticks on file I/O.
+    private final java.util.concurrent.locks.ReentrantLock commands = new java.util.concurrent.locks.ReentrantLock();
 
     public TorrentSessionManager(Config config) {
         this(config, new BandwidthLimiter(config.getMaxUploadBytesPerSec(), config.getMaxDownloadBytesPerSec()));
@@ -66,6 +71,24 @@ public final class TorrentSessionManager {
         this.queue = new TorrentQueueManager(config::getMaxActiveDownloads, config::getMaxActiveSeeds,
                 config::getMaxActiveTorrents, System::currentTimeMillis);
         queueTicker.scheduleWithFixedDelay(queue::process, 2, 2, java.util.concurrent.TimeUnit.SECONDS);
+        queueTicker.scheduleWithFixedDelay(this::checkNetwork, 5, 5, java.util.concurrent.TimeUnit.SECONDS);
+    }
+
+    // Signal active runs only. Requesting a queue slot here would undo a user pause.
+    private void checkNetwork() {
+        if (sessions.values().stream().noneMatch(TorrentSession::isRunning)) {
+            lastNetworkAddresses = null;
+            return;
+        }
+        try {
+            var current = com.example.jtorrent.relay.NetworkWatcher.systemAddresses();
+            if (lastNetworkAddresses != null && !lastNetworkAddresses.equals(current)) {
+                sessions.values().forEach(TorrentSession::requestRediscovery);
+            }
+            lastNetworkAddresses = current;
+        } catch (RuntimeException unavailable) {
+            logger.warn("Network change check unavailable. Periodic peer discovery continues.");
+        }
     }
 
     /**
@@ -112,19 +135,20 @@ public final class TorrentSessionManager {
         queue.process();
     }
 
-    private void startNow(String hash, TorrentSession session) {
+    private void startNow(String hash, TorrentSession session, TorrentQueueManager.Queueable registration) {
+        session.clearStorageErrorForRetry();
         ensureListener();
-        if (!session.isPrivateShare()) {
-            announceLocally(hash);
+        if (allowsLocalDiscovery(session)) {
+            announceLocally(hash, session);
         }
         executor.submit(() -> {
-            if (!queue.isWanted(hash)) {
+            if (!queue.hasSlot(hash, registration)) {
                 return; // paused, removed or shut down while this start was waiting for a thread
             }
             try {
-                session.start();
+                session.startQueued(queue, hash, registration);
             } catch (Exception e) {
-                logger.error("Failed to start torrent %s: %s", hash, e.getMessage());
+                logger.error("Torrent %s stopped with an error: %s", hash, e.getMessage());
             }
         });
     }
@@ -153,38 +177,28 @@ public final class TorrentSessionManager {
         Path output = Paths.get(outputDir);
 
         TorrentSession session = new TorrentSession(uri, output, config, Logger.getLogger("TorrentSession"));
+        session.usePayloadClaim(payloads.new Claim());
         session.useSharedLimits(bandwidthLimiter, connectionManager);
         session.useIdentitySource(this::identity);
         session.useUdpPortSource(this::udpPort);
         setup.accept(session);
 
-        String hash = null;
-        com.example.jtorrent.parser.TorrentFile parsed = null;
-        if (!input.startsWith("magnet:")) {
-            // The session only parses the file when it starts, so read the info hash from the file here
-            parsed = com.example.jtorrent.parser.TorrentFile.parse(Paths.get(input).toFile());
-            hash = parsed.infoHashHex();
-        } else if (session.getTorrentFile() != null) {
-            hash = session.getTorrentFile().infoHashHex();
-        }
-        if (hash == null || hash.isEmpty()) {
-            if (input.startsWith("magnet:")) {
-                hash = extractHashFromMagnet(input);
-            } else {
-                throw new IllegalStateException("Cannot determine info hash");
-            }
-        }
+        var parsed = session.magnet() == null
+                ? com.example.jtorrent.parser.TorrentFile.parse(Paths.get(input).toFile()) : null;
+        String hash = parsed != null ? parsed.infoHashHex() : session.magnet().getInfoHashHex();
 
-        if (sessions.containsKey(hash)) {
-            throw new IllegalStateException("Torrent already exists: " + hash);
+        if (parsed == null) {
+            session.onPrivateMagnet(() -> {
+                var list = downloadList;
+                if (list != null) {
+                    list.restrictMagnet(hash);
+                }
+            });
         }
-
-        sessions.put(hash, session);
         if (parsed != null) {
-            knownTorrents.put(hash, parsed);
+            session.useRegisteredTorrent(parsed);
         }
-        final String key = hash;
-        queue.add(key, new TorrentQueueManager.Queueable() {
+        TorrentQueueManager.Queueable registration = new TorrentQueueManager.Queueable() {
             @Override
             public boolean isRunning() {
                 return session.isRunning();
@@ -196,15 +210,29 @@ public final class TorrentSessionManager {
             }
 
             @Override
+            public boolean hasFailed() {
+                return session.getSessionError() != null;
+            }
+
+            @Override
             public void start() {
-                startNow(key, session);
+                startNow(hash, session, this);
             }
 
             @Override
             public void stop() {
                 session.stop();
             }
-        });
+        };
+        synchronized (queue) {
+            if (closed) {
+                throw new IllegalStateException("Torrent manager is shut down");
+            }
+            if (sessions.putIfAbsent(hash, session) != null) {
+                throw new IllegalStateException("Torrent already exists: " + hash);
+            }
+            queue.add(hash, registration);
+        }
         byte[] infoHashBytes = hexToBytes(hash);
         String name = session.getName() != null ? session.getName() : (parsed != null ? parsed.name() : hash);
         long size = parsed != null ? parsed.totalLength()
@@ -259,16 +287,22 @@ public final class TorrentSessionManager {
                     list.remove(hash);
                     continue;
                 }
+                boolean chooseFiles = (entry.kind().equals("link") || entry.chooseFiles())
+                        && !Files.exists(Paths.get(config.getStateDirectory(), hash + ".state"));
                 if (entry.kind().equals("link")) {
-                    boolean chooseFiles = !Files.exists(Paths.get(config.getStateDirectory(), hash + ".state"));
                     new com.example.jtorrent.share.ShareReceiver(this).add(entry.input(), Paths.get(entry.outputDir()),
                             chooseFiles);
                 } else {
-                    addTorrent(entry.input(), entry.outputDir(), session -> { });
+                    addTorrent(entry.input(), entry.outputDir(), session -> {
+                        session.holdForFileSelection(chooseFiles);
+                        if (entry.privateMagnet()) {
+                            session.restrictMagnetDiscovery();
+                        }
+                    });
                 }
                 restored++;
-                if (config.isAutoStart()) {
-                    startTorrent(hash);
+                if (config.isAutoStart() && !entry.paused()) {
+                    queue.request(hash);
                 }
             } catch (Exception e) {
                 logger.warn("Could not restore %s: %s", hash, e.getMessage());
@@ -278,14 +312,14 @@ public final class TorrentSessionManager {
     }
 
     public void removeTorrent(String hash) throws Exception {
-        TorrentSession session = sessions.remove(hash);
-        knownTorrents.remove(hash);
-        if (session == null) {
-            throw new IllegalArgumentException("Torrent not found: " + hash);
+        synchronized (queue) {
+            TorrentSession removed = sessions.remove(hash);
+            if (removed == null) {
+                throw new IllegalArgumentException("Torrent not found: " + hash);
+            }
+            queue.remove(hash);
+            removed.retirePayloadClaim();
         }
-
-        queue.remove(hash);
-        session.stop();
         com.example.jtorrent.persistence.DownloadList list = downloadList;
         if (list != null) {
             list.remove(hash);
@@ -301,15 +335,25 @@ public final class TorrentSessionManager {
             throw new IllegalArgumentException("Torrent not found: " + hash);
         }
 
-        queue.request(hash);
+        commands.lock();
+        try {
+            rememberPause(List.of(hash), false);
+            queue.request(hash);
+        } finally {
+            commands.unlock();
+        }
+    }
+
+    private void rememberPause(Collection<String> hashes, boolean paused) {
+        var list = downloadList;
+        if (list != null) {
+            list.setPaused(hashes, paused);
+        }
     }
 
     /** A peer sent too many corrupt pieces: ban its address for every torrent and drop its connections. */
     private void banEverywhere(java.net.InetAddress address) {
-        for (TorrentSession session : sessions.values()) {
-            session.banPeer(address.getHostAddress());
-        }
-        getBanlist().banIP(address.getHostAddress());
+        banAddress(address);
     }
 
     public void stopTorrent(String hash) throws Exception {
@@ -317,8 +361,14 @@ public final class TorrentSessionManager {
         if (session == null) {
             throw new IllegalArgumentException("Torrent not found: " + hash);
         }
-        queue.release(hash);
-        session.stop();
+        commands.lock();
+        try {
+            queue.release(hash);
+            session.stop();
+            rememberPause(List.of(hash), true);
+        } finally {
+            commands.unlock();
+        }
     }
 
     /**
@@ -327,15 +377,14 @@ public final class TorrentSessionManager {
      * @return how many were stopped
      */
     public int pauseAll() {
-        int paused = 0;
-        for (Map.Entry<String, TorrentSession> entry : sessions.entrySet()) {
-            if (entry.getValue().isRunning() || queue.isQueued(entry.getKey())) {
-                queue.release(entry.getKey());
-                entry.getValue().stop();
-                paused++;
-            }
+        commands.lock();
+        try {
+            int stopped = queue.releaseAll();
+            rememberPause(sessions.keySet(), true);
+            return stopped;
+        } finally {
+            commands.unlock();
         }
-        return paused;
     }
 
     /**
@@ -344,18 +393,24 @@ public final class TorrentSessionManager {
      * @return how many were started
      */
     public int resumeAll() {
-        int resumed = 0;
-        for (Map.Entry<String, TorrentSession> entry : sessions.entrySet()) {
-            if (!entry.getValue().isRunning() && !queue.isQueued(entry.getKey())) {
-                try {
-                    startTorrent(entry.getKey());
-                    resumed++;
-                } catch (Exception e) {
-                    logger.error("Failed to resume torrent %s: %s", entry.getKey(), e.getMessage());
+        commands.lock();
+        try {
+            rememberPause(sessions.keySet(), false);
+            int resumed = 0;
+            for (Map.Entry<String, TorrentSession> entry : sessions.entrySet()) {
+                if (!entry.getValue().isRunning() && !queue.isQueued(entry.getKey())) {
+                    try {
+                        queue.request(entry.getKey());
+                        resumed++;
+                    } catch (Exception e) {
+                        logger.error("Failed to resume torrent %s: %s", entry.getKey(), e.getMessage());
+                    }
                 }
             }
+            return resumed;
+        } finally {
+            commands.unlock();
         }
-        return resumed;
     }
 
     /**
@@ -365,12 +420,13 @@ public final class TorrentSessionManager {
      * @return hash (hex), or null if the manager does not own it
      */
     public String hashOf(TorrentSession session) {
-        for (Map.Entry<String, TorrentSession> entry : sessions.entrySet()) {
-            if (entry.getValue() == session) {
-                return entry.getKey();
-            }
+        if (session == null) {
+            return null;
         }
-        return null;
+        var file = session.getTorrentFile();
+        String hash = file != null ? file.infoHashHex()
+                : session.magnet() == null ? null : session.magnet().getInfoHashHex();
+        return hash != null && sessions.get(hash) == session ? hash : null;
     }
 
     /**
@@ -403,10 +459,7 @@ public final class TorrentSessionManager {
      */
     public com.example.jtorrent.parser.TorrentFile torrentFileOf(String hash) {
         TorrentSession session = sessions.get(hash);
-        if (session != null && session.getTorrentFile() != null) {
-            return session.getTorrentFile();
-        }
-        return knownTorrents.get(hash);
+        return session == null ? null : session.getTorrentFile();
     }
 
     public TorrentSession getSession(String hash) {
@@ -465,7 +518,7 @@ public final class TorrentSessionManager {
 
     /** The ports that should be open on the router now: the listen port and the DHT port, when UPnP is enabled. */
     private List<com.example.jtorrent.network.PortMappingService.Mapping> wantedMappings() {
-        if (!config.isUpnpEnabled() || listener == null) {
+        if (!config.isUpnpEnabled() || listener == null || listener.localAddress().isLoopbackAddress()) {
             return List.of();
         }
         List<com.example.jtorrent.network.PortMappingService.Mapping> wanted = new java.util.ArrayList<>();
@@ -627,6 +680,10 @@ public final class TorrentSessionManager {
         }
         List<com.example.jtorrent.discovery.LsdTransport> transports = lsdTransports;
         if (transports == null) {
+            // Peers on the LAN cannot reach a loopback listener. Never publish its hashes there.
+            if (listener.localAddress().isLoopbackAddress()) {
+                return;
+            }
             transports = new java.util.ArrayList<>();
             try {
                 transports.add(com.example.jtorrent.discovery.MulticastLsdTransport.ipv4());
@@ -645,22 +702,34 @@ public final class TorrentSessionManager {
         localDiscovery = new com.example.jtorrent.discovery.LocalServiceDiscovery(transports, this::getListenPort,
                 this::announcedInfoHashes, (hash, peer) -> {
                     TorrentSession session = runningSessionFor(hash);
-                    if (session != null) {
+                    if (session != null && allowsLocalDiscovery(session)) {
                         session.addLocalPeer(peer);
                     }
                 }, System::currentTimeMillis, PeriodicRunner.system(), new java.security.SecureRandom());
         localDiscovery.start();
     }
 
+    synchronized boolean localDiscoveryRunning() {
+        return localDiscovery != null;
+    }
+
+    private boolean allowsLocalDiscovery(TorrentSession session) {
+        return config.isLsdEnabled() && session.allowsPublicDiscovery();
+    }
+
     /** Tell the local network at once that this torrent is here, and hand the session peers already heard. */
-    private void announceLocally(String hash) {
+    private void announceLocally(String hash, TorrentSession session) {
         com.example.jtorrent.discovery.LocalServiceDiscovery discovery;
         synchronized (this) {
             discovery = localDiscovery;
         }
         if (discovery != null) {
             byte[] infoHash = hexToBytes(hash);
-            Thread.ofVirtual().name("lsd-announce").start(() -> discovery.announce(infoHash));
+            Thread.ofVirtual().name("lsd-announce").start(() -> {
+                if (sessions.get(hash) == session && allowsLocalDiscovery(session)) {
+                    discovery.announce(infoHash);
+                }
+            });
         }
     }
 
@@ -720,12 +789,17 @@ public final class TorrentSessionManager {
     }
 
     private synchronized void ensureListener() {
+        if (closed) {
+            return;
+        }
+        listenerRequested = true;
         if (listener != null) {
             return;
         }
         int port = config.getPort() > 0 ? config.getPort() : 6881;
         try {
-            listener = new InboundListener(port, address -> getBanlist().isBanned(address), this::runningSessionFor,
+            listener = new InboundListener(InboundListener.bindAddress(config.getListenAddress()), port,
+                    address -> getBanlist().isBanned(address), this::runningSessionFor,
                     connectionManager, config::getEncryption, this::servedInfoHashes, this::identity);
         } catch (java.io.IOException e) {
             logger.error("Could not listen for incoming peers on port %d: %s", port, e.getMessage());
@@ -733,11 +807,12 @@ public final class TorrentSessionManager {
         if (listener != null && udpPort == null && !"tcp".equals(config.getTransport())) {
             try {
                 com.example.jtorrent.utp.UdpPort bound = com.example.jtorrent.utp.UdpPort.bind(
-                        new java.net.InetSocketAddress(port));
+                        new java.net.InetSocketAddress(listener.localAddress(), port));
+                InboundListener current = listener;
                 bound.utp().onAccept(socket -> {
                     java.util.function.Predicate<java.net.Socket> taker = inboundTaker;
                     if (taker == null || !taker.test(socket)) {
-                        listener.serveAccepted(socket);
+                        current.serveAccepted(socket);
                     }
                 });
                 udpPort = bound;
@@ -749,11 +824,11 @@ public final class TorrentSessionManager {
         refreshPortMapping();
     }
 
-    /** What is told to the local network: everything served except private shares. */
+    /** What is told to the local network: only torrents eligible for local discovery. */
     private java.util.Collection<byte[]> announcedInfoHashes() {
         java.util.List<byte[]> hashes = new java.util.ArrayList<>();
         for (Map.Entry<String, TorrentSession> entry : sessions.entrySet()) {
-            if (entry.getValue().isRunning() && !entry.getValue().isPrivateShare()) {
+            if (entry.getValue().isRunning() && allowsLocalDiscovery(entry.getValue())) {
                 hashes.add(hexToBytes(entry.getKey()));
             }
         }
@@ -771,27 +846,35 @@ public final class TorrentSessionManager {
     }
 
     private TorrentSession runningSessionFor(byte[] infoHash) {
-        StringBuilder hex = new StringBuilder();
-        for (byte b : infoHash) {
-            hex.append(String.format("%02x", b));
-        }
-        return sessions.get(hex.toString());
+        return sessions.get(java.util.HexFormat.of().formatHex(infoHash));
     }
 
-    /**
-     * Listen on the configured port again if it was changed (existing peers stay connected).
-     */
+    /** Re-evaluate both address and port. Never retain a broader listener after a failed change. */
     public synchronized void rebindListener() {
-        if (listener != null && listener.getPort() != (config.getPort() > 0 ? config.getPort() : 6881)) {
+        if (!listenerRequested || closed) {
+            return;
+        }
+        int port = config.getPort() > 0 ? config.getPort() : 6881;
+        java.net.InetAddress wanted = IPBanlistManager.literal(config.getListenAddress());
+        boolean changed = listener != null && (listener.getPort() != port || wanted == null
+                || !(listener.localAddress().equals(wanted)
+                    || listener.localAddress().isAnyLocalAddress() && wanted.isAnyLocalAddress()));
+        if (localDiscovery != null && lsdTransports == null && (changed || !config.isLsdEnabled())) {
+            localDiscovery.close();
+            localDiscovery = null;
+        }
+        if (changed) {
             listener.close();
             listener = null;
             if (udpPort != null) {
                 udpPort.close();
                 udpPort = null;
             }
-            if (!sessions.isEmpty()) {
-                ensureListener();
-            }
+        }
+        if (listener == null) {
+            ensureListener();
+        } else {
+            startLocalDiscovery();
         }
     }
 
@@ -869,12 +952,21 @@ public final class TorrentSessionManager {
      * @return number of connections closed
      */
     public int banPeer(String ip) {
-        getBanlist().banIP(ip);
+        java.net.InetAddress address = IPBanlistManager.literal(ip);
+        return address == null ? 0 : banAddress(address).closed();
+    }
+
+    public record BanResult(int closed, boolean saved) {
+    }
+
+    /** Persist once per shared ban list, even if the address is connected to several torrents. */
+    public BanResult banAddress(java.net.InetAddress address) {
+        boolean saved = getBanlist().banAndSave(address.getHostAddress());
         int closed = 0;
         for (TorrentSession session : sessions.values()) {
-            closed += session.banPeer(ip);
+            closed += session.disconnectAddress(address);
         }
-        return closed;
+        return new BanResult(closed, saved);
     }
 
     /**
@@ -903,9 +995,14 @@ public final class TorrentSessionManager {
 
     public void shutdown() {
         queueTicker.shutdownNow();
-        sessions.keySet().forEach(queue::release);
-        sessions.values().forEach(TorrentSession::stop);
-        sessions.clear();
+        synchronized (queue) {
+            if (closed) {
+                return;
+            }
+            closed = true;
+            queue.shutdown();
+            sessions.clear();
+        }
         synchronized (this) {
             if (listener != null) {
                 listener.close();
@@ -920,6 +1017,8 @@ public final class TorrentSessionManager {
                 localDiscovery = null;
             }
         }
+        // The sessions released only their own entries. This manager owns the global cleanup thread.
+        connectionManager.shutdown();
         try {
             mappingExecutor.submit(() -> applyMappings(List.of(), mappingEndpoints, mappingRunner)).get(15,
                     java.util.concurrent.TimeUnit.SECONDS);
@@ -946,17 +1045,5 @@ public final class TorrentSessionManager {
                     + Character.digit(hex.charAt(i + 1), 16));
         }
         return data;
-    }
-
-    private String extractHashFromMagnet(String magnet) {
-        int start = magnet.indexOf("urn:btih:") + 9;
-        if (start < 9) {
-            throw new IllegalArgumentException("Invalid magnet link");
-        }
-        int end = magnet.indexOf('&', start);
-        if (end < 0) {
-            end = magnet.length();
-        }
-        return magnet.substring(start, end).toLowerCase();
     }
 }

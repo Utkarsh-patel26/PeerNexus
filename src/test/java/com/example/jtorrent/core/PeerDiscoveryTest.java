@@ -153,6 +153,50 @@ class PeerDiscoveryTest {
     }
 
     @Test
+    void repeatsAreDeduplicatedAndLateSourcesCannotPublishToTheNextRound() throws Exception {
+        CountDownLatch finished = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        var received = new java.util.concurrent.CopyOnWriteArrayList<InetSocketAddress>();
+        PeerDiscovery.Source slow = new PeerDiscovery.Source() {
+            public String name() {
+                return "delayed";
+            }
+
+            public Collection<InetSocketAddress> find() {
+                try {
+                    release.await();
+                } catch (InterruptedException stopped) {
+                    Thread.currentThread().interrupt();
+                } finally {
+                    finished.countDown();
+                }
+                return List.of(peer(9));
+            }
+        };
+        try {
+            var found = PeerDiscovery.run(List.of(slow, source("fast", null, List.of(peer(1), peer(1)))),
+                    received::addAll, null, 500);
+            assertThat(found).containsExactly(peer(1));
+            assertThat(finished.await(3, TimeUnit.SECONDS)).isTrue();
+            assertThat(received).containsExactly(peer(1));
+        } finally {
+            release.countDown();
+        }
+    }
+
+    @Test
+    void aLargeResultSetHasABoundedWorkingSet() {
+        List<InetSocketAddress> batch = new ArrayList<>();
+        for (int i = 1; i <= PeerDiscovery.MAX_RESULTS + 20; i++) {
+            batch.add(new InetSocketAddress("127.0.0.1", i));
+        }
+        var received = new ArrayList<InetSocketAddress>();
+        var results = PeerDiscovery.run(List.of(source("local", null, batch)), received::addAll, null, 5000);
+        assertThat(results).hasSize(PeerDiscovery.MAX_RESULTS);
+        assertThat(received).containsExactlyElementsOf(results);
+    }
+
+    @Test
     void noSourcesAndEmptyAnswersGiveNothing() {
         List<Object> calls = new ArrayList<>();
 

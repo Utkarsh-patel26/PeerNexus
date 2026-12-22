@@ -81,6 +81,23 @@ public final class StreamProgress {
     return have * 100 / (last - first + 1);
   }
 
+  /** Estimated seconds for the unverified pieces in the current buffer, zero when unavailable. */
+  public long bufferSeconds(long offset, int window, long rate) {
+    if (rate <= 0 || offset < 0 || offset >= selector.fileLength() || window <= 0) {
+      return 0;
+    }
+    long pieceLength = source.torrentFile().pieceLength();
+    long missing = 0;
+    int first = selector.pieceAt(offset);
+    long end = Math.min((long) selector.lastPiece() + 1, (long) first + window);
+    for (int piece = first; piece < end; piece++) {
+      if (!source.hasPiece(piece)) {
+        missing += Math.min(pieceLength, source.torrentFile().totalLength() - piece * pieceLength);
+      }
+    }
+    return missing == 0 ? 0 : 1 + (missing - 1) / rate;
+  }
+
   /**
    * The share of the file that is on disk.
    *

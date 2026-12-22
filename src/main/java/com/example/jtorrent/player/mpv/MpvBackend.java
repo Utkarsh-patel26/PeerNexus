@@ -77,6 +77,8 @@ public final class MpvBackend implements PlayerBackend {
   private volatile long durationMillis = -1;
   private volatile boolean paused = true;
   private volatile boolean buffering;
+  private volatile boolean seeking;
+  private long displayedSeconds = -1;
   private volatile int bufferPercent = -1;
   private volatile List<Track> audio = List.of();
   private volatile List<Track> subtitles = List.of();
@@ -173,14 +175,25 @@ public final class MpvBackend implements PlayerBackend {
         loaded.countDown();
         fire(new PlayerEvent.Loaded(durationMillis));
       }
-      case "seek" -> seekStarted.set(true);
+      case "seek" -> {
+        seekStarted.set(true);
+        seeking = true;
+        showLoading(0);
+      }
       case "playback-restart" -> {
+        seeking = false;
+        showLoading(0);
         CountDownLatch waiting = restart.get();
         if (waiting != null && seekStarted.get()) {
           waiting.countDown();
         }
       }
-      case "end-file" -> endOfFile(message);
+      case "end-file" -> {
+        seeking = false;
+        buffering = false;
+        showLoading(0);
+        endOfFile(message);
+      }
       default -> {
         // the other events (start-file, seek, idle, audio-reconfig and so on) need no action
       }
@@ -228,8 +241,10 @@ public final class MpvBackend implements PlayerBackend {
         }
       }
       case OBS_CACHE_PAUSE -> {
-        buffering = Boolean.TRUE.equals(data);
-        fire(new PlayerEvent.Buffering(buffering, bufferPercent));
+        boolean waiting = Boolean.TRUE.equals(data);
+        buffering = waiting;
+        showLoading(0);
+        fire(new PlayerEvent.Buffering(isBuffering(), bufferPercent));
       }
       case OBS_CACHE_PERCENT -> {
         bufferPercent = data instanceof Number percent ? percent.intValue() : -1;
@@ -325,6 +340,40 @@ public final class MpvBackend implements PlayerBackend {
   }
 
   // ---- commands ---------------------------------------------------------------------------------------------
+
+  // The player is raised only on launch. Leave normal window stacking intact afterwards.
+  void releaseInitialTopmost() {
+    java.util.concurrent.CompletableFuture.delayedExecutor(1200, TimeUnit.MILLISECONDS)
+        .execute(() -> displayCommand("set_property", "ontop", false));
+  }
+
+  /** Update the video window without blocking mpv's event reader on a command. */
+  public synchronized void showLoading(long seconds) {
+    long next = isBuffering() ? seconds : -1;
+    if (displayedSeconds == next) {
+      return;
+    }
+    displayedSeconds = next;
+    String text = next > 0 ? "Loading... about " + next + "s of buffering" : "Loading...";
+    displayCommand("show-text", next < 0 ? "" : text, next < 0 ? 1 : 3600000);
+  }
+
+  private void displayCommand(Object... args) {
+    if (closing || failed) {
+      return;
+    }
+    try {
+      commands.submit(() -> {
+        try {
+          exchange(args);
+        } catch (IOException | PlayerException ignored) {
+          // Optional on-screen information must not interrupt playback.
+        }
+      });
+    } catch (java.util.concurrent.RejectedExecutionException ignored) {
+      // The player was closed while the event was in flight.
+    }
+  }
 
   private Object command(Object... arguments) throws PlayerException {
     if (failed || closing) {
@@ -502,7 +551,7 @@ public final class MpvBackend implements PlayerBackend {
 
   @Override
   public boolean isBuffering() {
-    return buffering;
+    return buffering || seeking;
   }
 
   @Override

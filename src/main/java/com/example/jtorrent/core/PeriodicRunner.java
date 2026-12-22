@@ -26,12 +26,17 @@ public interface PeriodicRunner {
      * @return runner
      */
     static PeriodicRunner system() {
+        return using(Thread.ofPlatform().daemon().name("Periodic-Task").factory());
+    }
+
+    /** Keep independent torrent timers without reserving a platform thread for every sleeping round. */
+    static PeriodicRunner sessionTimers() {
+        return using(Thread.ofVirtual().name("Torrent-Timer").factory());
+    }
+
+    private static PeriodicRunner using(java.util.concurrent.ThreadFactory factory) {
         return (periodMillis, task) -> {
-            ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(r -> {
-                Thread t = new Thread(r, "Periodic-Task");
-                t.setDaemon(true);
-                return t;
-            });
+            ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(factory);
             // a run that throws would otherwise cancel every later run without a word
             Runnable guarded = () -> {
                 try {

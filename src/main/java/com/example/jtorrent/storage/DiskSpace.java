@@ -8,16 +8,25 @@ import java.nio.file.Path;
 @FunctionalInterface
 public interface DiskSpace {
 
-  /** The space of the file system the program is running on. */
+  /** Probe the destination or its nearest existing parent without hiding permission errors. */
   DiskSpace SYSTEM = path -> {
-    Path existing = path.toAbsolutePath();
-    while (existing != null && !Files.exists(existing)) {
-      existing = existing.getParent();
+    for (Path existing = path.toAbsolutePath(); existing != null; existing = existing.getParent()) {
+      try {
+        if (!Files.readAttributes(existing, java.nio.file.attribute.BasicFileAttributes.class).isDirectory()) {
+          throw new IOException("Download destination is not a directory: " + existing);
+        }
+      } catch (java.nio.file.NoSuchFileException absent) {
+        continue;
+      } catch (java.nio.file.AccessDeniedException denied) {
+        throw new IOException("Permission denied checking the download folder: " + existing, denied);
+      }
+      var store = Files.getFileStore(existing);
+      if (store.isReadOnly() || !Files.isWritable(existing)) {
+        throw new IOException("No write access to the download folder: " + existing);
+      }
+      return store.getUsableSpace();
     }
-    if (existing == null) {
-      throw new IOException("No part of " + path + " exists, so its free space is unknown");
-    }
-    return Files.getFileStore(existing).getUsableSpace();
+    throw new IOException("Destination unavailable. Reconnect the drive or choose another folder: " + path);
   };
 
   /**

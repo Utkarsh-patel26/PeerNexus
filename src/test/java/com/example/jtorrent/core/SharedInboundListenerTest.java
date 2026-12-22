@@ -44,6 +44,7 @@ class SharedInboundListenerTest {
         config = new Config();
         config.setPort(port);
         config.setDhtEnabled(false);
+        config.setLsdEnabled(false);
         config.setStateDirectory(Files.createDirectories(tempDir.resolve("state")).toString());
         manager = new TorrentSessionManager(config);
         for (int i = 0; i < 3; i++) {
@@ -209,15 +210,20 @@ class SharedInboundListenerTest {
 
     @Test
     void changingThePortInTheSettingsMovesTheListenerForAllTorrents() throws Exception {
-        int newPort = TorrentFixture.freePort();
-        config.setPort(newPort);
+        try (FakeLeecher onOldPort = new FakeLeecher(fixtures[0].torrent.infoHash(), port)) {
+            await().atMost(Duration.ofSeconds(30)).until(() -> manager.getSession(hashes[0]).getConnectedPeerCount() == 1);
+            int newPort = TorrentFixture.freePort();
+            config.setPort(newPort);
 
-        manager.applyConfigLimits();
+            manager.applyConfigLimits();
 
-        assertThat(manager.getListenPort()).isEqualTo(newPort);
-        try (FakeLeecher onNewPort = new FakeLeecher(fixtures[1].torrent.infoHash(), newPort)) {
-            await().atMost(Duration.ofSeconds(30)).until(() -> manager.getSession(hashes[1]).getConnectedPeerCount() == 1);
+            assertThat(manager.getListenPort()).isEqualTo(newPort);
+            try (FakeLeecher onNewPort = new FakeLeecher(fixtures[1].torrent.infoHash(), newPort)) {
+                await().atMost(Duration.ofSeconds(30))
+                    .until(() -> manager.getSession(hashes[1]).getConnectedPeerCount() == 1);
+                assertThat(onOldPort.awaitClosed(1, TimeUnit.SECONDS)).isFalse();
+            }
+            assertThat(canConnect()).as("the old port is released").isFalse();
         }
-        assertThat(canConnect()).as("the old port is released").isFalse();
     }
 }

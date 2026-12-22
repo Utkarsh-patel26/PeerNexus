@@ -9,6 +9,14 @@ public final class ShareStats {
   private ShareStats() {
   }
 
+  static int percent(BitSet held, int pieceCount) {
+    if (held == null || pieceCount <= 0) {
+      return 0;
+    }
+    int count = held.length() <= pieceCount ? held.cardinality() : held.get(0, pieceCount).cardinality();
+    return (int) (100L * count / pieceCount);
+  }
+
   /**
    * How many of the peers hold every piece.
    *
@@ -34,7 +42,7 @@ public final class ShareStats {
    * @return the lowest number of copies of a piece among the peers
    */
   public static int availability(List<BitSet> bitfields, int pieceCount) {
-    if (pieceCount <= 0) {
+    if (pieceCount <= 0 || bitfields.isEmpty()) {
       return 0;
     }
     int lowest = Integer.MAX_VALUE;
@@ -44,6 +52,9 @@ public final class ShareStats {
         if (bitfield != null && bitfield.get(piece)) {
           holders++;
         }
+      }
+      if (holders == 0) {
+        return 0;
       }
       lowest = Math.min(lowest, holders);
     }

@@ -15,6 +15,11 @@ public interface StreamSource {
    */
   TorrentFile torrentFile();
 
+  /** An active download is waiting for peer discovery after losing all connections. */
+  default boolean waitingForPeers() {
+    return false;
+  }
+
   /**
    * A future that completes when the piece is downloaded and verified (already completed if it is).
    *
@@ -50,4 +55,9 @@ public interface StreamSource {
    * @param pieces pieces needed now
    */
   void prioritize(BitSet pieces);
+
+  /** A player needs a contiguous buffer before ordinary background traffic resumes. */
+  default void playbackWindow(BitSet pieces) {
+    prioritize(pieces);
+  }
 }

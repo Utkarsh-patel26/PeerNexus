@@ -30,6 +30,8 @@ import org.junit.jupiter.api.io.TempDir;
 class PexSessionTest {
 
     private static final int PIECE = 16384;
+    private static final long CHOKE_ROUND_MILLIS = 10_000;
+    private static final long PEX_ROUND_MILLIS = 60_000;
 
     @TempDir
     Path tempDir;
@@ -56,6 +58,7 @@ class PexSessionTest {
         Config config = new Config();
         config.setPort(TorrentFixture.freePort());
         config.setDhtEnabled(false);
+        config.setLsdEnabled(false);
         config.setPexEnabled(pex);
         // one state folder for every node: they all have the same identity, so none of them takes another for a
         // PeerNexus node to be reconnected over Noise (which would reshuffle the connections this test counts)
@@ -117,7 +120,7 @@ class PexSessionTest {
 
         await().atMost(Duration.ofSeconds(60)).until(() -> !peer.clientHandshakes().isEmpty());
         assertThat(extensions(peer.clientHandshakes().get(0))).doesNotContainKey("ut_pex");
-        assertThat(runner.periods()).doesNotContain(60_000L);
+        assertThat(runner.periods()).doesNotContain(PEX_ROUND_MILLIS);
     }
 
     @Test
@@ -161,7 +164,7 @@ class PexSessionTest {
         TorrentSession session = start(fixture.torrentPath, config(true), runner);
         await().atMost(Duration.ofSeconds(90)).until(() -> session.getActivePeersSnapshot().size() == 2
                 && !first.clientHandshakes().isEmpty() && !second.clientHandshakes().isEmpty());
-        assertThat(runner.periods()).as("one round per minute").contains(60_000L);
+        assertThat(runner.periods()).as("one round per minute").contains(PEX_ROUND_MILLIS);
 
         runner.fire();
         await().atMost(Duration.ofSeconds(20)).until(() -> !first.receivedPex().isEmpty()
@@ -262,24 +265,24 @@ class PexSessionTest {
         await().atMost(Duration.ofSeconds(60)).until(() -> sessionB.isAcceptingPeers());
         // C unchokes B once B is interested (a choke round), so B counts C among the peers it can tell about
         await().atMost(Duration.ofSeconds(90)).until(() -> {
-            runnerC.fire();
+            runnerC.fire(CHOKE_ROUND_MILLIS);
             return sessionB.getActivePeersSnapshot().stream().anyMatch(p -> p.getAddress().equals(addressC));
         });
         TorrentSession sessionA = start(a.torrentPath, configA, runnerA);
-        // B's round is fired only while A is not connected to B yet: once it is, A must not hear about C before the check
+        // Drive B's unchoke rounds while A is connecting. Hold B's peer-exchange round until the initial topology is observed.
         await().atMost(Duration.ofSeconds(90)).until(() -> {
             if (sessionA.getActivePeersSnapshot().stream().anyMatch(p -> p.getAddress().equals(addressB))) {
                 return true;
             }
-            runnerB.fire();
+            runnerB.fire(CHOKE_ROUND_MILLIS);
             return false;
         });
         assertThat(sessionA.getActivePeersSnapshot()).extracting(p -> p.getAddress())
                 .as("A knows only B so far").containsExactly(addressB);
 
         await().atMost(Duration.ofSeconds(120)).until(() -> {
-            runnerB.fire();
-            runnerC.fire();
+            runnerB.fire(PEX_ROUND_MILLIS);
+            runnerC.fire(CHOKE_ROUND_MILLIS);
             return sessionA.getActivePeersSnapshot().stream().anyMatch(p -> p.getAddress().equals(addressC));
         });
 

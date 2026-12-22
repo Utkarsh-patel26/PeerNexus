@@ -9,7 +9,6 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.PriorityBlockingQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
@@ -40,9 +39,12 @@ public final class PeerConnectionManager {
     private static final long CLEANUP_INTERVAL_MS = 30000; // 30 seconds
 
     // Connection tracking
-    private final Map<InetSocketAddress, ManagedPeerConnection> activePeers;
+    // A single listening endpoint can seed several of our torrents simultaneously.
+    private record PeerKey(String torrentId, InetSocketAddress address) {
+    }
+
+    private final Map<PeerKey, ManagedPeerConnection> activePeers;
     private final Map<String, List<ManagedPeerConnection>> peersByTorrent;
-    private final PriorityBlockingQueue<ManagedPeerConnection> peerQueue;
     private final AtomicInteger totalConnections;
 
     // Configurable limits and connections being established
@@ -70,7 +72,8 @@ public final class PeerConnectionManager {
         public final PeerStats stats;
         public final String torrentId;
         private volatile boolean closed = false;
-        private double combinedScore = 0.0;
+        private long uploadedAtCleanup;
+        private volatile double combinedScore = 0.0;
 
         public ManagedPeerConnection(
                 InetSocketAddress address,
@@ -131,9 +134,6 @@ public final class PeerConnectionManager {
     public PeerConnectionManager(PeerScoring peerScoring) {
         this.activePeers = new ConcurrentHashMap<>();
         this.peersByTorrent = new ConcurrentHashMap<>();
-        this.peerQueue = new PriorityBlockingQueue<>(
-                MAX_GLOBAL_PEERS,
-                Comparator.comparingDouble(p -> -p.getCombinedScore()));
         this.totalConnections = new AtomicInteger(0);
         this.peerScoring = peerScoring;
 
@@ -158,12 +158,16 @@ public final class PeerConnectionManager {
      * @param torrentId  torrent identifier
      * @return true if registered, false if rejected due to limits or ban
      */
-    public boolean registerPeer(
+    public synchronized boolean registerPeer(
             InetSocketAddress address,
             PeerConnection connection,
             PeerStats stats,
             String torrentId) {
 
+        PeerKey key = new PeerKey(torrentId, address);
+        if (!running || activePeers.containsKey(key)) {
+            return false;
+        }
         // Check global limit
         if (totalConnections.get() >= maxGlobalPeers) {
             logger.debug("Global peer limit reached (%d), rejecting peer %s",
@@ -186,7 +190,7 @@ public final class PeerConnectionManager {
                     logger.info("Evicting low-quality peer %s (score=%.1f) for %s (score=%.1f)",
                             worstPeer.address, worstPeer.getCombinedScore(),
                             address, newPeerScore);
-                    removePeer(worstPeer.address, "replaced by better peer");
+                    removeManaged(worstPeer, "replaced by better peer");
                 } else {
                     logger.debug("Per-torrent peer limit reached (%d) for %s, rejecting peer %s",
                             maxPeersFor(torrentId), torrentId, address);
@@ -198,9 +202,8 @@ public final class PeerConnectionManager {
                     address, connection, stats, torrentId);
             managed.setCombinedScore(newPeerScore);
 
-            activePeers.put(address, managed);
+            activePeers.put(key, managed);
             torrentPeers.add(managed);
-            peerQueue.add(managed);
             totalConnections.incrementAndGet();
 
             logger.debug("Registered peer %s for torrent %s (total: %d global, %d for torrent)",
@@ -217,10 +220,25 @@ public final class PeerConnectionManager {
      * @param reason  reason for removal
      */
     public void removePeer(InetSocketAddress address, String reason) {
-        ManagedPeerConnection managed = activePeers.remove(address);
-        if (managed != null) {
+        for (ManagedPeerConnection peer : activePeers.values()) {
+            if (peer.address.equals(address)) {
+                removeManaged(peer, reason);
+            }
+        }
+    }
+
+    /** A late worker must never close a replacement or the same endpoint in another torrent. */
+    public void removeConnection(String torrentId, InetSocketAddress address, PeerConnection connection, String reason) {
+        ManagedPeerConnection current = activePeers.get(new PeerKey(torrentId, address));
+        if (current != null && current.connection == connection) {
+            removeManaged(current, reason);
+        }
+    }
+
+    private void removeManaged(ManagedPeerConnection managed, String reason) {
+        InetSocketAddress address = managed.address;
+        if (activePeers.remove(new PeerKey(managed.torrentId, address), managed)) {
             managed.markClosed();
-            peerQueue.remove(managed);
 
             List<ManagedPeerConnection> torrentPeers = peersByTorrent.get(managed.torrentId);
             if (torrentPeers != null) {
@@ -260,8 +278,7 @@ public final class PeerConnectionManager {
      * @return connection count
      */
     public int getConnectionCount(String torrentId) {
-        List<ManagedPeerConnection> peers = peersByTorrent.get(torrentId);
-        return peers != null ? peers.size() : 0;
+        return registeredFor(torrentId);
     }
 
     /**
@@ -271,9 +288,16 @@ public final class PeerConnectionManager {
      * @return list of best peers
      */
     public List<ManagedPeerConnection> getTopPeers(int count) {
-        return peerQueue.stream()
+        // Scores change after registration. Heap iteration is unordered and cannot track those changes.
+        // Snapshot the scores once, so concurrent updates cannot change the comparator during the sort.
+        record Ranked(ManagedPeerConnection peer, double score) {
+        }
+        return activePeers.values().stream()
                 .filter(p -> !p.isClosed())
+                .map(p -> new Ranked(p, p.getCombinedScore()))
+                .sorted(Comparator.comparingDouble(Ranked::score).reversed())
                 .limit(count)
+                .map(Ranked::peer)
                 .collect(Collectors.toList());
     }
 
@@ -333,6 +357,11 @@ public final class PeerConnectionManager {
      *
      * @return count
      */
+    public int getHalfOpenCount(String torrentId) {
+        AtomicInteger pending = halfOpenByTorrent.get(torrentId);
+        return pending == null ? 0 : pending.get();
+    }
+
     public int getHalfOpenCount() {
         return halfOpenTotal.get();
     }
@@ -345,19 +374,19 @@ public final class PeerConnectionManager {
      * @return true if the connection may proceed
      */
     public synchronized boolean beginConnect(String torrentId) {
-        AtomicInteger torrentHalfOpen = halfOpenByTorrent.computeIfAbsent(torrentId, k -> new AtomicInteger());
-        if (halfOpenTotal.get() >= maxHalfOpen) {
+        if (!running || halfOpenTotal.get() >= maxHalfOpen) {
             return false;
         }
         if (totalConnections.get() + halfOpenTotal.get() >= maxGlobalPeers && !evictWorstPeerOf(torrentId)) {
             return false;
         }
-        if (registeredFor(torrentId) + torrentHalfOpen.get() >= maxPeersFor(torrentId)
+        AtomicInteger torrentHalfOpen = halfOpenByTorrent.get(torrentId);
+        if (registeredFor(torrentId) + (torrentHalfOpen == null ? 0 : torrentHalfOpen.get()) >= maxPeersFor(torrentId)
                 && !evictWorstPeerOf(torrentId)) {
             return false;
         }
         halfOpenTotal.incrementAndGet();
-        torrentHalfOpen.incrementAndGet();
+        halfOpenByTorrent.computeIfAbsent(torrentId, k -> new AtomicInteger()).incrementAndGet();
         return true;
     }
 
@@ -369,7 +398,9 @@ public final class PeerConnectionManager {
     public synchronized void endConnect(String torrentId) {
         AtomicInteger torrentHalfOpen = halfOpenByTorrent.get(torrentId);
         if (torrentHalfOpen != null && torrentHalfOpen.get() > 0) {
-            torrentHalfOpen.decrementAndGet();
+            if (torrentHalfOpen.decrementAndGet() == 0) {
+                halfOpenByTorrent.remove(torrentId);
+            }
             halfOpenTotal.decrementAndGet();
         }
     }
@@ -379,18 +410,18 @@ public final class PeerConnectionManager {
      *
      * @param torrentId torrent id
      */
-    public void removeTorrent(String torrentId) {
+    public synchronized void removeTorrent(String torrentId) {
         List<ManagedPeerConnection> peers = peersByTorrent.get(torrentId);
         if (peers != null) {
-            List<InetSocketAddress> addresses;
+            List<ManagedPeerConnection> snapshot;
             synchronized (peers) {
-                addresses = peers.stream().map(p -> p.address).collect(Collectors.toList());
+                snapshot = List.copyOf(peers);
             }
-            addresses.forEach(a -> removePeer(a, "torrent removed"));
+            snapshot.forEach(peer -> removeManaged(peer, "torrent removed"));
         }
         peersByTorrent.remove(torrentId);
         maxPeersByTorrent.remove(torrentId);
-        halfOpenByTorrent.remove(torrentId);
+        // Workers in the handshake still own their reservations until endConnect, even across a restart.
     }
 
     /**
@@ -428,7 +459,7 @@ public final class PeerConnectionManager {
         }
         logger.info("Closing low-quality peer %s (score %.1f, an unknown peer scores %.1f) for a newcomer",
                 worst.address, worst.getCombinedScore(), unknownPeer);
-        removePeer(worst.address, "replaced by a newcomer");
+        removeManaged(worst, "replaced by a newcomer");
         return true;
     }
 
@@ -447,21 +478,22 @@ public final class PeerConnectionManager {
     }
 
     public boolean canAcceptMorePeers(String torrentId) {
-        if (totalConnections.get() >= maxGlobalPeers) {
+        if (!running || totalConnections.get() + halfOpenTotal.get() >= maxGlobalPeers) {
             return false;
         }
-        return registeredFor(torrentId) < maxPeersFor(torrentId);
+        AtomicInteger halfOpen = halfOpenByTorrent.get(torrentId);
+        return registeredFor(torrentId) + (halfOpen == null ? 0 : halfOpen.get()) < maxPeersFor(torrentId);
     }
 
     /**
      * Cleanup slow, unresponsive, and misbehaving peers.
      */
-    private void cleanup() {
-        List<InetSocketAddress> toRemove = new ArrayList<>();
+    void cleanup() {
+        List<ManagedPeerConnection> toRemove = new ArrayList<>();
 
         for (ManagedPeerConnection managed : activePeers.values()) {
             if (managed.isClosed()) {
-                toRemove.add(managed.address);
+                toRemove.add(managed);
                 continue;
             }
 
@@ -471,15 +503,20 @@ public final class PeerConnectionManager {
             if (stats.getIdleTime() > IDLE_TIMEOUT_MS) {
                 logger.info("Removing idle peer %s (idle for %.1fs)",
                         managed.address, stats.getIdleTime() / 1000.0);
-                toRemove.add(managed.address);
+                toRemove.add(managed);
                 continue;
             }
 
-            // Check if peer is slow
-            if (stats.isSlow(MIN_DOWNLOAD_RATE_BYTES_PER_SEC)) {
+            // Sample before judging the first interval. A peer downloading from us
+            // can be productive for the whole interval without sending us any blocks.
+            stats.updateRates(CLEANUP_INTERVAL_MS);
+            long uploaded = stats.getTotalUploaded();
+            boolean servedBlocks = uploaded > managed.uploadedAtCleanup;
+            managed.uploadedAtCleanup = uploaded;
+            if (!servedBlocks && stats.isSlow(MIN_DOWNLOAD_RATE_BYTES_PER_SEC)) {
                 logger.info("Removing slow peer %s (rate: %.1f KB/s)",
                         managed.address, stats.getDownloadRateBytesPerSec() / 1024.0);
-                toRemove.add(managed.address);
+                toRemove.add(managed);
                 continue;
             }
 
@@ -487,19 +524,17 @@ public final class PeerConnectionManager {
             if (stats.getConnectionAge() > 30000 && stats.getSuccessRate() < 0.5) {
                 logger.info("Removing unreliable peer %s (success rate: %.1f%%)",
                         managed.address, stats.getSuccessRate() * 100);
-                toRemove.add(managed.address);
+                toRemove.add(managed);
                 continue;
             }
 
-            // Update stats and combined score
-            stats.updateRates(5000);
             double newScore = calculateCombinedScore(managed.address, stats);
             managed.setCombinedScore(newScore);
         }
 
         // Remove bad peers
-        for (InetSocketAddress address : toRemove) {
-            removePeer(address, "performance/timeout/banned");
+        for (ManagedPeerConnection peer : toRemove) {
+            removeManaged(peer, "performance/timeout/banned");
         }
 
         if (!toRemove.isEmpty()) {
@@ -590,18 +625,21 @@ public final class PeerConnectionManager {
     /**
      * Shutdown the manager.
      */
-    public void shutdown() {
+    public synchronized void shutdown() {
         running = false;
         if (cleanupThread != null) {
             cleanupThread.interrupt();
         }
 
         // Close all connections
-        List<InetSocketAddress> allPeers = new ArrayList<>(activePeers.keySet());
-        for (InetSocketAddress address : allPeers) {
-            removePeer(address, "shutdown");
+        for (ManagedPeerConnection peer : List.copyOf(activePeers.values())) {
+            removeManaged(peer, "shutdown");
         }
 
+        halfOpenByTorrent.clear();
+        halfOpenTotal.set(0);
+        peersByTorrent.clear();
+        maxPeersByTorrent.clear();
         logger.info("Peer connection manager shutdown complete");
     }
 

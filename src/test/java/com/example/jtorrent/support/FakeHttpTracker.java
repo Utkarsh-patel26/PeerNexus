@@ -31,7 +31,11 @@ public final class FakeHttpTracker implements AutoCloseable {
     private volatile java.util.concurrent.CountDownLatch hold;
 
     public FakeHttpTracker() throws IOException {
-        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        this("127.0.0.1");
+    }
+
+    public FakeHttpTracker(String address) throws IOException {
+        server = HttpServer.create(new InetSocketAddress(address, 0), 0);
         server.createContext("/announce", exchange -> {
             Map<String, String> query = parseQuery(exchange.getRequestURI().getRawQuery());
             announces.add(new Announce(
@@ -91,7 +95,7 @@ public final class FakeHttpTracker implements AutoCloseable {
     }
 
     public String announceUrl() {
-        return "http://127.0.0.1:" + server.getAddress().getPort() + "/announce";
+        return "http://" + server.getAddress().getAddress().getHostAddress() + ":" + server.getAddress().getPort() + "/announce";
     }
 
     public List<Announce> announces() {

@@ -9,13 +9,17 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public class WebServer {
 
     private static final Logger logger = Logger.getLogger(WebServer.class);
+    private static final int MAX_PENDING_HTTP_REQUESTS = 128;
 
     private final int port;
     private final AuthManager authManager;
@@ -56,7 +60,16 @@ public class WebServer {
         this.statsPublisher = new WebSocketStatsPublisher(config.getWebSocketPort());
         this.statsPublisher.setAccess(authManager);
         this.statsTicker = new TransferStatsTicker(sessions, tickScheduler);
-        this.executor = Executors.newFixedThreadPool(Runtime.getRuntime().availableProcessors() * 2);
+        this.executor = requestExecutor();
+    }
+
+    static ThreadPoolExecutor requestExecutor() {
+        int workers = Runtime.getRuntime().availableProcessors() * 2;
+        // Preserve burst capacity. Let idle workers retire when the dashboard stops polling in the tray.
+        ThreadPoolExecutor requests = new ThreadPoolExecutor(workers, workers, 2, TimeUnit.MINUTES,
+                new ArrayBlockingQueue<>(MAX_PENDING_HTTP_REQUESTS));
+        requests.allowCoreThreadTimeOut(true);
+        return requests;
     }
 
     /**
@@ -94,7 +107,7 @@ public class WebServer {
         server.createContext("/health", this::handleHealth);
         server.createContext("/api/torrents", new AuthenticatedHandler(this::handleTorrents));
         server.createContext("/api/stats", new AuthenticatedHandler(this::handleStats));
-        server.createContext("/api/settings", new AuthenticatedHandler(this::handleSettings));
+        server.createContext("/api/settings", new AuthenticatedHandler(this::handleRouted));
         server.createContext("/api/peers", new AuthenticatedHandler(this::handlePeers));
         server.createContext("/api/metrics", new AuthenticatedHandler(this::handleRouted));
         server.createContext("/api/diagnostics", new AuthenticatedHandler(this::handleRouted));
@@ -233,23 +246,7 @@ public class WebServer {
             endpoint.handle(exchange);
             return;
         }
-        String method = exchange.getRequestMethod();
-        String path = exchange.getRequestURI().getPath();
-        String response;
-
-        try {
-            response = router.route(method, path, exchange);
-        } catch (Exception e) {
-            response = JsonResponse.error(e.getMessage());
-            exchange.sendResponseHeaders(500, 0);
-        }
-
-        sendResponse(exchange, response);
-    }
-
-    private void handleSettings(HttpExchange exchange) throws IOException {
-        String response = router.route(exchange.getRequestMethod(), exchange.getRequestURI().getPath(), exchange);
-        sendResponse(exchange, response);
+        handleRouted(exchange);
     }
 
     private void handleRouted(HttpExchange exchange) throws IOException {
@@ -257,6 +254,9 @@ public class WebServer {
         try {
             response = router.route(exchange.getRequestMethod(), exchange.getRequestURI().getPath(), exchange);
         } catch (HttpStatusException e) {
+            if (e.status() == 413) {
+                exchange.getResponseHeaders().set("Connection", "close");
+            }
             sendError(exchange, e.status(), e.getMessage());
             return;
         } catch (com.example.jtorrent.util.JsonException e) {

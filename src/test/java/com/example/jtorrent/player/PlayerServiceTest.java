@@ -142,7 +142,7 @@ class PlayerServiceTest {
     when(torrent.infoHashHex()).thenReturn("ab".repeat(20));
     List<FileEntry> entries = new ArrayList<>();
     for (int i = 0; i < files; i++) {
-      entries.add(mock(FileEntry.class));
+      entries.add(new FileEntry("Movie.mkv", 1000));
     }
     when(torrent.files()).thenReturn(entries);
     when(session.getTorrentFile()).thenReturn(torrent);
@@ -198,8 +198,29 @@ class PlayerServiceTest {
   }
 
   @Test
+  void rejectsSkippedFilesAndArchivesBeforeOpeningAnyStream() throws Exception {
+    TorrentSession session = torrent(false, 3);
+    when(session.getTorrentFile().files()).thenReturn(List.of(new FileEntry("season.zip", 9999),
+        new FileEntry("skip.mp4", 8000), new FileEntry("episode.mkv", 1000)));
+    when(session.getFilePriority(1)).thenReturn(com.example.jtorrent.storage.FilePriority.SKIP);
+    StreamingManager streaming = mock(StreamingManager.class);
+    PlayerService player = service(session, streaming);
+    var api = new com.example.jtorrent.web.PlayerController(player);
+    for (int index : List.of(0, 1)) {
+      String body = "{\"hash\":\"ab\",\"file\":" + index + "}";
+      assertThatThrownBy(() -> api.play(body)).isInstanceOf(com.example.jtorrent.web.HttpStatusException.class)
+          .hasMessageContaining(index == 0 ? "video or audio" : "skipped");
+      assertThatThrownBy(() -> player.play("ab", index, 0)).isInstanceOf(PlayerException.class);
+    }
+    when(session.isAwaitingFileSelection()).thenReturn(true);
+    assertThatThrownBy(() -> player.play("ab", 2, 0)).hasMessageContaining("choosing files");
+    org.mockito.Mockito.verifyNoInteractions(streaming);
+  }
+
+  @Test
   void aFileNumberOutsideTheDownloadAndANonMediaFileAreRefused() throws Exception {
     TorrentSession session = torrent(false, 1);
+    when(session.getTorrentFile().files()).thenReturn(List.of(new FileEntry("readme.txt", 10)));
     StreamingSession stream = streamWith("readme.txt", List.of("readme.txt"));
     PlayerService player = service(session, streamOf(session, stream));
 

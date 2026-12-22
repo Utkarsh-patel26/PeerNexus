@@ -13,6 +13,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -158,6 +160,46 @@ class IterativeLookupTest {
         for (Contact c : result.closest()) {
             assertThat(result.tokens()).containsKey(c.address);
         }
+    }
+
+    @Test
+    void streamsBothAddressFamiliesAndKeepsOnlyOneCopyOfEachPeer() throws Exception {
+        Contact seed = newNode(0);
+        InetAddress ipv6 = InetAddress.getByName("2001:db8::7");
+        byte[] v4 = {127, 0, 0, 1, 0x1a, (byte) 0xe1};
+        byte[] v6 = Arrays.copyOf(ipv6.getAddress(), 18);
+        v6[16] = v4[4];
+        v6[17] = v4[5];
+        var first = new InetSocketAddress("127.0.0.1", 6881);
+        var second = new InetSocketAddress(ipv6, 6881);
+        List<InetSocketAddress> streamed = new ArrayList<>();
+        var values = Map.<String, Object>of("values", List.of(v4, v6, v4, v6));
+
+        var result = IterativeLookup.run(own, own, true, List.of(seed),
+            (to, method, args) -> CompletableFuture.completedFuture(values), streamed::addAll);
+
+        assertThat(streamed).containsExactly(first, second);
+        assertThat(result.peers()).containsExactly(first, second);
+    }
+
+    @Test
+    void interruptingTheCallerCancelsAnOutstandingLookup() throws Exception {
+        Contact seed = newNode(0);
+        var pending = new CompletableFuture<Map<String, Object>>();
+        CountDownLatch queried = new CountDownLatch(1);
+        Thread caller = Thread.ofVirtual().start(() -> IterativeLookup.run(own, own, true, List.of(seed),
+            (to, method, args) -> {
+                queried.countDown();
+                return pending;
+            }));
+        try {
+            assertThat(queried.await(3, TimeUnit.SECONDS)).isTrue();
+        } finally {
+            caller.interrupt();
+            caller.join(3_000);
+        }
+        assertThat(caller.isAlive()).as("interrupted lookup returned").isFalse();
+        assertThat(pending).isCancelled();
     }
 
     @Test

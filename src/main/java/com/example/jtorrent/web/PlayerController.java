@@ -41,10 +41,16 @@ public class PlayerController {
     }
     int file = 0;
     if (request.get("file") != null) {
-      if (!(request.get("file") instanceof Number number) || number.intValue() < 0) {
+      if (!(request.get("file") instanceof Number number) || number.intValue() < 0
+          || number.doubleValue() != number.intValue()) {
         throw new HttpStatusException(400, "\"file\" must be the number of a file in the download");
       }
       file = number.intValue();
+    }
+    try {
+      player.checkSelection(hash, file);
+    } catch (PlayerException e) {
+      throw new HttpStatusException(409, e.getMessage());
     }
     int index = file;
     Thread.ofVirtual().name("player-start").start(() -> {

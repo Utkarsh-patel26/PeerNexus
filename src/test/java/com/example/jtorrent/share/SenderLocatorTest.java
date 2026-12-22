@@ -126,6 +126,30 @@ class SenderLocatorTest {
     }
 
     @Test
+    void failedDirectUpgradeLeavesTheOngoingRelayedTransferUsable() throws Exception {
+        RelayEndpoint endpoint = relay();
+        senderAt(endpoint);
+        var punch = org.mockito.Mockito.mock(com.example.jtorrent.holepunch.PunchService.class);
+        SenderPaths paths = SenderPaths.through(sender.nodeId(), List.of(endpoint), locator(null), () -> punch);
+        var transfer = paths.opener().open(paths.relayAddress(), 5_000);
+        try {
+            RelaySession remote = senderSessions.poll(5, TimeUnit.SECONDS);
+            assertThat(remote).isNotNull();
+            transfer.session().send(new byte[] {1});
+            assertThat(remote.receive(Duration.ofSeconds(5))).containsExactly(1);
+            assertThat(paths.punchDirect()).isEmpty();
+            assertThat(senderSessions.poll(5, TimeUnit.SECONDS)).as("coordination opened separately").isNotNull();
+            transfer.session().send(new byte[] {2});
+            assertThat(remote.receive(Duration.ofSeconds(5))).containsExactly(2);
+            assertThat(relays.get(0).registeredNodes()).isEqualTo(2);
+        } finally {
+            transfer.session().close();
+            transfer.onClose().run();
+            paths.close();
+        }
+    }
+
+    @Test
     void aRelayInTheLinkThatWorksIsUsedWithoutAskingTheDht() throws Exception {
         RelayEndpoint current = relay();
         senderAt(current);

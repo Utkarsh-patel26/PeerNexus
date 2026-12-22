@@ -8,6 +8,7 @@ import com.example.jtorrent.logging.Logger;
 import com.example.jtorrent.peer.Message;
 import com.example.jtorrent.peer.PeerConnection;
 import com.example.jtorrent.scheduler.PeerStats;
+import com.example.jtorrent.storage.BlockRequest;
 import com.example.jtorrent.storage.BlockRequestTracker;
 import com.example.jtorrent.storage.PieceManager;
 import java.io.IOException;
@@ -25,6 +26,29 @@ import org.junit.jupiter.api.Timeout;
 class EndgameSchedulerTest {
 
     private static final int BLOCK = PieceManager.BLOCK_SIZE;
+
+    @Test
+    void endgameSkipsOutstandingRequestsForDeselectedFiles() {
+        int count = 65537;
+        PieceManager manager = new PieceManager(count, BLOCK, (long) count * BLOCK);
+        EndgameManager endgame = new EndgameManager(manager, tracker);
+        InetSocketAddress first = new InetSocketAddress("127.0.0.1", 6881);
+        InetSocketAddress second = new InetSocketAddress("127.0.0.1", 6882);
+        tracker.addRequest(new BlockRequest(0, 0, BLOCK, first));
+        int[] levels = new int[count];
+        levels[count - 1] = 1;
+        manager.setPieceLevels(levels);
+        assertThat(endgame.update()).isFalse();
+        tracker.addRequest(new BlockRequest(count - 1, 0, BLOCK, first));
+        assertThat(endgame.update()).isTrue();
+        BitSet available = new BitSet(count);
+        available.set(0);
+        assertThat(endgame.duplicateBlockFor(second, available)).isEmpty();
+        available.set(count - 1);
+        assertThat(endgame.duplicateBlockFor(second, available).orElseThrow().pieceIndex()).isEqualTo(count - 1);
+        manager.setPieceLevels(new int[count]);
+        assertThat(endgame.duplicateBlockFor(second, available)).isEmpty();
+    }
 
     private final PieceManager pieces = new PieceManager(1, 4 * BLOCK, 4L * BLOCK);
     private final BlockRequestTracker tracker = new BlockRequestTracker(60_000L);
@@ -57,6 +81,18 @@ class EndgameSchedulerTest {
             }).when(connection).send(org.mockito.ArgumentMatchers.any(Message.class));
             active = new ActivePeer(address, connection, new PeerStats(address.toString(), address));
         }
+    }
+
+    @Test
+    void cancelledRequestBeforeTheHintIsRetriedBeforeOpeningAnotherBlock() throws Exception {
+        Peer a = new Peer(1);
+        scheduler.useAffinity(true);
+        scheduler.tick(List.of(a.active));
+        assertThat(a.requests).containsExactly("0", "1", "2");
+        assertThat(tracker.cancelRequest(tracker.findRequest(0, BLOCK, a.address))).isTrue();
+        scheduler.tick(List.of(a.active));
+        assertThat(a.requests).containsExactly("0", "1", "2", "1");
+        assertThat(scheduler.endgame().isActive()).isFalse();
     }
 
     @Test

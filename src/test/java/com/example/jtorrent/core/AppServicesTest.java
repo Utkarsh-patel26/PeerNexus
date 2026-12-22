@@ -32,9 +32,12 @@ class AppServicesTest {
         if (services != null) {
             java.util.List<TorrentSession> all = new java.util.ArrayList<>(services.sessions().getAllSessions());
             // a session that is still starting would outlive the stop and keep its files open
-            await().atMost(Duration.ofSeconds(60)).until(() -> all.stream().allMatch(
-                    s -> s.isRunning() || !s.getConfig().isAutoStart()));
-            services.shutdown();
+            try {
+                await().atMost(Duration.ofSeconds(60)).until(() -> all.stream().allMatch(
+                        s -> s.isRunning() || !s.getConfig().isAutoStart()));
+            } finally {
+                services.shutdown();
+            }
             await().atMost(Duration.ofSeconds(60)).until(() -> all.stream().noneMatch(TorrentSession::isRunning));
         }
     }
@@ -87,7 +90,8 @@ class AppServicesTest {
             services = AppServices.open(configFile());
 
             TorrentSession first = services.addDownload(f1.torrentPath.toString(), tempDir.resolve("dl").toString());
-            TorrentSession second = services.addDownload(f2.torrentPath.toString(), tempDir.resolve("dl").toString());
+            TorrentSession second = services.addDownload(f2.torrentPath.toString(), tempDir.resolve("dl2").toString());
+            await().atMost(Duration.ofSeconds(10)).until(() -> first.isRunning() && second.isRunning());
 
             assertThat(first.getBandwidthLimiter()).isNotNull().isSameAs(second.getBandwidthLimiter())
                     .isSameAs(services.sessions().getBandwidthLimiter());

@@ -41,7 +41,8 @@ class ParallelDiscoverySessionTest {
             Files.write(data, content);
             Path torrentPath = tempDir.resolve("payload.torrent");
             // the hanging tracker is listed first: asked one after the other, nothing would start before it answers
-            new TorrentCreator.Builder().addTracker(hanging.announceUrl()).addTracker(fast.announceUrl())
+            new TorrentCreator.Builder().addTracker(hanging.announceUrl() + "?key=fixture-only")
+                    .addTracker(fast.announceUrl())
                     .setPieceSize(PIECE).build().createTorrent(data, torrentPath, null);
             TorrentFile torrent = TorrentFile.parse(torrentPath.toFile());
             try (FakeSeeder seeder = new FakeSeeder(torrent.infoHash(), content, PIECE)) {
@@ -70,8 +71,14 @@ class ParallelDiscoverySessionTest {
 
                     assertThat(hanging.announces()).as("the hanging tracker was asked too, at the same time").isNotEmpty();
                     long connected = timeline.firstAt("connect-ok");
+                    String hangingOrigin = java.net.URI.create(hanging.announceUrl()).resolve("/").toString();
+                    String label = hangingOrigin.substring(0, hangingOrigin.length() - 1);
+                    assertThat(timeline.marks()).filteredOn(mark -> mark.kind().equals("tracker-ask"))
+                            .extracting(Timeline.Mark::detail).contains(label);
+                    assertThat(timeline.marks()).extracting(Timeline.Mark::detail)
+                            .noneMatch(detail -> detail != null && detail.contains("fixture-only"));
                     long hangingEnded = timeline.marks().stream()
-                            .filter(mark -> mark.detail().equals(hanging.announceUrl())
+                            .filter(mark -> mark.detail().equals(label)
                                     && (mark.kind().equals("tracker-reply") || mark.kind().equals("tracker-fail")))
                             .mapToLong(Timeline.Mark::millis).min().orElse(Long.MAX_VALUE);
                     assertThat(connected).as("connected to the seeder").isGreaterThanOrEqualTo(0);

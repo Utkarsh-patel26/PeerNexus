@@ -81,6 +81,12 @@ public final class FakeSeeder implements AutoCloseable {
         pool.submit(this::acceptLoop);
     }
 
+    private final java.util.Queue<String> sources = new java.util.concurrent.ConcurrentLinkedQueue<>();
+
+    public java.util.List<String> clientSources() {
+        return java.util.List.copyOf(sources);
+    }
+
     public InetSocketAddress address() {
         return new InetSocketAddress(server.getInetAddress(), server.getLocalPort());
     }
@@ -164,11 +170,21 @@ public final class FakeSeeder implements AutoCloseable {
         return this;
     }
 
+    private final java.util.concurrent.atomic.AtomicInteger pexOffers = new java.util.concurrent.atomic.AtomicInteger();
+
+    public int pexOffers() {
+        return pexOffers.get();
+    }
+
     private void answerExtended(PeerConnection connection, Message message) throws Exception {
         ExtendedMessage extended = ExtendedMessage.fromMessage(message);
         synchronized (connection) {
             if (extended.getExtensionId() == ExtendedMessage.HANDSHAKE_ID) {
-                int id = ExtendedMessage.getUtMetadataId(extended.parseHandshake());
+                var handshake = extended.parseHandshake();
+                if (handshake.get("m") instanceof Map<?, ?> extensions && extensions.containsKey("ut_pex")) {
+                    pexOffers.incrementAndGet();
+                }
+                int id = ExtendedMessage.getUtMetadataId(handshake);
                 if (id > 0) {
                     clientMetadataId = id;
                 }
@@ -291,6 +307,7 @@ public final class FakeSeeder implements AutoCloseable {
         while (!server.isClosed()) {
             try {
                 Socket socket = server.accept();
+                sources.add(socket.getInetAddress().getHostAddress());
                 if (offline) {
                     socket.close();
                     continue;

@@ -34,6 +34,20 @@ class InstanceHandoffTest {
     }
 
     @Test
+    void failedCallbackDoesNotAcknowledgeOrDisableTheListener() throws Exception {
+        var attempts = new java.util.concurrent.atomic.AtomicInteger();
+        try (InstanceHandoff running = InstanceHandoff.listen(state, link -> {
+            if (attempts.incrementAndGet() == 1) {
+                throw new IllegalStateException("private-handler-marker");
+            }
+        })) {
+            assertThat(InstanceHandoff.forward(state, LINK)).isFalse();
+            assertThat(InstanceHandoff.forward(state, LINK)).isTrue();
+            assertThat(attempts.get()).isEqualTo(2);
+        }
+    }
+
+    @Test
     void aSecondStartHandsItsLinkToTheRunningApplicationOverLoopback() throws Exception {
         List<String> received = new CopyOnWriteArrayList<>();
         try (InstanceHandoff running = InstanceHandoff.listen(state, received::add)) {
@@ -42,6 +56,18 @@ class InstanceHandoffTest {
             await().atMost(Duration.ofSeconds(10)).until(() -> received.size() == 2);
             assertThat(received).containsExactly(LINK, "magnet:?xt=urn:btih:abc");
         }
+    }
+
+    @Test
+    void previousInstanceClosingDoesNotRemoveTheNewListener() throws Exception {
+        List<String> received = new CopyOnWriteArrayList<>();
+        try (var previous = InstanceHandoff.listen(state, ignored -> { });
+             var current = InstanceHandoff.listen(state, received::add)) {
+            previous.close();
+            assertThat(InstanceHandoff.forward(state, LINK)).isTrue();
+            assertThat(received).containsExactly(LINK);
+        }
+        assertThat(Files.exists(state.resolve(InstanceHandoff.FILE))).isFalse();
     }
 
     @Test

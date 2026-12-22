@@ -12,6 +12,7 @@ import java.util.List;
 public class MagnetLink {
 
   private final byte[] infoHash;
+  private final String infoHashHex;
   private final String displayName;
   private final List<String> trackers;
 
@@ -29,6 +30,7 @@ public class MagnetLink {
     // Make defensive copies
     this.infoHash = new byte[20];
     System.arraycopy(infoHash, 0, this.infoHash, 0, 20);
+    this.infoHashHex = java.util.HexFormat.of().formatHex(this.infoHash);
     this.displayName = displayName;
     this.trackers = new ArrayList<>(trackers);
   }
@@ -217,11 +219,7 @@ public class MagnetLink {
    * @return 40-character hex string
    */
   public String getInfoHashHex() {
-    StringBuilder sb = new StringBuilder(40);
-    for (byte b : infoHash) {
-      sb.append(String.format("%02x", b & 0xFF));
-    }
-    return sb.toString();
+    return infoHashHex;
   }
 
   @Override

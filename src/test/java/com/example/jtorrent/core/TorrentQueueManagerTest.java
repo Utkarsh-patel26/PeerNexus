@@ -199,6 +199,63 @@ class TorrentQueueManagerTest {
     }
 
     @Test
+    void bulkPauseAndShutdownNeverStartWaitingTorrents() {
+        Fake a = add("a", false);
+        Fake b = add("b", false);
+        Fake c = add("c", false);
+        assertThat(queue.releaseAll()).isEqualTo(3);
+        assertThat(queue.releaseAll()).isZero();
+        assertThat(a.stops).isOne();
+        assertThat(b.stops).isOne();
+        assertThat(c.starts).isZero();
+        assertThat(queue.isWanted("c")).isFalse();
+
+        queue.request("b");
+        queue.request("a");
+        queue.request("c");
+        queue.shutdown();
+        assertThat(c.starts).isZero();
+        assertThat(queue.order()).isEmpty();
+    }
+
+    @Test
+    void aPendingStartMustStillOwnItsSlotAndRegistration() {
+        add("first", false);
+        Fake old = add("same", false);
+        assertThat(queue.hasSlot("same", old)).isTrue();
+        maxDownloads.set(1);
+        queue.process();
+        assertThat(queue.isWanted("same")).isTrue();
+        assertThat(queue.hasSlot("same", old)).isFalse();
+        queue.remove("same");
+        queue.remove("first");
+        Fake replacement = add("same", false);
+        assertThat(queue.hasSlot("same", replacement)).isTrue();
+        assertThat(queue.hasSlot("same", old)).isFalse();
+    }
+
+    @Test
+    void trimPerClassBeforeTotalAndHonorPriorityAcrossClasses() {
+        Fake a = add("a", false);
+        Fake b = add("b", false);
+        Fake c = add("c", true);
+        Fake d = add("d", true);
+        maxDownloads.set(1);
+        maxTotal.set(3);
+        queue.process();
+        assertThat(b.stops).isOne();
+        assertThat(d.stops).isZero();
+        maxTotal.set(2);
+        queue.process();
+        assertThat(d.stops).isOne();
+        assertThat(a.running && c.running).isTrue();
+        maxTotal.set(0);
+        queue.process();
+        assertThat(d.running).isTrue();
+        assertThat(b.running).isFalse();
+    }
+
+    @Test
     void removingATorrentFreesItsSlotAndForgetsIt() {
         Fake a = add("a", false);
         add("b", false);

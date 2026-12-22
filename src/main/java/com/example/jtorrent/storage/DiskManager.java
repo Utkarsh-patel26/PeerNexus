@@ -2,15 +2,21 @@ package com.example.jtorrent.storage;
 
 import com.example.jtorrent.logging.PerformanceMetrics;
 import com.example.jtorrent.parser.FileEntry;
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
 import java.nio.channels.ClosedChannelException;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
@@ -21,6 +27,7 @@ public class DiskManager implements AutoCloseable {
 
   private final Path baseDir;
   private final List<FileEntry> files;
+  private final long[] fileEnds;
   private final int pieceLength;
   private final int pieceCount;
   private final long totalLength;
@@ -41,10 +48,9 @@ public class DiskManager implements AutoCloseable {
 
   /** Blocks and pieces move through direct buffers (PEERNEXUS_DIRECT_RECEIVE=on turns that on; it is off by default). */
   private static final boolean DIRECT = "on".equalsIgnoreCase(System.getenv("PEERNEXUS_DIRECT_RECEIVE"));
-  private static final byte[] ZEROS = new byte[8192];
 
   // in order of use, the least recently used first; guarded by the monitor of this object
-  private final Map<String, OpenFile> openFiles;
+  private final Map<FileEntry, OpenFile> openFiles;
   private final int maxOpenFiles;
   private final ReadWriteLock lock = new ReentrantReadWriteLock();
   private final DiskCache cache;
@@ -68,22 +74,34 @@ public class DiskManager implements AutoCloseable {
       DiskCache cache, int maxOpenFiles)
       throws IOException {
     this.maxOpenFiles = Math.max(1, maxOpenFiles);
-    this.baseDir = baseDir;
-    this.files = files;
+    Files.createDirectories(baseDir);
+    this.baseDir = baseDir.toRealPath();
+    this.files = List.copyOf(files);
+    this.fileEnds = new long[files.size()];
+    long end = 0;
+    for (int i = 0; i < fileEnds.length; i++) {
+      long length = this.files.get(i).length();
+      if (length < 0 || length > Long.MAX_VALUE - end) {
+        throw new IOException("Invalid file lengths");
+      }
+      end += length;
+      fileEnds[i] = end;
+    }
     this.pieceLength = pieceLength;
     this.pieceCount = pieceCount;
     this.totalLength = totalLength;
     this.openFiles = new java.util.LinkedHashMap<>(16, 0.75f, true);
     this.cache = cache;
 
-    // Create base directory
-    Files.createDirectories(baseDir);
-
     // Pre-create all file paths (but don't allocate space)
-    for (FileEntry file : files) {
-      Path filePath = baseDir.resolve(file.path());
-      Files.createDirectories(filePath.getParent());
-      if (file.length() == 0 && !Files.exists(filePath)) {
+    Set<Path> prepared = new HashSet<>();
+    for (FileEntry file : this.files) {
+      Path filePath = resolve(file.path());
+      Path parent = filePath.getParent();
+      if (prepared.add(parent)) {
+        prepareDirectory(parent);
+      }
+      if (file.length() == 0 && !existingFile(filePath)) {
         // no piece ever covers an empty file, so nothing else would create it
         Files.createFile(filePath);
       }
@@ -99,26 +117,34 @@ public class DiskManager implements AutoCloseable {
    * @throws IOException if a file cannot be extended
    */
   public void preallocate(java.util.function.Predicate<FileEntry> wanted) throws IOException {
+    preallocateByIndex(index -> wanted.test(files.get(index)));
+  }
+
+  /** Reserve wanted files using the same indices as the priority table. */
+  public void preallocateByIndex(java.util.function.IntPredicate wanted) throws IOException {
     lock.writeLock().lock();
     try {
-      for (FileEntry file : files) {
-        if (file.length() == 0 || !wanted.test(file)) {
+      for (int i = 0; i < files.size(); i++) {
+        FileEntry file = files.get(i);
+        if (file.length() == 0 || !wanted.test(i)) {
           continue;
         }
         Path target = locate(file);
-        Files.createDirectories(target.getParent());
         // SPARSE: on NTFS a plain setLength makes the first write near the end zero-fill everything before it,
         // which stalls a download whose pieces arrive in random order
         try (java.nio.channels.SeekableByteChannel channel = Files.newByteChannel(target,
             java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.WRITE,
-            java.nio.file.StandardOpenOption.SPARSE)) {
+            java.nio.file.StandardOpenOption.SPARSE, LinkOption.NOFOLLOW_LINKS)) {
           if (channel.size() < file.length()) {
             channel.position(file.length() - 1);
             channel.write(java.nio.ByteBuffer.wrap(new byte[1]));
           }
         } catch (IOException e) {
+          // AccessDeniedException often supplies only a path as its message.
+          String detail = e instanceof java.nio.file.AccessDeniedException
+              ? "Permission denied while opening for writing" : e.getMessage();
           throw new IOException("Could not reserve " + file.length() + " bytes for " + file.path() + ": "
-              + e.getMessage(), e);
+              + detail, e);
         }
       }
     } finally {
@@ -191,12 +217,28 @@ public class DiskManager implements AutoCloseable {
     }
   }
 
+  /** First exclusive end above the offset. Equal ends belong to empty files, which cover no bytes. */
+  private int fileAt(long offset) {
+    int low = 0;
+    int high = fileEnds.length;
+    while (low < high) {
+      int mid = (low + high) >>> 1;
+      if (fileEnds[mid] <= offset) {
+        low = mid + 1;
+      } else {
+        high = mid;
+      }
+    }
+    return low;
+  }
+
   /** Writes the buffer's remaining bytes at a global offset, over as many files as they cover. */
   private void writeAtGlobalOffset(long globalOffset, ByteBuffer data) throws IOException {
     long currentGlobalOffset = globalOffset;
-    long fileStartOffset = 0;
-    for (FileEntry file : files) {
-      long fileEndOffset = fileStartOffset + file.length();
+    for (int index = fileAt(globalOffset); index < files.size(); index++) {
+      FileEntry file = files.get(index);
+      long fileStartOffset = index == 0 ? 0 : fileEnds[index - 1];
+      long fileEndOffset = fileEnds[index];
       if (currentGlobalOffset < fileEndOffset && data.hasRemaining()) {
         long offsetInFile = currentGlobalOffset - fileStartOffset;
         int bytesToWrite = (int) Math.min(data.remaining(), fileEndOffset - currentGlobalOffset);
@@ -224,7 +266,6 @@ public class DiskManager implements AutoCloseable {
         data.limit(savedLimit);
         currentGlobalOffset += bytesToWrite;
       }
-      fileStartOffset = fileEndOffset;
       if (!data.hasRemaining()) {
         break;
       }
@@ -302,7 +343,7 @@ public class DiskManager implements AutoCloseable {
   /**
    * The SHA-1 of a piece, hashed as it is read in chunks of 256 KiB into a buffer borrowed from a small set: no array the size of
    * the piece is made for every piece (a few MiB each, which the collector would have to copy and the system to zero),
-   * and the data is hashed while it is still in the processor's cache. A piece that is in the cache is hashed from there.
+   * and the data is hashed while it is still in the processor's cache. Verification always reads the stored payload.
    *
    * @param pieceIndex the piece index
    * @param length the length of the piece
@@ -317,12 +358,6 @@ public class DiskManager implements AutoCloseable {
       digest = java.security.MessageDigest.getInstance("SHA-1");
     } catch (java.security.NoSuchAlgorithmException e) {
       throw new IllegalStateException("SHA-1 is not available", e);
-    }
-    if (cache != null) {
-      byte[] cached = cache.get(pieceIndex);
-      if (cached != null) {
-        return digest.digest(cached);
-      }
     }
     if (!DIRECT) {
       return pieceDigestThroughArrays(digest, pieceIndex, length);
@@ -357,7 +392,7 @@ public class DiskManager implements AutoCloseable {
       int done = 0;
       while (done < length) {
         int n = Math.min(chunk.length, length - done);
-        readAtGlobalOffset(globalOffset + done, chunk, 0, n);
+        readAtGlobalOffset(globalOffset + done, chunk, 0, n, true);
         digest.update(chunk, 0, n);
         done += n;
       }
@@ -372,14 +407,15 @@ public class DiskManager implements AutoCloseable {
 
   /**
    * Fills the buffer (cleared, with the limit at {@code length}) from the torrent's bytes at the global offset, from the
-   * files' channels at positions, and flips it for reading. What is not written yet counts as zeros.
+   * files' channels at positions, and flips it for reading. Verification requires the complete span.
    */
   private void readAtGlobalOffset(long globalOffset, ByteBuffer dst, int length) throws IOException {
     dst.clear().limit(length);
     long currentGlobalOffset = globalOffset;
-    long fileStartOffset = 0;
-    for (FileEntry file : files) {
-      long fileEndOffset = fileStartOffset + file.length();
+    for (int index = fileAt(globalOffset); index < files.size(); index++) {
+      FileEntry file = files.get(index);
+      long fileStartOffset = index == 0 ? 0 : fileEnds[index - 1];
+      long fileEndOffset = fileEnds[index];
       if (currentGlobalOffset < fileEndOffset && dst.hasRemaining()) {
         long offsetInFile = currentGlobalOffset - fileStartOffset;
         int bytesToRead = (int) Math.min(dst.remaining(), fileEndOffset - currentGlobalOffset);
@@ -389,13 +425,17 @@ public class DiskManager implements AutoCloseable {
           OpenFile open = acquire(file);
           try {
             dst.position(from).limit(end);
-            long position = offsetInFile;
-            while (dst.hasRemaining()) {
-              int n = open.channel.read(dst, position);
-              if (n < 0) {
-                break; // past the end of what is written so far
+            // On Windows a positional channel read can move and restore the shared file pointer.
+            // Coordinate with the seek/read pair used by streams and uploads on this same handle.
+            synchronized (open.raf) {
+              long position = offsetInFile;
+              while (dst.hasRemaining()) {
+                int n = open.channel.read(dst, position);
+                if (n < 0) {
+                  throw new EOFException("Payload ends before the requested bytes in " + file.path());
+                }
+                position += n;
               }
-              position += n;
             }
             break;
           } catch (ClosedChannelException e) {
@@ -406,19 +446,15 @@ public class DiskManager implements AutoCloseable {
             release(open);
           }
         }
-        while (dst.position() < end) {
-          dst.put(ZEROS, 0, Math.min(ZEROS.length, end - dst.position()));
-        }
         dst.limit(length);
         currentGlobalOffset += bytesToRead;
       }
-      fileStartOffset = fileEndOffset;
       if (!dst.hasRemaining()) {
         break;
       }
     }
-    while (dst.hasRemaining()) {
-      dst.put(ZEROS, 0, Math.min(ZEROS.length, dst.remaining())); // past the last file: zeros
+    if (dst.hasRemaining()) {
+      throw new EOFException("Read ends beyond the torrent payload");
     }
     dst.flip();
   }
@@ -444,6 +480,28 @@ public class DiskManager implements AutoCloseable {
   }
 
   /**
+   * Read a complete block into a caller-owned span, failing if a file no longer contains the requested bytes.
+   *
+   * @param pieceIndex the piece index
+   * @param offset offset within the piece
+   * @param destination array containing space for the block
+   * @param start first byte of the block in the destination
+   * @param length the block length
+   * @throws IOException if the requested bytes cannot be read
+   */
+  public void readBlockFully(int pieceIndex, int offset, byte[] destination, int start, int length) throws IOException {
+    java.util.Objects.checkFromIndexSize(start, length, destination.length);
+    lock.readLock().lock();
+    try {
+      long globalOffset = (long) pieceIndex * pieceLength + offset;
+      PerformanceMetrics.shared().incrementCounter(PerformanceMetrics.DISK_READS);
+      readAtGlobalOffset(globalOffset, destination, start, length, true);
+    } finally {
+      lock.readLock().unlock();
+    }
+  }
+
+  /**
    * Write data at a global byte offset (spans multiple files if needed).
    *
    * @param globalOffset the global byte offset
@@ -455,9 +513,10 @@ public class DiskManager implements AutoCloseable {
     int remaining = length;
     long currentGlobalOffset = globalOffset;
 
-    long fileStartOffset = 0;
-    for (FileEntry file : files) {
-      long fileEndOffset = fileStartOffset + file.length();
+    for (int index = fileAt(globalOffset); index < files.size(); index++) {
+      FileEntry file = files.get(index);
+      long fileStartOffset = index == 0 ? 0 : fileEnds[index - 1];
+      long fileEndOffset = fileEnds[index];
 
       // Check if current position is in this file
       if (currentGlobalOffset < fileEndOffset && remaining > 0) {
@@ -476,8 +535,6 @@ public class DiskManager implements AutoCloseable {
         remaining -= bytesToWrite;
         currentGlobalOffset += bytesToWrite;
       }
-
-      fileStartOffset = fileEndOffset;
 
       if (remaining <= 0) {
         break;
@@ -499,19 +556,21 @@ public class DiskManager implements AutoCloseable {
    */
   private byte[] readAtGlobalOffset(long globalOffset, int length) throws IOException {
     byte[] result = new byte[length];
-    readAtGlobalOffset(globalOffset, result, 0, length);
+    readAtGlobalOffset(globalOffset, result, 0, length, false);
     return result;
   }
 
-  /** Fills {@code result[from, from + length)} from the torrent's bytes at the global offset (zeros where not written). */
-  private void readAtGlobalOffset(long globalOffset, byte[] result, int from, int length) throws IOException {
+  /** Fills a span from the torrent's bytes, with optional zero padding for unwritten data. */
+  private void readAtGlobalOffset(long globalOffset, byte[] result, int from, int length, boolean requireComplete)
+      throws IOException {
     int resultOffset = from;
     int remaining = length;
     long currentGlobalOffset = globalOffset;
 
-    long fileStartOffset = 0;
-    for (FileEntry file : files) {
-      long fileEndOffset = fileStartOffset + file.length();
+    for (int index = fileAt(globalOffset); index < files.size(); index++) {
+      FileEntry file = files.get(index);
+      long fileStartOffset = index == 0 ? 0 : fileEnds[index - 1];
+      long fileEndOffset = fileEnds[index];
 
       // Check if current position is in this file
       if (currentGlobalOffset < fileEndOffset && remaining > 0) {
@@ -539,10 +598,10 @@ public class DiskManager implements AutoCloseable {
         }
 
         if (bytesRead < bytesToRead) {
-          // File may not have all data yet, fill remainder with zeros
-          for (int i = resultOffset + bytesRead; i < resultOffset + bytesToRead; i++) {
-            result[i] = 0;
+          if (requireComplete) {
+            throw new EOFException("Payload ends before the requested bytes in " + file.path());
           }
+          java.util.Arrays.fill(result, resultOffset + bytesRead, resultOffset + bytesToRead, (byte) 0);
         }
 
         resultOffset += bytesToRead;
@@ -550,14 +609,15 @@ public class DiskManager implements AutoCloseable {
         currentGlobalOffset += bytesToRead;
       }
 
-      fileStartOffset = fileEndOffset;
-
       if (remaining <= 0) {
         break;
       }
     }
 
     if (remaining > 0) {
+      if (requireComplete) {
+        throw new EOFException("Read ends beyond the torrent payload");
+      }
       java.util.Arrays.fill(result, resultOffset, resultOffset + remaining, (byte) 0); // past the last file: zeros
     }
   }
@@ -573,11 +633,10 @@ public class DiskManager implements AutoCloseable {
     if (closed) {
       throw new IOException("The disk manager is closed: " + file.path());
     }
-    String pathKey = file.path();
-    OpenFile open = openFiles.get(pathKey);
+    OpenFile open = openFiles.get(file);
     if (open != null && !open.channel.isOpen()) {
       // a thread that was interrupted in the middle of a channel operation closed the file for everyone: open it again
-      openFiles.remove(pathKey);
+      openFiles.remove(file);
       try {
         open.raf.close();
       } catch (IOException ignored) {
@@ -588,7 +647,7 @@ public class DiskManager implements AutoCloseable {
     if (open == null) {
       Path filePath = locate(file);
       open = new OpenFile(new RandomAccessFile(filePath.toFile(), "rw"));
-      openFiles.put(pathKey, open);
+      openFiles.put(file, open);
       open.users++; // before the others are closed: the file just opened is in use, so it is not the one closed
       closeLeastRecentlyUsed();
     } else {
@@ -599,6 +658,9 @@ public class DiskManager implements AutoCloseable {
 
   private synchronized void release(OpenFile open) {
     open.users--;
+    if (open.users == 0 && openFiles.size() > maxOpenFiles) {
+      closeLeastRecentlyUsed();
+    }
   }
 
   /** Close files, the one used longest ago first, until no more than the limit are open (files in use stay). */
@@ -626,20 +688,72 @@ public class DiskManager implements AutoCloseable {
    * Where a file is: under the name made safe for this system, or, if only a file with the name the torrent gives
    * exists (content that was shared as it is), under that name. Never outside the base directory.
    */
-  private Path locate(FileEntry file) {
-    Path safe = baseDir.resolve(file.path());
-    if (Files.exists(safe) || file.originalPath().equals(file.path())) {
+  private Path locate(FileEntry file) throws IOException {
+    Path safe = resolve(file.path());
+    checkDirectory(safe.getParent());
+    if (existingFile(safe) || !file.canUseOriginalPath()) {
       return safe;
     }
     try {
-      Path original = baseDir.resolve(file.originalPath()).normalize();
-      if (original.startsWith(baseDir.normalize()) && Files.exists(original)) {
+      Path original = resolve(file.originalPath());
+      if (Files.exists(original, LinkOption.NOFOLLOW_LINKS)) {
+        checkDirectory(original.getParent());
+        existingFile(original);
         return original;
       }
     } catch (java.nio.file.InvalidPathException e) {
       // a name this system cannot even express: only the safe name can be it
     }
     return safe;
+  }
+
+  private Path resolve(String name) throws IOException {
+    Path path = baseDir.resolve(name).normalize();
+    if (path.equals(baseDir) || !path.startsWith(baseDir)) {
+      throw new IOException("Torrent payload path leaves the download directory: " + name);
+    }
+    return path;
+  }
+
+  private void prepareDirectory(Path directory) throws IOException {
+    Path existing = directory;
+    while (Files.notExists(existing, LinkOption.NOFOLLOW_LINKS) && !existing.equals(baseDir)) {
+      existing = existing.getParent();
+    }
+    // Check the nearest existing parent before creating any directories below it.
+    checkDirectory(existing);
+    if (!existing.equals(directory)) {
+      Files.createDirectories(directory);
+      checkDirectory(directory);
+    }
+  }
+
+  private void checkDirectory(Path directory) throws IOException {
+    // NOFOLLOW_LINKS applies to the last component, so check the entire chain below the trusted root.
+    for (Path current = directory; !current.equals(baseDir); current = current.getParent()) {
+      requireDirectory(current);
+    }
+    requireDirectory(baseDir);
+  }
+
+  private static void requireDirectory(Path directory) throws IOException {
+    BasicFileAttributes attrs = Files.readAttributes(directory, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+    // Windows junctions can report isDirectory() and isOther() together.
+    if (!attrs.isDirectory() || attrs.isOther()) {
+      throw new IOException("Torrent payload directory is outside the download directory: " + directory);
+    }
+  }
+
+  private boolean existingFile(Path path) throws IOException {
+    try {
+      BasicFileAttributes attrs = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+      if (!attrs.isRegularFile()) {
+        throw new IOException("Torrent payload must be a regular file: " + path);
+      }
+      return true;
+    } catch (NoSuchFileException absent) {
+      return false;
+    }
   }
 
   /**

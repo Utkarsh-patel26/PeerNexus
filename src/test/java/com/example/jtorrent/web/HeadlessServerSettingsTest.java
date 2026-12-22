@@ -29,6 +29,7 @@ class HeadlessServerSettingsTest {
     Path tempDir;
 
     private HeadlessServer server;
+    private Thread runner;
     private ConfigStore store;
     private Logger.LogLevel levelBefore;
     private Path fileBefore;
@@ -48,7 +49,7 @@ class HeadlessServerSettingsTest {
         config.setMaxUploadBytesPerSec(10 * 1024);
         store = new ConfigStore(tempDir.resolve("config.json"));
         server = new HeadlessServer(config, store, null, "127.0.0.1");
-        Thread runner = new Thread(() -> {
+        runner = new Thread(() -> {
             try {
                 server.start();
             } catch (Exception ignored) {
@@ -69,8 +70,13 @@ class HeadlessServerSettingsTest {
     }
 
     private HttpResponse<String> call(String method, String body, boolean authenticated) throws Exception {
+        return request("/limits", method, body, authenticated);
+    }
+
+    private HttpResponse<String> request(String endpoint, String method, String body, boolean authenticated)
+            throws Exception {
         HttpRequest.Builder request = HttpRequest.newBuilder(
-                URI.create("http://127.0.0.1:" + server.getWebServer().getPort() + "/api/settings/limits"));
+                URI.create("http://127.0.0.1:" + server.getWebServer().getPort() + "/api/settings" + endpoint));
         if (authenticated) {
             request.header("Authorization", "Basic " + Base64.getEncoder().encodeToString("admin:secret".getBytes()));
         }
@@ -91,6 +97,27 @@ class HeadlessServerSettingsTest {
     }
 
     @Test
+    void immediateStopRemovesTheHandoffAndWakesTheRunner() throws Exception {
+        server.stop();
+        runner.join(10000);
+        assertThat(runner.isAlive()).isFalse();
+        assertThat(tempDir.resolve("state/instance.lock")).doesNotExist();
+        assertThat(server.subsystems().values()).doesNotContain(true);
+    }
+
+    @Test
+    void interruptedRunnerClosesListenersBeforeReturning() throws Exception {
+        Path registration = tempDir.resolve("state/instance.lock");
+        await().atMost(Duration.ofSeconds(20)).until(() -> java.nio.file.Files.isRegularFile(registration)
+                && runner.getState() == Thread.State.WAITING);
+        runner.interrupt();
+        runner.join(10000);
+        assertThat(runner.isAlive()).isFalse();
+        assertThat(registration).doesNotExist();
+        assertThat(server.subsystems().values()).doesNotContain(true);
+    }
+
+    @Test
     void theStreamServerListensOnItsOwnPort() {
         assertThat(server.getStreamingManager().getPort()).isPositive();
     }
@@ -101,6 +128,40 @@ class HeadlessServerSettingsTest {
 
         assertThat(response.statusCode()).isEqualTo(200);
         assertThat(data(response)).containsEntry("maxUploadKBps", 10L).containsEntry("maxDownloadKBps", 0L);
+    }
+
+    @Test
+    void staleLimitsAndQueueSavesPreserveDiskAndRuntimeUntilReload() throws Exception {
+        Config live = server.getSessionManager().getConfig();
+        int downloads = live.getMaxActiveDownloads();
+        store.save(live);
+        String external = "{\"maxPeers\":77}";
+        java.nio.file.Files.writeString(store.file(), external);
+        assertThat(error(call("PUT", "{\"maxUploadKBps\":123}", true))).contains("Settings changed on disk");
+        assertThat(error(request("/queue", "PUT", "{\"maxActiveDownloads\":37}", true)))
+                .contains("Settings changed on disk");
+        assertThat(data(call("GET", null, true))).containsEntry("maxUploadKBps", 10L);
+        assertThat(live.getMaxActiveDownloads()).isEqualTo(downloads);
+        assertThat(java.nio.file.Files.readString(store.file())).isEqualTo(external);
+        ConfigStore restarted = new ConfigStore(store.file());
+        Config reloaded = restarted.load();
+        reloaded.setMaxActiveDownloads(37);
+        restarted.save(reloaded);
+        assertThat(restarted.load().getMaxPeers()).isEqualTo(77);
+        assertThat(restarted.load().getMaxActiveDownloads()).isEqualTo(37);
+    }
+
+    @Test
+    void externalCreationAndDeletionBothInvalidateLoadedSettings() throws Exception {
+        Config missing = store.load();
+        java.nio.file.Files.writeString(store.file(), "{}");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> store.save(missing))
+                .isInstanceOf(java.io.IOException.class).hasMessageContaining("Settings changed");
+        Config present = store.load();
+        java.nio.file.Files.delete(store.file());
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> store.save(present))
+                .isInstanceOf(java.io.IOException.class).hasMessageContaining("Settings changed");
+        assertThat(store.file()).doesNotExist();
     }
 
     @Test

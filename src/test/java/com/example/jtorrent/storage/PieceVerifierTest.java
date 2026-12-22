@@ -481,7 +481,15 @@ class PieceVerifierTest {
         }
 
         @Test
-        @DisplayName("Some pieces throw IO errors")
+        void recheckPropagatesAccessFailureWithoutInvalidatingThePiece() throws IOException {
+            when(diskManager.pieceDigest(0, PIECE_SIZE))
+                    .thenThrow(new java.nio.file.AccessDeniedException("payload"));
+            assertThrows(java.nio.file.AccessDeniedException.class, verifier::recheckAllPieces);
+            verify(pieceManager, org.mockito.Mockito.never()).setPieceState(0, PieceState.MISSING);
+        }
+
+        @Test
+        @DisplayName("Absent pieces are missing")
         void testSomePiecesThrowIO() throws IOException {
             for (int i = 0; i < PIECE_COUNT; i++) {
                 if (i < 5) {
@@ -489,7 +497,7 @@ class PieceVerifierTest {
                     when(diskManager.pieceDigest(i, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(data));
                 } else {
                     when(diskManager.pieceDigest(i, PIECE_SIZE))
-                            .thenThrow(new IOException("Not found"));
+                            .thenThrow(new java.nio.file.NoSuchFileException("payload"));
                 }
             }
 
@@ -904,7 +912,7 @@ class PieceVerifierTest {
             // Second half missing (IO errors)
             for (int i = PIECE_COUNT / 2; i < PIECE_COUNT; i++) {
                 when(diskManager.pieceDigest(i, PIECE_SIZE))
-                        .thenThrow(new IOException("Not downloaded"));
+                        .thenThrow(new java.io.EOFException("Not downloaded"));
             }
 
             int valid = verifier.recheckAllPieces();

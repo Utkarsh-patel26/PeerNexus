@@ -6,14 +6,25 @@ public final class MetadataServer {
   /** Requests answered per peer connection; a real fetch needs one per 16 KiB of metadata. */
   public static final int MAX_REQUESTS_PER_PEER = 512;
 
-  private final byte[] info;
+  private final java.nio.ByteBuffer info;
 
   public MetadataServer(byte[] info) {
-    this.info = info.clone();
+    this.info = java.nio.ByteBuffer.wrap(info.clone());
+  }
+
+  /** The parsed torrent retains the immutable bytes. Each reply copies only the requested slice. */
+  public MetadataServer(com.example.jtorrent.parser.TorrentFile torrent) {
+    this.info = torrent.infoView();
+  }
+
+  private byte[] slice(int start, int end) {
+    byte[] bytes = new byte[end - start];
+    info.get(start, bytes);
+    return bytes;
   }
 
   public int size() {
-    return info.length;
+    return info.limit();
   }
 
   /**
@@ -30,10 +41,10 @@ public final class MetadataServer {
     }
     int piece = request.getPiece();
     long start = (long) piece * MetadataMessage.PIECE_SIZE;
-    if (requestsSoFar >= MAX_REQUESTS_PER_PEER || piece < 0 || start >= info.length) {
+    if (requestsSoFar >= MAX_REQUESTS_PER_PEER || piece < 0 || start >= info.limit()) {
       return MetadataMessage.createReject(piece);
     }
-    int end = (int) Math.min(info.length, start + MetadataMessage.PIECE_SIZE);
-    return MetadataMessage.createData(piece, info.length, java.util.Arrays.copyOfRange(info, (int) start, end));
+    int end = (int) Math.min(info.limit(), start + MetadataMessage.PIECE_SIZE);
+    return MetadataMessage.createData(piece, info.limit(), slice((int) start, end));
   }
 }

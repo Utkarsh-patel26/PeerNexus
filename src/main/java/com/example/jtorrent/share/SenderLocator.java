@@ -33,7 +33,7 @@ public final class SenderLocator {
 
   private static final Logger logger = Logger.getLogger(SenderLocator.class);
 
-  private final DhtNode dht;
+  private final java.util.function.Supplier<DhtNode> currentDht;
   private final NodeIdentity me;
   private final Duration perRelayTimeout;
 
@@ -45,7 +45,12 @@ public final class SenderLocator {
    * @param perRelayTimeout how long to wait for one relay to connect and the sender to answer
    */
   public SenderLocator(DhtNode dht, NodeIdentity me, Duration perRelayTimeout) {
-    this.dht = dht;
+    this(me, perRelayTimeout, () -> dht);
+  }
+
+  /** Follow the application's current DHT even for a link opened before the settings changed. */
+  public SenderLocator(NodeIdentity me, Duration perRelayTimeout, java.util.function.Supplier<DhtNode> currentDht) {
+    this.currentDht = currentDht;
     this.me = me;
     this.perRelayTimeout = perRelayTimeout;
   }
@@ -57,11 +62,12 @@ public final class SenderLocator {
    * @return the record, empty when none is published or it cannot be read
    */
   public Optional<SenderRecord> lookup(byte[] senderNodeId) {
+    DhtNode dht = currentDht.get();
     if (dht == null) {
       return Optional.empty();
     }
     Optional<MutableItem> item = dht.getMutable(senderNodeId, RecordPublisher.SALT);
-    if (item.isEmpty()) {
+    if (item.isEmpty() || currentDht.get() != dht) {
       return Optional.empty();
     }
     try {

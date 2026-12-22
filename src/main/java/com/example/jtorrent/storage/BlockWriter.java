@@ -55,6 +55,7 @@ public final class BlockWriter implements AutoCloseable {
     private final LinkedBlockingQueue<Job> queue = new LinkedBlockingQueue<>();
     private final Set<Long> pending = ConcurrentHashMap.newKeySet();
     private final Thread thread;
+    private boolean started;
     private volatile boolean closed;
     private final java.util.concurrent.atomic.AtomicInteger callbackFailures = new java.util.concurrent.atomic.AtomicInteger();
 
@@ -70,7 +71,6 @@ public final class BlockWriter implements AutoCloseable {
         this.room = new Semaphore(this.maxQueuedBytes);
         this.thread = new Thread(this::run, "block-writer");
         this.thread.setDaemon(true);
-        this.thread.start();
     }
 
     private static long key(int piece, int offset) {
@@ -82,19 +82,12 @@ public final class BlockWriter implements AutoCloseable {
      *
      * @param data array holding the block (not copied: do not change it until {@code done} runs)
      * @param done called after the write, on the writer thread
-     * @return false if the writer was closed (the block was not queued)
+     * @return false if closed or already pending (the block was not queued)
      * @throws InterruptedException if interrupted while waiting for room
      */
     public boolean submit(int piece, int offset, byte[] data, int dataOffset, int length, Completion done)
             throws InterruptedException {
-        if (closed) {
-            return false;
-        }
-        int permits = Math.min(Math.max(length, 1), maxQueuedBytes);
-        room.acquire(permits);
-        pending.add(key(piece, offset));
-        queue.add(new Job(piece, offset, data, dataOffset, length, null, done));
-        return true;
+        return enqueue(new Job(piece, offset, data, dataOffset, length, null, done));
     }
 
     /**
@@ -102,19 +95,32 @@ public final class BlockWriter implements AutoCloseable {
      *
      * @param block the block from its position to its limit (not copied: do not change it until {@code done} runs)
      * @param done called after the write, on the writer thread
-     * @return false if the writer was closed (the block was not queued)
+     * @return false if closed or already pending (the block was not queued)
      * @throws InterruptedException if interrupted while waiting for room
      */
     public boolean submit(int piece, int offset, java.nio.ByteBuffer block, Completion done) throws InterruptedException {
+        return enqueue(new Job(piece, offset, null, 0, block.remaining(), block, done));
+    }
+
+    private boolean enqueue(Job job) throws InterruptedException {
         if (closed) {
             return false;
         }
-        int length = block.remaining();
-        int permits = Math.min(Math.max(length, 1), maxQueuedBytes);
+        int permits = Math.min(Math.max(job.length, 1), maxQueuedBytes);
         room.acquire(permits);
-        pending.add(key(piece, offset));
-        queue.add(new Job(piece, offset, null, 0, length, block, done));
-        return true;
+        // Only the final handoff is serialized with STOP. Never hold this monitor while waiting for disk.
+        synchronized (this) {
+            if (closed || !pending.add(key(job.piece, job.offset))) {
+                room.release(permits);
+                return false;
+            }
+            queue.add(job);
+            if (!started) {
+                started = true;
+                thread.start();
+            }
+            return true;
+        }
     }
 
     /**
@@ -182,11 +188,26 @@ public final class BlockWriter implements AutoCloseable {
     /** Write everything that is queued, then stop. Blocks until the queue is empty. */
     @Override
     public void close() {
-        closed = true;
-        queue.add(STOP);
-        try {
-            thread.join();
-        } catch (InterruptedException e) {
+        synchronized (this) {
+            if (!closed) {
+                closed = true;
+                if (started) {
+                    queue.add(STOP);
+                }
+            }
+        }
+        if (thread == Thread.currentThread()) {
+            return;
+        }
+        boolean interrupted = false;
+        while (thread.isAlive()) {
+            try {
+                thread.join();
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) {
             Thread.currentThread().interrupt();
         }
     }

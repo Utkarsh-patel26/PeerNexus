@@ -50,6 +50,40 @@ class StreamingReadTest {
         manager = new StreamingManager(0);
     }
 
+    @Test
+    void newestPlayerRangeInterruptsOldWaitWithoutCancellingTheSharedPiece() throws Exception {
+        var stream = manager.startStreaming("aa", source, 0);
+        stream.playback(10_800_000);
+        long first = stream.beginRange();
+        var waiting = pool.submit(() -> stream.readRange(first, 0, 512));
+        assertThat(source.awaitWaiter(5, TimeUnit.SECONDS)).isTrue();
+        long forward = stream.beginRange();
+        assertThatThrownBy(() -> waiting.get(5, TimeUnit.SECONDS)).hasCauseInstanceOf(java.io.IOException.class);
+        source.complete(2);
+        assertThat(stream.readRange(forward, 2L * PIECE, 512)).hasSize(512);
+        assertThat(source.lastPriority().get(0)).isFalse();
+        long back = stream.beginRange();
+        source.complete(0);
+        assertThat(stream.readRange(back, 0, 512)).hasSize(512);
+        assertThatThrownBy(() -> stream.readRange(forward, 2L * PIECE, 512)).isInstanceOf(java.io.IOException.class);
+        assertThat(source.lastPriority().get(0)).isTrue();
+        stream.endPlayback();
+        assertThat(source.lastPriority().isEmpty()).isTrue();
+        assertThat(stream.beginRange()).isZero();
+    }
+
+    @Test
+    void ordinaryWorkResumesAfterTheWindowIsVerified() throws Exception {
+        BitSet window = new BitSet();
+        window.set(2, 4);
+        source.pieceManager().setPlaybackWindow(window);
+        assertThat(source.pieceManager().fillingPlaybackWindow()).isTrue();
+        source.complete(2);
+        assertThat(source.pieceManager().fillingPlaybackWindow()).isTrue();
+        source.complete(3);
+        assertThat(source.pieceManager().fillingPlaybackWindow()).isFalse();
+    }
+
     @AfterEach
     void tearDown() throws Exception {
         pool.shutdownNow();

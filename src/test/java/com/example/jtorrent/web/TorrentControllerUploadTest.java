@@ -81,6 +81,22 @@ class TorrentControllerUploadTest {
     }
 
     @Test
+    void duplicateWithDifferentTrackerCannotReplaceSavedMetadata() throws Exception {
+        TorrentFixture fixture = TorrentFixture.create(tempDir, 4, 16384, "http://127.0.0.1:1/announce");
+        byte[] original = Files.readAllBytes(fixture.torrentPath);
+        var added = post(Base64.getEncoder().encodeToString(original));
+        String hash = (String) ((Map<?, ?>) added.get("data")).get("hash");
+        var charset = java.nio.charset.StandardCharsets.ISO_8859_1;
+        byte[] changed = new String(original, charset).replace(":1/announce", ":2/announce").getBytes(charset);
+        assertThat(changed).isNotEqualTo(original);
+        var duplicate = post(Base64.getEncoder().encodeToString(changed));
+        assertThat(duplicate.get("success")).isEqualTo(false);
+        assertThat(duplicate.toString()).contains("already");
+        assertThat(Files.readAllBytes(state.resolve("uploads").resolve(hash + ".torrent"))).isEqualTo(original);
+        assertThat(sessions.getAllSessions()).hasSize(1);
+    }
+
+    @Test
     void somethingThatIsNotATorrentIsAnErrorAndLeavesNothingBehind() throws Exception {
         Map<String, Object> envelope = post(Base64.getEncoder().encodeToString("not a torrent".getBytes()));
 

@@ -127,9 +127,15 @@ public final class RangeResponder {
         }
 
         // Fetch the first chunk before committing to a status line, so a stalled download can still answer 504
+        StreamingManager.StreamingSession stream = manager.getSession(hash, fileIndex);
+        if (stream == null) {
+            sendText(exchange, 404, "Stream closed");
+            return;
+        }
+        long token = stream.beginRange();
         byte[] first;
         try {
-            first = manager.readData(hash, fileIndex, start, (int) Math.min(CHUNK_SIZE, length));
+            first = stream.readRange(token, start, (int) Math.min(CHUNK_SIZE, length));
         } catch (TimeoutException e) {
             exchange.getResponseHeaders().remove("Content-Length");
             sendText(exchange, 504, "The data is not downloaded yet; try again shortly");
@@ -146,7 +152,7 @@ public final class RangeResponder {
             out.write(first);
             long sent = first.length;
             while (sent < length) {
-                byte[] data = manager.readData(hash, fileIndex, start + sent, (int) Math.min(CHUNK_SIZE, length - sent));
+                byte[] data = stream.readRange(token, start + sent, (int) Math.min(CHUNK_SIZE, length - sent));
                 if (data.length == 0) {
                     break;
                 }

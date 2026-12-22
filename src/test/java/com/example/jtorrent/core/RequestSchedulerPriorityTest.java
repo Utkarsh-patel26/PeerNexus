@@ -64,6 +64,29 @@ class RequestSchedulerPriorityTest {
     }
 
     @Test
+    void aNewPlaybackWindowReleasesOldSlotsAndHoldsBackEarlierPieces() throws Exception {
+        pieceManager.setPlaybackWindow(bits(10, 11, 12));
+        scheduler.tick(List.of(peer));
+        assertThat(requestedPieces()).containsExactly(10, 11, 12);
+
+        BitSet next = bits(45, 46);
+        pieceManager.setPlaybackWindow(next);
+        assertThat(scheduler.releaseOutside(next)).hasSize(3);
+        scheduler.tick(List.of(peer));
+        assertThat(requestedPieces()).containsExactly(10, 11, 12, 45, 46);
+        assertThat(tracker.getTotalRequestCount()).isEqualTo(2);
+
+        BitSet back = bits(2, 3);
+        pieceManager.setPlaybackWindow(back);
+        assertThat(scheduler.releaseOutside(back)).hasSize(2);
+        scheduler.tick(List.of(peer));
+        assertThat(requestedPieces()).endsWith(2, 3);
+        pieceManager.setPriorityPieces(new BitSet());
+        scheduler.tick(List.of(peer));
+        assertThat(tracker.getTotalRequestCount()).isGreaterThan(2);
+    }
+
+    @Test
     void thePrioritisedPiecesAreRequestedFirstInOrder() throws Exception {
         pieceManager.setPriorityPieces(bits(57, 58, 59));
 

@@ -70,6 +70,17 @@ public final class RelayServer implements AutoCloseable {
   private volatile boolean closed;
   private ServerSocket tcp;
   private ServerSocket webSocket;
+  private byte[] roomHost;
+
+  /** Temporary listener for one local host. No tracker, metrics, UDP or raw TCP ports. */
+  public void startRoomOnly(InetAddress address, byte[] host) throws IOException {
+    if (!address.isSiteLocalAddress() && !address.isLoopbackAddress()) {
+      throw new IOException("A local party requires a private network address");
+    }
+    roomHost = host.clone();
+    webSocket = new ServerSocket(0, 32, address);
+    Thread.ofPlatform().daemon().name("local-room-accept").start(this::webSocketAcceptLoop);
+  }
   private final AtomicInteger pendingUpgrades = new AtomicInteger();
   private DatagramSocket udp;
   private HttpServer http;
@@ -228,7 +239,11 @@ public final class RelayServer implements AutoCloseable {
     GuestSite.Page page = guest.find(path);
     if (page != null) {
       // the page is the same for every room; the room's key is in the part of the link after #, which never reaches here
-      return new Answer(200, page.type(), page.body(), "Content-Security-Policy: " + GuestSite.POLICY
+      String content = page.body();
+      if (page.type().startsWith("text/html") && (config.liveKitSecret.isEmpty() || config.liveKitUrl.isEmpty())) {
+        content = content.replace("data-livekit=\"auto\"", "data-livekit=\"off\"");
+      }
+      return new Answer(200, page.type(), content, "Content-Security-Policy: " + GuestSite.POLICY
           + "\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\n");
     }
     if (path.startsWith("/livekit/")) {
@@ -359,6 +374,11 @@ public final class RelayServer implements AutoCloseable {
     while (!closed) {
       try {
         Socket socket = webSocket.accept();
+        if (roomHost != null && !socket.getInetAddress().isSiteLocalAddress()
+            && !socket.getInetAddress().isLoopbackAddress()) {
+          closeQuietly(socket);
+          continue;
+        }
         Thread.ofVirtual().name("relay-ws-node").start(() -> upgradeThenServe(socket));
       } catch (IOException e) {
         return;
@@ -647,6 +667,11 @@ public final class RelayServer implements AutoCloseable {
     if (node.mySessions.size() >= config.maxSessionsPerNode || sessionCount.get() >= config.maxSessionsGlobal) {
       refusedLimit.incrementAndGet();
       node.send(RelayFrame.error(RelayFrame.ERR_LIMIT, requestId, "session limit reached"));
+      return;
+    }
+    if (roomHost != null && (!Arrays.equals(targetId, roomHost)
+        || !com.example.jtorrent.room.RoomTransport.isRoomTag(tag))) {
+      node.send(RelayFrame.error(RelayFrame.ERR_UNAVAILABLE, requestId, "unavailable"));
       return;
     }
     Node target = nodes.get(ByteBuffer.wrap(targetId));

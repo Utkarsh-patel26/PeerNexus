@@ -69,6 +69,9 @@ public class ShareController {
     if (!(path instanceof String text) || text.isBlank()) {
       throw new HttpStatusException(400, "\"path\" is required");
     }
+    if (request.containsKey("private") && !(request.get("private") instanceof Boolean)) {
+      throw new HttpStatusException(400, "\"private\" must be true or false");
+    }
     Path real = allowed(text);
     ShareTerms terms = terms(request);
     return guarded(() -> {
@@ -217,7 +220,10 @@ public class ShareController {
   private static ShareTerms terms(Map<String, Object> request) {
     Instant expires = null;
     Object at = request.get("expiresAt");
-    if (at instanceof String text && !text.isBlank()) {
+    if (at != null && !(at instanceof String)) {
+      throw new HttpStatusException(400, "\"expiresAt\" must be a UTC timestamp or null");
+    }
+    if (at instanceof String text) {
       try {
         expires = Instant.parse(text);
       } catch (DateTimeParseException e) {
@@ -225,11 +231,12 @@ public class ShareController {
       }
     }
     int max = 0;
-    if (request.get("maxCopies") instanceof Number number) {
-      max = number.intValue();
-      if (max < 0) {
-        throw new HttpStatusException(400, "\"maxCopies\" cannot be negative");
+    Object copies = request.get("maxCopies");
+    if (copies != null) {
+      if (!(copies instanceof Long number) || number < 0 || number > Integer.MAX_VALUE) {
+        throw new HttpStatusException(400, "\"maxCopies\" must be an integer from 0 to 2147483647 or null");
       }
+      max = number.intValue();
     }
     return expires == null && max == 0 ? ShareTerms.NONE : new ShareTerms(expires, max);
   }

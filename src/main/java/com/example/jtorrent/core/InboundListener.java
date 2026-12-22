@@ -1,14 +1,12 @@
 package com.example.jtorrent.core;
 
+import com.example.jtorrent.encryption.EncryptionMode;
+import com.example.jtorrent.encryption.MseHandshake;
 import com.example.jtorrent.logging.Logger;
 import com.example.jtorrent.scheduler.PeerConnectionManager;
 import java.io.IOException;
-import com.example.jtorrent.encryption.EncryptionMode;
-import com.example.jtorrent.encryption.MseHandshake;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.util.Collection;
-import java.util.function.Supplier;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
@@ -16,11 +14,16 @@ import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Collection;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 /**
  * One listening socket for every torrent of an application. A connection is refused if its address is banned, then its
@@ -33,6 +36,7 @@ public final class InboundListener implements AutoCloseable {
   private static final int HANDSHAKE_SIZE = 68;
   private static final String PROTOCOL = "BitTorrent protocol";
   private static final int HANDSHAKE_TIMEOUT_MS = 30_000;
+  private static final int MAX_PENDING_HANDSHAKES = 64;
 
   private final ServerSocket server;
   private final Predicate<InetAddress> banned;
@@ -46,8 +50,10 @@ public final class InboundListener implements AutoCloseable {
     thread.setDaemon(true);
     return thread;
   });
-  private final AtomicBoolean open = new AtomicBoolean(true);
-  private final Thread acceptor;
+  private final LinkedHashMap<Socket, Long> pending = new LinkedHashMap<>();
+  private final int pendingLimit;
+  private final int handshakeTimeoutMillis;
+  private volatile boolean open = true;
 
   /**
    * Start listening.
@@ -81,17 +87,45 @@ public final class InboundListener implements AutoCloseable {
   public InboundListener(int port, Predicate<InetAddress> banned, Function<byte[], TorrentSession> sessions,
       PeerConnectionManager limits, Supplier<EncryptionMode> encryption, Supplier<Collection<byte[]>> servedHashes,
       Supplier<com.example.jtorrent.identity.NodeIdentity> identity) throws IOException {
+    this(port, banned, sessions, limits, encryption, servedHashes, identity, MAX_PENDING_HANDSHAKES,
+        HANDSHAKE_TIMEOUT_MS, null);
+  }
+
+  static InetAddress bindAddress(String setting) throws IOException {
+    InetAddress address = IPBanlistManager.literal(setting);
+    if (address == null) {
+      throw new IOException("listenAddress must be a local IPv4 or IPv6 address");
+    }
+    return address;
+  }
+
+  InetAddress localAddress() {
+    return server.getInetAddress();
+  }
+
+  InboundListener(InetAddress bind, int port, Predicate<InetAddress> banned, Function<byte[], TorrentSession> sessions,
+      PeerConnectionManager limits, Supplier<EncryptionMode> encryption, Supplier<Collection<byte[]>> servedHashes,
+      Supplier<com.example.jtorrent.identity.NodeIdentity> identity) throws IOException {
+    this(port, banned, sessions, limits, encryption, servedHashes, identity, MAX_PENDING_HANDSHAKES,
+        HANDSHAKE_TIMEOUT_MS, bind);
+  }
+
+  InboundListener(int port, Predicate<InetAddress> banned, Function<byte[], TorrentSession> sessions,
+      PeerConnectionManager limits, Supplier<EncryptionMode> encryption, Supplier<Collection<byte[]>> servedHashes,
+      Supplier<com.example.jtorrent.identity.NodeIdentity> identity, int pendingLimit, int handshakeTimeoutMillis,
+      InetAddress bind)
+      throws IOException {
     this.identity = identity;
     this.encryption = encryption;
     this.servedHashes = servedHashes;
     this.banned = banned;
     this.sessions = sessions;
     this.limits = limits;
-    this.server = new ServerSocket(port);
-    this.server.setSoTimeout(1000);
-    this.acceptor = new Thread(this::acceptLoop, "Inbound-Peer-Listener");
-    this.acceptor.setDaemon(true);
-    this.acceptor.start();
+    this.pendingLimit = pendingLimit;
+    this.handshakeTimeoutMillis = handshakeTimeoutMillis;
+    this.server = new ServerSocket(port, 50, bind);
+    this.server.setSoTimeout(Math.min(1000, handshakeTimeoutMillis));
+    Thread.ofPlatform().daemon().name("Inbound-Peer-Listener").start(this::acceptLoop);
     logger.info("Listening for incoming peer connections on port %d", server.getLocalPort());
   }
 
@@ -110,34 +144,50 @@ public final class InboundListener implements AutoCloseable {
    * @param socket the accepted connection
    */
   public void serveAccepted(Socket socket) {
-    if (!open.get()) {
-      try {
-        socket.close();
-      } catch (IOException ignored) {
-        // closing anyway
+    synchronized (pending) {
+      if (pending.containsKey(socket)) {
+        return;
       }
-      return;
+      if (open && pending.size() < pendingLimit) {
+        pending.put(socket, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(handshakeTimeoutMillis));
+        handlers.execute(() -> serve(socket));
+        return;
+      }
     }
-    try {
-      handlers.submit(() -> serve(socket));
-    } catch (java.util.concurrent.RejectedExecutionException e) {
-      try {
-        socket.close();
-      } catch (IOException ignored) {
-        // closing anyway
+    closeSocket(socket);
+  }
+
+  private Long releasePending(Socket socket) {
+    synchronized (pending) {
+      return pending.remove(socket);
+    }
+  }
+
+  private void expireHandshakes() {
+    long now = System.nanoTime();
+    while (true) {
+      Socket expired;
+      synchronized (pending) {
+        var oldest = pending.firstEntry();
+        if (oldest == null || now - oldest.getValue() < 0) {
+          return;
+        }
+        expired = oldest.getKey();
+        pending.remove(expired);
       }
+      closeSocket(expired);
     }
   }
 
   private void acceptLoop() {
-    while (open.get()) {
+    while (open) {
+      expireHandshakes();
       try {
-        Socket socket = server.accept();
-        handlers.submit(() -> serve(socket));
+        serveAccepted(server.accept());
       } catch (SocketTimeoutException e) {
         // look at the open flag again
       } catch (IOException e) {
-        if (open.get()) {
+        if (open) {
           logger.warn("Error accepting a connection: %s", e.getMessage());
         }
       }
@@ -147,14 +197,12 @@ public final class InboundListener implements AutoCloseable {
   private void serve(Socket socket) {
     InetSocketAddress remote = (InetSocketAddress) socket.getRemoteSocketAddress();
     boolean handedOver = false;
-    String torrentId = null;
-    boolean reserved = false;
     try {
       if (remote != null && banned.test(remote.getAddress())) {
         logger.info("Refusing incoming connection from banned address %s", remote);
         return;
       }
-      socket.setSoTimeout(HANDSHAKE_TIMEOUT_MS);
+      socket.setSoTimeout(handshakeTimeoutMillis);
       InputStream in = socket.getInputStream();
       OutputStream out = socket.getOutputStream();
       boolean encrypted = false;
@@ -222,27 +270,25 @@ public final class InboundListener implements AutoCloseable {
         logger.debug("Closing %s: no running torrent for the info hash it asked for", remote);
         return;
       }
-      torrentId = hex(infoHash);
+      String torrentId = HexFormat.of().formatHex(infoHash);
       if (!limits.beginConnect(torrentId)) {
         logger.debug("Connection limit reached, refusing %s", remote);
         return;
       }
-      reserved = true;
-      handedOver = true;
-      reserved = false; // the session releases the reservation
+      // Claim the socket against expiration or listener shutdown before transferring the reservation.
+      Long deadline = releasePending(socket);
+      handedOver = deadline != null && System.nanoTime() - deadline < 0;
+      if (!handedOver) {
+        limits.endConnect(torrentId);
+        return;
+      }
       session.acceptInboundPeer(socket, remote, handshake, in, out, encrypted);
     } catch (IOException e) {
       logger.debug("Inbound connection from %s failed: %s", remote, e.getMessage());
     } finally {
-      if (reserved) {
-        limits.endConnect(torrentId);
-      }
       if (!handedOver) {
-        try {
-          socket.close();
-        } catch (IOException ignored) {
-          // already closed
-        }
+        closeSocket(socket);
+        releasePending(socket);
       }
     }
   }
@@ -277,23 +323,31 @@ public final class InboundListener implements AutoCloseable {
         && new String(handshake, 1, PROTOCOL.length(), StandardCharsets.US_ASCII).equals(PROTOCOL);
   }
 
-  private static String hex(byte[] bytes) {
-    StringBuilder sb = new StringBuilder();
-    for (byte b : bytes) {
-      sb.append(String.format("%02x", b));
+  private static void closeSocket(Socket socket) {
+    try {
+      socket.close();
+    } catch (IOException ignored) {
+      // Closing anyway.
     }
-    return sb.toString();
   }
 
   @Override
   public void close() {
-    if (open.compareAndSet(true, false)) {
-      try {
-        server.close();
-      } catch (IOException ignored) {
-        // closing
+    List<Socket> unfinished;
+    synchronized (pending) {
+      if (!open) {
+        return;
       }
-      handlers.shutdownNow();
+      open = false;
+      unfinished = List.copyOf(pending.keySet());
+      pending.clear();
+      handlers.shutdown();
     }
+    try {
+      server.close();
+    } catch (IOException ignored) {
+      // Closing anyway.
+    }
+    unfinished.forEach(InboundListener::closeSocket);
   }
 }

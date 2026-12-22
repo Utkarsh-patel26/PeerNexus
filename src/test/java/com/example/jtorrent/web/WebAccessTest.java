@@ -100,6 +100,22 @@ class WebAccessTest {
     }
 
     @Test
+    void headIncludesTheAssetLengthAndCachingHeadersWithoutSendingItsBody() throws Exception {
+        Path ui = site();
+        start("", ui);
+        HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.getPort()
+                + "/assets/app-1a2b3c.js")).timeout(Duration.ofSeconds(10))
+                .method("HEAD", HttpRequest.BodyPublishers.noBody()).build();
+
+        HttpResponse<String> response = HTTP.send(request, HttpResponse.BodyHandlers.ofString());
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.headers().firstValueAsLong("Content-Length")).hasValue(Files.size(ui.resolve("assets/app-1a2b3c.js")));
+        assertThat(response.headers().firstValue("Cache-Control").orElse("")).contains("immutable");
+        assertThat(response.body()).isEmpty();
+    }
+
+    @Test
     void thePageCannotBeFramedOrLoadScriptsFromElsewhere() throws Exception {
         start("", site());
 
@@ -249,6 +265,14 @@ class WebAccessTest {
         start("", site());
 
         assertThat(upgrade("http://evil.example", null)).doesNotStartWith("HTTP/1.1 101").startsWith("HTTP/1.1 403");
+    }
+
+    @Test
+    void anAnonymousStreamDoesNotSelectAnUnreadableCredentialSubprotocol() throws Exception {
+        start("", site());
+
+        assertThat(upgrade(null, "pn-basic.unreadable!")).startsWith("HTTP/1.1 101")
+                .doesNotContain("Sec-WebSocket-Protocol:");
     }
 
     @Test

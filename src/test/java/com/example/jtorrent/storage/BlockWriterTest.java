@@ -115,6 +115,46 @@ class BlockWriterTest {
     }
 
     @Test
+    void aProducerWaitingForRoomCannotEnqueueBehindTheStopMarker() throws Exception {
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicReference<Boolean> accepted = new AtomicReference<>();
+        List<Integer> completed = new ArrayList<>();
+        BlockWriter writer = new BlockWriter((piece, offset, data, off, len) -> {
+            started.countDown();
+            try {
+                release.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                throw new IOException(e);
+            }
+        }, DATA.length);
+        try {
+            writer.submit(0, 0, DATA, 0, DATA.length, failure -> completed.add(0));
+            assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+            Thread producer = Thread.ofPlatform().start(() -> {
+                try {
+                    accepted.set(writer.submit(1, 0, java.nio.ByteBuffer.wrap(DATA), failure -> completed.add(1)));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            org.awaitility.Awaitility.await().until(() -> producer.getState() == Thread.State.WAITING);
+            Thread closer = Thread.ofPlatform().start(writer::close);
+            org.awaitility.Awaitility.await().until(() -> closer.getState() == Thread.State.WAITING);
+            closer.interrupt();
+            release.countDown();
+            closer.join();
+            producer.join();
+            assertThat(accepted.get()).isFalse();
+            assertThat(completed).containsExactly(0);
+            assertThat(writer.pendingCount()).isZero();
+        } finally {
+            release.countDown();
+            writer.close();
+        }
+    }
+
+    @Test
     void aClosedWriterTakesNothingMore() throws Exception {
         BlockWriter writer = new BlockWriter((piece, offset, data, off, len) -> {
         }, 1 << 20);

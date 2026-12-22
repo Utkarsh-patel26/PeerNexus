@@ -3,8 +3,10 @@ package com.example.jtorrent.core;
 import com.example.jtorrent.peer.PeerPriority;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.util.ArrayList;
-import java.util.List;
+import java.util.Comparator;
+import java.util.LinkedHashSet;
+import java.util.Objects;
+import java.util.PriorityQueue;
 import java.util.function.Supplier;
 
 /**
@@ -15,9 +17,19 @@ import java.util.function.Supplier;
  */
 final class DialQueue {
 
+  private record RankedPeer(InetSocketAddress address, long priority, long arrival) {
+  }
+
+  private static final Comparator<RankedPeer> DIAL_ORDER =
+      Comparator.comparingLong(RankedPeer::priority).reversed().thenComparingLong(RankedPeer::arrival);
+
   private final Supplier<InetAddress> myAddress;
   private final Supplier<Integer> myPort;
-  private final List<InetSocketAddress> waiting = new ArrayList<>();
+  private final LinkedHashSet<InetSocketAddress> waiting = new LinkedHashSet<>();
+  private PriorityQueue<RankedPeer> ranked;
+  private InetAddress rankedAddress;
+  private int rankedPort;
+  private long nextArrival;
 
   DialQueue(Supplier<InetAddress> myAddress, Supplier<Integer> myPort) {
     this.myAddress = myAddress;
@@ -25,10 +37,17 @@ final class DialQueue {
   }
 
   synchronized boolean add(InetSocketAddress peer) {
-    if (waiting.contains(peer)) {
+    if (!waiting.add(peer)) {
       return false;
     }
-    return waiting.add(peer);
+    if (ranked != null) {
+      rank(peer);
+    }
+    return true;
+  }
+
+  synchronized boolean offer(InetSocketAddress peer, int limit) {
+    return waiting.size() < limit && add(peer);
   }
 
   synchronized boolean contains(InetSocketAddress peer) {
@@ -48,23 +67,32 @@ final class DialQueue {
     if (waiting.isEmpty()) {
       return null;
     }
-    InetAddress mine = myAddress.get();
-    int best = 0;
-    if (mine != null) {
-      long bestPriority = -1;
-      int port = myPort.get();
-      for (int i = 0; i < waiting.size(); i++) {
-        InetSocketAddress peer = waiting.get(i);
-        if (peer.getAddress() == null) {
-          continue;
-        }
-        long priority = PeerPriority.priority(mine, port, peer.getAddress(), peer.getPort());
-        if (priority > bestPriority) {
-          bestPriority = priority;
-          best = i;
-        }
-      }
+    InetAddress address = myAddress.get();
+    if (address == null) {
+      ranked = null;
+      rankedAddress = null;
+      return waiting.removeFirst();
     }
-    return waiting.remove(best);
+    int port = myPort.get();
+    if (ranked == null || !Objects.equals(rankedAddress, address) || rankedPort != port) {
+      rankedAddress = address;
+      rankedPort = port;
+      ranked = new PriorityQueue<>(waiting.size(), DIAL_ORDER);
+      nextArrival = 0;
+      waiting.forEach(this::rank);
+    }
+    InetSocketAddress best = ranked.remove().address();
+    waiting.remove(best);
+    if (waiting.isEmpty()) {
+      ranked = null;
+      rankedAddress = null;
+    }
+    return best;
+  }
+
+  private void rank(InetSocketAddress peer) {
+    long priority = peer.isUnresolved() ? -1
+        : PeerPriority.priority(rankedAddress, rankedPort, peer.getAddress(), peer.getPort());
+    ranked.add(new RankedPeer(peer, priority, nextArrival++));
   }
 }

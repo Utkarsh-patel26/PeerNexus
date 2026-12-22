@@ -30,7 +30,7 @@ public class PeerConnection implements AutoCloseable {
   /** The stream of the socket itself; {@code in} is another one (Noise, MSE) when the bytes are not read as they are. */
   private InputStream plainIn;
   private java.util.List<java.util.function.Supplier<Socket>> transports = java.util.List.of(Socket::new);
-  private final Object sendLock = new Object();
+  private final java.util.concurrent.locks.ReentrantLock sendLock = new java.util.concurrent.locks.ReentrantLock();
   private com.example.jtorrent.identity.NodeIdentity noiseIdentity;
   private byte[] noiseExpected;
   private volatile boolean punched;
@@ -51,6 +51,8 @@ public class PeerConnection implements AutoCloseable {
   private final AtomicBoolean peerInterested = new AtomicBoolean(false);
   private final Object bitfieldLock = new Object();
   private java.util.BitSet peerBitfield = null;
+  private volatile long bitfieldRevision;
+  private int peerPieces;
   private volatile boolean peerIsSeeder = false;
   private volatile int totalPieces = 0;
 
@@ -591,8 +593,9 @@ public class PeerConnection implements AutoCloseable {
 
     // one message at a time: the upload thread writes a piece in the chunks the limiter allows while other threads
     // send HAVEs and keep-alives, and their bytes must never land in the middle of it
-    synchronized (sendLock) {
-      byte[] data = message.serialize();
+    sendLock.lock();
+    try {
+      byte[] data = message.wireBytes();
 
       // Apply the upload cap: write in the chunks the limiter allows, waiting for tokens between them
       if (bandwidthLimiter != null && socketId != null) {
@@ -615,6 +618,8 @@ public class PeerConnection implements AutoCloseable {
       }
 
       out.flush();
+    } finally {
+      sendLock.unlock();
     }
     lastSentAt = clock.getAsLong();
 
@@ -939,6 +944,11 @@ public class PeerConnection implements AutoCloseable {
     return peerInterested.get();
   }
 
+  /** Changes only when the peer advertises a different set of pieces. */
+  public long bitfieldRevision() {
+    return bitfieldRevision;
+  }
+
   /**
    * Get the peer's bitfield.
    *
@@ -960,10 +970,9 @@ public class PeerConnection implements AutoCloseable {
     synchronized (bitfieldLock) {
       this.peerBitfield = bitfield != null ? (java.util.BitSet) bitfield.clone() : null;
       this.totalPieces = totalPieces;
-      // Check if peer has all pieces (is a seeder)
-      if (bitfield != null) {
-        this.peerIsSeeder = bitfield.cardinality() == totalPieces;
-      }
+      peerPieces = bitfield == null ? 0 : bitfield.cardinality();
+      peerIsSeeder = bitfield != null && peerPieces == totalPieces;
+      bitfieldRevision++;
     }
   }
 
@@ -983,14 +992,20 @@ public class PeerConnection implements AutoCloseable {
    * @param totalPieces total number of pieces in torrent
    */
   public void updatePeerHasPiece(int pieceIndex, int totalPieces) {
+    if (pieceIndex < 0 || pieceIndex >= totalPieces) {
+      return;
+    }
     synchronized (bitfieldLock) {
       if (peerBitfield == null) {
         peerBitfield = new java.util.BitSet(totalPieces);
       }
       this.totalPieces = totalPieces;
-      peerBitfield.set(pieceIndex);
-      // Update seeder status
-      this.peerIsSeeder = peerBitfield.cardinality() == totalPieces;
+      if (!peerBitfield.get(pieceIndex)) {
+        peerBitfield.set(pieceIndex);
+        peerPieces++;
+        bitfieldRevision++;
+      }
+      peerIsSeeder = peerPieces == totalPieces;
     }
   }
 

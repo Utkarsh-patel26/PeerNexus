@@ -82,6 +82,23 @@ class TorrentSessionReconnectTest {
     }
 
     @Test
+    void aLateDisconnectDoesNotCancelTheReplacementConnectionsRequests() throws Exception {
+        session();
+        ActivePeer old = new ActivePeer(PEER, null, null);
+        ActivePeer current = new ActivePeer(PEER, null, null);
+        session.registerActivePeer(PEER, old);
+        tracker.addRequest(new BlockRequest(0, 0, 16384, PEER));
+        session.registerActivePeer(PEER, current);
+        tracker.addRequest(new BlockRequest(1, 0, 16384, PEER));
+
+        session.releaseActivePeer(PEER, old);
+        assertThat(tracker.isRequested(0, 0)).isFalse();
+        assertThat(tracker.isRequested(1, 0)).isTrue();
+        session.releaseActivePeer(PEER, current);
+        assertThat(tracker.getTotalRequestCount()).isZero();
+    }
+
+    @Test
     void aConnectionThatNeverRegisteredRemovesNothingOfAnother() throws Exception {
         session();
         ActivePeer other = new ActivePeer(PEER, null, null);

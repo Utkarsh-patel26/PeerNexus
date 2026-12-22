@@ -7,6 +7,7 @@ import org.mockito.MockitoAnnotations;
 
 
 import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -79,6 +80,30 @@ class RestRouterTest {
             String response = router.route("POST", "/api/torrents", exchange);
 
             verify(torrentController).add("");
+        }
+
+        @Test
+        void canReadJsonForTheLargestSupportedTorrentUpload() {
+            String body = "{\"torrentBase64\":\"" + java.util.Base64.getEncoder().encodeToString(new byte[4 * 1024 * 1024])
+                    + "\"}";
+            when(exchange.getRequestBody()).thenReturn(new ByteArrayInputStream(body.getBytes(StandardCharsets.UTF_8)));
+
+            router.route("POST", "/api/torrents", exchange);
+
+            verify(torrentController).add(body);
+        }
+
+        @Test
+        void stopsReadingWhenAnOrdinaryRequestExceedsItsBodyLimit() {
+            ByteArrayInputStream input = new ByteArrayInputStream(new byte[1024 * 1024 + 4096]);
+            when(exchange.getRequestBody()).thenReturn(input);
+
+            HttpStatusException error = assertThrows(HttpStatusException.class,
+                    () -> router.route("POST", "/api/torrents/abc123/queue", exchange));
+
+            assertEquals(413, error.status());
+            assertEquals(4095, input.available());
+            verifyNoInteractions(torrentController);
         }
 
         @Test

@@ -60,6 +60,41 @@ class RoomTest {
     }
 
     @Test
+    void concurrentRetriesBroadcastOnceAndFailedValidationDoesNotConsumeTheId() throws Exception {
+        List<Room> rooms = room("Alice");
+        Room alice = rooms.get(1);
+        Events remote = new Events();
+        Events local = new Events();
+        rooms.get(0).addListener(remote);
+        alice.addListener(local);
+        assertThatThrownBy(() -> alice.say("", "attempt")).isInstanceOf(RoomException.class);
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(4)) {
+            var ready = new java.util.concurrent.CyclicBarrier(4);
+            var jobs = new ArrayList<java.util.concurrent.Future<Void>>();
+            for (int i = 0; i < 4; i++) {
+                jobs.add(pool.submit(() -> {
+                    ready.await();
+                    alice.say("one", "attempt");
+                    return null;
+                }));
+            }
+            for (var job : jobs) {
+                job.get();
+            }
+        }
+        assertThatThrownBy(() -> alice.say("different", "attempt")).isInstanceOf(RoomException.class);
+        assertThatThrownBy(() -> alice.say("different", "x".repeat(65))).isInstanceOf(RoomException.class);
+        alice.say("one", "intentional-repeat");
+        alice.say("end");
+        remote.await(RoomEvent.Chat.class, event -> event.text().equals("end"));
+        local.await(RoomEvent.Chat.class, event -> event.text().equals("end"));
+        for (Events events : List.of(remote, local)) {
+            assertThat(events.of(RoomEvent.Chat.class)).extracting(RoomEvent.Chat::text)
+                    .containsExactly("one", "one", "end");
+        }
+    }
+
+    @Test
     void threeMembersSeeEachOtherAndChatAndReactToOneAnother() throws Exception {
         Node hostNode = harness.node("Host");
         Room host = hostNode.create();

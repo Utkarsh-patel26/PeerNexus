@@ -14,8 +14,38 @@ public class BencodeParser {
 
   private final byte[] data;
   private int position;
+  private final boolean handshake;
+
+  /** Extension peers can send unordered maps, including the nested extension registry. */
+  public static Object parseHandshake(byte[] payload) throws BencodeException {
+    BencodeParser parser = new BencodeParser(payload, true);
+    Object result = parser.parse();
+    if (parser.getPosition() != payload.length) {
+      throw new BencodeException("Trailing bytes after extension handshake");
+    }
+    return result;
+  }
+  private static final int MAX_DEPTH = 128;
+
+  /** Parse a root dictionary and retain the original encoding of one value for hashing. */
+  record ParsedDictionary(Map<String, Object> values, byte[] encodedValue) {
+  }
+
+  ParsedDictionary parseDictionaryWithValue(String key) throws BencodeException {
+    int[] range = new int[2];
+    Map<String, Object> values = parseDictionary(0, key, range);
+    if (range[1] == 0) {
+      throw new BencodeException("Missing '" + key + "' dictionary");
+    }
+    return new ParsedDictionary(values, java.util.Arrays.copyOfRange(data, range[0], range[1]));
+  }
 
   public BencodeParser(byte[] data) {
+    this(data, false);
+  }
+
+  private BencodeParser(byte[] data, boolean handshake) {
+    this.handshake = handshake;
     this.data = data;
     this.position = 0;
   }
@@ -27,14 +57,17 @@ public class BencodeParser {
     if (position >= data.length) {
       throw new BencodeException("Unexpected end of data");
     }
-    return parseValue();
+    return parseValue(0);
   }
 
   public int getPosition() {
     return position;
   }
 
-  private Object parseValue() throws BencodeException {
+  private Object parseValue(int depth) throws BencodeException {
+    if (depth > MAX_DEPTH) {
+      throw new BencodeException("Maximum nesting depth exceeded");
+    }
     if (position >= data.length) {
       throw new BencodeException("Unexpected end of data at position " + position);
     }
@@ -44,9 +77,9 @@ public class BencodeParser {
     if (marker == 'i') {
       return parseInteger();
     } else if (marker == 'l') {
-      return parseList();
+      return parseList(depth);
     } else if (marker == 'd') {
-      return parseDictionary();
+      return parseDictionary(depth, null, null);
     } else if (marker >= '0' && marker <= '9') {
       return parseByteString();
     } else {
@@ -121,7 +154,7 @@ public class BencodeParser {
 
     position++; // skip ':'
 
-    if (position + length > data.length) {
+    if (length > data.length - position) {
       throw new BencodeException(
           "String length " + length + " exceeds available data at position " + position);
     }
@@ -132,7 +165,7 @@ public class BencodeParser {
     return result;
   }
 
-  private List<Object> parseList() throws BencodeException {
+  private List<Object> parseList(int depth) throws BencodeException {
     if (data[position] != 'l') {
       throw new BencodeException("Expected 'l' at position " + position);
     }
@@ -140,7 +173,7 @@ public class BencodeParser {
 
     List<Object> list = new ArrayList<>();
     while (position < data.length && data[position] != 'e') {
-      list.add(parseValue());
+      list.add(parseValue(depth + 1));
     }
 
     if (position >= data.length) {
@@ -150,8 +183,8 @@ public class BencodeParser {
     return list;
   }
 
-  private Map<String, Object> parseDictionary() throws BencodeException {
-    if (data[position] != 'd') {
+  private Map<String, Object> parseDictionary(int depth, String capture, int[] range) throws BencodeException {
+    if (position >= data.length || data[position] != 'd') {
       throw new BencodeException("Expected 'd' at position " + position);
     }
     position++;
@@ -169,12 +202,20 @@ public class BencodeParser {
       String key = new String(keyBytes, StandardCharsets.UTF_8);
 
       // Keys must be sorted (canonical bencoding)
-      if (lastKey != null && key.compareTo(lastKey) <= 0) {
+      if (handshake && dict.containsKey(key)) {
+        throw new BencodeException("Duplicate handshake dictionary key");
+      }
+      if (!handshake && lastKey != null && key.compareTo(lastKey) <= 0) {
         throw new BencodeException("Dictionary keys not sorted: '" + lastKey + "' >= '" + key + "'");
       }
       lastKey = key;
 
-      Object value = parseValue();
+      int start = position;
+      Object value = parseValue(depth + 1);
+      if (key.equals(capture)) {
+        range[0] = start;
+        range[1] = position;
+      }
       dict.put(key, value);
     }
 
@@ -205,7 +246,7 @@ public class BencodeParser {
       String currentKey = new String(keyBytes, StandardCharsets.UTF_8);
 
       int valueStart = position;
-      parseValue(); // Skip the value
+      parseValue(1); // Skip the value
       int valueEnd = position;
 
       if (currentKey.equals(key)) {

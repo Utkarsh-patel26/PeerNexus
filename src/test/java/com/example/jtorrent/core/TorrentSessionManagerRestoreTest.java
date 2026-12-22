@@ -69,6 +69,22 @@ class TorrentSessionManagerRestoreTest {
     }
 
     @Test
+    void explicitPauseSurvivesAutoStartOnTheNextLaunch() throws Exception {
+        TorrentFixture fixture = TorrentFixture.create(Files.createDirectories(tempDir.resolve("src")), 4, 16384,
+                "http://127.0.0.1:1/announce");
+        first = manager();
+        String hash = first.addTorrent(fixture.torrentPath.toString(), tempDir.resolve("out").toString());
+        first.stopTorrent(hash);
+        first.shutdown();
+
+        second = manager();
+        second.getConfig().setAutoStart(true);
+        assertThat(second.restoreDownloads()).isOne();
+        assertThat(second.getSession(hash).isRunning()).isFalse();
+        assertThat(new DownloadList(tempDir.resolve("state/downloads.json")).load().get(hash).paused()).isTrue();
+    }
+
+    @Test
     void aRemovedTorrentDoesNotComeBack() throws Exception {
         TorrentFixture fixture = TorrentFixture.create(Files.createDirectories(tempDir.resolve("src")), 4, 16384,
                 "http://127.0.0.1:1/announce");
@@ -113,6 +129,51 @@ class TorrentSessionManagerRestoreTest {
 
         assertThat(second.restoreDownloads()).isZero();
         assertThat(new DownloadList(tempDir.resolve("state").resolve("downloads.json")).load()).isEmpty();
+    }
+
+    @Test
+    void bareMagnetLearningPrivateMetadataStopsBeforePayloadAndStaysRestrictedOnRestore() throws Exception {
+        byte[] content = new byte[16384];
+        Path source = Files.write(tempDir.resolve("private.bin"), content);
+        Path torrent = tempDir.resolve("private.torrent");
+        new com.example.jtorrent.metadata.TorrentCreator.Builder().setPieceSize(16384).setPrivate(true)
+                .addTracker("http://127.0.0.1:1/announce").build().createTorrent(source, torrent, null);
+        var parsed = com.example.jtorrent.parser.TorrentFile.parse(torrent.toFile());
+        try (var seeder = new com.example.jtorrent.support.FakeSeeder(parsed.infoHash(), content, 16384)
+                .withMetadata(com.example.jtorrent.parser.BencodeParser.encode(parsed.infoMap()))) {
+            first = manager();
+            first.getConfig().setLsdEnabled(false);
+            String hash = first.addTorrent("magnet:?xt=urn:btih:" + parsed.infoHashHex(),
+                    tempDir.resolve("output").toString());
+            TorrentSession session = first.getSession(hash);
+            session.setFallbackTrackersEnabled(false);
+            assertThat(session.allowsPublicDiscovery()).isTrue();
+            session.addLocalPeer(seeder.address());
+            first.startTorrent(hash);
+            org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(20))
+                    .until(() -> session.getMetadataError() != null && !session.isRunning());
+            assertThat(session.getMetadataError()).contains("Private torrent", ".torrent");
+            assertThat(session.getLocalPeers()).isEmpty();
+            assertThat(session.allowsPublicDiscovery()).isFalse();
+            assertThat(seeder.requestedBlocks()).isEmpty();
+            first.stopTorrent(hash);
+            first.shutdown();
+
+            second = manager();
+            second.getConfig().setLsdEnabled(false);
+            assertThat(second.restoreDownloads()).isOne();
+            TorrentSession restored = second.getSession(hash);
+            assertThat(restored.allowsPublicDiscovery()).isFalse();
+            assertThat(restored.metadataTrackers(restored.magnet())).isEmpty();
+            restored.addLocalPeer(seeder.address());
+            assertThat(restored.getLocalPeers()).isEmpty();
+            second.startTorrent(hash);
+            org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(10))
+                    .until(() -> restored.getMetadataError() != null && !restored.isRunning());
+            assertThat(restored.getMetadataError()).contains("Private torrent");
+            assertThat(seeder.requestedBlocks()).isEmpty();
+            assertThat(tempDir.resolve("output/private.bin")).doesNotExist();
+        }
     }
 
     @Test

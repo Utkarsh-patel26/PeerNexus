@@ -54,6 +54,7 @@ public class DownloadTui {
   public void stop() {
     if (running.compareAndSet(true, false)) {
       try {
+        updateThread.interrupt();
         updateThread.join(2000);
       } catch (InterruptedException e) {
         Thread.currentThread().interrupt();

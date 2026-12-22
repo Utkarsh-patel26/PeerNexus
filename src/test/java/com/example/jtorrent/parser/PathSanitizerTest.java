@@ -21,7 +21,7 @@ class PathSanitizerTest {
     @ParameterizedTest
     @CsvSource({"CON,_CON", "con.txt,_con.txt", "Prn,_Prn", "AUX.tar.gz,_AUX.tar.gz", "NUL,_NUL", "COM1,_COM1",
         "com9.log,_com9.log", "LPT1,_LPT1", "lpt9,_lpt9", "COM0,COM0", "CONSOLE,CONSOLE", "COM10,COM10",
-        "ACON,ACON"})
+        "ACON,ACON", "COM\u00b9,_COM\u00b9", "LPT\u00b2.txt,_LPT\u00b2.txt", "COM\u00b3.log,_COM\u00b3.log"})
     void windowsDeviceNamesAreRenamedWithAndWithoutAnExtension(String name, String expected) {
         assertThat(one(name, TargetOs.WINDOWS)).isEqualTo(expected);
     }
@@ -152,6 +152,30 @@ class PathSanitizerTest {
             List<List<String>> safe = PathSanitizer.all(files, os).paths();
             assertThat(safe.get(0).get(0).toLowerCase()).as(os.name()).isNotEqualTo(safe.get(1).get(0).toLowerCase());
         }
+    }
+
+    @Test
+    void aCollisionAtThePathLimitKeepsItsExtensionAndFitsTheBudget() {
+        List<String> first = List.of("folder", "a".repeat(229) + ".txt");
+        List<String> second = List.of("folder", "A".repeat(229) + ".txt");
+
+        List<List<String>> paths = PathSanitizer.all(List.of(first, second), TargetOs.WINDOWS).paths();
+
+        assertThat(paths.getFirst()).isEqualTo(first);
+        assertThat(String.join("/", paths.getLast())).hasSize(240).contains("~").endsWith(".txt");
+    }
+
+    @Test
+    void repeatedNamesKeepTheirDeterministicOrderAcrossAnImport() {
+        List<String> original = List.of("folder", "sample.bin");
+        List<List<String>> files = java.util.Collections.nCopies(256, original);
+
+        var staged = PathSanitizer.all(files, TargetOs.WINDOWS);
+        var prefix = PathSanitizer.all(files.subList(0, 2), TargetOs.WINDOWS);
+
+        assertThat(staged.paths()).hasSize(files.size()).doesNotHaveDuplicates();
+        assertThat(staged.paths().subList(0, 2)).isEqualTo(prefix.paths());
+        assertThat(staged.renamedForCollision()).hasSize(files.size() - 1).doesNotContain(0);
     }
 
     @ParameterizedTest

@@ -100,6 +100,25 @@ class LocalDiscoverySessionTest {
     }
 
     @Test
+    void privateTorrentFileStaysOffTheLocalDiscoveryTransportEvenOnFirstStart() throws Exception {
+        sender = new TorrentSessionManager(config("sender", true));
+        LoopbackLsdNetwork.Member transport = network.join();
+        sender.useLocalDiscovery(List.of(transport));
+        try (var tracker = new com.example.jtorrent.support.FakeHttpTracker()) {
+            Path torrent = tempDir.resolve("private.torrent");
+            new com.example.jtorrent.metadata.TorrentCreator.Builder()
+                    .addTracker(tracker.announceUrl()).setPrivate(true).build().createTorrent(file(), torrent, null);
+            String hash = sender.addTorrent(torrent.toString(), tempDir.toString());
+            var registered = sender.torrentFileOf(hash);
+            Files.move(torrent, tempDir.resolve("renamed.torrent"));
+            sender.startTorrent(hash);
+            await().atMost(Duration.ofSeconds(30)).until(() -> sender.getSession(hash).isComplete());
+            assertThat(sender.getSession(hash).getTorrentFile()).isSameAs(registered);
+            assertThat(transport.sentCount()).isZero();
+        }
+    }
+
+    @Test
     void withLocalDiscoverySwitchedOffNothingIsAnnounced() throws Exception {
         Config senderConfig = config("sender", false);
         sender = new TorrentSessionManager(senderConfig);

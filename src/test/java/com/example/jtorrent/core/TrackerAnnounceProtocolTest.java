@@ -37,14 +37,13 @@ class TrackerAnnounceProtocolTest {
                 now::get, TrackerAnnouncer.defaultTransport());
     }
 
-    /** Serves real blocks through UploadHandler so the uploaded figure is what a peer received. */
+    /** Serves blocks through UploadHandler so the uploaded figure is what a peer received. */
     private void serveBytesToAPeer() throws Exception {
         DiskManager disk = mock(DiskManager.class);
         PieceManager pieces = mock(PieceManager.class);
         when(pieces.getPieceCount()).thenReturn(3);
+        when(pieces.getPieceLength(anyInt())).thenReturn(32768);
         when(pieces.getPieceState(anyInt())).thenReturn(PieceState.COMPLETE);
-        when(disk.readBlock(anyInt(), anyInt(), anyInt()))
-                .thenAnswer(inv -> new byte[inv.<Integer>getArgument(2)]);
         UploadHandler handler = new UploadHandler(disk, pieces, stats, mock(Logger.class));
         InetSocketAddress peer = new InetSocketAddress("127.0.0.1", 50_000);
         assertThat(handler.sendPiece(mock(PeerConnection.class), peer, 0, 0, 16_384, null, null)).isTrue();

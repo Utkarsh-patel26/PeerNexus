@@ -31,7 +31,8 @@ public final class StreamingManager {
 
     private final ConcurrentHashMap<String, StreamingSession> sessions = new ConcurrentHashMap<>();
     private final HttpStreamServer streamServer;
-    private volatile long readTimeoutMillis = DEFAULT_READ_TIMEOUT_MILLIS;
+    private static final long RECOVERY_GRACE_MILLIS = 180_000;
+    private volatile Long readTimeoutMillis;
 
     public StreamingManager(int port) {
         this.streamServer = new HttpStreamServer(port, this);
@@ -174,6 +175,7 @@ public final class StreamingManager {
         private PrivateShareFiles.Entry entry;
         private List<PrivateShareFiles.Entry> allEntries = List.of();
         private PrivateRangeReader reader;
+        private long movieDuration;
 
         PrivateStreamingSession(StreamSource source, int fileNumber, StreamingManager owner, byte[] shareKey) {
             super(source, fileNumber, owner);
@@ -220,6 +222,9 @@ public final class StreamingManager {
                 throw new IOException("A file of the share is missing");
             }
             fileStream = new StreamingSession(source, storedIndex, owner);
+            if (movieDuration != 0) {
+                fileStream.playback(movieDuration);
+            }
             reader = new PrivateRangeReader(shareKey, fileNumber, entry.size(), fileStream::readData);
             return reader;
         }
@@ -249,6 +254,22 @@ public final class StreamingManager {
         }
 
         @Override
+        public synchronized void playback(long durationMillis) {
+            movieDuration = Math.max(1, durationMillis);
+            if (fileStream != null) {
+                fileStream.playback(durationMillis);
+            }
+        }
+
+        @Override
+        public synchronized void endPlayback() {
+            movieDuration = 0;
+            if (fileStream != null) {
+                fileStream.endPlayback();
+            }
+        }
+
+        @Override
         public void prioritize(long offset, int length) {
             StreamingSession stored = fileStream; // null until the first read has opened the manifest
             if (stored != null) {
@@ -256,6 +277,12 @@ public final class StreamingManager {
                 long chunk = PrivateCipher.CHUNK;
                 stored.prioritize(offset / chunk * (chunk + PrivateCipher.TAG) + offset % chunk, length);
             }
+        }
+
+        @Override
+        public long bufferOffset() {
+            StreamingSession stored = fileStream;
+            return stored == null ? -1 : stored.bufferOffset();
         }
 
         @Override
@@ -303,6 +330,65 @@ public final class StreamingManager {
         private final StreamingManager owner;
         private final AtomicBoolean running = new AtomicBoolean(true);
         private StreamingPieceSelector selector;
+        private long playbackDuration;
+        private long generation;
+        private volatile long bufferOffset = -1;
+
+        /** The most recent player request, including seeks made directly in mpv. */
+        public long bufferOffset() {
+            return bufferOffset;
+        }
+        private CompletableFuture<Void> replaced = new CompletableFuture<>();
+
+        /** Only player-owned HTTP reads supersede prior requests. Other range clients stay independent. */
+        public synchronized void playback(long durationMillis) {
+            if (durationMillis > 0 || playbackDuration == 0) {
+                playbackDuration = Math.max(1, durationMillis);
+            }
+        }
+
+        public synchronized void endPlayback() {
+            if (playbackDuration != 0) {
+                invalidateRange();
+                playbackDuration = 0;
+                bufferOffset = -1;
+                source.prioritize(new BitSet());
+            }
+        }
+
+        private void invalidateRange() {
+            generation++;
+            replaced.completeExceptionally(new IOException("Playback moved to another range"));
+            replaced = new CompletableFuture<>();
+        }
+
+        synchronized long beginRange() {
+            if (playbackDuration == 0) {
+                return 0;
+            }
+            invalidateRange();
+            return generation;
+        }
+
+        byte[] readRange(long token, long offset, int length) throws Exception {
+            return token == 0 ? readData(offset, length) : readAt(token, offset, length);
+        }
+
+        private void publishWindow(long offset, int length) {
+            long bytes = length;
+            if (playbackDuration > 1) {
+                // Five minutes at average bitrate. A real HTTP range corrects estimates for variable bitrate.
+                long ahead = (long) Math.ceil(getFileSize() * (300000.0 / playbackDuration));
+                bytes = Math.max(bytes, Math.min(ahead, 2048L * source.torrentFile().pieceLength()));
+            }
+            BitSet pieces = selector().priorityFor(offset, Math.min(bytes, getFileSize() - offset));
+            if (playbackDuration != 0) {
+                bufferOffset = offset;
+                source.playbackWindow(pieces);
+            } else {
+                source.prioritize(pieces);
+            }
+        }
 
         StreamingSession(StreamSource source, int fileIndex, StreamingManager owner) {
             this.source = source;
@@ -310,8 +396,11 @@ public final class StreamingManager {
             this.owner = owner;
         }
 
-        void stop() {
+        synchronized void stop() {
             if (running.getAndSet(false)) {
+                invalidateRange();
+                playbackDuration = 0;
+                bufferOffset = -1;
                 source.prioritize(new BitSet());
             }
         }
@@ -328,7 +417,11 @@ public final class StreamingManager {
             if (!running.get() || fileSize <= 0 || offset < 0 || offset >= fileSize || length <= 0) {
                 return;
             }
-            source.prioritize(selector().priorityFor(offset, Math.min(length, fileSize - offset)));
+            synchronized (this) {
+                // An in-cache seek may keep the existing HTTP connection. Only an actual
+                // replacement range should terminate the old reader.
+                publishWindow(offset, length);
+            }
         }
 
         /**
@@ -375,6 +468,10 @@ public final class StreamingManager {
          * @throws Exception if the read fails
          */
         public byte[] readData(long offset, int length) throws Exception {
+            return readAt(0, offset, length);
+        }
+
+        private byte[] readAt(long token, long offset, int length) throws Exception {
             if (offset < 0 || length < 0) {
                 throw new IllegalArgumentException("offset and length must not be negative");
             }
@@ -391,8 +488,15 @@ public final class StreamingManager {
             int wanted = (int) Math.min(length, fileSize - offset);
             StreamingPieceSelector selector = selector();
 
-            source.prioritize(selector.priorityFor(offset, wanted));
-            awaitPieces(selector.piecesFor(offset, wanted));
+            CompletableFuture<Void> cancellation;
+            synchronized (this) {
+                if (token != 0 && token != generation) {
+                    throw new IOException("Playback moved to another range");
+                }
+                cancellation = token == 0 ? null : replaced;
+                publishWindow(offset, wanted);
+            }
+            awaitPieces(selector.piecesFor(offset, wanted), cancellation);
 
             int pieceLength = source.torrentFile().pieceLength();
             byte[] result = new byte[wanted];
@@ -420,14 +524,24 @@ public final class StreamingManager {
             return selector;
         }
 
-        private void awaitPieces(BitSet pieces) throws Exception {
+        private void awaitPieces(BitSet pieces, CompletableFuture<Void> cancellation) throws Exception {
             List<CompletableFuture<Void>> futures = new ArrayList<>();
             for (int piece = pieces.nextSetBit(0); piece >= 0; piece = pieces.nextSetBit(piece + 1)) {
                 futures.add(source.whenPieceComplete(piece));
             }
             try {
-                CompletableFuture.allOf(futures.toArray(new CompletableFuture<?>[0]))
-                        .get(owner.readTimeoutMillis, TimeUnit.MILLISECONDS);
+                CompletableFuture<Void> ready = CompletableFuture.allOf(futures.toArray(new CompletableFuture<?>[0]));
+                CompletableFuture<?> result = cancellation == null ? ready : CompletableFuture.anyOf(ready, cancellation);
+                Long override = owner.readTimeoutMillis;
+                try {
+                    result.get(override == null ? DEFAULT_READ_TIMEOUT_MILLIS : override, TimeUnit.MILLISECONDS);
+                } catch (TimeoutException stalled) {
+                    if (override != null || !source.waitingForPeers()) {
+                        throw stalled;
+                    }
+                    // Keep the same cancellable read. A newer seek must still take over immediately.
+                    result.get(RECOVERY_GRACE_MILLIS, TimeUnit.MILLISECONDS);
+                }
             } catch (java.util.concurrent.ExecutionException e) {
                 if (e.getCause() instanceof Exception cause) {
                     throw cause;

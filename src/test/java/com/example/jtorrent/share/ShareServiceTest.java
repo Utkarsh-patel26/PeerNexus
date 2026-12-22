@@ -63,8 +63,78 @@ class ShareServiceTest {
 
     @AfterEach
     void tearDown() {
+        service.close();
         sessions.shutdown();
         executor.shutdownNow();
+    }
+
+    @Test
+    void closingTheServiceCancelsItsFileChecksAndRejectsNewJobs() {
+        assertThat(periodic.scheduledCount()).isEqualTo(1);
+
+        service.close();
+        service.close();
+
+        assertThat(periodic.scheduledCount()).isZero();
+        assertThatThrownBy(() -> service.createShare(tempDir.resolve("later.bin"), ShareOptions.defaults(), null))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void closingCompletesQueuedJobsEvenIfTheExecutorNeverRunsThem() {
+        var tasks = new ArrayList<Runnable>();
+        var pending = new ShareService(sessions, config, periodic, Clock.systemUTC(), tasks::add);
+        ShareJob job = pending.createShare(tempDir.resolve("queued.bin"), ShareOptions.defaults(), null);
+        pending.close();
+        assertThat(job.result().isCancelled()).isTrue();
+        assertThat(job.isCancelled()).isTrue();
+        tasks.get(0).run();
+        assertThat(pending.shares()).isEmpty();
+    }
+
+    @Test
+    void simultaneousCopiesPublishOneIntactShare() throws Exception {
+        Path file = tempDir.resolve("parallel.bin");
+        fillRandom(file, 1024 * 1024, 41);
+        try (var pool = Executors.newFixedThreadPool(2);
+             var parallel = new ShareService(sessions, config, periodic, Clock.systemUTC(), pool)) {
+            var barrier = new java.util.concurrent.CyclicBarrier(2);
+            java.util.function.Consumer<Progress> together = progress -> {
+                try {
+                    barrier.await(10, TimeUnit.SECONDS);
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+            };
+            ShareJob first = parallel.createShare(file, ShareOptions.defaults(), together);
+            ShareJob second = parallel.createShare(file, ShareOptions.defaults(), together);
+            int rejected = 0;
+            for (ShareJob job : List.of(first, second)) {
+                try {
+                    job.result().get(30, TimeUnit.SECONDS);
+                } catch (ExecutionException e) {
+                    assertThat(e.getCause()).hasMessageContaining("already");
+                    rejected++;
+                }
+            }
+            assertThat(rejected).isOne();
+            assertThat(parallel.shares()).hasSize(1);
+            Share published = parallel.shares().get(0);
+            assertThat(TorrentFile.parse(published.torrentFile().toFile()).infoHashHex()).isEqualTo(published.infoHash());
+            assertThat(sessions.getSession(published.infoHash())).isNotNull();
+        }
+    }
+
+    @Test
+    void closingDuringHashingLeavesNoShareRegistered() throws Exception {
+        Path file = tempDir.resolve("closing.bin");
+        fillRandom(file, 2L * 1024 * 1024, 41);
+
+        ShareJob job = service.createShare(file, ShareOptions.defaults(), progress -> service.close());
+
+        assertThatThrownBy(() -> job.result().get(15, TimeUnit.SECONDS)).isInstanceOf(CancellationException.class);
+        assertThat(service.shares()).isEmpty();
+        assertThat(Files.exists(stateDir.resolve("shares"))).isFalse();
     }
 
     private static void fillRandom(Path file, long length, long seed) throws Exception {
@@ -194,6 +264,8 @@ class ShareServiceTest {
         assertThat(session.isRunning()).isFalse();
         sessions.applyQueueLimits();
         assertThat(session.isRunning()).as("the queue must not start it again").isFalse();
+        assertThat(new ShareStore(stateDir).load()).singleElement().extracting(ShareStore.Entry::status)
+                .isEqualTo(ShareStatus.CONTENT_CHANGED);
     }
 
     @Test

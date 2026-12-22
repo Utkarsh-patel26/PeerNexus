@@ -18,6 +18,37 @@ class ShareStatsTest {
     }
 
     @Test
+    void progressIgnoresPaddingWithoutChangingThePeerSnapshot() {
+        BitSet held = pieces(0, 2, 3, 7);
+        assertThat(ShareStats.percent(held, 3)).isEqualTo(66);
+        assertThat(held).isEqualTo(pieces(0, 2, 3, 7));
+        assertThat(ShareStats.percent(held, 1)).isEqualTo(100);
+        assertThat(ShareStats.percent(null, 3)).isZero();
+        assertThat(ShareStats.percent(held, 0)).isZero();
+    }
+
+    @Test
+    void recipientAddressesDistinguishIpv6PortsAndAllowUnresolvedHosts() {
+        var ipv6 = new java.net.InetSocketAddress("::1", 5555);
+        assertThat(ShareInfo.endpoint(ipv6)).isEqualTo("[" + ipv6.getAddress().getHostAddress() + "]:5555");
+        assertThat(ShareInfo.endpoint(new java.net.InetSocketAddress("127.0.0.1", 8))).isEqualTo("127.0.0.1:8");
+        assertThat(ShareInfo.endpoint(java.net.InetSocketAddress.createUnresolved("peer.test", 9)))
+                .isEqualTo("peer.test:9");
+    }
+
+    @Test
+    void availabilityStopsAtTheFirstMissingPiece() {
+        BitSet sparse = new BitSet() {
+            @Override
+            public boolean get(int index) {
+                assertThat(index).isZero();
+                return false;
+            }
+        };
+        assertThat(ShareStats.availability(List.of(sparse), 1000000)).isZero();
+    }
+
+    @Test
     void aPeerHoldingEveryPieceIsACopyAndOnlyThen() {
         List<BitSet> peers = List.of(pieces(0, 1, 2), pieces(0, 2), pieces(0, 1, 2));
 
