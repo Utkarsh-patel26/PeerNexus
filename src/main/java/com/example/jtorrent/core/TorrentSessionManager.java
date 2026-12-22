@@ -326,6 +326,10 @@ public final class TorrentSessionManager {
         return restored;
     }
 
+    PayloadReservations payloads() {
+        return payloads;
+    }
+
     /** Before anything starts, paused torrents get their files back. The one with the most verified data goes first. */
     private void reserveSavedPayloads(List<TorrentSession> restored) {
         record Saved(TorrentSession session, int pieces) {

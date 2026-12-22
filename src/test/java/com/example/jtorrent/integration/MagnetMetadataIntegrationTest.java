@@ -129,6 +129,7 @@ class MagnetMetadataIntegrationTest {
                             .isEqualTo(fixture.content);
                     assertThat(manager.getSession(hash).getTorrentFile().infoHash())
                             .isEqualTo(fixture.torrent.infoHash());
+                    assertThat(tempDir.resolve("state").resolve(hash + ".info")).hasBinaryContent(info);
                 } finally {
                     manager.shutdown();
                 }

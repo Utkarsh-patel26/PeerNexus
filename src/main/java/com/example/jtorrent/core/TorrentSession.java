@@ -1007,6 +1007,7 @@ public class TorrentSession implements PeerControl, TransferView {
           throw new IOException(PRIVATE_MAGNET_HELP);
         }
       }
+      rememberFileList(metadata);
       logger.info("Torrent metadata loaded: %s", torrentFile.name());
       logger.info("Total size: %d bytes", torrentFile.totalLength());
       logger.info("Pieces: %d", torrentFile.pieceCount());
@@ -2590,6 +2591,30 @@ public class TorrentSession implements PeerControl, TransferView {
     return Paths.get(config.getStateDirectory(), hash + ".state");
   }
 
+  private Path fileListPath() {
+    return checkpointPath().resolveSibling(magnet.getInfoHashHex() + ".info");
+  }
+
+  /** So that a restart knows which files a paused magnet link owns before any peer is asked. */
+  private void rememberFileList(byte[] metadata) {
+    try {
+      Files.createDirectories(fileListPath().toAbsolutePath().getParent());
+      Files.write(fileListPath(), metadata);
+    } catch (IOException e) {
+      logger.warn("Could not keep the file list of this link: %s", e.getMessage());
+    }
+  }
+
+  /** The remembered file list, or null when there is none or it is not the one the link names. */
+  private TorrentFile rememberedFileList() {
+    try {
+      TorrentFile known = TorrentFile.parseInfoDict(Files.readAllBytes(fileListPath()), List.of());
+      return known.infoHashHex().equals(magnet.getInfoHashHex()) ? known : null;
+    } catch (IOException | BencodeException | RuntimeException unusable) {
+      return null;
+    }
+  }
+
   /**
    * Take back the files an earlier run was saving, so that no other torrent gets them while this one is paused.
    *
@@ -2602,12 +2627,13 @@ public class TorrentSession implements PeerControl, TransferView {
     DownloadState saved = DownloadState.load(checkpointPath());
     Path root = outputDir.toRealPath();
     boolean rooted = "rooted".equals(saved.getLayout());
-    if (torrentFile != null) {
+    TorrentFile known = torrentFile != null ? torrentFile : rememberedFileList();
+    if (known != null) {
       Path directory = rooted ? root.resolve(com.example.jtorrent.storage.RootFolder.resolve(outputDir,
-          rootFolderName(torrentFile.name()), folderLister).getFileName()) : root;
-      payloadClaim.reserve(directory, torrentFile.files());
+          rootFolderName(known.name()), folderLister).getFileName()) : root;
+      payloadClaim.reserve(directory, known.files());
     } else if (saved.getLayout() == null) {
-      // A magnet's file list comes from peers again. Until then only the name of a single file is known.
+      // saved before file lists were kept: only the name of a single file is known
       payloadClaim.reserve(root, List.of(new com.example.jtorrent.parser.FileEntry(
           rootFolderName(saved.getTorrentName()), saved.getTotalBytes())));
     }

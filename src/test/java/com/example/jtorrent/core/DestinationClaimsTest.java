@@ -104,6 +104,47 @@ class DestinationClaimsTest {
         }
     }
 
+    /** A magnet link has no file list until peers answer, so the one of the last run is used, if it is the right one. */
+    @Test
+    void aPausedMagnetWithSeveralFilesOwnsThemBeforeItsMetadataArrives() throws Exception {
+        var torrent = com.example.jtorrent.parser.TorrentFile.parse(
+                Files.readAllBytes(Path.of("src/test/resources/torrents-v2/v1-multi.torrent")));
+        String hash = torrent.infoHashHex();
+        Path output = Files.createDirectories(temporary.resolve("out"));
+        Files.createDirectories(output.resolve("pack"));
+        Config config = config();
+        var saved = new com.example.jtorrent.persistence.DownloadState(torrent.infoHash(), torrent.name(),
+                torrent.totalLength(), torrent.pieceCount());
+        saved.setLayout("rooted");
+        saved.save(Path.of(config.getStateDirectory(), hash + ".state"));
+        Path fileList = Path.of(config.getStateDirectory(), hash + ".info");
+        var list = new DownloadList(temporary.resolve("downloads.json"));
+        list.put(hash, new DownloadList.Entry("magnet", "magnet:?xt=urn:btih:" + hash, output.toString(), true, false));
+        Path folder = output.toRealPath().resolve("pack");
+        var wanted = List.of(new FileEntry("sub/b.bin", 1));
+
+        for (boolean genuine : new boolean[] {true, false}) {
+            byte[] bytes = torrent.infoBytes();
+            if (!genuine) {
+                bytes[bytes.length - 2] ^= 1; // a piece hash: it still parses, but it is another torrent
+            }
+            Files.write(fileList, bytes);
+            TorrentSessionManager manager = new TorrentSessionManager(config);
+            try {
+                manager.setDownloadList(list);
+                assertThat(manager.restoreDownloads()).isEqualTo(1);
+                var intruder = manager.payloads().new Claim();
+                if (genuine) {
+                    assertThatThrownBy(() -> intruder.reserve(folder, wanted)).hasMessageContaining("Another torrent owns b.bin");
+                } else {
+                    assertThatCode(() -> intruder.reserve(folder, wanted)).doesNotThrowAnyException();
+                }
+            } finally {
+                manager.shutdown();
+            }
+        }
+    }
+
     private Config config() throws Exception {
         Config config = new Config();
         config.setPort(TorrentFixture.freePort());
