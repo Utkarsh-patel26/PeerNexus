@@ -8,7 +8,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+
+mod engine_log;
+use engine_log::EngineLog;
 
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -42,7 +45,11 @@ fn engine_name(app: &AppHandle) -> &'static str {
             && std::arch::is_x86_feature_detected!("ssse3");
         // a sidecar sits beside the shell's own executable (without its target triple in the name)
         let beside = std::env::current_exe().ok().and_then(|exe| {
-            let name = if cfg!(windows) { "peernexus-sha.exe" } else { "peernexus-sha" };
+            let name = if cfg!(windows) {
+                "peernexus-sha.exe"
+            } else {
+                "peernexus-sha"
+            };
             exe.parent().map(|dir| dir.join(name))
         });
         if capable && beside.map(|path| path.exists()).unwrap_or(false) {
@@ -61,7 +68,13 @@ struct Password(String);
 /// Percent-encodes a link for the page's address.
 fn encode(link: &str) -> String {
     link.bytes()
-        .map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{:02X}", b) })
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{:02X}", b)
+            }
+        })
         .collect()
 }
 
@@ -71,11 +84,24 @@ fn open_window(app: &AppHandle, password: &str, start: Option<&str>) -> tauri::R
         Some(link) => format!("http://127.0.0.1:8080/#/incoming?link={}", encode(link)),
         None => "http://127.0.0.1:8080/".to_string(),
     };
-    let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(address.parse().expect("a valid address")))
-        .title("PeerNexus")
-        .inner_size(1280.0, 820.0)
-        .min_inner_size(900.0, 600.0)
-        .initialization_script(format!("try {{ sessionStorage.setItem('peernexus.pw', '{}'); }} catch (e) {{}}", password));
+    let builder = WebviewWindowBuilder::new(
+        app,
+        "main",
+        WebviewUrl::External(address.parse().expect("a valid address")),
+    )
+    .title("PeerNexus")
+    .on_document_title_changed(|window, title| {
+        // Windows clears the taskbar flash on activation. Never steal focus for metadata.
+        if title == "Choose files | PeerNexus" && !window.is_focused().unwrap_or(true) {
+            let _ = window.request_user_attention(Some(tauri::UserAttentionType::Informational));
+        }
+    })
+    .inner_size(1280.0, 820.0)
+    .min_inner_size(900.0, 600.0)
+    .initialization_script(format!(
+        "try {{ sessionStorage.setItem('peernexus.pw', '{}'); }} catch (e) {{}}",
+        password
+    ));
     // WebView2 (Windows) starts a browser, a GPU, a network, a storage and a renderer process by default. These flags keep
     // the GPU work in the browser process, give the page one renderer, and switch off what a page of ours never uses
     // (background networking, extensions, pings); the first one is the default argument of Tauri, kept.
@@ -105,11 +131,14 @@ fn open_window(app: &AppHandle, password: &str, start: Option<&str>) -> tauri::R
 #[cfg(windows)]
 fn low_memory(window: &tauri::WebviewWindow) {
     let _ = window.with_webview(|webview| unsafe {
-        use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW};
+        use webview2_com::Microsoft::Web::WebView2::Win32::{
+            ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+        };
         use windows::core::Interface;
         if let Ok(core) = webview.controller().CoreWebView2() {
             if let Ok(core19) = core.cast::<ICoreWebView2_19>() {
-                let _ = core19.SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW);
+                let _ =
+                    core19.SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW);
             }
         }
     });
@@ -135,7 +164,9 @@ fn show_window(app: &AppHandle) {
 /// Give the links to the daemon, which shows them in the page. `peernexus get <link>`, started in the settings folder,
 /// finds the running daemon there (its instance.lock) and hands the link over.
 fn open_links(app: &AppHandle, arguments: Vec<String>) {
-    let Some(daemon) = app.try_state::<Daemon>() else { return };
+    let Some(daemon) = app.try_state::<Daemon>() else {
+        return;
+    };
     let mut links: Vec<String> = arguments.into_iter().filter(|a| openable(a)).collect();
     let links_were_none = links.is_empty();
     // closed to the tray: nobody is listening in the page, so the window comes back on the first link itself
@@ -153,7 +184,11 @@ fn open_links(app: &AppHandle, arguments: Vec<String>) {
     for argument in links {
         match app.shell().sidecar("peernexus") {
             Ok(command) => {
-                if let Err(e) = command.args(["get", argument.as_str()]).current_dir(&daemon.data).spawn() {
+                if let Err(e) = command
+                    .args(["get", argument.as_str()])
+                    .current_dir(&daemon.data)
+                    .spawn()
+                {
                     eprintln!("could not hand over a link: {e}");
                 }
             }
@@ -177,7 +212,9 @@ fn stop_daemon(app: &AppHandle) {
 /// engine reads as a network path ("UNC path is missing sharename"), so the prefix is taken off.
 fn plain(path: &std::path::Path) -> String {
     let text = path.to_string_lossy().into_owned();
-    text.strip_prefix(r"\\?\").map(str::to_owned).unwrap_or(text)
+    text.strip_prefix(r"\\?\")
+        .map(str::to_owned)
+        .unwrap_or(text)
 }
 
 /// A program shipped beside the app (src-tauri/tools, filled by the installer build), if it is there.
@@ -204,9 +241,11 @@ fn main() {
     lean_web_view();
     let app = tauri::Builder::default()
         // first: a second start of the app ends here and gives its arguments (the links) to the first
-        .plugin(tauri_plugin_single_instance::init(|app, arguments, _cwd| {
-            open_links(app, arguments.into_iter().skip(1).collect());
-        }))
+        .plugin(tauri_plugin_single_instance::init(
+            |app, arguments, _cwd| {
+                open_links(app, arguments.into_iter().skip(1).collect());
+            },
+        ))
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -222,7 +261,10 @@ fn main() {
             // download over the API and measures the memory of everything the app runs; they are not settings)
             let data = match std::env::var("PEERNEXUS_DATA_DIR") {
                 Ok(dir) if !dir.is_empty() => PathBuf::from(dir),
-                _ => app.path().app_data_dir().expect("the app data folder exists"),
+                _ => app
+                    .path()
+                    .app_data_dir()
+                    .expect("the app data folder exists"),
             };
             std::fs::create_dir_all(&data).expect("the app data folder can be made");
             let config = data.join("config.json");
@@ -246,11 +288,20 @@ fn main() {
                 .current_dir(&data);
             // the players and the converter that the installer carries; the Linux packages use the system's
             let (mpv, ffmpeg) = if cfg!(target_os = "macos") {
-                (bundled(app.handle(), "tools/mpv/mpv.app/Contents/MacOS/mpv"), bundled(app.handle(), "tools/ffmpeg/ffmpeg"))
+                (
+                    bundled(app.handle(), "tools/mpv/mpv.app/Contents/MacOS/mpv"),
+                    bundled(app.handle(), "tools/ffmpeg/ffmpeg"),
+                )
             } else if cfg!(windows) {
-                (bundled(app.handle(), "tools/mpv/mpv.exe"), bundled(app.handle(), "tools/ffmpeg/ffmpeg.exe"))
+                (
+                    bundled(app.handle(), "tools/mpv/mpv.exe"),
+                    bundled(app.handle(), "tools/ffmpeg/ffmpeg.exe"),
+                )
             } else {
-                (bundled(app.handle(), "tools/mpv/mpv"), bundled(app.handle(), "tools/ffmpeg/ffmpeg"))
+                (
+                    bundled(app.handle(), "tools/mpv/mpv"),
+                    bundled(app.handle(), "tools/ffmpeg/ffmpeg"),
+                )
             };
             if let Some(path) = mpv {
                 sidecar = sidecar.env("PEERNEXUS_MPV", path);
@@ -270,41 +321,52 @@ fn main() {
             let (mut events, child) = sidecar.spawn().expect("the daemon starts");
             // what the daemon says goes to a file in the data folder (the window has no console to show it on), and how it
             // ended: the first thing to read when the page does not come up
-            let log_path = data.join("engine.log");
+            let engine_log = Arc::new(Mutex::new(EngineLog::new(data.join("engine.log"))));
+            let sidecar_log = Arc::clone(&engine_log);
             tauri::async_runtime::spawn(async move {
-                use std::io::Write;
-                let Ok(mut log) = std::fs::OpenOptions::new().create(true).append(true).open(&log_path) else { return };
                 while let Some(event) = events.recv().await {
+                    let Ok(mut log) = sidecar_log.lock() else {
+                        continue;
+                    };
                     match event {
-                        CommandEvent::Stdout(line) | CommandEvent::Stderr(line) => {
-                            let _ = log.write_all(&line);
-                            let _ = log.write_all(b"\n");
-                        }
+                        CommandEvent::Stdout(line) | CommandEvent::Stderr(line) => log.line(&line),
                         CommandEvent::Terminated(payload) => {
-                            let _ = writeln!(log, "the daemon ended: code {:?}, signal {:?}", payload.code, payload.signal);
+                            log.line(
+                                format!(
+                                    "the daemon ended: code {:?}, signal {:?}",
+                                    payload.code, payload.signal
+                                )
+                                .as_bytes(),
+                            );
                         }
                         CommandEvent::Error(message) => {
-                            let _ = writeln!(log, "the daemon could not be read: {message}");
+                            log.line(format!("the daemon could not be read: {message}").as_bytes());
                         }
                         _ => {}
                     }
                 }
             });
-            app.manage(Daemon { child: Mutex::new(Some(child)), data });
+            app.manage(Daemon {
+                child: Mutex::new(Some(child)),
+                data,
+            });
 
             app.manage(Password(password.clone()));
-            check_for_update_if_asked(app.handle().clone(), config.clone());
+            check_for_update_if_asked(app.handle().clone(), config.clone(), engine_log);
             open_window(app.handle(), &password, None)?;
 
             // links that opened this start (Windows and Linux give them as arguments), and, on macOS, the system's own event
             open_links(app.handle(), std::env::args().skip(1).collect());
             let handle = app.handle().clone();
             app.deep_link().on_open_url(move |event| {
-                open_links(&handle, event.urls().iter().map(|u| u.to_string()).collect());
+                open_links(
+                    &handle,
+                    event.urls().iter().map(|u| u.to_string()).collect(),
+                );
             });
             // the schemes are in the installer; a copy that runs from a build folder registers itself (Windows, Linux)
             #[cfg(any(windows, target_os = "linux"))]
-            {
+            if std::env::var_os("PEERNEXUS_SKIP_PROTOCOL_REGISTRATION").is_none() {
                 let _ = app.deep_link().register_all();
             }
 
@@ -313,7 +375,10 @@ fn main() {
                 let open = MenuItem::with_id(app, "open", "Open PeerNexus", true, None::<&str>)?;
                 let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
                 let menu = Menu::with_items(app, &[&open, &quit])?;
-                let mut builder = TrayIconBuilder::new().tooltip("PeerNexus").menu(&menu).show_menu_on_left_click(false);
+                let mut builder = TrayIconBuilder::new()
+                    .tooltip("PeerNexus")
+                    .menu(&menu)
+                    .show_menu_on_left_click(false);
                 if let Some(icon) = app.default_window_icon() {
                     builder = builder.icon(icon.clone());
                 }
@@ -327,7 +392,12 @@ fn main() {
                         _ => {}
                     })
                     .on_tray_icon_event(|tray, event| {
-                        if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                        if let TrayIconEvent::Click {
+                            button: MouseButton::Left,
+                            button_state: MouseButtonState::Up,
+                            ..
+                        } = event
+                        {
                             show_window(tray.app_handle());
                         }
                     })
@@ -346,7 +416,9 @@ fn main() {
     app.run(|app, event| {
         match event {
             // the last window closed: with a tray the app goes on without a window; the tray's Quit calls exit(0)
-            RunEvent::ExitRequested { api, code, .. } if code.is_none() && app.try_state::<NoTray>().is_none() => {
+            RunEvent::ExitRequested { api, code, .. }
+                if code.is_none() && app.try_state::<NoTray>().is_none() =>
+            {
                 api.prevent_exit();
             }
             RunEvent::Exit => stop_daemon(app),
@@ -367,18 +439,15 @@ fn updates_wanted(config: &std::path::Path) -> bool {
 /// At start, when the person asked for it: ask the release page for a newer version, check its signature against the
 /// key built into this app, install it and restart. Nothing is sent when the setting is off; a failure is only logged.
 /// PEERNEXUS_UPDATE_URL points the check at another manifest (the update test uses it); the signature is still checked.
-fn check_for_update_if_asked(app: AppHandle, config: PathBuf) {
+fn check_for_update_if_asked(app: AppHandle, config: PathBuf, engine_log: Arc<Mutex<EngineLog>>) {
     if !updates_wanted(&config) {
         return;
     }
     tauri::async_runtime::spawn(async move {
         use tauri_plugin_updater::UpdaterExt;
         let log = |line: String| {
-            use std::io::Write;
-            if let Some(dir) = config.parent() {
-                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("engine.log")) {
-                    let _ = writeln!(f, "{line}");
-                }
+            if let Ok(mut writer) = engine_log.lock() {
+                writer.line(line.as_bytes());
             }
         };
         let mut builder = app.updater_builder();
@@ -402,7 +471,10 @@ fn check_for_update_if_asked(app: AppHandle, config: PathBuf) {
         };
         match updater.check().await {
             Ok(Some(update)) => {
-                log(format!("update: {} is available (this is {})", update.version, update.current_version));
+                log(format!(
+                    "update: {} is available (this is {})",
+                    update.version, update.current_version
+                ));
                 match update.download_and_install(|_, _| {}, || {}).await {
                     Ok(()) => {
                         log("update: installed, restarting".to_string());
