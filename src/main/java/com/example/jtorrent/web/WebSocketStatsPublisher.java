@@ -302,7 +302,7 @@ public class WebSocketStatsPublisher {
             }
         }
 
-        String acceptKey = com.example.jtorrent.util.WebSocketHandshake.accept(key);
+        String acceptKey = com.example.jtorrent.relay.WebSocketSocket.accept(key);
         String response = "HTTP/1.1 101 Switching Protocols\r\n" +
                 "Upgrade: websocket\r\n" +
                 "Connection: Upgrade\r\n" +

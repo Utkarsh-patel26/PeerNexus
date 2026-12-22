@@ -1,6 +1,5 @@
 package com.example.jtorrent.relay;
 
-import com.example.jtorrent.util.WebSocketHandshake;
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
@@ -12,6 +11,8 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.SocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.HashMap;
@@ -23,13 +24,14 @@ import java.util.Map;
  * firewalls that only let web traffic out. Everything the other side sends is treated as hostile: the HTTP head, the
  * frame headers and the lengths are bounded and checked before any buffer is made.
  */
-final class WebSocketSocket extends Socket {
+public final class WebSocketSocket extends Socket {
 
   /** The most one incoming WebSocket message may carry; relay frames are far smaller. */
   static final int MAX_MESSAGE = 128 * 1024;
   private static final int SEND_CHUNK = 60_000;
   private static final int MAX_HEAD = 8 * 1024;
   private static final int FLUSH_AT = 16 * 1024;
+  private static final String GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
   private static final SecureRandom RANDOM = new SecureRandom();
 
   private final Socket raw;
@@ -102,7 +104,7 @@ final class WebSocketSocket extends Socket {
       throw new IOException("Not a WebSocket upgrade");
     }
     String response = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-        + "Sec-WebSocket-Accept: " + WebSocketHandshake.accept(key) + "\r\n\r\n";
+        + "Sec-WebSocket-Accept: " + accept(key) + "\r\n\r\n";
     raw.getOutputStream().write(response.getBytes(StandardCharsets.US_ASCII));
     raw.getOutputStream().flush();
     InetAddress forwarded = trustForwardedFor ? lastForwardedAddress(headers.get("x-forwarded-for")) : null;
@@ -135,7 +137,7 @@ final class WebSocketSocket extends Socket {
     raw.getOutputStream().flush();
     DataInputStream in = new DataInputStream(new BufferedInputStream(raw.getInputStream()));
     Map<String, String> headers = readHead(in, false);
-    if (!"101".equals(headers.get(":status")) || !WebSocketHandshake.accept(key).equals(headers.get("sec-websocket-accept"))) {
+    if (!"101".equals(headers.get(":status")) || !accept(key).equals(headers.get("sec-websocket-accept"))) {
       throw new IOException("The relay did not accept the WebSocket upgrade (" + headers.get(":status") + ")");
     }
     return new WebSocketSocket(raw, true, in, null);
@@ -146,6 +148,22 @@ final class WebSocketSocket extends Socket {
       return Base64.getDecoder().decode(key).length == 16;
     } catch (IllegalArgumentException e) {
       return false;
+    }
+  }
+
+  /**
+   * The answer to a client's key in the opening handshake.
+   *
+   * @param key the client's {@code Sec-WebSocket-Key}
+   * @return the {@code Sec-WebSocket-Accept} value
+   */
+  public static String accept(String key) {
+    try {
+      return Base64.getEncoder().encodeToString(
+          // RFC 6455 fixes SHA-1 for the opening handshake's accept key; it is not a security measure.
+          MessageDigest.getInstance("SHA-1").digest((key + GUID).getBytes(StandardCharsets.US_ASCII)));
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
     }
   }
 
