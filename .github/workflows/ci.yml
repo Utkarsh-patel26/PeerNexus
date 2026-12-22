@@ -44,7 +44,7 @@ jobs:
         with:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
-          cache: maven
+      - uses: ./.github/actions/maven-cache
 
       - name: Maven validation
         run: mvn validate -B -q
@@ -68,7 +68,7 @@ jobs:
         with:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
-          cache: maven
+      - uses: ./.github/actions/maven-cache
 
       - name: Build and run unit tests
         run: mvn clean test -B
@@ -111,7 +111,7 @@ jobs:
         with:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
-          cache: maven
+      - uses: ./.github/actions/maven-cache
 
       # The integration scenarios (src/test/java/.../integration) start their own seeders, trackers and DHT nodes on
       # loopback ports, so no external service is needed.
@@ -145,7 +145,7 @@ jobs:
         with:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
-          cache: maven
+      - uses: ./.github/actions/maven-cache
 
       - name: Install mpv
         run: |
@@ -184,7 +184,7 @@ jobs:
         with:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
-          cache: maven
+      - uses: ./.github/actions/maven-cache
 
       - uses: actions/setup-node@v4
         with:

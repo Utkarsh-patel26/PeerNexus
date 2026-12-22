@@ -1,0 +1,15 @@
+name: Maven cache
+description: >
+  Keeps what a job downloads from Maven Central, one cache for each job. With one key for all jobs (cache: maven of
+  setup-java) the first job to finish decides what is in it: Code Quality saved its few plugins, and every other job
+  downloaded the rest again on each run until Maven Central refused with 429.
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@v4
+      with:
+        path: ~/.m2/repository
+        key: maven-${{ runner.os }}-${{ runner.arch }}-${{ github.workflow }}-${{ github.job }}-${{ hashFiles('pom.xml') }}
+        restore-keys: |
+          maven-${{ runner.os }}-${{ runner.arch }}-${{ github.workflow }}-${{ github.job }}-
+          maven-${{ runner.os }}-${{ runner.arch }}-
