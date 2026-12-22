@@ -14,11 +14,23 @@ import java.util.Set;
 final class PayloadReservations {
     private final Map<Path, Claim> owners = new HashMap<>();
 
+    /** For a queue whose sessions have all stopped. */
+    void releaseAll() {
+        synchronized (owners) {
+            List.copyOf(new HashSet<>(owners.values())).forEach(Claim::release);
+        }
+    }
+
     final class Claim {
         private final Set<Path> held = new HashSet<>();
         private boolean released;
 
         void reserve(Path directory, List<FileEntry> files) throws IOException {
+            reserve(directory, files, true);
+        }
+
+        /** Within a queue every claim is exclusive. Other processes may share files that nobody writes. */
+        void reserve(Path directory, List<FileEntry> files, boolean writer) throws IOException {
             Set<Path> requested = new HashSet<>();
             for (FileEntry file : files) {
                 requested.add(directory.resolve(file.path()).normalize());
@@ -42,6 +54,7 @@ final class PayloadReservations {
                                 + ". Add this torrent in a different download folder.");
                     }
                 }
+                DestinationClaims.claim(this, requested, writer);
                 for (Path path : requested) {
                     owners.put(path, this);
                 }
@@ -56,6 +69,7 @@ final class PayloadReservations {
                     owners.remove(path, this);
                 }
                 held.clear();
+                DestinationClaims.release(this);
             }
         }
     }

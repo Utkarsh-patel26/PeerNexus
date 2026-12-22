@@ -7,6 +7,7 @@ import com.example.jtorrent.events.TorrentRemovedEvent;
 import com.example.jtorrent.logging.Logger;
 import com.example.jtorrent.scheduler.BandwidthLimiter;
 import com.example.jtorrent.scheduler.PeerConnectionManager;
+import java.io.IOException;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -277,6 +278,8 @@ public final class TorrentSessionManager {
             return 0;
         }
         int restored = 0;
+        List<String> toStart = new java.util.ArrayList<>();
+        List<TorrentSession> saved = new java.util.ArrayList<>();
         for (var item : list.load().entrySet()) {
             String hash = item.getKey();
             var entry = item.getValue();
@@ -301,14 +304,43 @@ public final class TorrentSessionManager {
                     });
                 }
                 restored++;
+                TorrentSession session = sessions.get(hash);
+                if (session != null) {
+                    saved.add(session);
+                }
                 if (config.isAutoStart() && !entry.paused()) {
-                    queue.request(hash);
+                    toStart.add(hash);
                 }
             } catch (Exception e) {
                 logger.warn("Could not restore %s: %s", hash, e.getMessage());
             }
         }
+        reserveSavedPayloads(saved);
+        for (String hash : toStart) {
+            try {
+                queue.request(hash);
+            } catch (RuntimeException e) {
+                logger.warn("Could not start %s: %s", hash, e.getMessage());
+            }
+        }
         return restored;
+    }
+
+    /** Before anything starts, paused torrents get their files back. The one with the most verified data goes first. */
+    private void reserveSavedPayloads(List<TorrentSession> restored) {
+        record Saved(TorrentSession session, int pieces) {
+        }
+        restored.stream().map(session -> new Saved(session, session.savedPieces()))
+                .filter(item -> item.pieces() >= 0)
+                .sorted(java.util.Comparator.comparingInt(Saved::pieces).reversed())
+                .forEach(item -> {
+                    try {
+                        item.session().reserveSavedPayload();
+                    } catch (IOException | RuntimeException e) {
+                        // Starting this torrent shows the same reason in the list
+                        logger.warn("Files of a restored torrent are not reserved: %s", e.getMessage());
+                    }
+                });
     }
 
     public void removeTorrent(String hash) throws Exception {
@@ -1031,6 +1063,8 @@ public final class TorrentSessionManager {
             // a session that was still starting must be done creating files before the caller deletes the folder
             if (!executor.awaitTermination(15, java.util.concurrent.TimeUnit.SECONDS)) {
                 logger.warn("Sessions were still stopping after 15 seconds");
+            } else {
+                payloads.releaseAll();
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

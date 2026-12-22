@@ -48,7 +48,8 @@ def free_port():
 class Seeders:
     """N seeders in one event loop: each has its own port, all serve the same bytes."""
 
-    def __init__(self, data, info_hash, count, delay_ms=0, disconnect_count=0, counter=None):
+    def __init__(self, data, info_hash, count, delay_ms=0, disconnect_count=0, counter=None,
+                 wait_for_all=False):
         self.data, self.info_hash, self.count = data, info_hash, count
         self.pieces = (len(data) + PIECE - 1) // PIECE
         self.ports = []
@@ -57,6 +58,10 @@ class Seeders:
         self.delay = delay_ms / 1000
         self.disconnect_count = disconnect_count
         self.counter = counter
+        # Set once everyone is connected, or after 20 s. A fast engine is otherwise done before the last ones connect.
+        self.everyone = asyncio.Event()
+        if not wait_for_all:
+            self.everyone.set()
 
     def send_block(self, writer, frame):
         writer.write(frame)
@@ -84,6 +89,8 @@ class Seeders:
             if hello[28:48] != self.info_hash:
                 return
             self.connections += 1
+            if self.connections >= self.count:
+                self.everyone.set()
             writer.write(b"\x13BitTorrent protocol" + bytes(8) + self.info_hash + os.urandom(20))
             bits = bytearray((self.pieces + 7) // 8)
             for i in range(self.pieces):
@@ -99,6 +106,11 @@ class Seeders:
                 if kind == 2:  # interested
                     writer.write(struct.pack(">IB", 1, 1))  # unchoke
                 elif kind == 6:  # request
+                    if not self.everyone.is_set():
+                        try:
+                            await asyncio.wait_for(self.everyone.wait(), timeout=20)
+                        except asyncio.TimeoutError:
+                            self.everyone.set()
                     index, begin, size = struct.unpack(">III", body[1:13])
                     start = index * PIECE + begin
                     block = self.data[start:start + size]
@@ -191,7 +203,7 @@ def main():
     with open(torrent, "wb") as f:
         f.write(bencode({"announce": f"http://127.0.0.1:{tracker_port}/announce", "info": info}))
 
-    seeders = Seeders(data, info_hash, args.peers)
+    seeders = Seeders(data, info_hash, args.peers, wait_for_all=True)
     loop = asyncio.new_event_loop()
     started = threading.Event()
 

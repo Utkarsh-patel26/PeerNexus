@@ -51,6 +51,10 @@ Run command examples from the repository root.
 - **Rarest-first piece selection** with random first-piece strategy to help seeding health
 - **Endgame mode** — once every remaining block is requested, asks other peers for the same blocks (at most three per block) and cancels the losers
 - **Token-bucket rate limiter** — precise per-torrent and global upload/download caps
+- **One writer per file** — a torrent keeps its files while it is paused, and after a restart. Another torrent that
+  wants the same file is refused, also when it runs in a second PeerNexus process of the same user. Processes may seed
+  the same complete files together. The claims are hashed paths in `~/.peernexus/claims`; those of a process that has
+  ended no longer count. Other users, containers and computers are not seen.
 - **Download queue** — `maxActiveDownloads`, `maxActiveSeeds` and `maxActiveTorrents` (0 = no limit); the rest show as Queued and start in priority order, which you can change (the interface, `POST /api/torrents/{hash}/queue`, `GET|PUT /api/settings/queue`)
 - **Persistent state** — resumes incomplete downloads across restarts
 - **Pause all / resume all** from the interface or the command palette

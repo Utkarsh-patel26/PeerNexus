@@ -15,6 +15,7 @@ versions follow [Semantic Versioning](https://semver.org/). The version number l
 - Downloads survive interrupted saves, a full disk and denied access, and resume only verified data.
 - Private magnet links stay private after a restart.
 - Two copies of the app can no longer write the same settings or the same files.
+- A paused torrent keeps its files after a restart: another torrent can no longer overwrite them.
 - The movie quality picker appears when a call moves to the server.
 
 ## [1.0.0] - 2026-12-18

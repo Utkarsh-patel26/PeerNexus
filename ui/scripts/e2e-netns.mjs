@@ -157,7 +157,8 @@ try {
   console.log(`  once the cable is good again the picture ${grown ? `is full-size after ${results.layerGrowsBackAfterSeconds} s` : 'stayed small for 90 s (the server grows it slowly)'}`);
 
   // 2. a pulled cable
-  check(await moving(pages[2]), 'before the cable is pulled, Cy\'s picture is moving');
+  // the picture stands still for a moment while the server changes its size
+  check(await until(() => moving(pages[2]), 30000), 'before the cable is pulled, Cy\'s picture is moving');
   sh('unplug', 'cy');
   console.log(`  Cy's cable pulled for ${OUTAGE_MS / 1000} s`);
   await sleep(OUTAGE_MS);

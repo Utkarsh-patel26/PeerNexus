@@ -140,7 +140,7 @@ public class TorrentSession implements PeerControl, TransferView {
   private volatile boolean acceptingPeers;
   private PieceManager pieceManager;
   private DiskManager diskManager;
-  private PayloadReservations.Claim payloadClaim;
+  private PayloadReservations.Claim payloadClaim = new PayloadReservations().new Claim();
   private volatile boolean removedFromQueue;
   private PieceVerifier pieceVerifier;
   private Choker choker;
@@ -2572,6 +2572,44 @@ public class TorrentSession implements PeerControl, TransferView {
     releaseIfDrained();
   }
 
+  /** Pieces the last run verified, or -1 when nothing was saved. */
+  int savedPieces() {
+    try {
+      Path checkpoint = checkpointPath();
+      return DownloadState.hasCheckpoint(checkpoint) ? DownloadState.load(checkpoint).getCompletedPieceCount() : -1;
+    } catch (IOException | RuntimeException unreadable) {
+      return -1; // starting the torrent reports it
+    }
+  }
+
+  private Path checkpointPath() {
+    String hash = torrentFile != null ? torrentFile.infoHashHex() : magnet.getInfoHashHex();
+    return Paths.get(config.getStateDirectory(), hash + ".state");
+  }
+
+  /**
+   * Take back the files an earlier run was saving, so that no other torrent gets them while this one is paused.
+   *
+   * @throws IOException if another torrent has them
+   */
+  void reserveSavedPayload() throws IOException {
+    if (!Files.isDirectory(outputDir)) {
+      return;
+    }
+    DownloadState saved = DownloadState.load(checkpointPath());
+    Path root = outputDir.toRealPath();
+    boolean rooted = "rooted".equals(saved.getLayout());
+    if (torrentFile != null) {
+      Path directory = rooted ? root.resolve(com.example.jtorrent.storage.RootFolder.resolve(outputDir,
+          rootFolderName(torrentFile.name()), folderLister).getFileName()) : root;
+      payloadClaim.reserve(directory, torrentFile.files());
+    } else if (saved.getLayout() == null) {
+      // A magnet's file list comes from peers again. Until then only the name of a single file is known.
+      payloadClaim.reserve(root, List.of(new com.example.jtorrent.parser.FileEntry(
+          rootFolderName(saved.getTorrentName()), saved.getTotalBytes())));
+    }
+  }
+
   private void releaseIfDrained() {
     if (removedFromQueue && startReturned.getCount() == 0 && shutdownDone.getCount() == 0) {
       payloadClaim.release();
@@ -2610,9 +2648,9 @@ public class TorrentSession implements PeerControl, TransferView {
         throw new IOException("Torrent content directory is outside the download directory: " + storageDirectory);
       }
     }
-    if (payloadClaim != null) {
-      payloadClaim.reserve(storageDirectory.toRealPath(), torrentFile.files());
-    }
+    boolean onlyReads = existing && (payloadToAdopt
+        || downloadState.getCompletedPieceCount() == torrentFile.pieceCount());
+    payloadClaim.reserve(storageDirectory.toRealPath(), torrentFile.files(), !onlyReads);
     diskManager = new DiskManager(
         storageDirectory,
         torrentFile.files(),
@@ -2625,6 +2663,9 @@ public class TorrentSession implements PeerControl, TransferView {
     verifyExistingPayload(payloadToAdopt);
     if (!running.get()) {
       return;
+    }
+    if (onlyReads && !pieceManager.isComplete()) {
+      payloadClaim.reserve(storageDirectory.toRealPath(), torrentFile.files());
     }
     if (existing) {
       checkRemainingCapacity();

@@ -183,10 +183,6 @@ def main():
     work = tempfile.mkdtemp(prefix="pn-desktop-")
     data_dir = os.path.join(work, "data")
     os.makedirs(data_dir)
-    with open(os.path.join(data_dir, "config.json"), "w") as f:
-        json.dump({"port": loadtest.free_port(), "dhtEnabled": False, "pexEnabled": False,
-                   "lsdEnabled": False, "upnpEnabled": False,
-                   "stateDirectory": os.path.join(work, "state")}, f)
 
     payload = os.urandom(args.size_mb * 1024 * 1024)
     pieces = b"".join(hashlib.sha1(payload[i:i + loadtest.PIECE]).digest() for i in range(0, len(payload), loadtest.PIECE))
@@ -213,6 +209,11 @@ def main():
     threading.Thread(target=run_loop, daemon=True).start()
     ready.wait(30)
     tracker_ports.extend(seeders.ports)
+    # chosen after the seeders are bound: one of them could otherwise take it, and /health then reports the engine as down
+    with open(os.path.join(data_dir, "config.json"), "w") as f:
+        json.dump({"port": loadtest.free_port(), "dhtEnabled": False, "pexEnabled": False,
+                   "lsdEnabled": False, "upnpEnabled": False,
+                   "stateDirectory": os.path.join(work, "state")}, f)
 
     with socket.socket() as probe:  # something else on the port would answer for the app, and the numbers would be its
         if probe.connect_ex(("127.0.0.1", PORT)) == 0:

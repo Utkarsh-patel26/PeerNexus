@@ -271,6 +271,7 @@ The player reads from a separate loopback stream server (default **8082**). See 
 | `GET` | `/api/torrents/{hash}/files/{index}/stream` |
 | `POST` | `/api/torrents/{hash}/peers/ban` |
 | `POST` | `/api/torrents/{hash}/peers/disconnect` |
+| `POST` | `/api/torrents/{hash}/reveal` |
 | `POST` | `/api/torrents/{hash}/files/confirm` |
 | `PUT` | `/api/torrents/{hash}/files/{index}` |
 
