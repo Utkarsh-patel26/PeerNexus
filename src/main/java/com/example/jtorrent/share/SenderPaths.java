@@ -142,7 +142,7 @@ public final class SenderPaths {
     if (service == null) {
       return Optional.empty();
     }
-    // Registering this node again at that relay disconnects the transfer we are trying to upgrade.
+    // The coordination goes over the connection the transfer has at that relay.
     RelayClient client = transfer.get();
     if (client == null) {
       return Optional.empty();

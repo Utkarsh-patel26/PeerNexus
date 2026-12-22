@@ -140,7 +140,7 @@ class ConnectionLadderIntegrationTest {
         CountDownLatch gate = new CountDownLatch(1);
         NodeIdentity me = new IdentityStore(Path.of(receiverConfig.getStateDirectory())).loadOrCreate();
         List<RelayEndpoint> relays = ShareReceiver.relaysOf(link);
-        SenderLocator locator = new SenderLocator(null, me, Duration.ofSeconds(15));
+        SenderLocator locator = new SenderLocator(null, Duration.ofSeconds(15));
         receiver.sessions().setSenderPathsFactory(l -> new SenderPaths(l.nodeId(), new SenderPaths.Dialer() {
             @Override
             public SenderLocator.Found open(byte[] tag) throws java.io.IOException {

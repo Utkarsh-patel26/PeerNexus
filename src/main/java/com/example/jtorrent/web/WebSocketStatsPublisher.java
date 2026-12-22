@@ -15,7 +15,6 @@ import java.io.OutputStream;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.HexFormat;
@@ -303,7 +302,7 @@ public class WebSocketStatsPublisher {
             }
         }
 
-        String acceptKey = generateAcceptKey(key);
+        String acceptKey = com.example.jtorrent.util.WebSocketHandshake.accept(key);
         String response = "HTTP/1.1 101 Switching Protocols\r\n" +
                 "Upgrade: websocket\r\n" +
                 "Connection: Upgrade\r\n" +
@@ -321,18 +320,6 @@ public class WebSocketStatsPublisher {
             return Base64.getDecoder().decode(key).length == 16;
         } catch (IllegalArgumentException invalid) {
             return false;
-        }
-    }
-
-    private String generateAcceptKey(String key) {
-        try {
-            String combined = key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
-            // RFC 6455 fixes SHA-1 for the opening handshake's accept key; it is not a security measure.
-            MessageDigest digest = MessageDigest.getInstance("SHA-1");
-            byte[] hash = digest.digest(combined.getBytes(StandardCharsets.UTF_8));
-            return Base64.getEncoder().encodeToString(hash);
-        } catch (Exception e) {
-            throw new RuntimeException(e);
         }
     }
 

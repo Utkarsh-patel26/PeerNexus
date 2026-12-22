@@ -109,7 +109,7 @@ public final class StreamProgress {
     long pieceLength = source.torrentFile().pieceLength();
     long missing = 0;
     int first = selector.pieceAt(offset);
-    long end = Math.min((long) selector.lastPiece() + 1, (long) first + window);
+    int end = (int) Math.min((long) selector.lastPiece() + 1, (long) first + window);
     for (int piece = first; piece < end; piece++) {
       if (!source.hasPiece(piece)) {
         missing += Math.min(pieceLength, source.torrentFile().totalLength() - piece * pieceLength);

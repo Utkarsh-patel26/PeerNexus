@@ -2404,9 +2404,7 @@ public class TorrentSession implements PeerControl, TransferView {
 
   private DownloadState checkedCheckpoint(Path path) throws IOException {
     DownloadState saved = DownloadState.load(path);
-    if (!java.util.Arrays.equals(saved.getInfoHash(), torrentFile.infoHash())
-        || saved.getPieceCount() != torrentFile.pieceCount()
-        || saved.getTotalBytes() != torrentFile.totalLength()) {
+    if (!saved.belongsTo(torrentFile.infoHash(), torrentFile.pieceCount(), torrentFile.totalLength())) {
       throw new IOException("Saved state does not match the torrent");
     }
     return saved;
@@ -2630,18 +2628,18 @@ public class TorrentSession implements PeerControl, TransferView {
     if (!Files.isDirectory(outputDir)) {
       return;
     }
-    DownloadState saved = DownloadState.load(checkpointPath());
+    DownloadState.Payload saved = DownloadState.load(checkpointPath()).payload();
     Path root = outputDir.toRealPath();
-    boolean rooted = "rooted".equals(saved.getLayout());
+    boolean rooted = "rooted".equals(saved.layout());
     TorrentFile known = torrentFile != null ? torrentFile : rememberedFileList();
     if (known != null) {
       Path directory = rooted ? root.resolve(com.example.jtorrent.storage.RootFolder.resolve(outputDir,
           rootFolderName(known.name()), folderLister).getFileName()) : root;
       payloadClaim.reserve(directory, known.files());
-    } else if (saved.getLayout() == null) {
+    } else if (saved.layout() == null) {
       // saved before file lists were kept: only the name of a single file is known
       payloadClaim.reserve(root, List.of(new com.example.jtorrent.parser.FileEntry(
-          rootFolderName(saved.getTorrentName()), saved.getTotalBytes())));
+          rootFolderName(saved.name()), saved.bytes())));
     }
   }
 
@@ -3742,9 +3740,6 @@ public class TorrentSession implements PeerControl, TransferView {
 
   /** Give peers that were turned away at a connection limit another try now that slots may have freed up. */
   private void startDeferredPeers(ExecutorService executor, AtomicInteger workers) {
-    if (deferredPeers.isEmpty()) {
-      return;
-    }
     String torrentId = torrentFile.infoHashHex();
     // dial only as many as there is room to connect at once: a candidate turned away at the half-open limit would
     // just come back a moment later
@@ -3765,6 +3760,11 @@ public class TorrentSession implements PeerControl, TransferView {
 
   /** Fewer connected peers than this and discovery runs every 10 s instead of every 30. */
   private static final int THIN_SWARM_PEERS = 30;
+
+  /** Checks the limits and takes the slot in one step; whoever gets one gives it back with {@code endConnect}. */
+  private boolean reserveSlot(String torrentId) {
+    return connectionManager.beginConnect(torrentId);
+  }
 
   /**
    * Download pieces from a single peer.
@@ -3793,7 +3793,7 @@ public class TorrentSession implements PeerControl, TransferView {
       }
 
       // Reserve a connection slot (global, per-torrent and half-open limits); retried later when none is free
-      if (!connectionManager.beginConnect(torrentId)) {
+      if (!reserveSlot(torrentId)) {
         logger.debug("Peer limit reached for torrent, deferring %s", peerAddress);
         deferPeer(peerAddress);
         return;

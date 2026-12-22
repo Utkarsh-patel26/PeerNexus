@@ -14,6 +14,8 @@ versions follow [Semantic Versioning](https://semver.org/). The version number l
 ### Fixed
 - Downloads survive interrupted saves, a full disk and denied access, and resume only verified data.
 - Hybrid (v1 and v2) magnet links are accepted, padding files are not saved, and v2-only torrents say why they are refused.
+- A download through a relay no longer ends the connection your rooms and shares use at that relay, or the other way round.
+- The player page shows the volume, mute and speed mpv really has, and says why it is waiting: paused, no peers, or a part nobody has.
 - A jump in a film no longer hangs while mpv waits for a piece of the place it left.
 - Jumping around in a film: the last place chosen wins, also when the engine answers late, and the download drops the old place at once.
 - The desktop app starts its engine again after a crash; the tray menu has Restart engine.

@@ -964,7 +964,7 @@ public final class Cli {
         }
         com.example.jtorrent.identity.NodeIdentity me = new com.example.jtorrent.identity.IdentityStore(
                 Path.of(config.getStateDirectory())).loadOrCreate();
-        com.example.jtorrent.share.SenderLocator locator = new com.example.jtorrent.share.SenderLocator(recordDht, me,
+        com.example.jtorrent.share.SenderLocator locator = new com.example.jtorrent.share.SenderLocator(recordDht,
                 java.time.Duration.ofSeconds(15));
         java.util.concurrent.atomic.AtomicReference<com.example.jtorrent.holepunch.PunchService> punch =
                 new java.util.concurrent.atomic.AtomicReference<>();

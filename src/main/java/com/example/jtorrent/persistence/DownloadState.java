@@ -390,6 +390,31 @@ public class DownloadState {
 
   // Getters and setters
 
+  /**
+   * Whether this is the state of a torrent.
+   *
+   * @param hash its info hash
+   * @param pieces how many pieces it has
+   * @param bytes how long it is
+   * @return true when all three are the same
+   */
+  public synchronized boolean belongsTo(byte[] hash, int pieces, long bytes) {
+    return java.util.Arrays.equals(infoHash, hash) && getPieceCount() == pieces && getTotalBytes() == bytes;
+  }
+
+  /** What the saved data is called and how it is laid out, read at one moment. */
+  public record Payload(String layout, String name, long bytes) {
+  }
+
+  /**
+   * Where the saved data is.
+   *
+   * @return its layout (null for the old one), name and length
+   */
+  public synchronized Payload payload() {
+    return new Payload(getLayout(), getTorrentName(), getTotalBytes());
+  }
+
   public synchronized byte[] getInfoHash() {
     return infoHash.clone();
   }

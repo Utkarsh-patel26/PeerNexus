@@ -20,6 +20,21 @@ public final class NodeIdentity {
   private final KeyPair signing;
   private final KeyPair agreement;
 
+  /**
+   * Keys for one connection to a relay, made up now and never saved. A relay keeps one connection per node, so a second
+   * one under this node's own keys would end the first; who we are is proven to the other node inside, by Noise.
+   *
+   * @return new keys
+   */
+  public static NodeIdentity temporary() {
+    try {
+      return new NodeIdentity(java.security.KeyPairGenerator.getInstance("Ed25519").generateKeyPair(),
+          java.security.KeyPairGenerator.getInstance("X25519").generateKeyPair());
+    } catch (java.security.NoSuchAlgorithmException e) {
+      throw new IllegalStateException("Ed25519 and X25519 are part of Java", e);
+    }
+  }
+
   NodeIdentity(KeyPair signing, KeyPair agreement) {
     this.signing = signing;
     this.agreement = agreement;

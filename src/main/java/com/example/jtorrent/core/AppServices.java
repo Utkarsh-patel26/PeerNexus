@@ -71,14 +71,10 @@ public final class AppServices {
     if (relays.isEmpty() && !config.isDhtEnabled()) {
       return null;
     }
-    try {
-      return com.example.jtorrent.share.SenderPaths.through(link.nodeId(), relays, senderLocator(), () -> {
-        sessions.startListening();
-        return punchService(relays);
-      });
-    } catch (IOException e) {
-      return null; // no identity to register at a relay with
-    }
+    return com.example.jtorrent.share.SenderPaths.through(link.nodeId(), relays, senderLocator(), () -> {
+      sessions.startListening();
+      return punchService(relays);
+    });
   }
 
   /**
@@ -601,15 +597,12 @@ public final class AppServices {
    * Finds senders for links: through the relays of the link and, when those are stale, through the sender's record in
    * the DHT.
    *
-   * @return a locator that uses this node's identity
-   * @throws IOException if the identity cannot be read
+   * @return a locator
    */
-  public synchronized com.example.jtorrent.share.SenderLocator senderLocator() throws IOException {
-    com.example.jtorrent.identity.NodeIdentity identity =
-        new com.example.jtorrent.identity.IdentityStore(Path.of(config.getStateDirectory())).loadOrCreate();
+  public synchronized com.example.jtorrent.share.SenderLocator senderLocator() {
     recordDhtRequested = true;
     refreshRecordDht();
-    return new com.example.jtorrent.share.SenderLocator(identity, java.time.Duration.ofSeconds(15),
+    return new com.example.jtorrent.share.SenderLocator(java.time.Duration.ofSeconds(15),
         () -> activeRecordDht);
   }
 
