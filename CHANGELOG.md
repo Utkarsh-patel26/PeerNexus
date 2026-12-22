@@ -28,6 +28,8 @@ versions follow [Semantic Versioning](https://semver.org/). The version number l
 - A paused torrent keeps its files after a restart: another torrent can no longer overwrite them.
 - Guests of a party on the local network reconnect after a short break, and are told when the host's computer is gone.
 - A video that cannot be opened in a party says why and can be tried again.
+- Pause and Resume answer at once in every view, and a second click asks nothing more.
+- The player page says paused, finished, failed or buffering instead of always "buffer healthy".
 - A shared movie stops when its room ends or goes to another host.
 - The movie quality picker appears when a call moves to the server.
 

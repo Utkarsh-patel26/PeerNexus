@@ -60,12 +60,27 @@ class App {
   private dismissed = new Set<string>();
   private selectionTimer?: ReturnType<typeof setTimeout>;
 
-  async resume(hash: string, needsFiles: boolean) {
-    await this.act('Resume', async () => {
-      await this.client.post(`/api/torrents/${hash}/start`);
-      if (needsFiles) this.waitForSelection(hash);
-    });
+  /** What was asked of a torrent ('*' for all of them) and is not confirmed yet: every view shows the same, and asks once. */
+  changing = $state<Record<string, 'Pausing...' | 'Resuming...'>>({});
+
+  async change(hash: string, pause: boolean, needsFiles = false): Promise<boolean> {
+    if (this.changing[hash]) return false;
+    this.changing[hash] = pause ? 'Pausing...' : 'Resuming...';
+    try {
+      if (hash === '*') await this.client.post(pause ? '/api/torrents/pause-all' : '/api/torrents/resume-all');
+      else await this.client.post(`/api/torrents/${hash}/${pause ? 'stop' : 'start'}`);
+      if (!pause && needsFiles) this.waitForSelection(hash);
+      return true;
+    } catch (error) {
+      this.toast('error', `${pause ? 'Pause' : 'Resume'}${hash === '*' ? ' all' : ''}: ${(error as Error).message}`);
+      return false;
+    } finally {
+      await this.refresh(); // the engine's answer, not the wish, is what the views show next
+      delete this.changing[hash];
+    }
   }
+
+  resume(hash: string, needsFiles: boolean) { return this.change(hash, false, needsFiles); }
 
   waitForSelection(hash: string) {
     this.dismissed.delete(hash);

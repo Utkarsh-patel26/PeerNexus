@@ -19,6 +19,8 @@
     "e2e:party": "node scripts/e2e-party.mjs",
     "screenshots:review": "node scripts/review-shots.mjs",
     "verify": "node scripts/verify-layout.mjs",
+    "controls": "node scripts/verify-pause.mjs && node scripts/verify-share-controls.mjs && node scripts/verify-selection.mjs && node scripts/verify-paste.mjs && node scripts/verify-retry.mjs && node scripts/verify-visibility.mjs",
+    "controls:engine": "node scripts/verify-intake.mjs && node scripts/verify-playback-files.mjs",
     "verify:metadata": "node scripts/verify-metadata.mjs",
     "a11y": "node scripts/verify-a11y.mjs",
     "keyboard": "node scripts/verify-keyboard.mjs",

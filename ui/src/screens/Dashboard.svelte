@@ -55,7 +55,7 @@
               <td class="num">{rate(t.downloadRate)}</td><td class="num">{rate(t.uploadRate)}</td><td class="num peers-col">{t.peers}</td>
               <td><Status state={t.state} metadataStatus={t.metadataStatus} />
                 {#if t.state === 'ERROR' || (!t.size && t.state === 'STOPPED')}
-                  <button class="btn small" onclick={(e) => { e.stopPropagation(); void app.resume(t.hash, !t.size); }}>Resume</button>
+                  <button class="btn small" disabled={!!app.changing[t.hash]} aria-busy={!!app.changing[t.hash]} onclick={(e) => { e.stopPropagation(); void app.resume(t.hash, !t.size); }}>{app.changing[t.hash] ?? 'Resume'}</button>
                 {/if}</td>
             </tr>
           {:else}

@@ -243,6 +243,12 @@ jobs:
           PEERNEXUS_JAR: ${{ github.workspace }}/target/peernexus.jar
         run: npm run e2e:guest
 
+      - name: Adding torrents, choosing files, peers and settings conflicts against a real engine
+        working-directory: ui
+        env:
+          PEERNEXUS_JAR: ${{ github.workspace }}/target/peernexus.jar
+        run: npm run controls:engine
+
       - name: Who hosts a room (codes, handover, lock, a host that vanishes) with real engines and a browser guest
         working-directory: ui
         env:

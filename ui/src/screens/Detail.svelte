@@ -20,7 +20,6 @@
   let peerList = $state<PeerRow[]>([]);
   let missing = $state(false);
   let loadError = $state('');
-  let pending = $state('');
   let selected = $state<{ hash: string; index: number }>();
   let saving = $state(false);
   let starting = $state(false);
@@ -78,21 +77,12 @@
     : !detail?.files.length || t?.metadataStatus ? 'Playback needs the file list.'
     : !current ? 'Include a video or audio file in Files to play it.' : '');
   const canWatch = $derived(!reason && !saving && !starting && !!current);
+  const pending = $derived(app.changing[id] ?? '');
   async function toggle() {
-    if (pending) return;
     const hash = id;
-    const pause = running;
-    pending = pause ? 'Pausing...' : 'Resuming...';
-    try {
-      await app.client.post(`/api/torrents/${hash}/${pause ? 'stop' : 'start'}`);
-      if (!pause && !t?.size) app.waitForSelection(hash);
-      if (id === hash && detail && t?.state === 'COMPLETED') detail = { ...detail, running: !pause };
-    } catch (error) {
-      app.toast('error', (error as Error).message);
-    } finally {
-      await app.refresh();
-      pending = '';
-    }
+    const pause = !!running;
+    const done = await app.change(hash, pause, !t?.size);
+    if (done && id === hash && detail && t?.state === 'COMPLETED') detail = { ...detail, running: !pause };
   }
   const move = (where: 'top' | 'up' | 'down' | 'bottom') => app.act('Queue', async () => { await app.client.post(`/api/torrents/${id}/queue`, { move: where }); await app.refresh(); });
   async function remove() {
