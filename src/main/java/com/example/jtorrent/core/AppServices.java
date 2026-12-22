@@ -289,6 +289,7 @@ public final class AppServices {
       com.example.jtorrent.room.RelayRoomTransport transport = roomTransport();
       rooms = new com.example.jtorrent.room.RoomService(roomIdentity, transport, this::linkRelays,
           com.example.jtorrent.room.RoomOptions.defaults(), this::connectGuestRelay);
+      rooms.onHostingEnded(id -> movies().stop(id)); // the link of a shared movie does not outlive the hosting
     }
     return rooms;
   }
@@ -311,6 +312,29 @@ public final class AppServices {
       }, () -> com.example.jtorrent.watchparty.FfmpegLocator.find(System.getenv(), programDirectory()));
     }
     return movies;
+  }
+
+  /**
+   * The videos the host of a room can send, for choosing one.
+   *
+   * @return {@code videos}: each with path, name, folder, size and whether its download is finished
+   */
+  public java.util.Map<String, Object> shareableVideos() {
+    java.util.Set<Path> unfinished = new java.util.HashSet<>();
+    for (TorrentSession session : sessions.getAllSessions()) {
+      unfinished.addAll(session.unfinishedFiles());
+    }
+    java.util.List<Object> videos = new java.util.ArrayList<>();
+    for (com.example.jtorrent.watchparty.MovieService.Video video : movies().videos()) {
+      java.util.Map<String, Object> entry = new java.util.LinkedHashMap<>();
+      entry.put("path", video.file().toString());
+      entry.put("name", video.file().getFileName().toString());
+      entry.put("folder", video.folder());
+      entry.put("size", video.size());
+      entry.put("finished", !unfinished.contains(video.file()));
+      videos.add(entry);
+    }
+    return java.util.Map.of("videos", videos);
   }
 
   private static java.nio.file.Path programDirectory() {

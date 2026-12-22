@@ -31,6 +31,21 @@ public sealed interface RoomEvent {
   record Message(RoomMember from, int type, byte[] body, boolean direct) implements RoomEvent {
   }
 
+  /**
+   * Something happened to an offer to take over the room.
+   *
+   * @param state {@code offered} (to this node), {@code accepted}, {@code declined}, {@code expired}, {@code cancelled}
+   *     or {@code failed}
+   * @param member who it was offered to
+   * @param text why it failed, or null
+   */
+  record HostOffer(String state, RoomMember member, String text) implements RoomEvent {
+  }
+
+  /** The room was locked or opened. */
+  record LockChanged(boolean locked) implements RoomEvent {
+  }
+
   /** This node lost its connection to the host and is trying again, or looking for the next host. */
   record Reconnecting() implements RoomEvent {
   }

@@ -134,7 +134,12 @@ public class RestRouter {
         register("GET", "/api/rooms", (ex, p) -> controller.list());
         register("POST", "/api/rooms", (ex, p) -> controller.create(readBody(ex)));
         register("POST", "/api/rooms/join", (ex, p) -> controller.join(readBody(ex)));
+        register("GET", "/api/rooms/hosting", (ex, p) -> controller.hosting());
         register("GET", "/api/rooms/{id}", (ex, p) -> controller.get(p.get("id")));
+        register("POST", "/api/rooms/{id}/code", (ex, p) -> controller.makeCode(p.get("id")));
+        register("DELETE", "/api/rooms/{id}/code", (ex, p) -> controller.endCode(p.get("id")));
+        register("GET", "/api/rooms/{id}/videos", (ex, p) -> controller.videos(p.get("id")));
+        register("POST", "/api/rooms/{id}/watch/retry", (ex, p) -> controller.retryWatch(p.get("id")));
         register("DELETE", "/api/rooms/{id}", (ex, p) -> controller.leave(p.get("id")));
         register("POST", "/api/rooms/{id}/say", (ex, p) -> controller.say(p.get("id"), readBody(ex)));
         register("POST", "/api/rooms/{id}/react", (ex, p) -> controller.react(p.get("id"), readBody(ex)));

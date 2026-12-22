@@ -130,6 +130,60 @@ public final class MovieService implements AutoCloseable {
     return shared;
   }
 
+  /** A video that can be shared. */
+  public record Video(Path file, String folder, long size) {
+  }
+
+  private static final int MAX_VIDEOS = 500;
+  private static final int MAX_VISITED = 50_000;
+  private static final int MAX_DEPTH = 8;
+
+  /**
+   * The videos in the folders a shared video may be in, newest first. Links to elsewhere are not followed, and a very big
+   * folder is only looked through in part.
+   *
+   * @return at most {@value #MAX_VIDEOS}
+   */
+  public List<Video> videos() {
+    Map<Path, Video> found = new java.util.LinkedHashMap<>();
+    Map<Path, Long> changed = new java.util.HashMap<>();
+    int[] visited = {0};
+    for (Path given : allowedRoots.get()) {
+      Path root;
+      try {
+        root = given.toRealPath();
+        Files.walkFileTree(root, Set.of(), MAX_DEPTH, new java.nio.file.SimpleFileVisitor<>() {
+          @Override
+          public java.nio.file.FileVisitResult visitFile(Path file, java.nio.file.attribute.BasicFileAttributes about) {
+            if (++visited[0] > MAX_VISITED) {
+              return java.nio.file.FileVisitResult.TERMINATE;
+            }
+            String name = file.getFileName().toString();
+            int dot = name.lastIndexOf('.');
+            if (about.isRegularFile() && dot > 0 && VIDEO.contains(name.substring(dot + 1).toLowerCase(Locale.ROOT))) {
+              Path within = root.relativize(file).getParent();
+              Path base = root.getFileName() == null ? root : root.getFileName();
+              found.put(file, new Video(file, within == null ? base.toString() : base.resolve(within).toString(),
+                  about.size()));
+              changed.put(file, about.lastModifiedTime().toMillis());
+            }
+            return java.nio.file.FileVisitResult.CONTINUE;
+          }
+
+          @Override
+          public java.nio.file.FileVisitResult visitFileFailed(Path file, IOException e) {
+            return java.nio.file.FileVisitResult.CONTINUE; // a folder that may not be read holds nothing to offer
+          }
+        });
+      } catch (IOException e) {
+        continue; // a folder that is not there holds nothing
+      }
+    }
+    return found.values().stream()
+        .sorted(java.util.Comparator.comparing((Video video) -> changed.get(video.file())).reversed())
+        .limit(MAX_VIDEOS).toList();
+  }
+
   /** The real path of a file that exists and lies inside the download or a shared folder. */
   private Path insideAllowedFolders(String path) {
     Path real;

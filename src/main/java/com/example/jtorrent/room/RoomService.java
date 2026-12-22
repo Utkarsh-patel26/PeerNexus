@@ -50,6 +50,7 @@ public final class RoomService implements AutoCloseable {
     final PartyConnection connection;
     final Deque<Map<String, Object>> history = new ArrayDeque<>();
     final CallSignal.Reassembler signals = new CallSignal.Reassembler();
+    volatile RoomCode code;
 
     Tracked(Room room, PartyConnection connection) {
       this.connection = connection;
@@ -111,9 +112,63 @@ public final class RoomService implements AutoCloseable {
     return "Guest-" + com.example.jtorrent.util.Base32.encode(identity.nodeId()).substring(0, 4);
   }
 
-  /** Use an existing web relay when configured. Otherwise host on the private LAN on demand. */
-  public synchronized Room createParty(String name, String displayName, String relay) {
+  /** Told the id of every room this node stops hosting (it left, it handed the room over, or the room ended). */
+  private volatile java.util.function.Consumer<String> hostingEnded = id -> { };
+
+  /**
+   * Be told when this node stops hosting a room, to let go of what only the host has.
+   *
+   * @param ended receives the room's id
+   */
+  public void onHostingEnded(java.util.function.Consumer<String> ended) {
+    this.hostingEnded = ended;
+  }
+
+  /**
+   * How this node could host right now, for a person to choose: through a relay on the internet, or on this network only.
+   *
+   * @return {@code relay} (its host name, or null), {@code relayConnected}, {@code localAddress} (or null) and
+   *     {@code localProblem} (why this network does not do, or null)
+   */
+  public Map<String, Object> hosting() {
+    Map<String, Object> out = new LinkedHashMap<>();
     List<URI> configured = relays.get();
+    out.put("relay", configured.isEmpty() ? null : configured.get(0).getHost());
+    out.put("relayConnected", !configured.isEmpty() && transport.isReady());
+    try {
+      out.put("localAddress", PartyConnection.localAddress().getHostAddress());
+      out.put("localProblem", null);
+    } catch (java.io.IOException e) {
+      out.put("localAddress", null);
+      out.put("localProblem", e.getMessage());
+    }
+    return out;
+  }
+
+  /** Use an existing web relay when configured. Otherwise host on the private LAN on demand. */
+  public Room createParty(String name, String displayName, String relay) {
+    return createParty(name, displayName, relay, null);
+  }
+
+  /**
+   * Make a party. Which way it can be reached is never changed behind the back of the person who makes it: when the chosen
+   * way does not work this fails and says so.
+   *
+   * @param mode {@code internet} (needs a relay), {@code local} (this network only, whatever relay is set up) or null for
+   *     the relay when there is one and otherwise this network
+   */
+  public synchronized Room createParty(String name, String displayName, String relay, String mode) {
+    if (mode != null && !mode.equals("internet") && !mode.equals("local")) {
+      throw new RoomException("Host on the internet or on this network");
+    }
+    boolean local = "local".equals(mode);
+    if (local && relay != null) {
+      throw new RoomException("A party on this network does not use a relay");
+    }
+    List<URI> configured = local ? List.of() : relays.get();
+    if ("internet".equals(mode) && relay == null && configured.isEmpty()) {
+      throw new RoomException("Hosting on the internet needs a relay: enter one, or add it in Settings");
+    }
     URI remote = null;
     if (relay != null) {
       try {
@@ -143,7 +198,7 @@ public final class RoomService implements AutoCloseable {
         connection.connect(List.of(address));
       }
       Room room = Room.create(identity, displayName == null ? defaultName() : displayName, name,
-          List.of(address), connection.transport, options);
+          List.of(address), connection, options);
       track(room, connection);
       return room;
     } catch (java.io.IOException | IllegalArgumentException e) {
@@ -157,23 +212,27 @@ public final class RoomService implements AutoCloseable {
 
   /** A previous invitation's connection must never route a new invitation to the wrong host. */
   public synchronized Room joinParty(String link, String displayName) {
-    RoomLink parsed;
-    try {
-      parsed = RoomLink.parse(link);
-    } catch (RoomLinkException e) {
-      throw new RoomException(e.getMessage(), e);
-    }
     if (!rooms.isEmpty()) {
       throw new RoomException("Leave the current party before joining another one.");
     }
+    RoomLink parsed;
+    if (RoomCode.looksLike(link)) {
+      parsed = RoomCode.redeem(link, relays.get().stream().findFirst().orElse(null));
+    } else {
+      try {
+        parsed = RoomLink.parse(link);
+      } catch (RoomLinkException e) {
+        throw new RoomException(e.getMessage(), e);
+      }
+    }
     if (!java.util.Collections.disjoint(relays.get(), parsed.relays())) {
-      return join(link, displayName);
+      return join(parsed.peerNexus(), displayName);
     }
     PartyConnection connection = new PartyConnection(identity);
     try {
       connection.connect(parsed.relays());
       Room room = Room.join(parsed, identity, displayName == null ? defaultName() : displayName,
-          connection.transport, options);
+          connection, options);
       track(room, connection);
       return room;
     } catch (java.io.IOException | IllegalArgumentException e) {
@@ -266,6 +325,8 @@ public final class RoomService implements AutoCloseable {
     if (tracked == null) {
       return false;
     }
+    endCode(tracked);
+    hostingEnded.accept(id);
     try {
       tracked.room.leave();
     } finally {
@@ -292,6 +353,13 @@ public final class RoomService implements AutoCloseable {
     out.put("epoch", room.epoch());
     out.put("locked", room.isLocked());
     out.put("closed", room.isClosed());
+    out.put("connected", room.isConnected());
+    byte[] offered = room.offeredTo();
+    out.put("offeredTo", offered == null ? null : com.example.jtorrent.util.Base32.encode(offered));
+    RoomCode code = tracked == null || !room.isHost() ? null : tracked.code;
+    boolean valid = code != null && code.expiresAt() > System.currentTimeMillis();
+    out.put("code", valid ? code.text() : null);
+    out.put("codeExpiresAt", valid ? code.expiresAt() : null);
     RoomLink link = room.link();
     out.put("link", link.peerNexus());
     out.put("httpsLink", link.https());
@@ -389,6 +457,75 @@ public final class RoomService implements AutoCloseable {
    */
   public void setLocked(String roomId, boolean locked) {
     tracked(roomId).room.setLocked(locked);
+  }
+
+  /**
+   * Ask a member to take over the room (host only); nothing changes until that person agrees.
+   *
+   * @param roomId the room
+   * @param nodeIdText the member's NodeId, or null to take the offer back
+   */
+  public void offerHost(String roomId, String nodeIdText) {
+    Room room = tracked(roomId).room;
+    if (nodeIdText == null) {
+      room.cancelOffer();
+      return;
+    }
+    try {
+      room.offerHost(com.example.jtorrent.util.Base32.decode(nodeIdText));
+    } catch (IllegalArgumentException e) {
+      throw new RoomException("That is not a NodeId", e);
+    }
+  }
+
+  /**
+   * Answer the host's offer to take over the room.
+   *
+   * @param roomId the room
+   * @param accept true to become the host
+   */
+  public void answerOffer(String roomId, boolean accept) {
+    tracked(roomId).room.answerOffer(accept);
+  }
+
+  /**
+   * Make a short code for the invitation, good for ten minutes (host only). An earlier one ends.
+   *
+   * @param roomId the room
+   */
+  public void makeCode(String roomId) {
+    Tracked tracked = tracked(roomId);
+    if (!tracked.room.isHost()) {
+      throw new RoomException("Only the host can make a room code");
+    }
+    endCode(tracked);
+    RoomCode made = RoomCode.publish(tracked.room.link());
+    synchronized (tracked) {
+      tracked.code = made;
+    }
+    if (!tracked.room.isHost()) {
+      endCode(tracked); // the room changed hands meanwhile
+    }
+  }
+
+  /**
+   * End the room's code now.
+   *
+   * @param roomId the room
+   */
+  public void endCode(String roomId) {
+    endCode(tracked(roomId));
+  }
+
+  private static void endCode(Tracked tracked) {
+    RoomCode old;
+    synchronized (tracked) {
+      old = tracked.code;
+      tracked.code = null;
+    }
+    if (old != null) {
+      Thread.ofVirtual().name("room-code-end").start(old::end); // a relay that does not answer must not hold up leaving
+    }
   }
 
   /**
@@ -512,7 +649,21 @@ public final class RoomService implements AutoCloseable {
       case RoomEvent.HostChanged changed -> {
         memberEvent(message, "host", changed.host());
         message.put("epoch", changed.epoch());
+        if (!room.isHost()) {
+          endCode(tracked);
+          hostingEnded.accept(room.id());
+        }
       }
+      case RoomEvent.HostOffer offer -> {
+        memberEvent(message, "offer", offer.member());
+        message.put("state", offer.state());
+        message.put("text", offer.text());
+        if (offer.state().equals("accepted")) {
+          endCode(tracked);
+          hostingEnded.accept(room.id());
+        }
+      }
+      case RoomEvent.LockChanged changed -> message.put("event", changed.locked() ? "locked" : "unlocked");
       case RoomEvent.Reconnecting reconnecting -> message.put("event", "reconnecting");
       case RoomEvent.Reconnected reconnected -> message.put("event", "reconnected");
       case RoomEvent.Notice notice -> {
@@ -522,6 +673,8 @@ public final class RoomService implements AutoCloseable {
       case RoomEvent.Closed closed -> {
         message.put("event", "closed");
         message.put("reason", closed.reason());
+        endCode(tracked);
+        hostingEnded.accept(room.id());
         if (rooms.remove(room.id(), tracked) && tracked.connection != null) {
           tracked.connection.close();
         }

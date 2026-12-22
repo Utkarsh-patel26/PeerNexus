@@ -4715,6 +4715,34 @@ public class TorrentSession implements PeerControl, TransferView {
   }
 
   /**
+   * The files on disk that are not all here yet.
+   *
+   * @return their real paths; empty when the download is complete
+   */
+  public List<Path> unfinishedFiles() {
+    TorrentFile torrent = torrentFile;
+    if (torrent == null || isComplete()) {
+      return List.of();
+    }
+    List<com.example.jtorrent.parser.FileEntry> entries = torrent.files();
+    List<Long> sizes = entries == null || entries.isEmpty() ? List.of(torrent.totalLength())
+        : entries.stream().map(com.example.jtorrent.parser.FileEntry::length).toList();
+    var progress = com.example.jtorrent.app.FileProgressPresenter.compute(
+        java.util.Collections.nCopies(sizes.size(), ""), sizes, torrent.pieceLength(), getCompletedPiecesSnapshot());
+    List<Path> out = new ArrayList<>();
+    for (int i = 0; i < progress.size(); i++) {
+      if (progress.get(i).doneBytes() < sizes.get(i)) {
+        try {
+          out.add(savedPath(i).toRealPath());
+        } catch (IOException e) {
+          continue; // nothing of it is on disk yet
+        }
+      }
+    }
+    return out;
+  }
+
+  /**
    * Where the torrent's content is on disk now, for showing it in a file manager.
    *
    * @param index a file of the torrent, or -1 for the folder that holds them

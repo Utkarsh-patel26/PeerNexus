@@ -50,7 +50,8 @@ public class RoomController {
   /**
    * Make a room.
    *
-   * @param body {@code {"name": "Friday night", "displayName": "Ada"}}, both optional
+   * @param body {@code {"name": "Friday night", "displayName": "Ada"}}, both optional; with {@code "autoHost": true} also
+   *     {@code "mode": "internet" | "local"} and {@code "relay"}
    * @return JSON envelope with the room and its invitation links
    */
   public String create(String body) {
@@ -58,10 +59,77 @@ public class RoomController {
     RoomService rooms = services.rooms();
     if (Boolean.TRUE.equals(request.get("autoHost"))) {
       return guarded(() -> JsonResponse.success(rooms.snapshot(rooms.createParty(text(request, "name"),
-          text(request, "displayName"), text(request, "relay")))));
+          text(request, "displayName"), text(request, "relay"), text(request, "mode")))));
     }
     return guarded(() -> JsonResponse.success(rooms.snapshot(rooms.create(text(request, "name"),
         text(request, "displayName")))));
+  }
+
+  /**
+   * The ways this node could host a party now.
+   *
+   * @return JSON envelope, see {@link RoomService#hosting}
+   */
+  public String hosting() {
+    return JsonResponse.success(services.rooms().hosting());
+  }
+
+  /**
+   * Make a short code for the room's invitation (host only).
+   *
+   * @param id the room's id
+   * @return JSON envelope with the room
+   */
+  public String makeCode(String id) {
+    RoomService rooms = services.rooms();
+    return guarded(() -> {
+      Room room = find(rooms, id);
+      rooms.makeCode(id);
+      return JsonResponse.success(rooms.snapshot(room));
+    });
+  }
+
+  /**
+   * End the room's code before its time.
+   *
+   * @param id the room's id
+   * @return JSON envelope
+   */
+  public String endCode(String id) {
+    RoomService rooms = services.rooms();
+    return guarded(() -> {
+      find(rooms, id);
+      rooms.endCode(id);
+      return JsonResponse.success(Map.of("ended", true));
+    });
+  }
+
+  /**
+   * The videos in the downloads and shared folders, for the host to choose from. Only this computer's own page gets this
+   * list; the room sees no more than the name of what is shared.
+   *
+   * @param id the room's id
+   * @return JSON envelope with {@code videos} (path, name, folder, size, finished) and {@code more}
+   */
+  public String videos(String id) {
+    RoomService rooms = services.rooms();
+    return guarded(() -> {
+      hostOf(rooms, id);
+      return JsonResponse.success(services.shareableVideos());
+    });
+  }
+
+  /**
+   * Try again to open what the room watches, after it failed here.
+   *
+   * @param id the room's id
+   * @return JSON envelope
+   */
+  public String retryWatch(String id) {
+    return guarded(() -> {
+      services.watchParties().party(id).retryOpen();
+      return JsonResponse.success(Map.of("retrying", true));
+    });
   }
 
   /**
@@ -139,8 +207,8 @@ public class RoomController {
    * What the host does about the people in the room.
    *
    * @param id the room's id
-   * @param body {@code {"action": "mute" | "remove" | "allow-control" | "revoke-control", "nodeId": "..."}} or
-   *     {@code {"action": "lock" | "unlock"}}; allow-control lets that person play, pause, seek and change the speed
+   * @param body {@code {"action": "mute" | "remove" | "allow-control" | "revoke-control" | "offer-host", "nodeId": "..."}} or
+   *     {@code {"action": "lock" | "unlock" | "cancel-offer" | "accept-host" | "decline-host"}}; allow-control lets that person play, pause, seek and change the speed
    * @return JSON envelope
    */
   public String moderate(String id, String body) {
@@ -170,10 +238,20 @@ public class RoomController {
           services.watchParties().party(id)
               .allowControl(com.example.jtorrent.util.Base32.decode(nodeId), action.equals("allow-control"));
         }
+        case "offer-host" -> {
+          if (nodeId == null) {
+            throw new HttpStatusException(400, "\"nodeId\" is required");
+          }
+          rooms.offerHost(id, nodeId);
+        }
+        case "cancel-offer" -> rooms.offerHost(id, null);
+        case "accept-host" -> rooms.answerOffer(id, true);
+        case "decline-host" -> rooms.answerOffer(id, false);
         case "lock" -> rooms.setLocked(id, true);
         case "unlock" -> rooms.setLocked(id, false);
         default -> throw new HttpStatusException(400,
-            "\"action\" must be mute, remove, allow-control, revoke-control, lock or unlock");
+            "\"action\" must be mute, remove, allow-control, revoke-control, offer-host, cancel-offer, accept-host, "
+                + "decline-host, lock or unlock");
       }
       return JsonResponse.success(Map.of("done", action));
     });

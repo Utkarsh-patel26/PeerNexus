@@ -70,6 +70,15 @@ public final class Room implements AutoCloseable {
   static final int T_LEAVE = 6;
   static final int T_HANDOFF = 7;
   static final int T_REMOVED = 8;
+  /** Host to one member: take over the room? (8 bytes that name the offer; an offer with number 0 takes it back) */
+  static final int T_OFFER = 9;
+  /** The member's answer: the number, 1 or 0, and the address of the relay it opened, if the room needs one. */
+  static final int T_ANSWER = 10;
+  /** Host to all: whether the room is locked and who was removed, so that this outlives the host. */
+  static final int T_STATE = 11;
+  /** Host to all: the room is over. */
+  static final int T_ENDED = 12;
+  private static final int MAX_REMOVED = 200;
   static final int T_CHAT = 64;
   static final int T_REACT = 65;
 
@@ -82,7 +91,7 @@ public final class Room implements AutoCloseable {
 
   private static final Logger LOG = Logger.getLogger("room");
 
-  private final java.util.Set<String> removed = new java.util.HashSet<>();
+  private final java.util.Set<String> removed = new java.util.LinkedHashSet<>();
   private boolean locked;
   private final NodeIdentity me;
   private final byte[] roomId;
@@ -92,7 +101,7 @@ public final class Room implements AutoCloseable {
   private final RoomTransport transport;
   private final RoomOptions options;
   private final LongSupplier clock;
-  private final List<URI> relays;
+  private volatile List<URI> relays;
 
   private final Object lock = new Object();
   private final Object sendLock = new Object();
@@ -117,6 +126,23 @@ public final class Room implements AutoCloseable {
   private long myCounter;
   private Conn uplink;
   private byte[] announcedNext;
+  private URI announcedRelay;
+  /** The offer that stands: on the host the one it made, on a member the one it got. */
+  private Offer offer;
+  private boolean takingOver;
+  private boolean sweeping;
+  private boolean beating;
+
+  private static final class Offer {
+    final long number;
+    final byte[] nodeId;
+    boolean answered;
+
+    Offer(long number, byte[] nodeId) {
+      this.number = number;
+      this.nodeId = nodeId;
+    }
+  }
 
   private static final class Entry {
     final byte[] nodeId;
@@ -263,6 +289,19 @@ public final class Room implements AutoCloseable {
     return closed;
   }
 
+  /** @return true while this node is connected to the host, or is the host and can be reached */
+  public boolean isConnected() {
+    if (closed) {
+      return false;
+    }
+    if (host) {
+      return transport.isReady();
+    }
+    synchronized (lock) {
+      return uplink != null;
+    }
+  }
+
   /** @return this node's NodeId */
   public byte[] myNodeId() {
     return me.nodeId();
@@ -407,7 +446,9 @@ public final class Room implements AutoCloseable {
       return;
     }
     leaving = true;
-    if (host) {
+    if (host && transport.relayIsHost()) {
+      endForAll();
+    } else if (host) {
       handOff();
     } else {
       Conn conn;
@@ -429,6 +470,10 @@ public final class Room implements AutoCloseable {
     transport.listen(tag, this::acceptHello);
     synchronized (lock) {
       if (!closed) {
+        if (sweeping) {
+          return;
+        }
+        sweeping = true;
         long sweep = Math.max(20, options.heartbeatMillis / 2);
         timers.scheduleWithFixedDelay(this::sweep, sweep, sweep, TimeUnit.MILLISECONDS);
         return;
@@ -533,6 +578,7 @@ public final class Room implements AutoCloseable {
       conn.startWriter();
       conn.lastSeen = clock.getAsLong();
       emit(conn, K_DIRECT, T_MEMBERS, membersBody());
+      emit(conn, K_DIRECT, T_STATE, stateBody());
       broadcastMembers(id);
       RoomMember member = toMember(entry);
       fire(isNew ? new RoomEvent.MemberJoined(member) : new RoomEvent.PresenceChanged(member));
@@ -582,6 +628,7 @@ public final class Room implements AutoCloseable {
           conn.close();
           removeMember(id, "left");
         }
+        case T_ANSWER -> answered(conn, opened.body());
         default -> {
           if (type >= FIRST_EXTENSION_TYPE && opened.body().length <= MAX_BODY_BYTES) {
             fire(new RoomEvent.Message(memberOf(opened.sender()), type, opened.body(), true));
@@ -613,6 +660,9 @@ public final class Room implements AutoCloseable {
         return; // it came back on another connection already, or left
       }
       downlinks.remove(id);
+      if (offer != null && Arrays.equals(offer.nodeId, conn.peerId)) {
+        dropOffer("failed", "They lost their connection");
+      }
       Entry entry = members.get(id);
       if (entry == null || closed) {
         return;
@@ -625,7 +675,7 @@ public final class Room implements AutoCloseable {
   }
 
   /**
-   * Remove a member (host only). The member is told and leaves; it cannot come back until this node stops hosting.
+   * Remove a member (host only). The member is told and leaves; it cannot come back to this room, whoever hosts it.
    *
    * @param nodeId the member's node id
    */
@@ -643,6 +693,7 @@ public final class Room implements AutoCloseable {
         throw new RoomException("That person is not in this room");
       }
       removed.add(id);
+      emitAll(new ArrayList<>(downlinks.values()), K_DIRECT, T_STATE, stateBody());
       conn = downlinks.get(id);
       if (conn != null) {
         emit(conn, K_DIRECT, T_REMOVED, new byte[0]);
@@ -665,7 +716,12 @@ public final class Room implements AutoCloseable {
       if (closed || !host) {
         throw new RoomException("Only the host can lock the room");
       }
+      if (locked == on) {
+        return;
+      }
       locked = on;
+      emitAll(new ArrayList<>(downlinks.values()), K_DIRECT, T_STATE, stateBody());
+      fire(new RoomEvent.LockChanged(on));
     }
   }
 
@@ -722,6 +778,255 @@ public final class Room implements AutoCloseable {
     forgotten.forEach(id -> removeMember(id, "away for too long"));
   }
 
+  // ---- handing the room over ----------------------------------------------------------------------------------
+
+  /**
+   * Ask a member to take over the room (host only). Nothing changes until that person agrees; an earlier offer that was
+   * not answered is taken back.
+   *
+   * @param nodeId the member's node id
+   */
+  public void offerHost(byte[] nodeId) {
+    synchronized (lock) {
+      if (closed || leaving || !host) {
+        throw new RoomException("Only the host can hand over the room");
+      }
+      if (Arrays.equals(nodeId, me.nodeId())) {
+        throw new RoomException("You are the host already");
+      }
+      Conn conn = downlinks.get(keyOf(nodeId));
+      if (conn == null) {
+        throw new RoomException("That person is not connected");
+      }
+      if (offer != null && offer.answered) {
+        throw new RoomException("The room is being handed over already");
+      }
+      dropOffer("cancelled", null);
+      Offer made = new Offer(new SecureRandom().nextLong(1, Long.MAX_VALUE), nodeId.clone());
+      offer = made;
+      emit(conn, K_DIRECT, T_OFFER, ByteBuffer.allocate(8).putLong(made.number).array());
+      timers.schedule(() -> expireOffer(made), options.offerMillis, TimeUnit.MILLISECONDS);
+    }
+  }
+
+  /** Take back an offer that was not answered yet (host only); does nothing when there is none. */
+  public void cancelOffer() {
+    synchronized (lock) {
+      if (host && offer != null && !offer.answered) {
+        dropOffer("cancelled", null);
+      }
+    }
+  }
+
+  /** @return on the host who was asked to take over, on a member itself when it was asked; null when nobody was */
+  public byte[] offeredTo() {
+    synchronized (lock) {
+      return offer == null ? null : offer.nodeId.clone();
+    }
+  }
+
+  /**
+   * Answer the host's offer.
+   *
+   * @param accept true to become the host
+   */
+  public void answerOffer(boolean accept) {
+    Offer got;
+    Conn conn;
+    synchronized (lock) {
+      got = offer;
+      conn = uplink;
+      if (closed || host || got == null || got.answered || conn == null) {
+        throw new RoomException("There is no offer to answer any more");
+      }
+      got.answered = true;
+      takingOver = accept;
+      if (!accept) {
+        offer = null;
+      }
+    }
+    if (!accept) {
+      emit(conn, K_TO_HOST, T_ANSWER, answer(got.number, false, null));
+      return;
+    }
+    URI relay;
+    try {
+      relay = transport.prepareToHost();
+    } catch (IOException e) {
+      synchronized (lock) {
+        offer = null;
+        takingOver = false;
+      }
+      emit(conn, K_TO_HOST, T_ANSWER, answer(got.number, false, null));
+      throw new RoomException("This computer cannot host the party: " + e.getMessage(), e);
+    }
+    if (!emit(conn, K_TO_HOST, T_ANSWER, answer(got.number, true, relay))) {
+      synchronized (lock) {
+        offer = null;
+        takingOver = false;
+      }
+      transport.abandonHosting();
+      throw new RoomException("The connection to the host was lost, so the room was not handed over");
+    }
+    timers.schedule(() -> expireOffer(got), options.offerMillis, TimeUnit.MILLISECONDS);
+  }
+
+  private static byte[] answer(long number, boolean accept, URI relay) {
+    byte[] address = relay == null ? new byte[0] : relay.toString().getBytes(StandardCharsets.UTF_8);
+    return ByteBuffer.allocate(9 + address.length).putLong(number).put((byte) (accept ? 1 : 0)).put(address).array();
+  }
+
+  private void expireOffer(Offer old) {
+    boolean mine;
+    synchronized (lock) {
+      if (offer != old || closed || host && old.answered) {
+        return;
+      }
+      mine = !host;
+      takingOver = false;
+      dropOffer("expired", null);
+    }
+    if (mine) {
+      transport.abandonHosting();
+    }
+  }
+
+  /** Forget the offer that stands and say why; the host also tells the member. Call under the lock. */
+  private void dropOffer(String state, String text) {
+    if (offer == null) {
+      return;
+    }
+    Offer old = offer;
+    offer = null;
+    Conn conn = host ? downlinks.get(keyOf(old.nodeId)) : null;
+    if (conn != null) {
+      emit(conn, K_DIRECT, T_OFFER, new byte[8]);
+    }
+    Entry entry = members.get(keyOf(old.nodeId));
+    fire(new RoomEvent.HostOffer(state, entry == null ? memberOf(old.nodeId) : toMember(entry), text));
+  }
+
+  /** The member said yes or no. */
+  private void answered(Conn conn, byte[] body) {
+    if (body.length < 9) {
+      return;
+    }
+    ByteBuffer in = ByteBuffer.wrap(body);
+    long number = in.getLong();
+    boolean yes = in.get() == 1;
+    byte[] rest = new byte[in.remaining()];
+    in.get(rest);
+    Offer made;
+    synchronized (lock) {
+      made = offer;
+      if (closed || leaving || !host || made == null || made.answered || made.number != number
+          || !Arrays.equals(made.nodeId, conn.peerId)) {
+        return; // an answer to an offer that does not stand
+      }
+      if (!yes) {
+        offer = null;
+        fire(new RoomEvent.HostOffer("declined", memberOf(made.nodeId), null));
+        return;
+      }
+      made.answered = true;
+    }
+    // the relay of the next host is tried first, and this thread reads what that member sends
+    Thread.ofPlatform().daemon().name("room-handover").start(() -> transfer(made, rest));
+  }
+
+  private void transfer(Offer made, byte[] address) {
+    URI relay = null;
+    if (transport.relayIsHost()) {
+      try {
+        relay = checkedRelay(address);
+        transport.probe(relay);
+      } catch (IOException | RuntimeException e) {
+        LOG.debug("The next host cannot be reached: %s", e.getMessage());
+        synchronized (lock) {
+          if (offer == made) {
+            dropOffer("failed", "Their computer cannot be reached from here; its firewall may block PeerNexus");
+          }
+        }
+        return;
+      }
+    }
+    List<Conn> all;
+    synchronized (lock) {
+      if (closed || leaving || !host || offer != made || !downlinks.containsKey(keyOf(made.nodeId))) {
+        return;
+      }
+      fire(new RoomEvent.HostOffer("accepted", memberOf(made.nodeId), null));
+      offer = null;
+      host = false; // from here on there is no host until the next one starts: never two
+      all = new ArrayList<>(downlinks.values());
+      downlinks.clear();
+      emitAll(all, K_DIRECT, T_HANDOFF, handOffBody(made.nodeId, relay));
+    }
+    transport.unlisten(tag);
+    all.forEach(Conn::closeAfterFlush);
+    awaitFlushed(all);
+    startMember();
+    fire(new RoomEvent.Reconnecting());
+    recover(me.nodeId(), made.nodeId, relay);
+  }
+
+  /** The address of a relay on a member's computer: plain http to a private or loopback address, nothing else. */
+  private static URI checkedRelay(byte[] address) throws IOException {
+    URI uri = URI.create(new String(address, StandardCharsets.UTF_8));
+    String name = uri.getHost();
+    if (!"http".equals(uri.getScheme()) || name == null || !name.matches("[0-9.]+") || uri.getPort() < 1
+        || uri.getUserInfo() != null || uri.getQuery() != null) {
+      throw new IOException("That is not the address of a computer on this network");
+    }
+    java.net.InetAddress ip = java.net.InetAddress.getByName(name);
+    if (!ip.isSiteLocalAddress() && !ip.isLoopbackAddress()) {
+      throw new IOException("That is not a private address");
+    }
+    return uri;
+  }
+
+  private byte[] handOffBody(byte[] next, URI relay) {
+    byte[] address = relay == null ? new byte[0] : relay.toString().getBytes(StandardCharsets.UTF_8);
+    return ByteBuffer.allocate(32 + 8 + address.length).put(next).putLong(epoch + 1).put(address).array();
+  }
+
+  private byte[] stateBody() {
+    List<String> ids = new ArrayList<>(removed);
+    ids = ids.subList(Math.max(0, ids.size() - MAX_REMOVED), ids.size());
+    ByteBuffer out = ByteBuffer.allocate(3 + 32 * ids.size()).put((byte) (locked ? 1 : 0)).putShort((short) ids.size());
+    ids.forEach(id -> out.put(HexFormat.of().parseHex(id)));
+    return out.array();
+  }
+
+  private void applyState(byte[] body) throws IOException {
+    if (body.length < 3 || body.length != 3 + 32 * (ByteBuffer.wrap(body).getShort(1) & 0xffff)) {
+      throw new IOException("The state of the room is cut short");
+    }
+    synchronized (lock) {
+      boolean now = body[0] == 1;
+      boolean changed = now != locked;
+      locked = now;
+      removed.clear();
+      for (int at = 3; at < body.length; at += 32) {
+        removed.add(keyOf(Arrays.copyOfRange(body, at, at + 32)));
+      }
+      if (changed) {
+        fire(new RoomEvent.LockChanged(now));
+      }
+    }
+  }
+
+  /** The room lives on this computer: nobody can carry on without it, so everyone is told that it is over. */
+  private void endForAll() {
+    List<Conn> all;
+    synchronized (lock) {
+      all = new ArrayList<>(downlinks.values());
+      emitAll(all, K_DIRECT, T_ENDED, new byte[0]);
+    }
+    all.forEach(Conn::closeAfterFlush);
+    awaitFlushed(all);
+  }
+
   private void handOff() {
     List<Conn> all;
     synchronized (lock) {
@@ -734,8 +1039,7 @@ public final class Room implements AutoCloseable {
       }
       all = new ArrayList<>(downlinks.values());
       if (next != null) {
-        byte[] body = ByteBuffer.allocate(32 + 8).put(next.nodeId).putLong(epoch + 1).array();
-        emitAll(all, K_DIRECT, T_HANDOFF, body);
+        emitAll(all, K_DIRECT, T_HANDOFF, handOffBody(next.nodeId, null));
       }
     }
     all.forEach(Conn::closeAfterFlush);
@@ -754,6 +1058,12 @@ public final class Room implements AutoCloseable {
   // ---- being a member -----------------------------------------------------------------------------------------
 
   private void startMember() {
+    synchronized (lock) {
+      if (beating || closed) {
+        return;
+      }
+      beating = true;
+    }
     long beat = options.heartbeatMillis;
     timers.scheduleWithFixedDelay(this::heartbeat, beat, beat, TimeUnit.MILLISECONDS);
   }
@@ -782,7 +1092,8 @@ public final class Room implements AutoCloseable {
     try {
       link = transport.dial(hostNode, tag, Duration.ofMillis(options.dialTimeoutMillis));
     } catch (IOException e) {
-      throw new RoomException("The host could not be reached: " + e.getMessage(), e);
+      throw new RoomException("Nobody is hosting this room right now. The invite may be old: ask the host for a new one ("
+          + e.getMessage() + ")", e);
     }
     Conn conn = new Conn(link);
     conn.peerId = hostNode;
@@ -882,11 +1193,29 @@ public final class Room implements AutoCloseable {
         }
         Thread.ofPlatform().daemon().name("room-removed").start(() -> shutdown("The host removed you from the room"));
       }
+      case T_ENDED -> {
+        synchronized (lock) {
+          leaving = true;
+        }
+        Thread.ofPlatform().daemon().name("room-ended").start(() -> shutdown("The host ended the party"));
+      }
+      case T_STATE -> applyState(opened.body());
+      case T_OFFER -> offered(opened.body());
       case T_HANDOFF -> {
-        byte[] next = new byte[32];
-        ByteBuffer.wrap(opened.body()).get(next);
+        if (opened.body().length < 40) {
+          throw new IOException("The handover is cut short");
+        }
+        byte[] next = Arrays.copyOf(opened.body(), 32);
+        byte[] address = Arrays.copyOfRange(opened.body(), 40, opened.body().length);
+        URI relay = null;
+        try {
+          relay = address.length == 0 ? null : checkedRelay(address);
+        } catch (IllegalArgumentException e) {
+          throw new IOException("The handover names no usable relay", e);
+        }
         synchronized (lock) {
           announcedNext = next;
+          announcedRelay = relay;
         }
       }
       case T_PONG -> LOG.debug("The host answered a heartbeat");
@@ -898,9 +1227,41 @@ public final class Room implements AutoCloseable {
     }
   }
 
+  /** The host asks this node to take over, or takes that back. */
+  private void offered(byte[] body) {
+    if (body.length != 8) {
+      return;
+    }
+    long number = ByteBuffer.wrap(body).getLong();
+    boolean abandoned;
+    synchronized (lock) {
+      abandoned = takingOver;
+      takingOver = false;
+      if (number == 0) {
+        dropOffer("cancelled", null);
+      } else {
+        offer = new Offer(number, me.nodeId());
+        Offer got = offer;
+        fire(new RoomEvent.HostOffer("offered", memberOf(me.nodeId()), null));
+        timers.schedule(() -> {
+          synchronized (lock) {
+            if (offer == got && !got.answered) {
+              dropOffer("expired", null);
+            }
+          }
+        }, options.offerMillis, TimeUnit.MILLISECONDS);
+      }
+    }
+    if (abandoned) {
+      transport.abandonHosting();
+    }
+  }
+
   private void hostLost(Conn conn) {
     byte[] lostHost;
     byte[] next;
+    URI relay;
+    boolean abandoned;
     synchronized (lock) {
       if (closed || leaving || host || uplink != conn) {
         return;
@@ -908,12 +1269,29 @@ public final class Room implements AutoCloseable {
       uplink = null;
       lostHost = hostId;
       next = announcedNext;
+      relay = announcedRelay;
+      announcedNext = null; // an announcement is good for one change of hosts
+      announcedRelay = null;
+      boolean mine = next != null && Arrays.equals(next, me.nodeId());
+      abandoned = takingOver && !mine;
+      if (!mine) {
+        takingOver = false;
+        dropOffer("cancelled", null);
+      }
+      offer = null;
+    }
+    if (abandoned) {
+      transport.abandonHosting();
     }
     fire(new RoomEvent.Reconnecting());
-    Thread.ofPlatform().daemon().name("room-recover").start(() -> recover(lostHost, next));
+    Thread.ofPlatform().daemon().name("room-recover").start(() -> recover(lostHost, next, relay));
   }
 
-  private void recover(byte[] lostHost, byte[] announced) {
+  private void recover(byte[] lostHost, byte[] announced, URI relay) {
+    if (relay != null) {
+      relays = List.of(relay);
+      transport.moveTo(relay);
+    }
     String myName;
     List<byte[]> candidates = new ArrayList<>();
     synchronized (lock) {
@@ -932,6 +1310,16 @@ public final class Room implements AutoCloseable {
       if (candidates.stream().noneMatch(c -> Arrays.equals(c, me.nodeId()))) {
         candidates.add(me.nodeId());
       }
+    }
+    if (transport.relayIsHost()) {
+      // everyone is reached through the host's computer, so only the one it names (or it, once it is back) can go on
+      byte[] only = announced == null ? lostHost : announced;
+      if (Arrays.equals(only, me.nodeId())) {
+        promote(lostHost);
+      } else if (!retry(only, myName)) {
+        endWithoutHost();
+      }
+      return;
     }
     // first the host that was there: a blip in the network is not a reason to change hosts
     if (announced == null && retry(lostHost, myName)) {
@@ -955,10 +1343,13 @@ public final class Room implements AutoCloseable {
 
   /** Try to reach a node for the retry time, not counting the time this node had no relay. */
   private boolean retry(byte[] node, String myName) {
-    long deadline = System.nanoTime() + options.hostRetryMillis * 1_000_000L;
+    boolean bound = transport.relayIsHost();
+    long deadline = System.nanoTime() + (bound ? options.lostHostMillis : options.hostRetryMillis) * 1_000_000L;
     while (!closed && !leaving) {
-      if (!transport.isReady()) {
-        deadline += 50_000_000L; // offline here: the other node is not to blame
+      if (!transport.isReady() && !(bound && System.nanoTime() > deadline)) {
+        if (!bound) {
+          deadline += 50_000_000L; // offline here: the other node is not to blame
+        }
         pause(50);
         continue;
       }
@@ -977,10 +1368,26 @@ public final class Room implements AutoCloseable {
     return false;
   }
 
+  private void endWithoutHost() {
+    synchronized (lock) {
+      if (closed || leaving) {
+        return;
+      }
+      leaving = true;
+    }
+    shutdown("The host's computer can no longer be reached, so the party ended. Ask for a new invite");
+  }
+
   private void promote(byte[] lostHost) {
     synchronized (lock) {
       if (closed || host) {
         return;
+      }
+      boolean stays = takingOver || Arrays.equals(lostHost, me.nodeId()); // the last host asked for this and is still here
+      takingOver = false;
+      offer = null;
+      for (Entry entry : members.values()) {
+        nextOrder = Math.max(nextOrder, entry.order);
       }
       host = true;
       epoch++;
@@ -988,8 +1395,11 @@ public final class Room implements AutoCloseable {
       announcedNext = null;
       long now = clock.getAsLong();
       String lostKey = keyOf(lostHost);
-      Entry gone = members.remove(lostKey);
-      lastCounter.remove(lostKey);
+      Entry gone = null;
+      if (!stays) {
+        gone = members.remove(lostKey);
+        lastCounter.remove(lostKey);
+      }
       for (Entry entry : members.values()) {
         if (!Arrays.equals(entry.nodeId, me.nodeId())) {
           entry.present = false;

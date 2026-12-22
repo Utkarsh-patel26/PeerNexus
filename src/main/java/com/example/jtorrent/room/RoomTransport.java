@@ -3,6 +3,7 @@ package com.example.jtorrent.room;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.URI;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
@@ -65,6 +66,45 @@ public interface RoomTransport extends AutoCloseable {
    * @param roomTag the tag of the room
    */
   void unlisten(byte[] roomTag);
+
+  /** @return whether the relay runs on the host's own computer, so that the room cannot outlive it there */
+  default boolean relayIsHost() {
+    return false;
+  }
+
+  /**
+   * Get ready to take over a room whose relay runs on its host's computer: open a relay here.
+   *
+   * @return the address for the others, or null when the relay stays where it is
+   * @throws IOException if none can be opened
+   */
+  default URI prepareToHost() throws IOException {
+    return null;
+  }
+
+  /** Close what {@link #prepareToHost} opened: the room stays with its host. */
+  default void abandonHosting() {
+    // nothing was opened
+  }
+
+  /**
+   * Check that a relay answers.
+   *
+   * @param relay its address
+   * @throws IOException if it cannot be reached
+   */
+  default void probe(URI relay) throws IOException {
+    // the relay stays where it is
+  }
+
+  /**
+   * Use another relay from now on.
+   *
+   * @param relay its address
+   */
+  default void moveTo(URI relay) {
+    // the relay stays where it is
+  }
 
   /** @return whether this node is reachable by others right now (its relay connection is up) */
   boolean isReady();

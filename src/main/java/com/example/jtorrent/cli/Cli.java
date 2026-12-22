@@ -677,6 +677,16 @@ public final class Cli {
                     out.println("* " + changed.member().name() + (changed.member().present() ? " is back" : " went away"));
                 case com.example.jtorrent.room.RoomEvent.HostChanged changed ->
                     out.println("* " + changed.host().name() + " is the host now");
+                case com.example.jtorrent.room.RoomEvent.HostOffer offer -> {
+                    if (offer.state().equals("offered")) {
+                        out.println("* the host asks you to take over the room: /accept or /decline");
+                    } else {
+                        out.println("* the handover to " + offer.member().name() + " was " + offer.state()
+                                + (offer.text() == null ? "" : ": " + offer.text()));
+                    }
+                }
+                case com.example.jtorrent.room.RoomEvent.LockChanged changed ->
+                    out.println(changed.locked() ? "* the host locked the room" : "* the room is open again");
                 case com.example.jtorrent.room.RoomEvent.Reconnecting reconnecting ->
                     out.println("* connection to the host lost, trying again");
                 case com.example.jtorrent.room.RoomEvent.Reconnected reconnected -> out.println("* connected");
@@ -705,6 +715,8 @@ public final class Cli {
                     for (com.example.jtorrent.room.RoomMember member : room.members()) {
                         out.println("  " + member.name() + (member.host() ? " (host)" : "") + (member.present() ? "" : " (away)"));
                     }
+                } else if (line.equals("/accept") || line.equals("/decline")) {
+                    room.answerOffer(line.equals("/accept"));
                 } else if (line.equals("/link")) {
                     out.println(room.link().peerNexus());
                 } else {
