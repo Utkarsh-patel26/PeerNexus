@@ -780,16 +780,17 @@ class PieceVerifierTest {
         @DisplayName("Concurrent verification of different pieces")
         @Timeout(value = 5, unit = TimeUnit.SECONDS)
         void testConcurrentDifferentPieces() throws Exception {
-            int threads = 10;
+            int threads = Math.min(10, PIECE_COUNT);
             ExecutorService executor = Executors.newFixedThreadPool(threads);
             CountDownLatch latch = new CountDownLatch(threads);
             AtomicInteger successCount = new AtomicInteger(0);
 
-            for (int i = 0; i < threads && i < PIECE_COUNT; i++) {
+            // every answer before the first thread: a mock must not be used while it is being set up
+            for (int i = 0; i < threads; i++) {
+                when(diskManager.pieceDigest(i, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(createTestData(i)));
+            }
+            for (int i = 0; i < threads; i++) {
                 final int pieceIndex = i;
-                byte[] data = createTestData(pieceIndex);
-                when(diskManager.pieceDigest(pieceIndex, PIECE_SIZE)).thenReturn(PieceVerifier.computeSha1(data));
-
                 executor.submit(() -> {
                     try {
                         if (verifier.verifyPiece(pieceIndex)) {
@@ -804,10 +805,7 @@ class PieceVerifierTest {
             }
 
             assertTrue(latch.await(3, TimeUnit.SECONDS));
-            // In concurrent execution, all threads should eventually succeed
-            assertTrue(successCount.get() >= Math.min(threads, PIECE_COUNT) - 3,
-                    "Expected at least " + (Math.min(threads, PIECE_COUNT) - 3) + " successes, got "
-                            + successCount.get());
+            assertEquals(threads, successCount.get());
             executor.shutdown();
         }
 
