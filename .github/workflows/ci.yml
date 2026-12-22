@@ -210,6 +210,12 @@ jobs:
           path: target/peernexus.jar
           retention-days: 30
 
+      - name: The engine killed while it adds, downloads, starts and seeds, and a profile switch across restarts
+        run: |
+          python3 -m pip install --user --break-system-packages psutil websocket-client
+          python3 scripts/bench/crash_recovery.py --jar target/peernexus.jar
+          python3 scripts/bench/profile_restart.py --jar target/peernexus.jar
+
       - name: The interface against the real daemon (page, password, adding a .torrent, saving a setting)
         working-directory: ui
         env:

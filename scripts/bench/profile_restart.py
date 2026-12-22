@@ -58,6 +58,7 @@ def daemon(command, root, config):
             raise RuntimeError("daemon failed to start")
         call.ws = ws
         call.auth = auth
+        call.process = process
         yield call
     finally:
         if process.poll() is None:
