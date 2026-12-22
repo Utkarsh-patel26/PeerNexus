@@ -1,5 +1,5 @@
 {
   "build": {
-    "beforeBundleCommand": "node src-tauri/verify-media.mjs"
+    "beforeBundleCommand": { "script": "node verify-media.mjs", "cwd": "." }
   }
 }

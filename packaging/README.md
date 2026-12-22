@@ -32,7 +32,7 @@ Windows NSIS and MSI builds require both media programs. Build FFmpeg with
 FFmpeg workflow artifact. Run `bash packaging/check-ffmpeg.sh ffmpeg-out/ffmpeg.exe`,
 then `FFMPEG_DIR=ffmpeg-out bash packaging/fetch-tools.sh src-tauri/tools` from the repository root.
 Keep the entire tools directory, including licenses and build information, in any staging copy.
-The Windows Tauri beforeBundleCommand runs `node src-tauri/verify-media.mjs` even for
+The Windows Tauri beforeBundleCommand runs `src-tauri/verify-media.mjs` even for
 standalone bundling. It checks the required files and starts both executables to verify their versions.
 The shell launches mpv and FFmpeg as separate processes. Quit PeerNexus from the tray
 before restarting after an update so the engine picks up the new tool paths.
