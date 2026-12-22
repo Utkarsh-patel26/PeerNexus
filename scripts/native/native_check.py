@@ -69,7 +69,8 @@ def rss_mb(pid):
 
 def write_config(path, port, state):
     with open(path, "w") as f:
-        json.dump({"port": port, "dhtEnabled": False, "stateDirectory": state}, f)
+        json.dump({"port": port, "dhtEnabled": False, "lsdEnabled": False, "pexEnabled": False,
+                   "upnpEnabled": False, "stateDirectory": state}, f)
 
 
 def wait_port(port, timeout=20):

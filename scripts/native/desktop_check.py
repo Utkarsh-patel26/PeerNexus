@@ -107,7 +107,7 @@ def macos_footprint(pid):
     return float(match.group(1)) * {"B": 1, "KB": 1024, "MB": 1048576, "GB": 1073741824}[match.group(2)]
 
 
-def sample(processes, primed):
+def sample(processes, primed, cpu_by_role=None):
     """(resident MB, CPU % of one core since the last call, names, private MB) summed over the processes."""
     rss, cpu, names, private = 0, 0.0, [], 0
     for process in processes:
@@ -117,6 +117,9 @@ def sample(processes, primed):
             usage = process.cpu_percent(None)  # the first call of a process answers 0.0: it only starts the clock
             if process.pid in primed:
                 cpu += usage
+                if cpu_by_role is not None:
+                    role = app_memory.kind(process)
+                    cpu_by_role[role] = cpu_by_role.get(role, 0.0) + usage
             primed.add(process.pid)
             names.append(process.name())
         except psutil.Error:
@@ -181,11 +184,14 @@ def main():
     data_dir = os.path.join(work, "data")
     os.makedirs(data_dir)
     with open(os.path.join(data_dir, "config.json"), "w") as f:
-        json.dump({"port": loadtest.free_port(), "dhtEnabled": False, "stateDirectory": os.path.join(work, "state")}, f)
+        json.dump({"port": loadtest.free_port(), "dhtEnabled": False, "pexEnabled": False,
+                   "lsdEnabled": False, "upnpEnabled": False,
+                   "stateDirectory": os.path.join(work, "state")}, f)
 
     payload = os.urandom(args.size_mb * 1024 * 1024)
     pieces = b"".join(hashlib.sha1(payload[i:i + loadtest.PIECE]).digest() for i in range(0, len(payload), loadtest.PIECE))
-    info = {"name": "payload.bin", "length": len(payload), "piece length": loadtest.PIECE, "pieces": pieces}
+    info = {"name": "payload.bin", "length": len(payload), "piece length": loadtest.PIECE, "pieces": pieces,
+            "private": 1}
     info_hash = hashlib.sha1(loadtest.bencode(info)).digest()
     tracker_ports = []
     tracker = loadtest.serve_tracker(tracker_ports)  # bound first: a seeder could otherwise take the port
@@ -212,6 +218,7 @@ def main():
         if probe.connect_ex(("127.0.0.1", PORT)) == 0:
             raise SystemExit(f"port {PORT} is in use: stop whatever listens on it (an engine from an earlier run?)")
     env = dict(os.environ, PEERNEXUS_PASSWORD=PASSWORD, PEERNEXUS_DATA_DIR=data_dir,
+               PEERNEXUS_SKIP_PROTOCOL_REGISTRATION="1",
                WEBVIEW2_USER_DATA_FOLDER=os.path.join(work, "webview"))  # a profile of its own: a leftover web view of an earlier run held the user's
     log = open(os.path.join(work, "app.log"), "wb")
     started_at = time.time()
@@ -229,15 +236,18 @@ def main():
             sample(family(root, started_at), primed)
             time.sleep(1)
         rss_readings, cpu_readings, names, private_readings = [], [], [], []
+        cpu_by_role = {}
         for _ in range(10):
             time.sleep(1)
-            rss, cpu, names, private = sample(family(root, started_at), primed)
+            rss, cpu, names, private = sample(family(root, started_at), primed, cpu_by_role)
             rss_readings.append(rss)
             cpu_readings.append(cpu)
             private_readings.append(private)
         result["idle_rss_mb"] = round(statistics.median(rss_readings), 1)
         result["idle_private_mb"] = round(statistics.median(private_readings), 1)
         result["idle_cpu_pct"] = round(statistics.mean(cpu_readings), 1)
+        result["idle_cpu_breakdown_pct"] = {role: round(value / len(cpu_readings), 2)
+                                             for role, value in sorted(cpu_by_role.items())}
         result["idle_processes"] = sorted(set(names))
         parts = {}
         for process in family(root, started_at):

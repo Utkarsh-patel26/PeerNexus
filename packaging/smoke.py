@@ -11,6 +11,8 @@ import argparse
 import base64
 import json
 import os
+import secrets
+import socket
 import subprocess
 import sys
 import tempfile
@@ -18,12 +20,22 @@ import time
 import urllib.error
 import urllib.request
 
-PORT = 8080
-PASSWORD = "smoke-test-pw"
+PASSWORD = secrets.token_hex(24)
 
 
-def get(path, auth=False):
-    request = urllib.request.Request(f"http://127.0.0.1:{PORT}{path}")
+def local_ports():
+    sockets = [socket.socket() for _ in range(4)]
+    try:
+        for sock in sockets:
+            sock.bind(("127.0.0.1", 0))
+        return [sock.getsockname()[1] for sock in sockets]
+    finally:
+        for sock in sockets:
+            sock.close()
+
+
+def get(port, path, auth=False):
+    request = urllib.request.Request(f"http://127.0.0.1:{port}{path}")
     if auth:
         request.add_header("Authorization", "Basic " + base64.b64encode(f"admin:{PASSWORD}".encode()).decode())
     with urllib.request.urlopen(request, timeout=5) as answer:
@@ -37,22 +49,34 @@ def check(ok, what):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--engine", required=True)
+    engine = ap.add_mutually_exclusive_group(required=True)
+    engine.add_argument("--engine")
+    engine.add_argument("--jar", help="exercise the packaged JVM engine with java -jar")
     ap.add_argument("--ui-dir", required=True)
     ap.add_argument("--version", required=True, help="the numeric or full version the installer carries")
     args = ap.parse_args()
+    command = ["java", "-jar", os.path.abspath(args.jar)] if args.jar else [os.path.abspath(args.engine)]
+    with tempfile.TemporaryDirectory(prefix="pn-smoke-") as data:
+        return smoke(command, os.path.abspath(args.ui_dir), args.version, data)
+
+
+def smoke(command, ui_dir, version, data):
     ok = True
 
-    out = subprocess.run([args.engine, "--version"], capture_output=True, text=True, timeout=60).stdout.strip()
-    expected = args.version.split("-")[0]
+    out = subprocess.run([*command, "--version"], capture_output=True, text=True, timeout=60).stdout.strip()
+    expected = version.split("-")[0]
     ok &= check(out.startswith("PeerNexus ") and expected in out, f"--version prints PeerNexus {expected} (got {out!r})")
-    ok &= check(os.path.isfile(os.path.join(args.ui_dir, "index.html")), "the interface (index.html) is installed")
+    ok &= check(os.path.isfile(os.path.join(ui_dir, "index.html")), "the interface (index.html) is installed")
 
-    data = tempfile.mkdtemp(prefix="pn-smoke-")
+    port, ws, stream, peer = local_ports()
+    config = os.path.join(data, "config.json")
+    with open(config, "w") as settings:
+        json.dump(dict(port=peer, stateDirectory=os.path.join(data, "state"), dhtEnabled=False,
+                       lsdEnabled=False, pexEnabled=False, upnpEnabled=False), settings)
     env = dict(os.environ, PEERNEXUS_PASSWORD=PASSWORD, PEERNEXUS_DATA_DIR=data)
-    log = open(os.path.join(data, "engine.log"), "w")
-    engine = subprocess.Popen([args.engine, "serve", "--bind", "127.0.0.1", "--ui-dir", args.ui_dir, "--config",
-                               os.path.join(data, "config.json")], cwd=data, env=env, stdout=log, stderr=subprocess.STDOUT)
+    engine = subprocess.Popen([*command, "serve", "--bind", "127.0.0.1", "--ui-dir", ui_dir, "--config", config,
+                               "--port", str(port), "--ws-port", str(ws), "--stream-port", str(stream)],
+                              cwd=data, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
     try:
         health = None
         end = time.time() + 90
@@ -60,22 +84,22 @@ def main():
             if engine.poll() is not None:
                 break
             try:
-                status, body = get("/health")
+                status, body = get(port, "/health")
                 health = json.loads(body)
             except (urllib.error.URLError, OSError, ValueError):
                 time.sleep(0.5)
         ok &= check(health is not None and health.get("status") == "ok", f"/health answers ok ({health})")
         if health:
             ok &= check(expected in str(health.get("version", "")), f"/health carries the version {expected}")
-            status, body = get("/")
+            status, body = get(port, "/")
             ok &= check(status == 200 and b"<html" in body.lower(), "/ serves the interface")
             try:
-                get("/api/torrents")
+                get(port, "/api/torrents")
                 refused = False
             except urllib.error.HTTPError as e:
                 refused = e.code == 401
             ok &= check(refused, "the API refuses a call without the password")
-            status, _ = get("/api/torrents", auth=True)
+            status, _ = get(port, "/api/torrents", auth=True)
             ok &= check(status == 200, "the API answers with the password")
     finally:
         engine.terminate()
@@ -85,11 +109,8 @@ def main():
         except subprocess.TimeoutExpired:
             engine.kill()
             ended = False
-        log.close()
+            engine.wait()
     ok &= check(ended, "the engine ends when asked to")
-    if not ok:
-        print("--- engine.log ---")
-        print(open(os.path.join(data, "engine.log"), errors="replace").read()[-4000:])
     return 0 if ok else 1
 
 

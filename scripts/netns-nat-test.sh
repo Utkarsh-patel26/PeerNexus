@@ -21,6 +21,10 @@ while [ $# -gt 0 ]; do
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
 done
+case "$PHASE" in
+  nat|peernexus|all) ;;
+  *) echo "unknown phase $PHASE" >&2; exit 2 ;;
+esac
 
 if [ "$(id -u)" -ne 0 ]; then echo "run as root (network namespaces)" >&2; exit 2; fi
 for tool in ip python3; do command -v "$tool" >/dev/null || { echo "missing $tool" >&2; exit 2; }; done
@@ -95,6 +99,11 @@ if [ "$TOPOLOGY_ONLY" -eq 1 ]; then
   [ "$FAILURES" -eq 0 ] && exit 0 || exit 1
 fi
 
+# Unsolicited inbound UDP belongs to neither private host. Drop it before local delivery can confirm a router-side
+# conntrack entry for the same tuple a private host will use for its outbound mapping. Forwarded replies are unaffected.
+ip netns exec pnx-nata iptables -A INPUT -i na-ext -p udp -m conntrack --ctstate NEW -j DROP
+ip netns exec pnx-natb iptables -A INPUT -i nb-ext -p udp -m conntrack --ctstate NEW -j DROP
+
 # ---------------------------------------------------------------------------------------------------------------
 # Python helpers: an echo server that says which address a datagram came from, and a punching peer.
 # ---------------------------------------------------------------------------------------------------------------
@@ -157,7 +166,7 @@ while time.time() < deadline and not got:
     s.sendto(("probe " + name).encode(), target)
     try:
         data, addr = s.recvfrom(64)
-        if data.startswith(b"probe"):
+        if addr == target and data == ("probe " + other).encode():
             got = True
     except socket.timeout:
         pass
@@ -166,62 +175,111 @@ for _ in range(5):
 print("OK" if got else "FAIL")
 PY
 
-start_echo() { ip netns exec pnx-relay python3 "$WORK/echo.py" 10.10.0.2 9000 9001 7700 & PIDS+=($!); sleep 0.5; }
-start_echo
-
 observe() { ip netns exec "$1" python3 "$WORK/observe.py" "$2" 10.10.0.2 9000 9001; }
 
 if [ "$PHASE" = nat ] || [ "$PHASE" = all ]; then
+  ip netns exec pnx-relay python3 "$WORK/echo.py" 10.10.0.2 9000 9001 7700 &
+  echo_pid=$!
+  PIDS+=("$echo_pid")
+  sleep 0.5
   # --- how the kernel maps -------------------------------------------------------------------------------------
   nat_rules pnx-nata na-ext cone
   read -r p1 p2 <<<"$(observe pnx-a 6881)"
-  if [ "${p1#*:}" = "${p2#*:}" ]; then result "kernel cone keeps one external port per source port" PASS "$p1 $p2"
+  if [[ "$p1" == 10.10.1.2:* && "$p2" == "$p1" ]]; then result "kernel cone keeps one external port per source port" PASS "$p1 $p2"
   else result "kernel cone keeps one external port per source port" FAIL "$p1 $p2"; fi
 
   nat_rules pnx-nata na-ext symmetric
   different=0
   for i in 1 2 3 4 5; do
     read -r p1 p2 <<<"$(observe pnx-a $((6881 + i)))"
-    [ "${p1#*:}" != "${p2#*:}" ] && different=1 && break
+    [[ "$p1" == 10.10.1.2:* && "$p2" == 10.10.1.2:* && "$p1" != "$p2" ]] && different=1 && break
   done
   if [ "$different" -eq 1 ]; then result "kernel symmetric picks a new external port per destination" PASS "$p1 $p2"
   else result "kernel symmetric picks a new external port per destination" FAIL "$p1 $p2"; fi
 
   # --- a UDP punch through the kernel's NATs: the same table the emulator is checked against ---------------------
-  punch_case() { # name kindA kindB expected(OK|FAIL)
+  punch_case() { # name kindA kindB expected(OK|FAIL) localPort
     nat_rules pnx-nata na-ext "$2"; nat_rules pnx-natb nb-ext "$3"
-    ip netns exec pnx-nata conntrack -F >/dev/null 2>&1 || true
-    ip netns exec pnx-natb conntrack -F >/dev/null 2>&1 || true
     local d="$WORK/punch-$1"; mkdir -p "$d"
-    ip netns exec pnx-a python3 "$WORK/punch.py" a 6881 10.10.0.2 7700 "$d" > "$d/a.out" &
+    ip netns exec pnx-a python3 "$WORK/punch.py" a "$5" 10.10.0.2 7700 "$d" > "$d/a.out" &
     local pa=$!
-    ip netns exec pnx-b python3 "$WORK/punch.py" b 6881 10.10.0.2 7700 "$d" > "$d/b.out" &
+    ip netns exec pnx-b python3 "$WORK/punch.py" b "$5" 10.10.0.2 7700 "$d" > "$d/b.out" &
     local pb=$!
     wait "$pa" "$pb" || true
     local ra rb; ra=$(cat "$d/a.out"); rb=$(cat "$d/b.out")
     if [ "$ra" = "$4" ] && [ "$rb" = "$4" ]; then result "punch $1" PASS "a=$ra b=$rb"
-    else result "punch $1" FAIL "expected $4 got a=$ra b=$rb"; fi
+    else result "punch $1" FAIL "expected $4 got a=$ra b=$rb, observed $(cat "$d/a.addr") and $(cat "$d/b.addr")"; fi
   }
-  punch_case "cone and cone connect" cone cone OK
-  punch_case "symmetric and symmetric fail" symmetric symmetric FAIL
+  punch_case "cone and cone connect" cone cone OK 16881
+  punch_case "symmetric and symmetric fail" symmetric symmetric FAIL 16882
+  kill "$echo_pid" 2>/dev/null || true
+  wait "$echo_pid" 2>/dev/null || true
+  unset 'PIDS[0]'
 fi
 
 if [ "$PHASE" = peernexus ] || [ "$PHASE" = all ]; then
-  if [ ! -f "$JAR" ]; then result "peernexus phase" FAIL "jar $JAR not found"; fi
-  command -v java >/dev/null || result "peernexus phase" FAIL "java not found"
-  # The sharing command-line interface arrives with N14; until then there is no process that can make a link, and
-  # this phase reports that plainly instead of passing.
-  if java -jar "$JAR" help 2>/dev/null | grep -q "^  share "; then
-    echo "running the share/get cases"
-    nat_rules pnx-nata na-ext cone; nat_rules pnx-natb nb-ext cone
-    ip netns exec pnx-relay java -jar "$JAR" relay --bind 10.10.0.2 --tcp-port 7700 --udp-port 7700 --http-port 7701 \
-      > "$WORK/relay.log" 2>&1 & PIDS+=($!)
-    sleep 3
-    echo "x" > /dev/null
-    result "peernexus share and get" FAIL "the share/get driver for this phase is added with the CLI (N14)"
-  else
-    result "peernexus share and get" FAIL "no 'share' command in this build yet (N14)"
+  if [ ! -f "$JAR" ] || ! command -v java >/dev/null; then
+    result "peernexus share and get" FAIL "Java and a built PeerNexus jar are required"
+    exit 1
   fi
+  ip netns exec pnx-relay java -jar "$JAR" relay --bind 10.10.0.2 --tcp-port 7700 --udp-port 7700 \
+    --http-port 7701 --ws-port 7702 > "$WORK/relay.log" 2>&1 & PIDS+=($!)
+  if ! timeout 30 ip netns exec pnx-b python3 -c '
+import socket, time
+while True:
+    try:
+        with socket.create_connection(("10.10.0.2", 7702), timeout=0.5):
+            break
+    except OSError:
+        time.sleep(0.1)
+'; then
+    tail -20 "$WORK/relay.log"
+    result "peernexus share and get" FAIL "local relay did not start"
+    exit 1
+  fi
+
+  share_case() { # name kind senderPort receiverPort
+    local kind="$2" case_dir="$WORK/share-$2" link path sender_pid
+    nat_rules pnx-nata na-ext "$kind"; nat_rules pnx-natb nb-ext "$kind"
+    mkdir -p "$case_dir/sender" "$case_dir/receiver" "$case_dir/out"
+    python3 - "$case_dir" "$3" "$4" <<'PY'
+import json, pathlib, random, sys
+directory = pathlib.Path(sys.argv[1])
+(directory / "fixture.bin").write_bytes(random.Random(42).randbytes(2 * 1024 * 1024))
+for node, port in zip(("sender", "receiver"), sys.argv[2:], strict=True):
+    node_dir = directory / node
+    (node_dir / "config.json").write_text(json.dumps(dict(
+        port=int(port), dhtEnabled=False, upnpEnabled=False, lsdEnabled=False,
+        pexEnabled=False, relays=["http://10.10.0.2:7702"], stateDirectory=str(node_dir / "state"))))
+PY
+    ip netns exec pnx-a env "PEERNEXUS_DATA_DIR=$case_dir/sender" java -jar "$JAR" share --private \
+      -c "$case_dir/sender/config.json" "$case_dir/fixture.bin" > "$case_dir/sender.log" 2>&1 &
+    sender_pid=$!; PIDS+=("$sender_pid")
+    link=""
+    for _ in $(seq 1 120); do
+      link=$(grep -aEom1 'peernexus://s/[^[:space:]]+' "$case_dir/sender.log" | head -1 || true)
+      if [ -n "$link" ] || ! kill -0 "$sender_pid" 2>/dev/null; then break; fi
+      sleep 0.25
+    done
+    if [[ "$link" == *'&r='* ]] && timeout 120 ip netns exec pnx-b env "PEERNEXUS_DATA_DIR=$case_dir/receiver" \
+        java -jar "$JAR" get -c "$case_dir/receiver/config.json" "$link" "$case_dir/out" \
+        > "$case_dir/receiver.log" 2>&1 && cmp -s "$case_dir/fixture.bin" "$case_dir/out/fixture.bin"; then
+      path=$(grep -aoE 'Connected to the sender via [[:alpha:] ]+' "$case_dir/receiver.log" | sort -u | paste -sd, - || true)
+      result "$1" PASS "verified bytes; ${path:-path not reported}"
+    else
+      result "$1" FAIL "the private share was not received byte for byte"
+      for log in "$case_dir/sender.log" "$case_dir/receiver.log"; do
+        if [ -f "$log" ]; then
+          tail -16 "$log" | sed -E 's@peernexus://[^[:space:]]+@[share link]@g'
+        fi
+      done
+    fi
+    kill "$sender_pid" 2>/dev/null || true
+    wait "$sender_pid" 2>/dev/null || true
+    unset 'PIDS[-1]'
+  }
+  share_case "peernexus share and get through cone routers" cone 17881 17882
+  share_case "peernexus share and get through symmetric routers" symmetric 17883 17884
 fi
 
 echo "failures: $FAILURES"

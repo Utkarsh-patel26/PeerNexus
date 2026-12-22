@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import os
+from pathlib import Path
 import tempfile
 import unittest
 
@@ -14,9 +15,9 @@ class ManifestTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             for name, sig in [("PeerNexus_1.0.1_x64-setup.exe", "SIGW"), ("PeerNexus_1.0.1_amd64.AppImage", "SIGL"),
                               ("PeerNexus_aarch64-apple-darwin.app.tar.gz", "SIGA"), ("PeerNexus_x86_64-apple-darwin.app.tar.gz", "SIGI")]:
-                open(os.path.join(d, name), "w").write("x")
-                open(os.path.join(d, name + ".sig"), "w").write(sig + "\n")
-            open(os.path.join(d, "PeerNexus_1.0.1_amd64.deb"), "w").write("x")  # not an update package
+                Path(d, name).write_text("x", encoding="utf-8")
+                Path(d, name + ".sig").write_text(sig + "\n", encoding="utf-8")
+            Path(d, "PeerNexus_1.0.1_amd64.deb").write_text("x", encoding="utf-8")  # not an update package
             m = mm.build(d, "1.0.1", "v1.0.1", "notes")
             self.assertEqual(sorted(m["platforms"]), ["darwin-aarch64", "darwin-x86_64", "linux-x86_64", "windows-x86_64"])
             self.assertEqual(m["platforms"]["windows-x86_64"]["signature"], "SIGW")
@@ -26,12 +27,12 @@ class ManifestTest(unittest.TestCase):
 
     def test_without_signatures_there_is_no_manifest(self):
         with tempfile.TemporaryDirectory() as d:
-            open(os.path.join(d, "PeerNexus_1.0.1_x64-setup.exe"), "w").write("x")
+            Path(d, "PeerNexus_1.0.1_x64-setup.exe").write_text("x", encoding="utf-8")
             self.assertIsNone(mm.build(d, "1.0.1", "v1.0.1"))
 
     def test_a_signature_without_its_package_is_ignored(self):
         with tempfile.TemporaryDirectory() as d:
-            open(os.path.join(d, "PeerNexus_1.0.1_x64-setup.exe.sig"), "w").write("S")
+            Path(d, "PeerNexus_1.0.1_x64-setup.exe.sig").write_text("S", encoding="utf-8")
             self.assertIsNone(mm.build(d, "1.0.1", "v1.0.1"))
 
 

@@ -38,7 +38,8 @@ def build(folder, version, tag, notes=""):
         platform = platform_of(package)
         if platform is None or not os.path.exists(os.path.join(folder, package)):
             continue
-        signature = open(os.path.join(folder, name), encoding="utf-8").read().strip()
+        with open(os.path.join(folder, name), encoding="utf-8") as signature_file:
+            signature = signature_file.read().strip()
         platforms[platform] = {"signature": signature, "url": f"{REPO}/releases/download/{tag}/{package}"}
     if not platforms:
         return None
