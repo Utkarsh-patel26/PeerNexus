@@ -1,6 +1,7 @@
 package com.example.jtorrent.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.Mockito.mock;
 
@@ -255,6 +256,35 @@ class HeadlessServerParityTest {
                 .containsEntry("success", false);
         assertThat(envelope(call("PUT", "/api/torrents/" + hash + "/files/9", "{\"priority\": \"LOW\"}")))
                 .containsEntry("success", false);
+    }
+
+    @Test
+    void theSavedPathComesFromTheSessionAndAMissingOrUnknownFileIsRefused() throws Exception {
+        com.example.jtorrent.core.TorrentSession session = server.getSessionManager().getSession(hash);
+        assertThatThrownBy(() -> session.savedPath(0)).hasMessageContaining("not on disk");
+        // no peer will deliver it, so the test stands in for the download
+        Files.createDirectories(tempDir.resolve("out"));
+        Files.write(tempDir.resolve("out").resolve("payload.bin"), new byte[1]);
+
+        assertThat(session.savedPath(0)).isEqualTo(tempDir.resolve("out").resolve("payload.bin"));
+        assertThat(session.savedPath(-1)).isEqualTo(tempDir.resolve("out"));
+        // refusals only over HTTP: a success would open a window on the machine that runs the tests
+        for (String body : List.of("{\"index\": 1}", "{\"index\": -1}", "{\"index\": 0.5}",
+                "{\"index\": \"../x\"}")) {
+            assertThat(envelope(call("POST", "/api/torrents/" + hash + "/reveal", body))).as(body)
+                    .containsEntry("success", false);
+        }
+        assertThat(envelope(call("POST", "/api/torrents/" + "ab".repeat(20) + "/reveal", "{}")))
+                .containsEntry("success", false);
+    }
+
+    @Test
+    void anotherComputerCannotOpenAWindowHere() throws Exception {
+        String answer = new ManagementController(null).reveal(hash, "{}",
+                java.net.InetAddress.getByAddress(new byte[] {10, 0, 0, 9}));
+
+        assertThat(com.example.jtorrent.util.Json.parse(answer).toString()).contains("success=false");
+        assertThat(answer).contains("computer that runs PeerNexus");
     }
 
     @Test

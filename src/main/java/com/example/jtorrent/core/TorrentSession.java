@@ -4639,6 +4639,65 @@ public class TorrentSession implements PeerControl, TransferView {
   }
 
   /**
+   * Where the torrent's content is on disk now, for showing it in a file manager.
+   *
+   * @param index a file of the torrent, or -1 for the folder that holds them
+   * @return the existing file or folder, inside the download folder and reached through no link
+   * @throws IOException when there is nothing there (not yet written, moved or deleted) or the index is not a file
+   */
+  public Path savedPath(int index) throws IOException {
+    TorrentFile torrent = torrentFile;
+    List<Path> directories = new ArrayList<>();
+    if (contentDir != null) {
+      directories.add(contentDir);
+    } else {
+      // never started in this run (restored paused): either layout may hold the files
+      if (torrent != null && torrent.isMultiFile()) {
+        directories.add(com.example.jtorrent.storage.RootFolder.resolve(outputDir, rootFolderName(torrent.name()),
+            folderLister));
+      }
+      directories.add(outputDir);
+    }
+    if (index < 0) {
+      for (Path directory : directories) {
+        if (Files.isDirectory(directory)) {
+          return directory;
+        }
+      }
+      throw new IOException("The download folder is missing: " + directories.get(0));
+    }
+    if (torrent == null) {
+      throw new IOException("Wait for the file list");
+    }
+    List<com.example.jtorrent.parser.FileEntry> entries = torrent.files();
+    boolean single = entries == null || entries.isEmpty();
+    if (index >= (single ? 1 : entries.size())) {
+      throw new IOException("No such file in this torrent");
+    }
+    com.example.jtorrent.parser.FileEntry entry = single ? null : entries.get(index);
+    List<String> names = new ArrayList<>();
+    names.add(single ? torrent.name() : entry.path());
+    if (!single && entry.canUseOriginalPath()) {
+      names.add(entry.originalPath());
+    }
+    for (Path directory : directories) {
+      for (String name : names) {
+        Path file;
+        try {
+          file = directory.resolve(name).normalize();
+        } catch (java.nio.file.InvalidPathException unsupported) {
+          continue;
+        }
+        if (file.startsWith(directory) && Files.isRegularFile(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+            && file.toRealPath().startsWith(directory.toRealPath())) {
+          return file;
+        }
+      }
+    }
+    throw new IOException("The file is not on disk: " + directories.get(0).resolve(names.get(0)));
+  }
+
+  /**
    * Get torrent file metadata.
    *
    * @return torrent file or null if not loaded

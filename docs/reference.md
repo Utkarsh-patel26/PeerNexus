@@ -306,6 +306,7 @@ curl http://localhost:8080/api/stats
 | `GET` | `/api/torrents/{hash}/files/{index}/stream` | A file of a torrent that is still downloading, with HTTP Range support (also `HEAD`) |
 | `POST` | `/api/torrents/{hash}/peers/ban` | Ban a literal IP across downloads with `{"ip": "203.0.113.9"}`. Returns connections `closed` and whether the ban was `saved` in `banlist.txt` under the state directory. A failed save leaves the ban active in memory. |
 | `POST` | `/api/torrents/{hash}/peers/disconnect` | Drop one connection on this torrent with `{"ip":"203.0.113.10","port":6881}` from the peer list. Legacy `address` accepts IPv4:port or [IPv6]:port. A stale endpoint returns `disconnected: false`. |
+| `POST` | `/api/torrents/{hash}/reveal` | Show the torrent's folder in the file manager, or with `{"index": n}` one of its files. Only from the computer that runs PeerNexus; nothing is ever opened with its own program. |
 | `POST` | `/api/torrents/{hash}/files/confirm` | Confirm with `{"expected":"222","priorities":"302"}`. Each digit follows the original file index, with 0 skip, 1 low, 2 normal and 3 high. Both strings must cover every file, up to 500,000. A conflicting change returns 409. An empty body retains the earlier confirmation behavior. |
 | `PUT` | `/api/torrents/{hash}/files/{index}` | File priority: `{"priority": "SKIP|LOW|NORMAL|HIGH"}` |
 | `GET` | `/api/settings` | Every setting of the settings dialog |

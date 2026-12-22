@@ -157,6 +157,7 @@ export function demoTransport(opts: { locked?: boolean } = {}): Transport & { st
         if (peer) dropped.add(g[1] + peer.address);
         return ok({ disconnected: !!peer });
       }
+      if ((g = m(/^\/api\/torrents\/([0-9a-f]{40})\/reveal$/i))) return ok({ path: String(state.settings.downloadDirectory) });
       if ((g = m(/^\/api\/torrents\/([0-9a-f]{40})\/files\/confirm$/i))) {
         const r = row(g[1].toLowerCase());
         if (!r) return bad('Torrent not found');

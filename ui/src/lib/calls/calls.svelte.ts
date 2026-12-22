@@ -47,7 +47,8 @@ class Calls {
   unsupported = $state<string | null>(null);
 
   private mesh: CallMesh | null = null;
-  private sfu: SfuCall | null = null;
+  // state, so that what reads `server` (the movie's quality and picture) is drawn again when the call moves
+  private sfu = $state.raw<SfuCall | null>(null);
   private switching = false;
   private sfuRetry: ReturnType<typeof setTimeout> | null = null;
   private sfuRetryAttempt = 0;

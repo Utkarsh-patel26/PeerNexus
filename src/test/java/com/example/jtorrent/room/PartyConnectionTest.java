@@ -36,7 +36,9 @@ class PartyConnectionTest {
       viewer.leave(joined.id());
       party.leave();
     }
-    assertThatThrownBy(() -> new Socket(loopback, port)).isInstanceOf(IOException.class);
+    // on Linux the port is released only once the thread blocked in accept has woken
+    org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(5)).untilAsserted(
+        () -> assertThatThrownBy(() -> new Socket(loopback, port).close()).isInstanceOf(IOException.class));
   }
 
   @Test

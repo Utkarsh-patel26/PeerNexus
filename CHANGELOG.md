@@ -6,6 +6,17 @@ versions follow [Semantic Versioning](https://semver.org/). The version number l
 
 ## [Unreleased]
 
+### Added
+- Open a torrent's download folder, or show one of its files in it, from the torrent page.
+- Several `.torrent` files can be dropped or pasted at once and are reviewed one after another.
+- Optional HTTP proxy for trackers, and optional binding of peer connections to one address and interface.
+
+### Fixed
+- Downloads survive interrupted saves, a full disk and denied access, and resume only verified data.
+- Private magnet links stay private after a restart.
+- Two copies of the app can no longer write the same settings or the same files.
+- The movie quality picker appears when a call moves to the server.
+
 ## [1.0.0] - 2026-12-18
 
 The first release with the new app: a Tauri desktop app around a native engine, with sharing, a player, watch parties and

@@ -44,7 +44,16 @@ public final class ConfigStore {
     if (Files.notExists(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
       return null;
     }
-    return Files.readString(file, StandardCharsets.UTF_8);
+    try {
+      return Files.readString(file, StandardCharsets.UTF_8);
+    } catch (java.nio.file.FileSystemException e) {
+      // Linux cannot say whether a file below a plain file exists; there is none, and saving will report why
+      Path parent = file.toAbsolutePath().getParent();
+      if (parent != null && Files.exists(parent) && !Files.isDirectory(parent)) {
+        return null;
+      }
+      throw e;
+    }
   }
 
   /**

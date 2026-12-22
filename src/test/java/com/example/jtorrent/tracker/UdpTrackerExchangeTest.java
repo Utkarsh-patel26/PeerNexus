@@ -136,7 +136,7 @@ class UdpTrackerExchangeTest {
       long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
       while (!result.isDone() && System.nanoTime() < deadline) {
         reply(server, connect, ByteBuffer.allocate(16).putInt(0).putInt(wrong).putLong(0));
-        Thread.sleep(10);
+        java.util.concurrent.locks.LockSupport.parkNanos(10_000_000L);
       }
       assertThat(result.isDone()).isTrue();
       assertThatThrownBy(result::get).hasCauseInstanceOf(TrackerException.class).hasMessageContaining("timed out");

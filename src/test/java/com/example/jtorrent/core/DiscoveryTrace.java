@@ -93,7 +93,7 @@ public final class DiscoveryTrace {
                             // A preloaded candidate short-circuits discovery before the DHT worker runs.
                             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
                             while (hub.stats().nodes() == 0 && System.nanoTime() < deadline) {
-                                Thread.sleep(10);
+                                java.util.concurrent.locks.LockSupport.parkNanos(10_000_000L);
                             }
                         }
                         session.addLocalPeer(peer.address());
@@ -104,7 +104,7 @@ public final class DiscoveryTrace {
                                     : !peer.requestedBlocks().isEmpty() && (restricted || peer.pexOffers() > 0)) {
                                 break;
                             }
-                            Thread.sleep(30);
+                            java.util.concurrent.locks.LockSupport.parkNanos(30_000_000L);
                         }
                         boolean dht = hub.stats().nodes() > 0;
                         boolean local = lan.sentCount() > 0;

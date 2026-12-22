@@ -63,7 +63,7 @@ try {
     return route.fulfill({ json: { success: true, data } });
   });
   await page.goto(`${server.base}#/dashboard`);
-  await page.getByRole('img', { name: 'Storage error' }).waitFor({ timeout: 5_000 });
+  await page.getByRole('img', { name: 'Download error' }).waitFor({ timeout: 5_000 });
   await page.goto(`${server.base}#/torrent/${hash}/overview`);
   await page.getByRole('alert').filter({ hasText: error }).waitFor({ timeout: 5_000 });
   await page.getByRole('button', { name: 'Resume' }).waitFor({ timeout: 5_000 });

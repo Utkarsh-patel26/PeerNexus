@@ -73,6 +73,8 @@ public class RestRouter {
      */
     public void setManagement(ManagementController controller) {
         register("GET", "/api/torrents/{hash}", (ex, p) -> controller.details(p.get("hash")));
+        register("POST", "/api/torrents/{hash}/reveal", (ex, p) -> controller.reveal(p.get("hash"), readBody(ex),
+                ex.getRemoteAddress() == null ? null : ex.getRemoteAddress().getAddress()));
         register("POST", "/api/torrents/{hash}/files/confirm", (ex, p) -> controller.confirmFiles(p.get("hash"), readBody(ex)));
         register("PUT", "/api/torrents/{hash}/files/{index}",
                 (ex, p) -> controller.setFilePriority(p.get("hash"), p.get("index"), readBody(ex)));

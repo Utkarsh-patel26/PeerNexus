@@ -27,6 +27,7 @@ import java.util.Map;
 public class ManagementController {
 
   private final AppServices services;
+  private final com.example.jtorrent.platform.FileManager fileManager;
 
   /**
    * Create the controller.
@@ -34,7 +35,12 @@ public class ManagementController {
    * @param services the shared services
    */
   public ManagementController(AppServices services) {
+    this(services, new com.example.jtorrent.platform.FileManager());
+  }
+
+  ManagementController(AppServices services, com.example.jtorrent.platform.FileManager fileManager) {
     this.services = services;
+    this.fileManager = fileManager;
   }
 
   /**
@@ -48,6 +54,43 @@ public class ManagementController {
       return JsonResponse.success(services.networkReport(refresh).toJson());
     } catch (RuntimeException e) {
       return JsonResponse.error("The network check failed: " + e.getMessage());
+    }
+  }
+
+  /**
+   * Show a torrent's folder, or one of its files, in this computer's file manager. The caller names a file by index
+   * only; the path comes from the session.
+   *
+   * @param hash info hash in hex
+   * @param body {@code {"index": n}} for one file, or empty for the folder
+   * @param client who asked: only this computer may, as the window opens here
+   * @return JSON envelope with the path that was shown
+   */
+  public String reveal(String hash, String body, InetAddress client) {
+    if (client == null || !client.isLoopbackAddress()) {
+      return JsonResponse.error("Folders can only be opened from the computer that runs PeerNexus");
+    }
+    TorrentSession session = services.sessions().getSession(hash);
+    if (session == null) {
+      return JsonResponse.error("Torrent not found");
+    }
+    try {
+      int index = -1;
+      if (body != null && !body.isBlank()) {
+        Object value = JsonResponse.parse(body).get("index");
+        if (value != null) {
+          if (!(value instanceof Number number) || number.doubleValue() != number.intValue()
+              || number.intValue() < 0) {
+            return JsonResponse.error("\"index\" must be a file number");
+          }
+          index = number.intValue();
+        }
+      }
+      java.nio.file.Path path = session.savedPath(index);
+      fileManager.show(path);
+      return JsonResponse.success(Map.of("path", path.toAbsolutePath().toString()));
+    } catch (java.io.IOException | IllegalArgumentException failure) {
+      return JsonResponse.error(failure.getMessage());
     }
   }
 

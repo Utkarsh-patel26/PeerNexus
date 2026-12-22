@@ -34,7 +34,7 @@ public final class OfflineRecoveryTrace {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(85);
         while (!condition.getAsBoolean()) {
             check(System.nanoTime() < deadline, message);
-            Thread.sleep(25);
+            java.util.concurrent.locks.LockSupport.parkNanos(25_000_000L);
         }
     }
 

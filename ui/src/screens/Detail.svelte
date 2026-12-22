@@ -122,6 +122,16 @@
       peerAction = '';
     }
   }
+  let revealing = $state(false);
+  async function reveal(index?: number) {
+    if (revealing) return;
+    revealing = true;
+    try {
+      await app.act('Show in folder', () => app.client.post(`/api/torrents/${id}/reveal`, index == null ? {} : { index }));
+    } finally {
+      revealing = false;
+    }
+  }
   async function watch() {
     if (!canWatch) return;
     const hash = id;
@@ -214,7 +224,8 @@
           <thead><tr><th>File</th><th class="num">Size</th><th>Priority</th></tr></thead>
           <tbody>
             {#each detail?.files ?? [] as f (f.index)}
-              <tr><td><div class="tname" title={f.path}>{f.path}</div><Bar value={f.progress} tone={f.progress >= 1 ? 'done' : f.priority === 'SKIP' ? 'paused' : ''} /></td><td class="num">{bytes(f.size)}</td>
+              <tr><td><div class="file-line"><div class="tname" title={f.path}>{f.path}</div>
+                <button class="btn small ghost" aria-label={`Show ${f.path} in its folder`} title="Show in folder" disabled={revealing || f.progress <= 0} onclick={() => reveal(f.index)}><Icon name="files" size={14} /></button></div><Bar value={f.progress} tone={f.progress >= 1 ? 'done' : f.priority === 'SKIP' ? 'paused' : ''} /></td><td class="num">{bytes(f.size)}</td>
                 <td><select class="input compact" aria-label={`Priority of ${f.path}`} value={f.priority} disabled={starting || saving} onchange={(e) => setPriority(f.index, e.currentTarget)}>
                   <option value="NORMAL">Medium</option><option value="HIGH">High</option><option value="LOW">Low</option><option value="SKIP">Skip</option></select></td></tr>
             {/each}
@@ -271,7 +282,8 @@
           <table class="kv"><tbody>
             <tr><td class="muted">State</td><td>{#if t}<Status state={t.state} metadataStatus={t.metadataStatus} />{/if}</td></tr>
             <tr><td class="muted">Fingerprint</td><td class="mono"><span class="tname" title={id}>{id}</span></td></tr>
-            <tr><td class="muted">Save location</td><td class="location"><bdi>{detail?.contentDirectory || 'Location unavailable'}</bdi></td></tr>
+            <tr><td class="muted">Save location</td><td class="location"><bdi>{detail?.contentDirectory || 'Location unavailable'}</bdi>
+              <div><button class="btn small ghost" disabled={revealing || !detail?.contentDirectory} onclick={() => reveal()}>Open folder</button></div></td></tr>
             <tr><td class="muted">Downloaded</td><td class="mono">{bytes(t?.downloaded ?? 0)} of {bytes(t?.size ?? 0)}</td></tr>
             <tr><td class="muted">Uploaded</td><td class="mono">{bytes(t?.uploaded ?? 0)}</td></tr>
             <tr><td class="muted">Queue</td><td class="mono">#{t?.queuePosition ?? '—'}
@@ -285,6 +297,9 @@
 {/if}
 
 <style>
+  .file-line { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .file-line .tname { min-width: 0; }
+  .file-line .btn { flex: none; }
   .location { overflow-wrap: anywhere; white-space: normal; user-select: text; }
   .media-choice { width: min(22rem, 100%); min-width: 0; text-overflow: ellipsis; }
   #watch-reason { font-size: .9rem; overflow-wrap: anywhere; }

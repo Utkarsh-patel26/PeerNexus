@@ -24,7 +24,7 @@ public final class PeerSourceTrace {
             if (System.nanoTime() >= deadline) {
                 throw new AssertionError(phase);
             }
-            Thread.sleep(25);
+            java.util.concurrent.locks.LockSupport.parkNanos(25_000_000L);
         }
     }
 
