@@ -2,7 +2,8 @@
 // room code (made, used to join, ended), the lock, the list of videos to share, a handover that is declined, taken back and
 // accepted (the guest page follows the new host, the first host stays), and the host's engine vanishing. A third engine whose
 // relay does not answer checks that hosting fails with a reason and that the network-only way is offered, never taken silently.
-// Needs PEERNEXUS_JAR (a jar built after `npm run build:guest`) and a built dist/.
+// A fourth joins
+// last and has to host when only a browser guest has been there longer. Needs PEERNEXUS_JAR (a jar built after `npm run build:guest`) and a built dist/.
 import { spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -26,7 +27,7 @@ procs.push(spawn('java', ['-Xmx200m', '-cp', jar, 'com.example.jtorrent.relay.Re
   stdio: 'ignore', windowsHide: true, env: { ...process.env, PEERNEXUS_RELAY_REGISTRATIONS_PER_IP_PER_MINUTE: '0', PEERNEXUS_RELAY_CONNECTS_PER_IP_PER_MINUTE: '0', PEERNEXUS_RELAY_MAX_SESSIONS_PER_NODE: '64' }
 }));
 
-const engines = ['Ada', 'Ben', 'Dana'].map((name, i) => {
+const engines = ['Ada', 'Ben', 'Dana', 'Eli'].map((name, i) => {
   const port = BASE + i * 10, dir = join(work, name);
   mkdirSync(join(dir, 'state'), { recursive: true }); mkdirSync(join(dir, 'dl', 'Films'), { recursive: true });
   writeFileSync(join(dir, 'dl', 'Films', 'Big Night.mp4'), 'not a real video');
@@ -40,7 +41,7 @@ const engines = ['Ada', 'Ben', 'Dana'].map((name, i) => {
   procs.push(proc);
   return { name, port, proc };
 });
-const [ada, ben, dana] = engines;
+const [ada, ben, dana, eli] = engines;
 
 async function api(engine, method, path, body) {
   const res = await fetch(`http://127.0.0.1:${engine.port}${path}`, { method, headers: { Authorization: 'Basic ' + Buffer.from(`admin:${PASSWORD}`).toString('base64'), 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
@@ -54,7 +55,7 @@ const up = (url) => waitUntil(async () => (await fetch(url)).status === 200, 600
 let browser;
 try {
   const ready = await Promise.all([up(`http://127.0.0.1:${BASE + 91}/healthz`), ...engines.map((e) => up(`http://127.0.0.1:${e.port}/health`))]);
-  check(ready.every(Boolean), 'the relay and three engines are up');
+  check(ready.every(Boolean), 'the relay and four engines are up');
   browser = await launchBrowser();
   console.log(`browser: ${browserName}`);
   const open = async (engine) => {
@@ -67,7 +68,7 @@ try {
     await page.getByLabel('Your name', { exact: true }).waitFor({ timeout: 30000 });
     return page;
   };
-  const [a, b, d] = await Promise.all(engines.map(open));
+  const [a, b, d] = await Promise.all(engines.slice(0, 3).map(open));
 
   // hosting: the choice, and a relay that does not answer
   await waitUntil(async () => (await api(ada, 'GET', '/api/rooms/hosting')).relayConnected);
@@ -85,6 +86,14 @@ try {
   } else {
     check(!!(await api(dana, 'GET', '/api/rooms/hosting')).localProblem, 'the network-only way is not offered where there is no local network');
   }
+
+  // a computer with no local network and no relay: the page says what is missing
+  await d.route('**/api/rooms/hosting', (route) => route.fulfill({ json: { success: true, data: { relay: null, relayConnected: false, localAddress: null, localProblem: 'Connect to Wi-Fi or Ethernet' } } }));
+  await d.getByTestId('mode-local').check();
+  check(await visible(d.getByTestId('mode-status').filter({ hasText: 'Connect to Wi-Fi or Ethernet' })), 'without a local network the page says so');
+  await d.getByTestId('mode-internet').check();
+  check(await visible(d.getByTestId('mode-status').filter({ hasText: 'No relay is set up' })), 'and without a relay it asks for one');
+  await d.unroute('**/api/rooms/hosting');
 
   await a.getByLabel('Your name', { exact: true }).fill('Ada');
   await a.getByRole('button', { name: 'Create the room' }).click();
@@ -156,6 +165,16 @@ try {
   check(await waitUntil(async () => (await roomOf(ada)).members.some((m) => m.name === 'Cleo' && m.present), 45000), 'Cleo is back with Ada');
   await says(a, 'Ada again');
   check(await cleoHears('Ada again'), 'and the browser guest finds the room again');
+
+  // the host leaves, and the member who has been there longest is a browser, which cannot host
+  await api(ada, 'POST', `/api/rooms/${room.id}/moderate`, { action: 'unlock' });
+  await api(eli, 'POST', '/api/rooms/join', { link: (await roomOf(ada)).link, displayName: 'Eli' });
+  await waitUntil(async () => (await c.getByTestId('member').allInnerTexts()).some((t) => t.includes('Eli')));
+  await api(ada, 'DELETE', `/api/rooms/${room.id}`);
+  check(await waitUntil(async () => (await roomOf(eli)).host, 45000), 'Ada leaves and Eli hosts, though Cleo has been there longer');
+  check(await waitUntil(async () => (await roomOf(eli)).members.some((m) => m.name === 'Cleo' && m.present), 45000), 'Cleo follows to Eli');
+  await api(eli, 'DELETE', `/api/rooms/${room.id}`);
+  check(await visible(c.getByText('nobody else here can run the room'), 10000), 'when only the browser guest is left it is told at once');
 } catch (e) {
   check(false, `the run stopped: ${e.message}`);
 } finally {

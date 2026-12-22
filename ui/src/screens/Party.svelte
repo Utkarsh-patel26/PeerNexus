@@ -60,6 +60,7 @@
   const room = $derived(app.room);
   const draft = $derived(room ? app.drafts.forRoom(room.id) : null);
   let loadVersion = 0;
+  let watched = '';
 
   async function load() {
     const version = ++loadVersion;
@@ -67,8 +68,10 @@
       const rooms = await app.client.get<Room[]>('/api/rooms');
       if (version !== loadVersion) return;
       app.room = rooms[0] ?? null;
-      if (app.room) watch = await app.client.get<Watch>(`/api/rooms/${app.room.id}/watch`).catch(() => null);
-      if (app.room && watch) mine = await app.client.get<PlayerState>('/api/player').catch(() => null);
+      // a question that fails once leaves what is on the screen; only another room starts empty
+      if (app.room?.id !== watched) { watched = app.room?.id ?? ''; watch = null; mine = null; }
+      if (app.room) watch = await app.client.get<Watch>(`/api/rooms/${app.room.id}/watch`).catch(() => watch);
+      if (app.room && watch) mine = await app.client.get<PlayerState>('/api/player').catch(() => mine);
     } catch { /* banner */ }
   }
   $effect(() => visiblePoll(load, 1500));

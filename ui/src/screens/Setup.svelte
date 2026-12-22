@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import Panel from '../lib/components/Panel.svelte';
   import ThemeCards from '../lib/components/ThemeCards.svelte';
   import Icon from '../lib/components/Icon.svelte';
@@ -7,8 +8,19 @@
   import { bytes } from '../lib/fmt';
 
   let folder = $state(String(app.settings?.downloadDirectory ?? ''));
-  $effect(() => { if (!folder) void app.client.get<Record<string, string>>('/api/settings').then((x) => { app.settings = x; folder = String(x.downloadDirectory ?? ''); }).catch(() => {}); });
+  let failure = $state('');
+  async function loadFolder() {
+    failure = '';
+    try {
+      const x = await app.client.get<Record<string, string>>('/api/settings');
+      app.settings = x;
+      folder ||= String(x.downloadDirectory ?? '');
+    } catch (e) { failure = (e as Error).message; }
+  }
+  onMount(() => { if (!folder) void loadFolder(); });
   async function finish() {
+    // never go on with a folder nobody has seen
+    if (!folder.trim()) { app.toast('error', 'Say where downloads go first'); return; }
     if (folder && folder !== app.settings?.downloadDirectory) {
       try { await app.client.put('/api/settings', { downloadDirectory: folder }); } catch (e) { app.toast('error', (e as Error).message); return; }
     }
@@ -25,6 +37,7 @@
   </div>
   <Panel title="1 · Where downloads go">
     <div class="row"><input class="input grow" bind:value={folder} aria-label="Download folder" /></div>
+    {#if failure}<div class="row wrap" role="alert" data-testid="folder-failed"><span>The current folder could not be read: {failure}</span><button class="btn" onclick={loadFolder}>Try again</button></div>{/if}
     <p class="muted" style="margin:0">{app.stats && app.stats.freeSpace >= 0 ? `${bytes(app.stats.freeSpace)} free on this drive. ` : ''}You can change it for any single torrent.</p>
   </Panel>
   <Panel title="2 · Relay (optional)">

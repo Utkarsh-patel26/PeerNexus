@@ -243,7 +243,7 @@ jobs:
           PEERNEXUS_JAR: ${{ github.workspace }}/target/peernexus.jar
         run: npm run e2e:guest
 
-      - name: Who hosts a room (codes, handover, lock, a host that vanishes) with three engines and a browser guest
+      - name: Who hosts a room (codes, handover, lock, a host that vanishes) with real engines and a browser guest
         working-directory: ui
         env:
           PEERNEXUS_JAR: ${{ github.workspace }}/target/peernexus.jar

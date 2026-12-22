@@ -165,6 +165,10 @@ class PartyConnectionTest {
       }
       assertThatThrownBy(() -> rooms.createParty(null, null, "wss://relay.invalid/relay", "local"))
           .hasMessageContaining("does not use a relay");
+      for (String wrong : new String[] {"not an address", "ftp://relay.invalid", "wss://"}) {
+        assertThatThrownBy(() -> rooms.createParty(null, null, wrong, "internet")).as(wrong)
+            .isInstanceOf(RoomException.class);
+      }
       assertThat(rooms.rooms()).isEmpty();
       assertThat(rooms.hosting()).containsEntry("relay", "relay.invalid").containsEntry("relayConnected", false);
     }

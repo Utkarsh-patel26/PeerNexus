@@ -247,4 +247,17 @@ class MovieServiceTest {
         }
         assertThat(new MovieService(() -> List.of(tempDir.resolve("gone")), () -> null).videos()).isEmpty();
     }
+
+    @Test
+    void aVideoThatIsGoneIsRefusedAndTheOneThatPlaysStays() throws Exception {
+        MovieService.Shared playing = movies.share("r", video(downloads, "Film.mp4").toString());
+        Path gone = video(downloads, "Gone.mp4");
+        assertThat(movies.videos()).hasSize(2);
+        Files.delete(gone);
+
+        assertThatThrownBy(() -> movies.share("r", gone.toString())).isInstanceOf(IllegalArgumentException.class);
+
+        assertThat(movies.byRoom("r")).contains(playing);
+        assertThat(movies.videos()).hasSize(1);
+    }
 }

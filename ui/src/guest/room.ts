@@ -84,7 +84,8 @@ export class GuestRoom {
   /** The other members to try when the host is gone, in the order every member tries them. */
   private candidates(lost: string): Uint8Array[] {
     const others = [...this.members.values()].filter((m) => m.present && m.id !== lost && m.id !== this.myId).sort((a, b) => (a.order < b.order ? -1 : 1));
-    return [...(this.next ? [this.next] : []), ...others.map((m) => m.nodeId)];
+    const named = this.next && hex(this.next) !== this.myId ? [this.next] : [];
+    return [...named, ...others.map((m) => m.nodeId).filter((id) => !named.some((n) => equal(n, id)))];
   }
 
   /** The connection to the host ended while the relay is still there: look for the host, or for who took over. */
@@ -98,6 +99,7 @@ export class GuestRoom {
     const lostHost = this.members.get(lost)?.nodeId ?? this.link.host;
     const wanted = this.next ? this.candidates(lost) : [lostHost, ...this.candidates(lost)];
     this.next = null;
+    if (!wanted.length) { this.end('The host left, and nobody else here can run the room.'); return; }
     this.events.notice('Connecting to the room again…');
     const until = Date.now() + 40_000;
     while (!this.done && Date.now() < until) {
