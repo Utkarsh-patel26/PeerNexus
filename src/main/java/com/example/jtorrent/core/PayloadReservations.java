@@ -33,6 +33,9 @@ final class PayloadReservations {
         void reserve(Path directory, List<FileEntry> files, boolean writer) throws IOException {
             Set<Path> requested = new HashSet<>();
             for (FileEntry file : files) {
+                if (file.isPadding()) {
+                    continue;
+                }
                 requested.add(directory.resolve(file.path()).normalize());
                 if (file.canUseOriginalPath()) {
                     try {

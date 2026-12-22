@@ -46,6 +46,7 @@ tmp/
 
 # Torrent test files
 *.torrent
+!src/test/resources/**/*.torrent
 debian.torrent
 ubuntu.torrent
 archlinux.torrent

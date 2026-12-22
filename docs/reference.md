@@ -51,6 +51,9 @@ Run command examples from the repository root.
 - **Rarest-first piece selection** with random first-piece strategy to help seeding health
 - **Endgame mode** — once every remaining block is requested, asks other peers for the same blocks (at most three per block) and cancels the losers
 - **Token-bucket rate limiter** — precise per-torrent and global upload/download caps
+- **Torrent versions** — v1 torrents and hybrids (v1 and v2 in one) work, both through their v1 half; a hybrid whose
+  two file lists disagree is refused. A v2-only torrent or magnet link is refused before anything is written. The
+  padding between the files of a hybrid is never stored or listed.
 - **One writer per file** — a torrent keeps its files while it is paused, and after a restart. Another torrent that
   wants the same file is refused, also when it runs in a second PeerNexus process of the same user. Processes may seed
   the same complete files together. The claims are hashed paths in `~/.peernexus/claims`; those of a process that has

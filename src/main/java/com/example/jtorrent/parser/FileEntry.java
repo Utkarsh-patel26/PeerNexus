@@ -14,6 +14,7 @@ public class FileEntry {
   private final long length;
   private final List<String> originalComponents;
   private final boolean originalPathAmbiguous;
+  private boolean padding;
 
   /**
    * Create a new file entry.
@@ -106,6 +107,17 @@ public class FileEntry {
   /** Whether a previously seeded file may still live under its original name. */
   public boolean canUseOriginalPath() {
     return !originalPathAmbiguous && !originalComponents.equals(pathComponents);
+  }
+
+  /** Mark this entry as zeros that only align the next file to a piece (BEP 47). */
+  FileEntry asPadding() {
+    padding = true;
+    return this;
+  }
+
+  /** Whether this entry is only zeros between files. It is never stored or offered as a file. */
+  public boolean isPadding() {
+    return padding;
   }
 
   /**

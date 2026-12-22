@@ -154,6 +154,9 @@ public class ManagementController {
       file.put("size", progress.get(i).size());
       file.put("progress", progress.get(i).progress());
       file.put("priority", session.getFilePriority(i).name());
+      if (entries != null && i < entries.size() && entries.get(i).isPadding()) {
+        file.put("padding", true);
+      }
       String path = progress.get(i).path();
       if (com.example.jtorrent.player.PlayableFiles.isPlayable(path)) {
         file.put("media", com.example.jtorrent.player.PlayableFiles.isAudio(path) ? "audio" : "video");

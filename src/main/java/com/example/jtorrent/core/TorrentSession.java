@@ -2508,6 +2508,9 @@ public class TorrentSession implements PeerControl, TransferView {
   /** Whether any file of the torrent is already in the output directory (before the disk manager creates them). */
   private boolean payloadOnDisk(Path base) {
     for (com.example.jtorrent.parser.FileEntry entry : torrentFile.files()) {
+      if (entry.isPadding()) {
+        continue;
+      }
       Path file = base.resolve(entry.path());
       try {
         if (Files.isRegularFile(file) && Files.size(file) > 0) {

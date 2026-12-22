@@ -18,6 +18,11 @@ import java.util.Map;
  */
 public class TorrentFile {
 
+  /** Why a torrent or magnet link without v1 hashes is refused. */
+  public static final String V2_ONLY = "This is a BitTorrent v2-only torrent, which PeerNexus cannot download. "
+      + "Ask for a v1 or hybrid version.";
+  private static final int MAX_TREE_DEPTH = 100;
+
   private final Map<String, Object> rootDict;
   private final Map<String, Object> infoDict;
   private final byte[] infoHash;
@@ -203,6 +208,13 @@ public class TorrentFile {
       throw new BencodeException("Invalid piece length");
     }
     int pieceLength = length.intValue();
+    Object version = infoDict.get("meta version");
+    if (version != null && !Long.valueOf(2).equals(version)) {
+      throw new BencodeException("Unsupported torrent version: " + version);
+    }
+    if (version != null && !infoDict.containsKey("pieces")) {
+      throw new BencodeException(V2_ONLY);
+    }
     if (!(infoDict.get("pieces") instanceof byte[] hashes) || hashes.length % 20 != 0) {
       throw new BencodeException("Missing or invalid v1 piece hashes");
     }
@@ -231,7 +243,8 @@ public class TorrentFile {
           pathComponentsRaw.add(pathBytes);
           pathComponents.add(new String(pathBytes, StandardCharsets.UTF_8));
         }
-        files.add(new FileEntry(pathComponents, pathComponentsRaw, fileLength));
+        FileEntry entry = new FileEntry(pathComponents, pathComponentsRaw, fileLength);
+        files.add(isPadding(fileMap) ? entry.asPadding() : entry);
       }
     } else {
       // Single-file torrent
@@ -252,6 +265,10 @@ public class TorrentFile {
       throw new BencodeException("Piece count does not match payload length");
     }
 
+    if (version != null) {
+      requireSameFiles(infoDict.get("file tree"), files);
+    }
+
     PathSanitizer.Result safePaths = sanitize(files, os);
     files = withSafePaths(files, safePaths);
 
@@ -260,6 +277,54 @@ public class TorrentFile {
     result.infoBytes = infoBytes;
     result.pathMapping = safePaths.changed();
     return result;
+  }
+
+  private static boolean isPadding(Map<String, Object> file) {
+    return file.get("attr") instanceof byte[] attributes
+        && new String(attributes, StandardCharsets.ISO_8859_1).indexOf('p') >= 0;
+  }
+
+  /**
+   * A hybrid torrent describes its files twice (BEP 52). Peers that use the other description must end up with the same
+   * files, so one that disagrees with itself is refused.
+   */
+  private static void requireSameFiles(Object tree, List<FileEntry> files) throws BencodeException {
+    Map<List<String>, Long> described = new java.util.HashMap<>();
+    collect(tree, new java.util.ArrayDeque<>(), described);
+    int real = 0;
+    for (FileEntry file : files) {
+      if (file.isPadding()) {
+        continue;
+      }
+      real++;
+      if (!Long.valueOf(file.length()).equals(described.get(file.pathComponents()))) {
+        throw new BencodeException("Damaged hybrid torrent: its v1 and v2 file lists differ at " + file.path());
+      }
+    }
+    if (real != described.size()) {
+      throw new BencodeException("Damaged hybrid torrent: its v1 and v2 file lists differ");
+    }
+  }
+
+  private static void collect(Object node, java.util.ArrayDeque<String> path, Map<List<String>, Long> found)
+      throws BencodeException {
+    if (!(node instanceof Map<?, ?> entries) || path.size() > MAX_TREE_DEPTH) {
+      throw new BencodeException("Damaged hybrid torrent: invalid v2 file tree");
+    }
+    for (Map.Entry<?, ?> entry : entries.entrySet()) {
+      String name = (String) entry.getKey();
+      if (name.isEmpty()) {
+        if (path.isEmpty() || !(entry.getValue() instanceof Map<?, ?> file)
+            || !(file.get("length") instanceof Long length)) {
+          throw new BencodeException("Damaged hybrid torrent: invalid v2 file tree");
+        }
+        found.put(List.copyOf(path), length);
+      } else {
+        path.addLast(name);
+        collect(entry.getValue(), path, found);
+        path.removeLast();
+      }
+    }
   }
 
   private static PathSanitizer.Result sanitize(List<FileEntry> files, PathSanitizer.TargetOs os)
@@ -279,8 +344,9 @@ public class TorrentFile {
     List<FileEntry> out = new ArrayList<>();
     for (int i = 0; i < files.size(); i++) {
       FileEntry file = files.get(i);
-      out.add(new FileEntry(safe.paths().get(i), file.pathComponentsRaw(), file.length(), file.pathComponents(),
-          safe.renamedForCollision().contains(i)));
+      FileEntry stored = new FileEntry(safe.paths().get(i), file.pathComponentsRaw(), file.length(),
+          file.pathComponents(), safe.renamedForCollision().contains(i));
+      out.add(file.isPadding() ? stored.asPadding() : stored);
     }
     return out;
   }

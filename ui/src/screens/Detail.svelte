@@ -71,6 +71,7 @@
   const flags = (p: PeerRow) => [p.isSeeder ? 'S' : '', p.isChoking ? 'C' : 'U', p.isInterested ? 'I' : ''].filter(Boolean).join(' ');
   const running = $derived(t ? t.state === 'DOWNLOADING' || (t.state === 'COMPLETED' && detail?.running) : false);
 
+  const files = $derived((detail?.files ?? []).filter((f) => !f.padding));
   const choices = $derived(playbackFiles(detail?.files ?? []));
   const current = $derived((selected?.hash === id && choices.find(f => f.index === selected?.index)) || choices[0]);
   const reason = $derived(t?.state === 'AWAITING_FILES' ? 'Finish choosing files before playing.'
@@ -170,7 +171,7 @@
     {#snippet actions()}<a class="btn primary" href={back}>Back</a>{/snippet}
   </Hero>
 {:else}
-  <Hero {title} kicker={t?.metadataStatus ?? (t && !t.size && !detail?.files.length ? 'File list unavailable' : t ? `${bytes(t.size)} · ${detail ? detail.files.length : '…'} file${detail?.files.length === 1 ? '' : 's'}` : '')} sub={shortHash(id)} sfx={t ? percent(t.progress) : '…'}>
+  <Hero {title} kicker={t?.metadataStatus ?? (t && !t.size && !detail?.files.length ? 'File list unavailable' : t ? `${bytes(t.size)} · ${detail ? files.length : '…'} file${files.length === 1 ? '' : 's'}` : '')} sub={shortHash(id)} sfx={t ? percent(t.progress) : '…'}>
     {#snippet actions()}
       <a class="btn" href={back} aria-label="Back to the list"><Icon name="collapse" size={14} /> Back</a>
       {#if t}<button class="btn" onclick={toggle} disabled={!!pending} aria-busy={!!pending}><Icon name={pending ? 'clock' : running ? 'pause' : 'play'} size={14} /> {pending || (running ? 'Pause' : 'Resume')}</button>{/if}
@@ -218,12 +219,12 @@
   <div id="tabpanel" role="tabpanel" aria-label={tab} class="tabview stack">
     {#if tab === 'files'}
       <Panel title="Files">
-        {#snippet actions()}<span class="muted">{detail?.files.length ?? 0} files</span>{/snippet}
+        {#snippet actions()}<span class="muted">{files.length} files</span>{/snippet}
         <table class="fixed">
           <colgroup><col /><col style="width:96px" /><col style="width:120px" /></colgroup>
           <thead><tr><th>File</th><th class="num">Size</th><th>Priority</th></tr></thead>
           <tbody>
-            {#each detail?.files ?? [] as f (f.index)}
+            {#each files as f (f.index)}
               <tr><td><div class="file-line"><div class="tname" title={f.path}>{f.path}</div>
                 <button class="btn small ghost" aria-label={`Show ${f.path} in its folder`} title="Show in folder" disabled={revealing || f.progress <= 0} onclick={() => reveal(f.index)}><Icon name="files" size={14} /></button></div><Bar value={f.progress} tone={f.progress >= 1 ? 'done' : f.priority === 'SKIP' ? 'paused' : ''} /></td><td class="num">{bytes(f.size)}</td>
                 <td><select class="input compact" aria-label={`Priority of ${f.path}`} value={f.priority} disabled={starting || saving} onchange={(e) => setPriority(f.index, e.currentTarget)}>

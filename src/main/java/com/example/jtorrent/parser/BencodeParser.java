@@ -190,7 +190,7 @@ public class BencodeParser {
     position++;
 
     Map<String, Object> dict = new LinkedHashMap<>();
-    String lastKey = null;
+    byte[] lastKey = null;
 
     while (position < data.length && data[position] != 'e') {
       // Keys must be byte strings
@@ -201,14 +201,15 @@ public class BencodeParser {
       byte[] keyBytes = parseByteString();
       String key = new String(keyBytes, StandardCharsets.UTF_8);
 
-      // Keys must be sorted (canonical bencoding)
+      // Keys must be sorted (canonical bencoding) as raw bytes: v2 torrents use binary hashes as keys
       if (handshake && dict.containsKey(key)) {
         throw new BencodeException("Duplicate handshake dictionary key");
       }
-      if (!handshake && lastKey != null && key.compareTo(lastKey) <= 0) {
-        throw new BencodeException("Dictionary keys not sorted: '" + lastKey + "' >= '" + key + "'");
+      if (!handshake && lastKey != null && java.util.Arrays.compareUnsigned(keyBytes, lastKey) <= 0) {
+        throw new BencodeException("Dictionary keys not sorted: '" + new String(lastKey, StandardCharsets.UTF_8)
+            + "' >= '" + key + "'");
       }
-      lastKey = key;
+      lastKey = keyBytes;
 
       int start = position;
       Object value = parseValue(depth + 1);

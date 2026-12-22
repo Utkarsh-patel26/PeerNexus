@@ -15,7 +15,7 @@ export interface Stats {
 }
 
 export type Priority = 'SKIP' | 'LOW' | 'NORMAL' | 'HIGH';
-export interface FileEntry { media?: 'audio' | 'video'; index: number; path: string; size: number; progress: number; priority: Priority }
+export interface FileEntry { media?: 'audio' | 'video'; /** zeros between files, not a file of the user's */ padding?: boolean; index: number; path: string; size: number; progress: number; priority: Priority }
 interface Tracker { url: string; state: 'OK' | 'FAILED' | 'NOT_CONTACTED'; seeders: number; leechers: number; peers: number; announces: number; message: string | null }
 export interface Detail {
   hash: string; name: string; awaitingFiles?: boolean; contentDirectory?: string; usableBytes?: number; spaceError?: string; running: boolean; complete: boolean; files: FileEntry[]; trackers: Tracker[];

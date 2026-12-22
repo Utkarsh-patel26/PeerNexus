@@ -96,6 +96,9 @@ public class DiskManager implements AutoCloseable {
     // Pre-create all file paths (but don't allocate space)
     Set<Path> prepared = new HashSet<>();
     for (FileEntry file : this.files) {
+      if (file.isPadding()) {
+        continue; // zeros between files: read as such, never stored
+      }
       Path filePath = resolve(file.path());
       Path parent = filePath.getParent();
       if (prepared.add(parent)) {
@@ -126,7 +129,7 @@ public class DiskManager implements AutoCloseable {
     try {
       for (int i = 0; i < files.size(); i++) {
         FileEntry file = files.get(i);
-        if (file.length() == 0 || !wanted.test(i)) {
+        if (file.length() == 0 || file.isPadding() || !wanted.test(i)) {
           continue;
         }
         Path target = locate(file);
@@ -245,7 +248,10 @@ public class DiskManager implements AutoCloseable {
         int end = data.position() + bytesToWrite;
         int savedLimit = data.limit();
         data.limit(end);
-        for (int attempt = 0;; attempt++) {
+        if (file.isPadding()) {
+          data.position(end);
+        }
+        for (int attempt = 0; data.hasRemaining(); attempt++) {
           OpenFile open = acquire(file);
           try {
             long position = offsetInFile;
@@ -421,7 +427,12 @@ public class DiskManager implements AutoCloseable {
         int bytesToRead = (int) Math.min(dst.remaining(), fileEndOffset - currentGlobalOffset);
         int end = dst.position() + bytesToRead;
         int from = dst.position();
-        for (int attempt = 0;; attempt++) {
+        if (file.isPadding()) {
+          while (dst.position() < end) {
+            dst.put((byte) 0);
+          }
+        }
+        for (int attempt = 0; dst.position() < end; attempt++) {
           OpenFile open = acquire(file);
           try {
             dst.position(from).limit(end);
@@ -523,12 +534,14 @@ public class DiskManager implements AutoCloseable {
         long offsetInFile = currentGlobalOffset - fileStartOffset;
         int bytesToWrite = (int) Math.min(remaining, fileEndOffset - currentGlobalOffset);
 
-        OpenFile open = acquire(file);
-        try {
-          open.raf.seek(offsetInFile);
-          open.raf.write(data, dataOffset, bytesToWrite);
-        } finally {
-          release(open);
+        if (!file.isPadding()) {
+          OpenFile open = acquire(file);
+          try {
+            open.raf.seek(offsetInFile);
+            open.raf.write(data, dataOffset, bytesToWrite);
+          } finally {
+            release(open);
+          }
         }
 
         dataOffset += bytesToWrite;
@@ -577,6 +590,13 @@ public class DiskManager implements AutoCloseable {
         long offsetInFile = currentGlobalOffset - fileStartOffset;
         int bytesToRead = (int) Math.min(remaining, fileEndOffset - currentGlobalOffset);
 
+        if (file.isPadding()) {
+          java.util.Arrays.fill(result, resultOffset, resultOffset + bytesToRead, (byte) 0);
+          resultOffset += bytesToRead;
+          remaining -= bytesToRead;
+          currentGlobalOffset += bytesToRead;
+          continue;
+        }
         OpenFile open = acquire(file);
         RandomAccessFile raf = open.raf;
         // readers share the file under the read lock: the seek and the read must not be split by another upload

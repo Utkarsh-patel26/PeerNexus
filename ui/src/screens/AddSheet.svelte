@@ -81,7 +81,9 @@
   let made = $state('');
   let error = $state('');
   const parsed = $derived(draft.text.trim() ? parseLink(draft.text) : null);
-  const picked = $derived(detail ? detail.files.filter((_, i) => on[i]).reduce((s, f) => s + f.size, 0) : 0);
+  const listed = $derived(detail ? detail.files.filter((f) => !f.padding).length : 0);
+  const chosen = $derived(detail ? detail.files.filter((f, i) => on[i] && !f.padding).length : 0);
+  const picked = $derived(detail ? detail.files.filter((f, i) => on[i] && !f.padding).reduce((s, f) => s + f.size, 0) : 0);
 
   onMount(() => {
     if (ready) return;
@@ -257,17 +259,17 @@
         {#if source === 'Create torrent'}<button class="btn primary" disabled={busy} onclick={create}><Icon name="files" size={16} /> {busy ? 'Hashing…' : 'Create the .torrent'}</button>
         {:else}<button class="btn primary" disabled={busy || inbox.submitting || (source === 'Torrent file' ? !file || !!inbox.checking : !parsed)} onclick={next}><Icon name="files" size={16} /> {busy ? 'Reading…' : 'Choose files'}</button>{/if}</footer>
     {:else if detail}
-      <div class="muted"><b class="tname" title={detail.name}>{detail.name}</b> · {detail.files.length} file{detail.files.length === 1 ? '' : 's'} · <span class="mono">{shortHash(hash)}</span></div>
-      <h3>Choose files <span class="muted">· {on.filter(Boolean).length} of {detail.files.length} selected · {bytes(picked)}</span></h3>
+      <div class="muted"><b class="tname" title={detail.name}>{detail.name}</b> · {listed} file{listed === 1 ? '' : 's'} · <span class="mono">{shortHash(hash)}</span></div>
+      <h3>Choose files <span class="muted">· {chosen} of {listed} selected · {bytes(picked)}</span></h3>
       <table class="fixed files-pick">
         <colgroup><col style="width:36px" /><col /><col style="width:92px" /><col style="width:130px" /></colgroup>
         <thead><tr><th><span class="visually-hidden">Include</span></th><th>File</th><th class="num">Size</th><th>Priority</th></tr></thead>
         <tbody>
-          {#each detail.files as f, i}
+          {#each detail.files as f, i}{#if !f.padding}
             <tr><td><input type="checkbox" disabled={busy} bind:checked={on[i]} aria-label={`Download ${f.path}`} /></td>
               <td><span class="tname" title={f.path}>{f.path}</span></td><td class="num">{bytes(f.size)}</td>
               <td><select class="input compact" aria-label={`Priority of ${f.path}`} bind:value={prio[i]} disabled={busy || !on[i]}><option value="NORMAL">Medium</option><option value="HIGH">High</option><option value="LOW">Low</option></select></td></tr>
-          {/each}
+          {/if}{/each}
         </tbody>
       </table>
       <p class="destination"><span class="muted">Save to</span> <bdi>{detail.contentDirectory || 'Location unavailable'}</bdi></p>

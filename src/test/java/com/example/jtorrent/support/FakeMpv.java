@@ -291,7 +291,8 @@ public final class FakeMpv implements AutoCloseable {
     connections.forEach(connection -> connection.send(event));
   }
 
-  private void notifyObservers(String name) {
+  /** One at a time, as mpv does: a value read before a change must not be sent after it. */
+  private synchronized void notifyObservers(String name) {
     for (Observer observer : observers) {
       if (observer.name().equals(name)) {
         Map<String, Object> event = new LinkedHashMap<>();

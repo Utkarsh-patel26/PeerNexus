@@ -51,6 +51,7 @@ public class MagnetLink {
     String[] params = query.split("&");
 
     byte[] infoHash = null;
+    boolean v2 = false;
     String displayName = null;
     List<String> trackers = new ArrayList<>();
 
@@ -72,7 +73,12 @@ public class MagnetLink {
 
       switch (key) {
         case "xt":
-          infoHash = parseInfoHash(value);
+          // a hybrid link names the same torrent twice; its v1 hash is the one used
+          if (value.startsWith("urn:btmh:")) {
+            v2 = true;
+          } else {
+            infoHash = parseInfoHash(value);
+          }
           break;
         case "dn":
           displayName = value;
@@ -86,6 +92,9 @@ public class MagnetLink {
       }
     }
 
+    if (infoHash == null && v2) {
+      throw new IllegalArgumentException(com.example.jtorrent.parser.TorrentFile.V2_ONLY);
+    }
     if (infoHash == null) {
       throw new IllegalArgumentException("Magnet URI missing xt parameter");
     }

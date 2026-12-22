@@ -992,9 +992,14 @@ public final class Cli {
         if (session.isAwaitingFileSelection()) {
             List<String> paths = new java.util.ArrayList<>();
             List<Long> sizes = new java.util.ArrayList<>();
-            for (com.example.jtorrent.parser.FileEntry file : session.getTorrentFile().files()) {
-                paths.add(file.path());
-                sizes.add(file.length());
+            List<Integer> indexes = new java.util.ArrayList<>();
+            List<com.example.jtorrent.parser.FileEntry> files = session.getTorrentFile().files();
+            for (int i = 0; i < files.size(); i++) {
+                if (!files.get(i).isPadding()) {
+                    paths.add(files.get(i).path());
+                    sizes.add(files.get(i).length());
+                    indexes.add(i);
+                }
             }
             out.println(session.getTorrentFile().name() + ":");
             FileChoice.describe(paths, sizes).forEach(out::println);
@@ -1014,7 +1019,7 @@ public final class Cli {
                     java.util.BitSet chosen = FileChoice.parse(line, paths.size());
                     for (int i = 0; i < paths.size(); i++) {
                         if (!chosen.get(i)) {
-                            session.setFilePriority(i, com.example.jtorrent.storage.FilePriority.SKIP);
+                            session.setFilePriority(indexes.get(i), com.example.jtorrent.storage.FilePriority.SKIP);
                         }
                     }
                     session.confirmFileSelection();
@@ -1133,6 +1138,9 @@ public final class Cli {
                 out.println("Tracker: " + uri);
             }
             for (FileEntry entry : torrent.files()) {
+                if (entry.isPadding()) {
+                    continue;
+                }
                 out.println("File: " + entry.path() + " (" + FormatUtils.formatSize(entry.length()) + ")");
             }
             out.println("Validation: OK");
