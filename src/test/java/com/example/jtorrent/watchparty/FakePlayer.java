@@ -53,7 +53,7 @@ final class FakePlayer implements PlayerBackend {
         return seeks.get();
     }
 
-    synchronized double speed() {
+    public synchronized double speed() {
         return speed;
     }
 

@@ -1262,6 +1262,12 @@ public class TorrentSession implements PeerControl, TransferView {
       }
 
       @Override
+      public boolean offered(int pieceIndex) {
+        PieceManager manager = pieceManager;
+        return manager == null || manager.offered(pieceIndex);
+      }
+
+      @Override
       public TorrentFile torrentFile() {
         return torrentFile;
       }

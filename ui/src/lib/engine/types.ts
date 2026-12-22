@@ -46,7 +46,7 @@ export interface Room { localParty?: boolean; id: string; name: string; host: bo
 
 export interface PlayerState {
   state: string; file?: string | null; hash?: string | null; fileIndex?: number; backend?: string; note?: string | null;
-  positionMs?: number; durationMs?: number; buffering?: boolean; bufferPercent?: number; bufferEtaSeconds?: number; downloaded?: unknown;
+  positionMs?: number; durationMs?: number; buffering?: boolean; bufferPercent?: number; bufferEtaSeconds?: number; waitingFor?: string | null; volume?: number | null; muted?: boolean; speed?: number; downloaded?: unknown;
   audioTracks?: { id: number; label: string; selected?: boolean }[]; subtitleTracks?: { id: number; label: string; selected?: boolean }[]; error?: string | null;
 }
 

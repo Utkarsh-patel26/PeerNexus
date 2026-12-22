@@ -338,7 +338,7 @@ curl http://localhost:8080/api/stats
 | `POST` | `/api/player/stop` | Stop and close the player |
 | `POST` | `/api/player/seek` | Go to a time: `{"positionMs": 83456, "play": true}`; with `play` it starts from there once that position's data is in |
 | `POST` | `/api/player/speed` | `{"speed": 1.5}` (0.25 to 4) |
-| `POST` | `/api/player/volume` | `{"percent": 80}` (0 to 130) |
+| `POST` | `/api/player/volume` | `{"percent": 80}` (0 to 130) or `{"muted": true}` |
 | `POST` | `/api/player/audio` | Use an audio track: `{"id": 2}` |
 | `POST` | `/api/player/subtitle` | Use a subtitle track: `{"id": 1}`, or `{"id": -1}` for none |
 | `GET` | `/api/rooms` | The rooms this node is in, each with its members, its last messages and its invitation links |

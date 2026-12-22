@@ -81,6 +81,15 @@ try {
   await page.getByText(/about 7s remaining|Buffer 25%/).waitFor();
   assert.deepEqual(await page.evaluate(() => window.seeks), [10, 30]);
   assert.equal(await shown(), 30);
+  // the volume is the player's own, also when it was changed in its window; the reason for waiting is said
+  await page.evaluate(() => window.setBuffer({ volume: 35, muted: true, buffering: true, waitingFor: 'peers', bufferEtaSeconds: undefined }));
+  await page.getByText('No peers are connected. Looking for more.').waitFor();
+  assert.equal(await page.getByRole('slider', { name: 'Volume' }).inputValue(), '35');
+  assert.equal(await page.getByRole('button', { name: 'Mute' }).getAttribute('aria-pressed'), 'true');
+  await page.evaluate(() => window.setBuffer({ waitingFor: 'resume', hash: window.__peernexus.torrents[0].hash }));
+  await page.getByRole('button', { name: 'Resume download' }).waitFor();
+  await page.evaluate(() => window.setBuffer({ buffering: false, state: 'paused' }));
+  await page.getByText('· paused').waitFor();
   assert.deepEqual(errors, []);
   await context.close();
   console.log('Metadata recovery and seek feedback passed');

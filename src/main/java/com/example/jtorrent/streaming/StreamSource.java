@@ -20,6 +20,11 @@ public interface StreamSource {
     return false;
   }
 
+  /** Whether somebody who is connected has the piece. */
+  default boolean offered(int pieceIndex) {
+    return true;
+  }
+
   /**
    * A future that completes when the piece is downloaded and verified (already completed if it is).
    *

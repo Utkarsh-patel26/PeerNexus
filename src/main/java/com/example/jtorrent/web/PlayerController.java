@@ -122,15 +122,18 @@ public class PlayerController {
   }
 
   /**
-   * Change the volume.
+   * Change the volume, or turn the sound off and on.
    *
-   * @param body {@code {"percent": 80}}
+   * @param body {@code {"percent": 80}} or {@code {"muted": true}}
    * @return JSON envelope
    */
   public String volume(String body) {
     Map<String, Object> request = JsonResponse.parse(body);
+    if (request.get("muted") instanceof Boolean muted) {
+      return act(() -> player.setMuted(muted));
+    }
     if (!(request.get("percent") instanceof Number percent)) {
-      throw new HttpStatusException(400, "\"percent\" is required");
+      throw new HttpStatusException(400, "\"percent\" or \"muted\" is required");
     }
     return act(() -> player.setVolume(percent.intValue()));
   }

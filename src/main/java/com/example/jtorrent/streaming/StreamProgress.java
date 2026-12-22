@@ -81,6 +81,26 @@ public final class StreamProgress {
     return have * 100 / (last - first + 1);
   }
 
+  /**
+   * What keeps the first missing piece from coming.
+   *
+   * @param offset where playback is, in bytes
+   * @param window how many pieces from there count as needed
+   * @return {@code "peers"}, {@code "pieces"}, or null when nothing is missing or it can be asked for
+   */
+  public String waitingFor(long offset, int window) {
+    if (offset < 0 || offset >= selector.fileLength()) {
+      return null;
+    }
+    int first = selector.pieceAt(offset);
+    for (int piece = first; piece <= selector.lastPiece() && piece < first + window; piece++) {
+      if (!source.hasPiece(piece)) {
+        return source.waitingForPeers() ? "peers" : source.offered(piece) ? null : "pieces";
+      }
+    }
+    return null;
+  }
+
   /** Estimated seconds for the unverified pieces in the current buffer, zero when unavailable. */
   public long bufferSeconds(long offset, int window, long rate) {
     if (rate <= 0 || offset < 0 || offset >= selector.fileLength() || window <= 0) {

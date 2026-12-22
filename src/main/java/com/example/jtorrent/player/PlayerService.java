@@ -316,6 +316,16 @@ public final class PlayerService implements AutoCloseable {
   }
 
   /**
+   * Turn the sound off or on.
+   *
+   * @param muted true for silence
+   * @throws PlayerException if nothing is playing
+   */
+  public void setMuted(boolean muted) throws PlayerException {
+    required().backend().setMuted(muted);
+  }
+
+  /**
    * Use an audio track.
    *
    * @param id the track's number
@@ -379,10 +389,17 @@ public final class PlayerService implements AutoCloseable {
     result.put("durationMs", status.durationMillis());
     result.put("buffering", status.buffering());
     result.put("bufferPercent", status.bufferPercent());
+    result.put("volume", backend.volume() < 0 ? null : backend.volume());
+    result.put("muted", backend.muted());
+    result.put("speed", backend.speed());
     String hash = currentHash;
     if (status.buffering() && hash != null) {
       TorrentSession torrent = sessions.apply(hash);
-      long estimate = torrent == null ? 0 : session.bufferSeconds(torrent.getDownloadRateBytesPerSec());
+      String waitingFor = torrent == null ? null : torrent.isRunning() ? session.waitingFor() : "resume";
+      result.put("waitingFor", waitingFor);
+      // no time is promised for data that nobody can send
+      long estimate = torrent == null || waitingFor != null ? 0
+          : session.bufferSeconds(torrent.getDownloadRateBytesPerSec());
       if (estimate > 0) {
         result.put("bufferEtaSeconds", estimate);
       }

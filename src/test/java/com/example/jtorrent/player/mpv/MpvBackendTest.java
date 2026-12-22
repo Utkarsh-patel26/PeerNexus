@@ -126,6 +126,23 @@ class MpvBackendTest {
     }
 
     @Test
+    void volumeMuteAndSpeedAreWhatMpvHasAlsoWhenTheyAreChangedInItsWindow() throws Exception {
+        backend.load("http://x/1", 0);
+        backend.setVolume(40);
+        backend.setMuted(true);
+        backend.setSpeed(1.5);
+        assertThat(backend.volume()).isEqualTo(40);
+        assertThat(backend.muted()).isTrue();
+        assertThat(backend.speed()).isEqualTo(1.5);
+
+        mpv.push("volume", 72.0);
+        mpv.push("mute", false);
+        mpv.push("speed", 2.0);
+        await().atMost(Duration.ofSeconds(5)).until(() -> backend.volume() == 72 && !backend.muted()
+                && backend.speed() == 2.0);
+    }
+
+    @Test
     void loadDoesNotReturnBeforeTheStateIsPausedForEveryoneWhoListens() throws Exception {
         java.util.concurrent.CountDownLatch inListener = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);

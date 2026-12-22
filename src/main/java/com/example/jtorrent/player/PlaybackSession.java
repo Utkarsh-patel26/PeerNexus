@@ -182,6 +182,12 @@ public final class PlaybackSession implements AutoCloseable {
     return Math.min(size - 1, (long) ((double) positionMillis / duration * size));
   }
 
+  /** Why the data at the playhead cannot come now: {@code peers} (nobody is connected), {@code pieces} (no one has it). */
+  String waitingFor() {
+    StreamProgress progress = stream == null ? null : stream.progress();
+    return progress == null ? null : progress.waitingFor(stream.bufferOffset(), NEEDED_PIECES);
+  }
+
   long bufferSeconds(long rate) {
     StreamProgress progress = stream == null ? null : stream.progress();
     return progress == null ? 0 : progress.bufferSeconds(stream.bufferOffset(), NEEDED_PIECES, rate);

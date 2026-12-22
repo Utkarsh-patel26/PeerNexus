@@ -71,7 +71,7 @@ const room: Room = {
 
 const player: PlayerState = {
   state: 'playing', file: 'Big Buck Bunny (2008) 1080p.mkv', hash: hash(4), fileIndex: 0, backend: 'mpv', note: null, positionMs: 372_000, durationMs: 596_000,
-  buffering: false, bufferPercent: 100, downloaded: [[0, 1]], audioTracks: [{ id: 1, label: 'English 5.1', selected: true }, { id: 2, label: 'Japanese 2.0' }],
+  buffering: false, bufferPercent: 100, volume: 80, muted: false, speed: 1, downloaded: [[0, 1]], audioTracks: [{ id: 1, label: 'English 5.1', selected: true }, { id: 2, label: 'Japanese 2.0' }],
   subtitleTracks: [{ id: 0, label: 'Off' }, { id: 1, label: 'English', selected: true }, { id: 2, label: 'Deutsch' }], error: null
 };
 

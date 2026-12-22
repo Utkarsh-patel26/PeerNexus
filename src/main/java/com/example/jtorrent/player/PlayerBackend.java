@@ -75,6 +75,43 @@ public interface PlayerBackend extends AutoCloseable {
   void setVolume(int percent) throws PlayerException;
 
   /**
+   * Turn the sound off or on; the volume stays what it was.
+   *
+   * @param muted true for silence
+   * @throws PlayerException if the player cannot or does not answer
+   */
+  default void setMuted(boolean muted) throws PlayerException {
+    throw new PlayerException(name() + " cannot mute");
+  }
+
+  /**
+   * The volume now, whoever changed it.
+   *
+   * @return 0 to 130, or -1 when it is not known
+   */
+  default int volume() {
+    return -1;
+  }
+
+  /**
+   * Whether the sound is off.
+   *
+   * @return true when muted
+   */
+  default boolean muted() {
+    return false;
+  }
+
+  /**
+   * The speed now, whoever changed it.
+   *
+   * @return 1.0 for normal
+   */
+  default double speed() {
+    return 1;
+  }
+
+  /**
    * Where it is now, to the millisecond.
    *
    * @return milliseconds; 0 before a file is loaded

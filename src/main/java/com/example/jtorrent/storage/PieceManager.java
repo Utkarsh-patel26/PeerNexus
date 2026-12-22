@@ -174,6 +174,16 @@ public final class PieceManager {
     return mask == null || mask.get(piece);
   }
 
+  /** Whether a connected peer has the piece. */
+  public boolean offered(int pieceIndex) {
+    lock.readLock().lock();
+    try {
+      return completeSeeds > 0 || pieceAvailability[pieceIndex] > 0;
+    } finally {
+      lock.readLock().unlock();
+    }
+  }
+
   /** Under the read lock, choose the highest available level before applying in-flight exclusions. */
   private void candidates(BitSet base, BitSet peerBitfield, BitSet exclude) {
     base.clear();
