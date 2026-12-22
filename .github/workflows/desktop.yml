@@ -95,6 +95,11 @@ jobs:
         working-directory: src-tauri
         run: cargo build --release
 
+      - name: Test the shell
+        if: matrix.name == 'linux'
+        working-directory: src-tauri
+        run: cargo test --release
+
       - name: Measure the whole app
         shell: bash
         run: |

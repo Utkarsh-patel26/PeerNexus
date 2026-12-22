@@ -147,6 +147,43 @@ def close_window_to_tray(pid):
     return len(handles)
 
 
+def engines(app):
+    """The engine processes the app runs (peernexus or peernexus-sha, not the shell itself)."""
+    found = []
+    for process in psutil.Process(app.pid).children(recursive=True):
+        try:
+            if process.name().lower().removesuffix(".exe") in ("peernexus", "peernexus-sha"):
+                found.append(process)
+        except psutil.Error:
+            pass
+    return found
+
+
+def crash_engine(app, problems):
+    """End the engine the hard way. The app must start one new engine, which has its downloads again."""
+    before = engines(app)
+    if len(before) != 1:
+        problems.append(f"expected one engine before the crash, found {len(before)}")
+        return None
+    known = {t["hash"]: t.get("progress") for t in call("GET", "/api/torrents").get("data") or []}
+    killed_at = time.time()
+    before[0].kill()
+    before[0].wait(10)
+    wait_for_engine(app, 30)
+    seconds = round(time.time() - killed_at, 1)
+    after = engines(app)
+    if len(after) != 1 or after[0].pid == before[0].pid:
+        problems.append(f"expected one new engine after the crash, found {[p.pid for p in after]}")
+    restored = {}
+    end = time.time() + 30
+    while time.time() < end and restored != known:  # a restored download is checked against the disk before it counts
+        restored = {t["hash"]: t.get("progress") for t in call("GET", "/api/torrents").get("data") or []}
+        time.sleep(0.5)
+    if restored != known:
+        problems.append(f"the downloads after the crash differ: {known} became {restored}")
+    return seconds
+
+
 def wait_for_engine(app, timeout):
     root = psutil.Process(app.pid)
     end = time.time() + timeout
@@ -319,6 +356,7 @@ def main():
             result["tray_private_breakdown_mb"] = {k: round(v, 1) for k, v in sorted(tray_parts.items(), key=lambda kv: -kv[1])}
             if any("webview" in n.lower() for n in names):
                 problems.append(f"the web view still runs after the window was closed to the tray: {sorted(set(names))}")
+        result["engine_back_after_crash_s"] = crash_engine(app, problems)
     except BaseException:
         log.flush()
         print("what the app said:", open(os.path.join(work, "app.log"), encoding="utf-8", errors="replace").read()[-4000:],

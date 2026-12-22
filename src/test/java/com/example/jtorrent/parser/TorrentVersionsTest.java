@@ -155,7 +155,9 @@ class TorrentVersionsTest {
                 assertThat(Files.readAllBytes(root.resolve(expected.getKey()))).isEqualTo(content(expected.getValue()));
             }
             // reading it back for a check needs the padding too
-            assertThat(session.forceRecheck()).isEqualTo(torrent.pieceCount());
+            int valid = await().atMost(Duration.ofSeconds(10)) // refused (-1) until the session has shut down
+                    .until(session::forceRecheck, pieces -> pieces != -1);
+            assertThat(valid).isEqualTo(torrent.pieceCount());
         } finally {
             manager.shutdown();
         }
