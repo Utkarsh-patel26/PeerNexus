@@ -47,6 +47,32 @@ for (const state of states) {
     await context.close();
   }
 }
+
+const storageContext = await browser.newContext({ viewport: desktop });
+try {
+  const page = await storageContext.newPage();
+  const hash = 'aabbccddeeff00112233445566778899aabbccdd';
+  const error = 'Storage error writing block 0:0: No space left on device';
+  const row = {
+    hash, name: 'Local fixture', size: 16384, downloaded: 0, uploaded: 0,
+    downloadRate: 0, uploadRate: 0, progress: 0, state: 'ERROR', peers: 0, queuePosition: 1, error
+  };
+  await page.route('**/api/**', (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const data = path === '/api/torrents' ? [row] : (nothing[path] ?? {});
+    return route.fulfill({ json: { success: true, data } });
+  });
+  await page.goto(`${server.base}#/dashboard`);
+  await page.getByRole('img', { name: 'Storage error' }).waitFor({ timeout: 5_000 });
+  await page.goto(`${server.base}#/torrent/${hash}/overview`);
+  await page.getByRole('alert').filter({ hasText: error }).waitFor({ timeout: 5_000 });
+  await page.getByRole('button', { name: 'Resume' }).waitFor({ timeout: 5_000 });
+} catch (e) {
+  failures.push(`storage error: ${e.message}`);
+} finally {
+  await storageContext.close();
+}
+
 await browser.close();
 server.close();
 if (failures.length) {
@@ -54,4 +80,4 @@ if (failures.length) {
   console.error(`${new Set(failures).size} state failure(s)`);
   process.exit(1);
 }
-console.log(`states: ok on ${screens.length} screens in ${states.length} states`);
+console.log(`states: ok on ${screens.length} screens in ${states.length} states, including storage error recovery controls`);

@@ -61,6 +61,7 @@ const media = () => new FakeStream([new FakeTrack('audio'), new FakeTrack('video
 describe('call signals', () => {
   it('round-trips every message and refuses what is not a call message', () => {
     const all: SignalMessage[] = [{ k: 'hello', name: 'Ada', muted: true, cameraOff: false }, { k: 'desc', description: { type: 'offer', sdp: 'v=0' } }, { k: 'cand', candidates: [{ candidate: 'c' }] }, { k: 'state', muted: false, cameraOff: true }, { k: 'bye' }];
+    all.push({ k: 'desc', description: { type: 'offer', sdp: 'v=0' }, movieStream: 'movie-123' });
     for (const m of all) expect(decodeSignal(encodeSignal(m))).toEqual(m);
     for (const bad of ['', 'nope', '{}', '{"k":"x"}', '[1]', 'null', '{"k":"desc","description":{"type":"weird"}}']) expect(decodeSignal(bad)).toBeNull();
   });

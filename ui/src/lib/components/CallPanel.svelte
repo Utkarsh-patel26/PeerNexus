@@ -42,7 +42,7 @@
       </div>
     {/if}
     {#if calls.error}<p class="notice" role="alert">{calls.error}</p>{/if}
-    {#if calls.sfuMissing}<p class="notice" role="status" data-testid="sfu-missing">This room's relay has no call server, so with {calls.count} people some connections may be poor.</p>{/if}
+    {#if calls.sfuMissing && calls.count > 4}<p class="notice" role="status" data-testid="sfu-missing">This room's relay has no call server, so with {calls.count} people some connections may be poor.</p>{/if}
     {#if calls.mutedByHost}<p class="muted" role="status" data-testid="muted-by-host" style="margin:0">The host asked you to mute. You can unmute when you want to speak.</p>{/if}
     <div class="muted" data-testid="call-mode" data-mode={calls.mode} data-count={calls.count}>{calls.count} in the call · {calls.mode === 'sfu' ? 'through the call server' : 'direct connections'}</div>
     <div class="call-grid {calls.layout}" data-testid="call-grid">

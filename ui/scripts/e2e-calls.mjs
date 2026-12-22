@@ -1,19 +1,25 @@
 // A call between 3 or 4 people, each with their own daemon and their own headless Chromium with a fake camera and
 // microphone, meeting through a relay on the loopback. Checks that everyone sees everyone, that mute and camera-off are
 // seen by the others, that chat arrives, and that someone leaving disappears from the others' screens.
-// Needs PEERNEXUS_JAR and a built dist/. PARTICIPANTS (3 or 4, default 3). With TURN_ONLY=1 every browser is limited to
+// LOCAL_PARTY=1 uses automatic hosting. LOCAL_MOVIE can name an MP4 to share.
+// Needs PEERNEXUS_JAR (or PEERNEXUS_ENGINE for local parties) and a built dist/. PARTICIPANTS (3 or 4, default 3). With TURN_ONLY=1 every browser is limited to
 // relayed candidates and the room's relay is given a TURN server (E2E_TURN_URL, E2E_TURN_SECRET): see docs/bench.
 import { spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, openSync, readFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, mkdirSync, writeFileSync, existsSync, openSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { launchBrowser, mediaPermissions, browserName, patience } from './browsers.mjs';
 import { root } from './lib.mjs';
 
 const jar = process.env.PEERNEXUS_JAR;
-if (!jar || !existsSync(jar)) { console.error('PEERNEXUS_JAR must name the daemon jar'); process.exit(2); }
+const engine = process.env.PEERNEXUS_ENGINE;
+if (engine && !existsSync(engine)) { console.error('PEERNEXUS_ENGINE must name the executable'); process.exit(2); }
+if ((!engine || process.env.LOCAL_PARTY !== '1') && (!jar || !existsSync(jar))) {
+  console.error('PEERNEXUS_JAR must name the daemon jar'); process.exit(2);
+}
 const N = Number(process.env.PARTICIPANTS ?? 3);
 const BASE = Number(process.env.E2E_PORT ?? 19100);
+const LOCAL_PARTY = process.env.LOCAL_PARTY === '1';
 const TURN_ONLY = process.env.TURN_ONLY === '1';
 const NAMES = ['Ada', 'Bea', 'Cy', 'Dee'].slice(0, N);
 const PASSWORD = 'calls e2e pw';
@@ -26,14 +32,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const relayArgs = ['-cp', jar, 'com.example.jtorrent.relay.RelayMain', '--bind', '127.0.0.1', '--tcp-port', String(BASE + 90), '--udp-port', String(BASE + 90), '--http-port', String(BASE + 91), '--ws-port', String(BASE + 92)];
 const relayEnv = { ...process.env, PEERNEXUS_RELAY_REGISTRATIONS_PER_IP_PER_MINUTE: '0', PEERNEXUS_RELAY_CONNECTS_PER_IP_PER_MINUTE: '0', PEERNEXUS_RELAY_MAX_SESSIONS_PER_NODE: '64' };
 if (TURN_ONLY) { relayEnv.PEERNEXUS_RELAY_TURN_URLS = process.env.E2E_TURN_URL; relayEnv.PEERNEXUS_RELAY_TURN_SECRET = process.env.E2E_TURN_SECRET; }
-procs.push(spawn('java', relayArgs, { stdio: 'ignore', env: relayEnv }));
+if (!LOCAL_PARTY) procs.push(spawn('java', relayArgs, { stdio: 'ignore', env: relayEnv }));
 
 const daemons = NAMES.map((name, i) => {
   const port = BASE + i * 10, dir = join(work, name);
   mkdirSync(join(dir, 'state'), { recursive: true }); mkdirSync(join(dir, 'dl'));
   const config = join(dir, 'config.json');
-  writeFileSync(config, JSON.stringify({ port: port + 5, listenAddress: '127.0.0.1', stateDirectory: join(dir, 'state'), downloadDirectory: join(dir, 'dl'), dhtEnabled: false, upnpEnabled: false, autoStart: false, streamPort: port + 2, sharedRoots: [dir], relays: [`ws://127.0.0.1:${BASE + 92}`] }));
-  const p = spawn('java', ['-jar', jar, 'serve', '--config', config, '--port', String(port), '--ws-port', String(port + 1), '--bind', '127.0.0.1', '--password', PASSWORD, '--ui-dir', join(root, 'dist')], { stdio: ['ignore', openSync(join(dir, 'daemon.log'), 'a'), openSync(join(dir, 'daemon.log'), 'a')] });
+  writeFileSync(config, JSON.stringify({ port: port + 5, listenAddress: '127.0.0.1', stateDirectory: join(dir, 'state'), downloadDirectory: join(dir, 'dl'), dhtEnabled: false, upnpEnabled: false, autoStart: false, streamPort: port + 2, sharedRoots: [dir], relays: LOCAL_PARTY ? [] : [`ws://127.0.0.1:${BASE + 92}`] }));
+  const p = spawn(engine || 'java', [...(engine ? [] : ['-jar', jar]), 'serve', '--config', config, '--port', String(port), '--ws-port', String(port + 1), '--bind', '127.0.0.1', '--password', PASSWORD, '--ui-dir', join(root, 'dist')], { stdio: ['ignore', openSync(join(dir, 'daemon.log'), 'a'), openSync(join(dir, 'daemon.log'), 'a')] });
   procs.push(p);
   return { name, dir, port, ws: port + 1, auth: 'Basic ' + Buffer.from(`admin:${PASSWORD}`).toString('base64') };
 });
@@ -51,13 +57,14 @@ async function waitUp(d) { for (let i = 0; i < 120; i++) { try { if ((await fetc
 let browser; // the first one; WebKit gets one browser for each participant (see below)
 const browsers = [];
 try {
-  check(await waitRelay(), 'the relay is up');
+  if (!LOCAL_PARTY) check(await waitRelay(), 'the relay is up');
   for (const d of daemons) check(await waitUp(d), `${d.name}'s daemon is up`);
-  const room = await api(daemons[0], 'POST', '/api/rooms', { name: 'Call night', displayName: NAMES[0] });
+  const room = await api(daemons[0], 'POST', '/api/rooms', { name: 'Call night', displayName: NAMES[0], autoHost: true });
+  if (LOCAL_PARTY) check(room.localParty && room.link.startsWith('peernexus://room/'), 'automatic LAN party with a private app link');
   for (let i = 1; i < N; i++) {
     // the relay link of a daemon that has only just started can take a moment; joining is retried like a person would
     for (let attempt = 0; ; attempt++) {
-      try { await api(daemons[i], 'POST', '/api/rooms/join', { link: room.link, displayName: NAMES[i] }); break; }
+      try { await api(daemons[i], 'POST', '/api/rooms/join', { link: room.link, displayName: NAMES[i], useInviteRelay: true }); break; }
       catch (e) { if (attempt >= 10) throw e; console.log(`  ${NAMES[i]} could not join yet (${e.message}); trying again`); await sleep(1500); }
     }
   }
@@ -77,13 +84,22 @@ try {
     if (own !== browser) browsers.push(own);
     const ctx = await own.newContext({ permissions: mediaPermissions(), viewport: { width: 1280, height: 900 } });
     const page = await ctx.newPage();
+    if (process.env.DEBUG_CALLS) page.on('response', (res) => {
+      if (res.status() >= 400) console.log(`  [${d.name}] HTTP ${res.status()} ${new URL(res.url()).pathname}`);
+    });
     page.on('crash', () => console.log(`  [${d.name}] the page crashed`));
     own.on('disconnected', () => console.log(`  [${d.name}] the browser went away`));
-    page.on('console', (m) => { if (['error', 'warning'].includes(m.type()) || (process.env.DEBUG_CALLS && m.type() === 'debug')) console.log(`  [${d.name}] console ${m.type()}: ${m.text()}`); });
+    page.on('console', (m) => {
+      if (['error', 'warning'].includes(m.type()) || (process.env.DEBUG_CALLS && m.type() === 'debug')) {
+        const url = m.location().url;
+        const path = process.env.DEBUG_CALLS && URL.canParse(url) ? new URL(url).pathname : '';
+        console.log(`  [${d.name}] console ${m.type()} ${path}: ${m.text()}`);
+      }
+    });
     page.on('pageerror', (e) => console.log(`  [${d.name}] page error: ${e.message}`));
     await page.addInitScript(([pw, relayOnly]) => { localStorage.setItem('peernexus.setup', '1'); if (relayOnly) localStorage.setItem('peernexus.callRelayOnly', '1'); sessionStorage.setItem('peernexus.pw', pw); }, [PASSWORD, TURN_ONLY]);
     await page.goto(`http://127.0.0.1:${d.port}/?ws=${d.ws}#/party`);
-    await page.getByLabel('Engine password').fill(PASSWORD).then(() => page.getByRole('button', { name: 'Unlock' }).click()).catch(() => {});
+    await page.getByLabel('Engine password').fill(PASSWORD, { timeout: 1500 }).then(() => page.getByRole('button', { name: 'Unlock' }).click()).catch(() => {});
     await page.getByTestId('join-call').waitFor({ timeout: 30000 });
     pages.push(page);
   }
@@ -120,6 +136,25 @@ try {
       if (!allRelayed) await sleep(1000);
     }
     check(allRelayed, 'every connection goes through the TURN server (relay candidates only)');
+  }
+
+  if (LOCAL_PARTY && process.env.LOCAL_MOVIE) {
+    const movie = join(daemons[0].dir, 'dl', 'sample.mp4');
+    copyFileSync(process.env.LOCAL_MOVIE, movie);
+    await pages[0].getByTestId('movie-path').fill(movie);
+    await pages[0].getByTestId('movie-share').click();
+    for (const viewer of pages.slice(1)) {
+      const live = await waitUntil(() => viewer.evaluate(() => {
+        const video = document.querySelector('[data-testid=movie-view]');
+        return video && video.currentTime > 0.2 && video.videoWidth === 320 &&
+          video.srcObject?.getAudioTracks().some(t => !t.muted && t.readyState === 'live');
+      }), 30000);
+      check(live, 'viewer plays direct movie video and receives its audio track');
+      if (!live) console.log('movie status', await pages[0].locator('[role=alert]').allTextContents());
+    }
+    await pages[0].getByTestId('movie-stop').click({ timeout: 5000 });
+    check(await waitUntil(() => pages[1].getByTestId('movie-view').count().then(n => n === 0)),
+      'stopping the movie leaves the call running');
   }
 
   // mute and camera off are seen by the others

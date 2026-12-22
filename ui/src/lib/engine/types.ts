@@ -1,9 +1,11 @@
 /** The shapes the daemon answers with (README, "REST API"). Numbers are bytes and bytes per second. */
-export type TorrentState = 'DOWNLOADING' | 'COMPLETED' | 'STOPPED' | 'QUEUED' | 'AWAITING_FILES';
+export type TorrentState = 'DOWNLOADING' | 'COMPLETED' | 'STOPPED' | 'QUEUED' | 'AWAITING_FILES' | 'ERROR';
 
 export interface TorrentRow {
   hash: string; name: string; size: number; downloaded: number; uploaded: number;
   downloadRate: number; uploadRate: number; progress: number; state: TorrentState; peers: number; queuePosition: number;
+  metadataStatus?: string;
+  error?: string;
 }
 
 export interface Stats {
@@ -13,14 +15,15 @@ export interface Stats {
 }
 
 export type Priority = 'SKIP' | 'LOW' | 'NORMAL' | 'HIGH';
-export interface FileEntry { index: number; path: string; size: number; progress: number; priority: Priority }
-interface Tracker { url: string; state: string; seeders: number; leechers: number; peers: number; announces: number; message: string | null }
+export interface FileEntry { media?: 'audio' | 'video'; index: number; path: string; size: number; progress: number; priority: Priority }
+interface Tracker { url: string; state: 'OK' | 'FAILED' | 'NOT_CONTACTED'; seeders: number; leechers: number; peers: number; announces: number; message: string | null }
 export interface Detail {
-  hash: string; name: string; running: boolean; complete: boolean; files: FileEntry[]; trackers: Tracker[];
+  hash: string; name: string; awaitingFiles?: boolean; contentDirectory?: string; usableBytes?: number; spaceError?: string; running: boolean; complete: boolean; files: FileEntry[]; trackers: Tracker[];
+  connectingPeers?: number; waitingPeers?: number;
   pieces: { total: number; completed: number; bitfield: string };
 }
 export interface PeerRow {
-  address: string; client: string; downloadRate: number; uploadRate: number; downloaded: number; uploaded: number;
+  ip?: string; port?: number; address: string; client: string; downloadRate: number; uploadRate: number; downloaded: number; uploaded: number;
   isSeeder: boolean; isChoking: boolean; isInterested: boolean; via: string;
 }
 
@@ -39,11 +42,11 @@ export interface NetworkReport {
 
 interface Member { nodeId: string; name: string; order: number; present: boolean; host: boolean; me: boolean }
 export interface ChatLine { room: string; event: string; from?: string; nodeId?: string; text?: string; at?: number; emoji?: string }
-export interface Room { id: string; name: string; host: boolean; locked?: boolean; epoch: number; closed: boolean; link: string; httpsLink: string; members: Member[]; messages: ChatLine[] }
+export interface Room { localParty?: boolean; id: string; name: string; host: boolean; locked?: boolean; epoch: number; closed: boolean; link: string; httpsLink: string; members: Member[]; messages: ChatLine[] }
 
 export interface PlayerState {
   state: string; file?: string | null; hash?: string | null; fileIndex?: number; backend?: string; note?: string | null;
-  positionMs?: number; durationMs?: number; buffering?: boolean; bufferPercent?: number; downloaded?: unknown;
+  positionMs?: number; durationMs?: number; buffering?: boolean; bufferPercent?: number; bufferEtaSeconds?: number; downloaded?: unknown;
   audioTracks?: { id: number; label: string; selected?: boolean }[]; subtitleTracks?: { id: number; label: string; selected?: boolean }[]; error?: string | null;
 }
 

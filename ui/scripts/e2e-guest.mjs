@@ -8,7 +8,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { launchBrowser, mediaPermissions, browserName } from './browsers.mjs';
-import { root } from './lib.mjs';
+import { root, themes } from './lib.mjs';
 
 const jar = process.env.PEERNEXUS_JAR;
 if (!jar || !existsSync(jar)) { console.error('PEERNEXUS_JAR must name the daemon jar'); process.exit(2); }
@@ -24,13 +24,14 @@ const waitUntil = async (test, ms = 15000) => { const end = Date.now() + ms; whi
 const relayArgs = ['-cp', jar, 'com.example.jtorrent.relay.RelayMain', '--bind', '127.0.0.1', '--tcp-port', String(BASE + 90), '--udp-port', String(BASE + 90), '--http-port', String(BASE + 91), '--ws-port', String(BASE + 92)];
 const relayEnv = { ...process.env, PEERNEXUS_RELAY_REGISTRATIONS_PER_IP_PER_MINUTE: '0', PEERNEXUS_RELAY_CONNECTS_PER_IP_PER_MINUTE: '0', PEERNEXUS_RELAY_MAX_SESSIONS_PER_NODE: '64' };
 if (process.env.GUEST_DIR) relayEnv.PEERNEXUS_RELAY_GUEST_DIRECTORY = process.env.GUEST_DIR;
-procs.push(spawn('java', relayArgs, { stdio: 'inherit', env: relayEnv }));
+procs.push(spawn('java', relayArgs, { stdio: 'ignore', env: relayEnv, windowsHide: true }));
 
 const port = BASE, dir = join(work, 'Ada');
 mkdirSync(join(dir, 'state'), { recursive: true }); mkdirSync(join(dir, 'dl'));
 const config = join(dir, 'config.json');
 writeFileSync(config, JSON.stringify({ port: port + 5, listenAddress: '127.0.0.1', stateDirectory: join(dir, 'state'), downloadDirectory: join(dir, 'dl'), dhtEnabled: false, upnpEnabled: false, autoStart: false, streamPort: port + 2, sharedRoots: [dir], relays: [`http://127.0.0.1:${BASE + 92}`] }));
-procs.push(spawn('java', ['-jar', jar, 'serve', '--config', config, '--port', String(port), '--ws-port', String(port + 1), '--bind', '127.0.0.1', '--password', PASSWORD, '--ui-dir', join(root, 'dist')], { stdio: 'ignore' }));
+const uiArgs = process.env.PEERNEXUS_TEST_PACKAGED_UI ? [] : ['--ui-dir', join(root, 'dist')];
+procs.push(spawn('java', ['-jar', jar, 'serve', '--config', config, '--port', String(port), '--ws-port', String(port + 1), '--bind', '127.0.0.1', '--password', PASSWORD, ...uiArgs], { stdio: 'ignore', cwd: work, windowsHide: true }));
 const host = { port, auth: 'Basic ' + Buffer.from(`admin:${PASSWORD}`).toString('base64') };
 
 async function api(method, path, body) {
@@ -51,7 +52,6 @@ try {
   // the https link names the relay as the daemon knows it (ws://...); the page's own address is what the browser has to use
   const params = (room.httpsLink.split('#')[1] ?? '');
   const guestLink = `http://127.0.0.1:${BASE + 92}/r/${room.id}#${params}`;
-  console.log(`  link: ${guestLink.replace(/k=[^&]+/, 'k=…')}`);
 
   const page404 = await fetch(`http://127.0.0.1:${BASE + 92}/guest/nope.js`);
   check(page404.status >= 400, 'a file that is not the page\'s is refused');
@@ -62,13 +62,33 @@ try {
   browser = await launchBrowser();
   console.log(`browser: ${browserName}`);
   const seen = [];
+  let missing = 0;
+  function watchAssets(page) {
+    page.on('response', r => { if (r.status() === 404) missing++; });
+    page.on('console', m => { if (m.type() === 'error' && /\b404\b/.test(m.text())) missing++; });
+  }
+  async function verifyIcon(page, path) {
+    const ok = await page.evaluate(async expected => {
+      const icon = document.querySelector('link[rel="icon"]');
+      if (!icon || icon.href !== location.origin + expected) return false;
+      const response = await fetch(icon.href);
+      const image = new Image();
+      image.src = icon.href;
+      await image.decode();
+      return response.ok && response.headers.get('content-type')?.split(';')[0] === 'image/svg+xml'
+        && image.naturalWidth === 32 && image.naturalHeight === 32;
+    }, path);
+    check(ok, 'browser resolves and decodes ' + path + ' with the SVG content type');
+  }
   async function guest(name) {
     const ctx = await browser.newContext({ permissions: mediaPermissions(), viewport: { width: 1100, height: 800 } });
     const page = await ctx.newPage();
+    watchAssets(page);
     page.on('console', (m) => { if (['error', 'warning'].includes(m.type())) console.log(`  [${name}] console ${m.type()}: ${m.text()}`); });
     page.on('pageerror', (e) => console.log(`  [${name}] page error: ${e.message}`));
     page.on('request', (r) => seen.push(r.url()));
     await page.goto(guestLink);
+    await verifyIcon(page, '/guest/favicon.svg');
     await page.getByTestId('guest-name').fill(name);
     await page.getByTestId('guest-join').click();
     return page;
@@ -83,19 +103,77 @@ try {
   // the host's own page: the guest's words arrive there, and the host's words go from there
   const hctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const hostPage = await hctx.newPage();
+  watchAssets(hostPage);
   hostPage.on('pageerror', (e) => console.log(`  [host] page error: ${e.message}`));
   await hostPage.addInitScript((pw) => { localStorage.setItem('peernexus.setup', '1'); sessionStorage.setItem('peernexus.pw', pw); }, PASSWORD);
   await hostPage.goto(`http://127.0.0.1:${host.port}/?ws=${host.port + 1}#/party`);
-  await hostPage.getByLabel('Engine password').fill(PASSWORD).then(() => hostPage.getByRole('button', { name: 'Unlock' }).click()).catch(() => {});
+  await verifyIcon(hostPage, '/favicon.svg');
+  await hostPage.getByLabel('Engine password').fill(PASSWORD, { timeout: 2000 }).then(() => hostPage.getByRole('button', { name: 'Unlock' }).click()).catch(() => {});
   await hostPage.getByRole('textbox', { name: 'Message' }).waitFor({ timeout: 30000 });
 
   // chat both ways
+  const guestInput = bea.getByTestId('chat-input');
+  const tooLong = '界'.repeat(340);
+  await guestInput.fill(tooLong);
+  await guestInput.press('Enter');
+  check((await guestInput.inputValue()) === tooLong && (await bea.getByTestId('chat-send').innerText()) === 'Retry',
+    'guest keeps a draft above the byte limit and can edit it');
   await bea.getByTestId('chat-input').fill('hello from the browser');
   await bea.getByTestId('chat-send').click();
   check(await hostPage.getByText('hello from the browser').first().waitFor({ timeout: 15000 }).then(() => true, () => false), 'the host receives the guest\'s chat message');
   await hostPage.getByRole('textbox', { name: 'Message' }).fill('hello from the host');
   await hostPage.getByRole('textbox', { name: 'Message' }).press('Enter');
   check(await waitUntil(async () => (await bea.getByTestId('chat-log').innerText()).includes('Ada: hello from the host')), 'the guest receives the host\'s chat message');
+
+  const input = hostPage.getByRole('textbox', { name: 'Message', exact: true });
+  const send = hostPage.getByRole('button', { name: 'Send', exact: true });
+  const retry = hostPage.locator('.chat-failure button').first();
+  const requests = [];
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  await hostPage.route('**/api/rooms/*/say', async route => {
+    requests.push(route.request().postDataJSON());
+    if (requests.length === 1) {
+      await gate;
+      await route.fetch(); // The daemon committed the send, but the caller lost its response.
+      return route.abort('connectionreset');
+    }
+    if (requests.length === 3) return route.abort('internetdisconnected');
+    return route.continue();
+  });
+  await input.fill('lost reply');
+  await input.press('Enter');
+  await hostPage.getByText('Sending…', { exact: true }).waitFor({ timeout: 5000 });
+  await input.fill('newer draft');
+  await input.press('Enter');
+  check(await send.isDisabled() && requests.length === 1, 'pending message blocks duplicate submission');
+  release();
+  await retry.waitFor({ timeout: 10000 });
+  check(await input.inputValue() === 'newer draft', 'a lost reply does not replace newer typing');
+  for (const theme of themes) {
+    await hostPage.setViewportSize({ width: 1280, height: 900 });
+    await hostPage.getByLabel('Theme', { exact: true }).selectOption(theme);
+    await hostPage.setViewportSize({ width: 390, height: 800 });
+    await hostPage.waitForFunction(id => document.documentElement.dataset.theme === id
+      && document.documentElement.dataset.entrance === 'off', theme);
+    const box = await retry.boundingBox();
+    check(box && box.x >= 0 && box.x + box.width <= 391, 'retry fits at 390px in ' + theme);
+  }
+  await hostPage.setViewportSize({ width: 1280, height: 900 });
+  await retry.click();
+  await retry.waitFor({ state: 'hidden', timeout: 5000 });
+  check(await waitUntil(async () => requests.length === 2 && !(await send.isDisabled()))
+    && !!requests[0].messageId && requests[0].messageId === requests[1].messageId
+    && await input.inputValue() === 'newer draft', 'retry keeps the original ID and the next draft');
+  await send.click();
+  await retry.waitFor({ timeout: 5000 });
+  check(await input.inputValue() === 'newer draft', 'disconnect restores untouched input');
+  await retry.press('Enter');
+  check(await waitUntil(async () => (await bea.getByTestId('chat-log').innerText()).includes('Ada: newer draft')),
+    'keyboard retry delivers the restored message');
+  check((await bea.getByTestId('chat-log').innerText()).split('Ada: lost reply').length === 2
+    && requests.length === 4 && requests[2].messageId === requests[3].messageId, 'lost reply retry broadcasts once');
+  await hostPage.unroute('**/api/rooms/*/say');
 
   // a second guest sees the first; chat reaches them through the host
   const cy = await guest('Cy');
@@ -116,6 +194,15 @@ try {
   await cy.getByTestId('guest-leave').click();
   check(await waitUntil(async () => (await bea.getByTestId('member').count()) === 2 || (await bea.locator('[data-testid=member].away').count()) === 1), 'when a guest leaves, the others see it');
   check((await cy.getByTestId('guest-message').innerText()).includes('You left'), 'the leaving guest is told');
+  await input.fill('old room draft');
+  await guestInput.fill('guest draft');
+  await api('DELETE', '/api/rooms/' + room.id);
+  await api('POST', '/api/rooms', { name: 'Second room', displayName: 'Ada' });
+  await hostPage.getByText(/Second room/i).first().waitFor({ timeout: 15000 });
+  check(await input.inputValue() === '' && !await retry.isVisible(), 'a new room never inherits the previous draft');
+  check(await waitUntil(async () => await bea.getByLabel('Unsent message').count() === 1)
+    && await guestInput.inputValue() === 'guest draft', 'guest can copy unsent text after a host disconnect');
+  check(missing === 0, 'host and guest pages reported no browser 404s');
 } catch (e) { failed++; console.log('FAIL', e.stack ?? e.message); }
 finally {
   await browser?.close().catch(() => {});

@@ -25,7 +25,9 @@ const peerRows: PeerRow[] = [
   ['185.125.190.58:51413', 'qB 4.6.5', 1.4 * MiB, 0, true, 'TCP'], ['91.189.91.38:6881', 'TR 4.0.5', 980 * 1024, 12 * 1024, true, 'TCP'],
   ['[2001:db8:7a::19]:6881', 'UT 3.5.5', 2.2 * MiB, 0, true, 'uTP'], ['203.0.113.44:51000', 'PN 1.0.0', 640 * 1024, 88 * 1024, false, 'TCP'],
   ['198.51.100.23:6881', 'DE 2.1.0', 410 * 1024, 4 * 1024, false, 'uTP'], ['192.0.2.77:51413', 'LT 2.0.9', 0, 0, false, 'TCP']
-].map(([address, client, d, u, seeder, via]) => ({ address, client, downloadRate: d, uploadRate: u, downloaded: (d as number) * 90, uploaded: (u as number) * 30, isSeeder: seeder, isChoking: d === 0, isInterested: true, via }) as PeerRow);
+].map(([address, client, d, u, seeder, via]) => ({ address, client,
+  ip: String(address).slice(0, String(address).lastIndexOf(':')).replace(/[\[\]]/g, ''),
+  port: Number(String(address).split(':').pop()), downloadRate: d, uploadRate: u, downloaded: (d as number) * 90, uploaded: (u as number) * 30, isSeeder: seeder, isChoking: d === 0, isInterested: true, via }) as PeerRow);
 
 /** Which pieces are done: a fixed pattern, with the finished ones mostly at the front like a real download. */
 function bitfield(total: number, ratio: number): string {
@@ -45,13 +47,13 @@ const settings: Settings = {
 const network: NetworkReport = {
   ipv4: true, ipv6: true, publicAddresses: ['203.0.113.17', '2001:db8:7a::19'], nat: 'FULL_CONE', natDescription: 'Full cone: any peer can reach you once you have sent a packet',
   mappingDestinations: ['router (UPnP)'], portMapping: 'UPnP', carrierGradeNat: false, carrierGradeReason: null,
-  relay: { endpoint: 'https://relay.example.net', reachable: true, latencyMillis: 38 }, outcome: 'DIRECT', outcomeText: 'Peers can connect to you directly.',
+  relay: { endpoint: 'https://relay.example.net', reachable: true, latencyMillis: 38 }, outcome: 'DIRECT_LIKELY', outcomeText: 'Peers can connect to you directly.',
   advice: ['Nothing to fix: direct connections work, so downloads and shares should be fast.']
 };
 
 const SAMPLE = 'peernexus://s/7r46ftl7js6hnqcokre3534jwfucgnix#k=a1c9d4e07b2f&p=203.0.113.17:51000';
 const shares: Share[] = [
-  { id: '7r46ftl7js6hnqcokre3534jwfucgnix', name: 'Holiday-2025-photos', path: 'D:\\Pictures\\Holiday-2025', status: 'SHARING', totalBytes: 1.84 * GiB, uploadRate: 2.4 * MiB, totalUploaded: 5.1 * GiB, copiesDistributed: 2.8, finishedCount: 2, availability: 1, safeToGoOffline: false, private: true, expiresAt: null, maxCopies: 0, peers: [{ address: '198.51.100.9:51000', via: 'TCP', uploadRate: 1.6 * MiB, percent: 0.62 }, { address: '203.0.113.60:51000', via: 'uTP', uploadRate: 0.8 * MiB, percent: 0.31 }], link: SAMPLE, webLink: 'https://relay.example.net/s/7r46ftl7js6hnqcokre3534jwfucgnix' },
+  { id: '7r46ftl7js6hnqcokre3534jwfucgnix', name: 'Holiday-2025-photos', path: 'D:\\Pictures\\Holiday-2025', status: 'SHARING', totalBytes: 1.84 * GiB, uploadRate: 2.4 * MiB, totalUploaded: 5.1 * GiB, copiesDistributed: 2.8, finishedCount: 2, availability: 1, safeToGoOffline: false, private: true, expiresAt: null, maxCopies: 0, peers: [{ address: '198.51.100.9:51000', via: 'TCP', uploadRate: 1.6 * MiB, percent: 62 }, { address: '203.0.113.60:51000', via: 'uTP', uploadRate: 0.8 * MiB, percent: 31 }], link: SAMPLE, webLink: 'https://relay.example.net/s/7r46ftl7js6hnqcokre3534jwfucgnix' },
   { id: 'b5t2ft17js6hnqcokre3534jwfucgnix', name: 'Band-demo-tape.flac', path: 'D:\\Music\\Demo', status: 'SHARING', totalBytes: 312 * MiB, uploadRate: 0, totalUploaded: 312 * MiB, copiesDistributed: 1, finishedCount: 1, availability: 1, safeToGoOffline: true, private: false, expiresAt: '2030-01-01T00:00:00Z', maxCopies: 3, peers: [], link: SAMPLE, webLink: 'https://relay.example.net/s/b5t2' }
 ];
 
@@ -77,14 +79,19 @@ function filesFor(row: TorrentRow): FileEntry[] {
   if (row.hash === hash(1)) return [
     { index: 0, path: 'ubuntu-24.04.5-live-server-amd64.iso', size: row.size - 1035, progress: 0.64, priority: 'NORMAL' },
     { index: 1, path: 'SHA256SUMS', size: 202, progress: 1, priority: 'NORMAL' }, { index: 2, path: 'SHA256SUMS.gpg', size: 833, progress: 1, priority: 'NORMAL' }];
-  return [{ index: 0, path: row.name + (row.size > GiB ? '.mkv' : '.iso'), size: row.size, progress: row.progress, priority: 'NORMAL' }];
+  return [{ index: 0, media: row.size > GiB ? 'video' : undefined, path: row.name + (row.size > GiB ? '.mkv' : '.iso'), size: row.size, progress: row.progress, priority: 'NORMAL' }];
 }
 
 export interface DemoState { rows: TorrentRow[]; settings: Settings; shares: Share[]; room: Room; player: PlayerState; priorities: Record<string, Record<number, string>>; pending: Record<string, boolean> }
 
 /** A stand-in daemon. `connected` can be switched to show the "engine disconnected" state in screenshots and tests. */
 export function demoTransport(opts: { locked?: boolean } = {}): Transport & { state: DemoState; connected: boolean; emit: (e: EngineEvent) => void } {
+  const destinations = new Map<string, string>();
+  const banned = new Set<string>();
+  const dropped = new Set<string>();
+  const visiblePeers = (hash: string) => peerRows.filter(p => !banned.has(p.ip!) && !dropped.has(hash + p.address));
   const state: DemoState = { rows: structuredClone(base), settings: structuredClone(settings), shares: structuredClone(shares), room: structuredClone(room), player: structuredClone(player), priorities: {}, pending: {} };
+  const sentChats = new Map<string, string>();
   const handlers = new Set<(e: EngineEvent) => void>();
   const t = {
     state, connected: true,
@@ -106,6 +113,7 @@ export function demoTransport(opts: { locked?: boolean } = {}): Transport & { st
         const link = String(body.link ?? body.input ?? '');
         const h = (/btih:([0-9a-f]{40})/i.exec(link)?.[1] ?? hash(state.rows.length + 20)).toLowerCase();
         const name = decodeURIComponent((/dn=([^&]+)/.exec(link)?.[1] ?? 'New download').replace(/\+/g, ' '));
+        destinations.set(h, String(body.outputDir || state.settings.downloadDirectory));
         state.rows.push({ hash: h, name, size: 1.4 * GiB, downloaded: 0, uploaded: 0, downloadRate: 0, uploadRate: 0, progress: 0, state: body.chooseFiles ? 'AWAITING_FILES' : 'DOWNLOADING', peers: 0, queuePosition: state.rows.length + 1 });
         return ok({ hash: h, status: 'added' });
       }
@@ -124,24 +132,50 @@ export function demoTransport(opts: { locked?: boolean } = {}): Transport & { st
         const total = Math.max(1, Math.round(r.size / MiB / (r.size > 8 * GiB ? 8 : 1)));
         const cells = Math.min(total, 180);
         const detail: Detail = {
+          awaitingFiles: r.state === 'AWAITING_FILES',
+          contentDirectory: destinations.get(r.hash) ?? String(state.settings.downloadDirectory),
           hash: r.hash, name: r.name, running: r.state === 'DOWNLOADING', complete: r.progress >= 1,
           files: filesFor(r).map((f) => ({ ...f, priority: (state.priorities[r.hash]?.[f.index] as FileEntry['priority']) ?? f.priority })),
           trackers: [
-            { url: 'udp://tracker.example.org:6969/announce', state: 'WORKING', seeders: 412, leechers: 38, peers: 50, announces: 14, message: null },
-            { url: 'https://tracker2.example.org/announce', state: 'WORKING', seeders: 220, leechers: 12, peers: 31, announces: 9, message: null },
-            { url: 'udp://old.example.net:1337/announce', state: 'ERROR', seeders: 0, leechers: 0, peers: 0, announces: 3, message: 'No answer within 15 s' }
+            { url: 'udp://tracker.example.org:6969/announce', state: 'OK', seeders: 412, leechers: 38, peers: 50, announces: 14, message: null },
+            { url: 'https://tracker2.example.org/announce', state: 'OK', seeders: 220, leechers: 12, peers: 31, announces: 9, message: null },
+            { url: 'udp://old.example.net:1337/announce', state: 'FAILED', seeders: 0, leechers: 0, peers: 0, announces: 3, message: 'No answer within 15 s' }
           ],
           pieces: { total: cells, completed: Math.round(cells * r.progress), bitfield: bitfield(cells, r.progress) }
         };
         return ok(detail);
       }
       if ((g = m(/^\/api\/torrents\/([0-9a-f]{40})\/(start|stop)$/i))) { const r = row(g[1].toLowerCase()); if (!r) return bad('Torrent not found'); r.state = g[2] === 'stop' ? 'STOPPED' : r.progress >= 1 ? 'COMPLETED' : 'DOWNLOADING'; if (g[2] === 'stop') r.downloadRate = r.uploadRate = 0; return ok({ hash: r.hash, status: g[2] }); }
-      if ((g = m(/^\/api\/torrents\/([0-9a-f]{40})\/peers$/i))) return ok({ hash: g[1], count: peerRows.length, peers: peerRows });
-      if ((g = m(/^\/api\/torrents\/([0-9a-f]{40})\/files\/confirm$/i))) { const r = row(g[1].toLowerCase()); if (r) r.state = 'DOWNLOADING'; return ok({ hash: g[1], status: 'confirmed' }); }
+      if ((g = m(/^\/api\/torrents\/([0-9a-f]{40})\/peers(?:\/(ban|disconnect))?$/i))) {
+        const peers = visiblePeers(g[1]);
+        if (method === 'GET') return ok({ hash: g[1], count: peers.length, peers });
+        if (g[2] === 'ban') {
+          banned.add(body.ip);
+          return ok({ saved: true, closed: peers.filter(p => p.ip === body.ip).length });
+        }
+        const peer = peers.find(p => p.ip === body.ip && p.port === body.port);
+        if (peer) dropped.add(g[1] + peer.address);
+        return ok({ disconnected: !!peer });
+      }
+      if ((g = m(/^\/api\/torrents\/([0-9a-f]{40})\/files\/confirm$/i))) {
+        const r = row(g[1].toLowerCase());
+        if (!r) return bad('Torrent not found');
+        if (body.priorities) {
+          const levels = ['SKIP', 'LOW', 'NORMAL', 'HIGH'];
+          state.priorities[r.hash] = Object.fromEntries(Array.from(String(body.priorities), (v, i) => [i, levels[Number(v)]]));
+        }
+        r.state = 'DOWNLOADING';
+        return ok({ hash: g[1], status: 'confirmed' });
+      }
       if ((g = m(/^\/api\/torrents\/([0-9a-f]{40})\/files\/(\d+)$/i)) && method === 'PUT') { (state.priorities[g[1].toLowerCase()] ??= {})[Number(g[2])] = body.priority; return ok({ index: Number(g[2]), priority: body.priority }); }
       if ((g = m(/^\/api\/torrents\/([0-9a-f]{40})\/queue$/i))) return ok({ hash: g[1], queue: state.rows.map((r) => r.hash) });
       if (route === 'GET /api/settings') return ok(state.settings);
       if (route === 'PUT /api/settings') {
+        const expected = body.expected;
+        delete body.expected;
+        if (expected && Object.keys(body).some(k => expected[k] !== state.settings[k] && body[k] !== state.settings[k])) {
+          return bad('An edited setting changed elsewhere. Revert to load the latest settings before editing again.');
+        }
         const errors: Record<string, string> = {};
         for (const [k, v] of Object.entries(body)) { if (!(k in state.settings)) return bad(`Unknown setting: ${k}`); if ((k === 'port' || k === 'dhtPort' || k === 'streamPort') && !(Number(v) >= 1 && Number(v) <= 65535)) errors[k] = 'Use a port from 1 to 65535'; }
         if (Object.keys(errors).length) return bad('Some settings are invalid', { errors });
@@ -162,7 +196,14 @@ export function demoTransport(opts: { locked?: boolean } = {}): Transport & { st
       if (route === 'GET /api/rooms') return ok([state.room]);
       if (route === 'POST /api/rooms' || route === 'POST /api/rooms/join') return ok(state.room);
       if ((g = m(/^\/api\/rooms\/([a-z0-9]+)$/))) return method === 'DELETE' ? ok({ left: true }) : ok(state.room);
-      if ((g = m(/^\/api\/rooms\/([a-z0-9]+)\/say$/))) { state.room.messages.push({ room: g[1], event: 'chat', from: 'You', nodeId: 'n1', text: String(body.text), at: Date.now() }); return ok({ sent: true }); }
+      if ((g = m(/^\/api\/rooms\/([a-z0-9]+)\/say$/))) {
+        const key = g[1] + '/' + body.messageId;
+        if (body.messageId && sentChats.has(key)) return sentChats.get(key) === body.text ? ok({ sent: true }) : bad('Message ID already used');
+        if (body.messageId) sentChats.set(key, body.text);
+        if (sentChats.size > 512) sentChats.delete(sentChats.keys().next().value!);
+        state.room.messages.push({ room: g[1], event: 'chat', from: 'You', nodeId: 'n1', text: String(body.text), at: Date.now() });
+        return ok({ sent: true });
+      }
       if ((g = m(/^\/api\/rooms\/([a-z0-9]+)\/react$/))) return ok({ sent: true });
       if ((g = m(/^\/api\/rooms\/([a-z0-9]+)\/watch(?:\/(\w+))?$/))) return ok({ state: 'playing', positionMs: 372_000, speed: 1, policy: 'host', hash: hash(4), file: 0 });
       if (route === 'GET /api/player') return ok(state.player);

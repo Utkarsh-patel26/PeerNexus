@@ -14,6 +14,7 @@ export function relaySocketUrl(relay: string): string {
 }
 
 export interface Session {
+  isOpen(): boolean;
   send(data: Uint8Array): void;
   close(): void;
   onData: (data: Uint8Array) => void;
@@ -129,6 +130,7 @@ export class RelayConnection {
     });
   }
 
+  isOpen(id: bigint) { return this.socket.readyState === WebSocket.OPEN && this.sessions.has(id); }
   sendData(id: bigint, data: Uint8Array) {
     for (let from = 0; from < data.length; from += CHUNK) this.write(DATA, concat(u64(id), data.subarray(from, from + CHUNK)));
   }
@@ -140,6 +142,7 @@ class SessionImpl implements Session {
   onClose: (r: string) => void = () => {};
   private closedWith: string | null = null;
   constructor(private readonly relay: RelayConnection, readonly id: bigint) {}
+  isOpen() { return this.relay.isOpen(this.id); }
   send(data: Uint8Array) { this.relay.sendData(this.id, data); }
   close() { this.relay.sendClose(this.id); this.ended('closed'); }
   deliver(data: Uint8Array) { this.onData(data); }

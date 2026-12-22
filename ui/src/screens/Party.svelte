@@ -5,6 +5,8 @@
   import Icon from '../lib/components/Icon.svelte';
   import CallPanel from '../lib/components/CallPanel.svelte';
   import MoviePanel from '../lib/components/MoviePanel.svelte';
+  import { fx } from '../lib/fx.svelte';
+  import { visiblePoll } from '../lib/visiblePoll';
   import { app } from '../lib/store.svelte';
   import { clock } from '../lib/fmt';
   import type { Room, PlayerState } from '../lib/engine/types';
@@ -15,10 +17,17 @@
   let watch = $state<Watch | null>(null);
   /** This person's own player: its audio and subtitle choice is theirs alone and is never sent to the room. */
   let mine = $state<PlayerState | null>(null);
-  let say = $state('');
   let name = $state('');
   let display = $state('');
   let joinLink = $state('');
+  let relay = $state('');
+  let busy = $state('');
+  $effect(() => {
+    if (app.partyInvite) {
+      joinLink = app.partyInvite;
+      app.partyInvite = '';
+    }
+  });
   let locator = $state('');
   /** Reactions shown for a moment as the video passes the time they were made (the live ones too). */
   let replayed = $state<{ key: string; emoji: string; who: string; until: number }[]>([]);
@@ -26,16 +35,20 @@
   let suggestion = $state('');
   let suggestionTitle = $state('');
   const room = $derived(app.room);
+  const draft = $derived(room ? app.drafts.forRoom(room.id) : null);
+  let loadVersion = 0;
 
   async function load() {
+    const version = ++loadVersion;
     try {
       const rooms = await app.client.get<Room[]>('/api/rooms');
+      if (version !== loadVersion) return;
       app.room = rooms[0] ?? null;
       if (app.room) watch = await app.client.get<Watch>(`/api/rooms/${app.room.id}/watch`).catch(() => null);
       if (app.room && watch) mine = await app.client.get<PlayerState>('/api/player').catch(() => null);
     } catch { /* banner */ }
   }
-  $effect(() => { void load(); const t = setInterval(load, 1500); return () => clearInterval(t); });
+  $effect(() => visiblePoll(load, 1500));
   $effect(() => app.client.onEvent((e) => {
     if (e.type === 'room') {
       // the host removed this person: say so, and calls end with the room
@@ -44,15 +57,29 @@
     }
   }));
 
-  const create = () => app.act('Create the room', async () => { app.room = await app.client.post<Room>('/api/rooms', { name: name || undefined, displayName: display || undefined }); await load(); });
-  const join = () => app.act('Join the room', async () => { app.room = await app.client.post<Room>('/api/rooms/join', { link: joinLink.trim(), displayName: display || undefined }); joinLink = ''; await load(); });
+  async function enter(host: boolean) {
+    if (busy) return;
+    busy = host ? 'Creating...' : 'Joining...';
+    try {
+      const body = host ? { name: name.trim() || undefined, autoHost: true, relay: relay.trim() || undefined }
+        : { link: joinLink.trim(), useInviteRelay: true };
+      app.room = await app.client.post<Room>(host ? '/api/rooms' : '/api/rooms/join',
+        { ...body, displayName: display.trim() || undefined });
+      joinLink = '';
+      await load();
+    } catch (e) {
+      app.toast('error', (e as Error).message);
+    } finally {
+      busy = '';
+    }
+  }
   const leave = () => room && confirm('Leave this room?') && app.act('Leave', async () => { await app.client.del(`/api/rooms/${room.id}`); app.room = null; watch = null; });
-  async function send(e: SubmitEvent) {
-    e.preventDefault();
-    if (!room || !say.trim()) return;
-    const text = say; say = '';
-    await app.act('Send', () => app.client.post(`/api/rooms/${room.id}/say`, { text }));
-    await load();
+  async function send(retry = false) {
+    if (!room || !draft || draft.sending) return;
+    const id = room.id;
+    const current = draft;
+    await current.send(message => app.client.post(`/api/rooms/${id}/say`, message, AbortSignal.timeout(15000)), retry);
+    if (room?.id === id && !current.failed) await load();
   }
   const moderate = (action: string, nodeId?: string) => room && app.act('Room', async () => { await app.client.post(`/api/rooms/${room.id}/moderate`, { action, nodeId }); await load(); });
   const removeMember = (m: { nodeId: string; name: string }) => confirm(`Remove ${m.name} from the room? They will not be able to come back.`) && moderate('remove', m.nodeId);
@@ -72,6 +99,10 @@
     if (watch) clockBase = { ...clockBase, pos: watch.positionMs, at: performance.now(), playing: watch.playing, speed: watch.speed };
   });
   $effect(() => {
+    if (fx.hidden || !watch) {
+      clockBase.last = -1;
+      return;
+    }
     const timer = setInterval(() => {
       const now = performance.now();
       const pos = clockBase.pos + (clockBase.playing ? (now - clockBase.at) * clockBase.speed : 0);
@@ -105,12 +136,19 @@
     <Panel title="Start a room">
       <div class="field-row"><label for="rn">Room name</label><input id="rn" class="input" bind:value={name} placeholder="Friday film night" /></div>
       <div class="field-row"><label for="dn">Your name</label><input id="dn" class="input" bind:value={display} placeholder="Shown to the others" /></div>
-      <button class="btn primary" onclick={create}>Create the room</button>
+      <p class="muted">Uses your configured relay or hosts on this computer for people on the same network.</p>
+      <details>
+        <summary>Friends on another network</summary>
+        <p>Use a shared private network or enter a reachable PeerNexus relay for this party.</p>
+        <label for="relay">Internet relay</label>
+        <input class="input" id="relay" data-paste placeholder="wss://your-relay.example/relay" bind:value={relay} />
+      </details>
+      <button class="btn primary" disabled={!!busy} onclick={() => enter(true)}>{busy === 'Creating...' ? busy : 'Create the room'}</button>
     </Panel>
     <Panel title="Join with an invite">
-      <div class="field-row"><label for="jl">Invite</label><input id="jl" class="input" bind:value={joinLink} placeholder="peernexus://room/…" /></div>
-      <p class="muted" style="margin:0">Rooms meet through a relay you set up; none is built in. If joining fails, check the <a href="#/network">network page</a>.</p>
-      <button class="btn primary" disabled={!joinLink.trim()} onclick={join}>Join</button>
+      <div class="field-row"><label for="jl">Invite</label><input data-paste id="jl" class="input" bind:value={joinLink} placeholder="peernexus://room/…" /></div>
+      <p class="muted" style="margin:0">Paste the private invite from your host. For local parties, connect to the same network first.</p>
+      <button class="btn primary" disabled={!!busy || !joinLink.trim()} onclick={() => enter(false)}>{busy === 'Joining...' ? busy : 'Join'}</button>
     </Panel>
   </div>
 {:else}
@@ -118,6 +156,12 @@
     {#snippet actions()}<Chip tone="ok">{room.host ? 'host · you' : 'guest'}</Chip>{#if room.host}<button class="btn" data-testid="lock-room" aria-pressed={!!room.locked} onclick={() => moderate(room.locked ? 'unlock' : 'lock')}>{room.locked ? 'Room locked: open it' : 'Lock the room'}</button>{/if}<button class="btn" onclick={() => copy(room.link)}><Icon name="link" size={16} /> Copy invite</button><button class="btn" onclick={leave}>Leave room</button>{/snippet}
   </Hero>
 
+  {#if room.localParty}
+    <Panel title="Local party">
+      <p>Send the invite to friends using PeerNexus on the same network. Keep this computer connected while you host. Join the call to talk or share a movie.</p>
+      <input class="input" aria-label="Private party invite" readonly value={room.link} onclick={(e) => e.currentTarget.select()} />
+    </Panel>
+  {/if}
   <div class="grid cols-party">
     <div class="stack">
       <div class="tiles">
@@ -185,8 +229,33 @@
           {#each chat as m, i (i)}<li class:me={m.nodeId === room.members.find((x) => x.me)?.nodeId}><span class="who">{m.from}</span><span class="text">{m.event === 'reaction' ? m.emoji : m.text}</span></li>{/each}
         </ul>
         <div class="row">{#each ['🎉', '😂', '👍', '😮'] as e}<button class="chip-btn" aria-label={`React ${e}`} onclick={() => react(e)}>{e}</button>{/each}</div>
-        <form class="row" onsubmit={send}><input class="input grow" placeholder="Say something" aria-label="Message" bind:value={say} /><button class="btn primary" type="submit" aria-label="Send"><Icon name="send" size={16} /></button></form>
+        {#if draft}
+          {#if draft.sending}<span role="status">Sending…</span>{/if}
+          {#if draft.failed}
+            <div role="alert" class="chat-failure">
+              <span>{draft.error}</span>
+              {#if draft.text !== draft.failed.text}<q>{draft.failed.text}</q>{/if}
+              <div class="row">
+                <button class="btn" onclick={() => send(true)}>Retry</button>
+                <button class="btn" onclick={() => draft?.dismiss()}>Dismiss</button>
+              </div>
+            </div>
+          {/if}
+          <form class="row" onsubmit={(e) => { e.preventDefault(); void send(); }}>
+            <input class="input grow" placeholder="Say something" aria-label="Message" value={draft.text}
+              oninput={(e) => draft?.edit(e.currentTarget.value)} />
+            <button class="btn primary" type="submit" aria-label="Send"
+              disabled={draft.sending || !draft.text.trim() || (!!draft.failed && draft.failed.text !== draft.text)}>
+              <Icon name="send" size={16} />
+            </button>
+          </form>
+        {/if}
       </Panel>
     </div>
   </div>
 {/if}
+
+<style>
+  .chat-failure { display: grid; gap: 8px; overflow-wrap: anywhere; }
+  .chat-failure q { max-height: 5em; overflow: auto; }
+</style>

@@ -34,8 +34,11 @@ const steps = {
 export const desktop = { width: 1440, height: 900 };
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff' };
 
+// An isolated production build can be checked without replacing the desktop staging directory.
+export const uiDist = process.env.PEERNEXUS_UI_DIST || join(root, 'dist');
+
 export async function serve() {
-  const dist = join(root, 'dist');
+  const dist = uiDist;
   const server = createServer((req, res) => {
     const path = normalize(join(dist, req.url === '/' ? 'index.html' : decodeURIComponent(req.url.split('?')[0])));
     if (!path.startsWith(dist) || !existsSync(path)) return res.writeHead(404).end();

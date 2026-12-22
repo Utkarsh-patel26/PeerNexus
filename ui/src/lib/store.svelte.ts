@@ -1,7 +1,11 @@
 import { Client } from './engine/client';
+import { RoomDrafts } from './chatDraft.svelte';
+import { TorrentInbox } from './torrentInbox.svelte';
 import { demoTransport } from './engine/demo';
 import type { Connection, Detail, EngineEvent, NetworkReport, PeerRow, PlayerState, Room, Settings, Share, Stats, TorrentRow } from './engine/types';
 import { parseLink, type Incoming } from './link';
+import { queueSnapshot, serialRefresh } from './queueSnapshot';
+import { visiblePoll } from './visiblePoll';
 import { fx } from './fx.svelte';
 
 type ToastKind = 'done' | 'info' | 'error';
@@ -34,7 +38,7 @@ class App {
   readonly client = this.picked.client;
   readonly isDemo = this.picked.demo !== null;
   connection = $state<Connection>('connecting');
-  torrents = $state<TorrentRow[]>([]);
+  torrents = $state.raw<TorrentRow[]>([]);
   stats = $state<Stats | null>(null);
   down = $state<number[]>([]);
   up = $state<number[]>([]);
@@ -43,20 +47,102 @@ class App {
   network = $state<NetworkReport | null>(null);
   shares = $state<Share[]>([]);
   room = $state<Room | null>(null);
+  readonly drafts = new RoomDrafts();
   player = $state<PlayerState | null>(null);
   toasts = $state<Toast[]>([]);
   paletteOpen = $state(false);
   dragging = $state(false);
   incoming = $state<Incoming | null>(null);
-  /** A .torrent file dropped on the window, waiting for the add sheet. */
-  pendingFile = $state<File | null>(null);
+  partyInvite = $state('');
+  /** Ready file selection survives navigation while other torrents fetch metadata. */
+  selection = $state.raw<Detail | null>(null);
+  private pendingSelection = new Map<string, number>();
+  private dismissed = new Set<string>();
+  private selectionTimer?: ReturnType<typeof setTimeout>;
+
+  async resume(hash: string, needsFiles: boolean) {
+    await this.act('Resume', async () => {
+      await this.client.post(`/api/torrents/${hash}/start`);
+      if (needsFiles) this.waitForSelection(hash);
+    });
+  }
+
+  waitForSelection(hash: string) {
+    this.dismissed.delete(hash);
+    // A dashboard request already in flight may predate this addition.
+    this.pendingSelection.set(hash, Date.now());
+    void this.refresh();
+    this.checkBackground();
+  }
+
+  private checkBackground() {
+    if (this.selectionTimer || !this.pendingSelection.size) return;
+    this.selectionTimer = setTimeout(async () => {
+      this.selectionTimer = undefined;
+      if (document.hidden) await this.refresh();
+      this.checkBackground();
+    }, 2000);
+  }
+
+  selectionDone(hash: string) {
+    this.pendingSelection.delete(hash);
+    this.dismissed.add(hash);
+    if (this.selection?.hash === hash) this.selection = null;
+  }
+
+  async loadSelection(rows: TorrentRow[]) {
+    for (const [hash, added] of this.pendingSelection) {
+      if (Date.now() - added > 10000 && !rows.some(r => r.hash === hash)) this.pendingSelection.delete(hash);
+    }
+    for (const hash of this.dismissed) {
+      if (!rows.some(r => r.hash === hash && r.state === 'AWAITING_FILES')) this.dismissed.delete(hash);
+    }
+    const open = this.selection;
+    if (open && !rows.some(r => r.hash === open.hash && r.state === 'AWAITING_FILES')) {
+      // A list response can predate confirmation or addition. Keep local edits through transient failures.
+      try {
+        const latest = await this.detail(open.hash);
+        if (this.selection === open && latest.awaitingFiles === false) this.selection = null;
+      } catch (error) {
+        const removed = (error as { status?: number }).status === 404 || (error as Error).message === 'Torrent not found';
+        if (this.selection === open && removed) this.selection = null;
+      }
+    }
+    for (const row of rows) {
+      if (row.state === 'ERROR' || row.state === 'COMPLETED' ||
+          (row.state === 'STOPPED' && Date.now() - (this.pendingSelection.get(row.hash) ?? 0) > 10000)) {
+        this.pendingSelection.delete(row.hash);
+      }
+      if (row.state !== 'AWAITING_FILES' || this.dismissed.has(row.hash)) continue;
+      if (this.selection) { this.pendingSelection.delete(row.hash); continue; }
+      try {
+        const detail = await this.detail(row.hash);
+        if (detail.awaitingFiles !== false && detail.files.length && !this.selection && !this.dismissed.has(row.hash)) {
+          this.selection = detail;
+          this.pendingSelection.delete(row.hash);
+          break;
+        }
+      } catch { /* Retry on the next refresh while the engine awaits confirmation. */ }
+    }
+  }
+
+  readonly inbox = new TorrentInbox();
+
+  receiveFiles(files: File[]) {
+    if (!files.length) return;
+    void this.inbox.add(files);
+    if (location.hash.startsWith('#/add')) return;
+    if (this.incoming || this.selection || this.paletteOpen) {
+      this.toast('info', 'Open Add torrent to review the dropped files.');
+    } else {
+      location.hash = '#/add';
+    }
+  }
   query = $state('');
-  retryIn = $state(0);
   /** The screen the person came from, so the sidebar keeps its place on the player and the torrent page. */
   section = $state('dashboard');
   private seq = 0;
-  private timer: ReturnType<typeof setTimeout> | null = null;
-  private last = '';
+  private lastStats = '';
 
   constructor() {
     if (this.isDemo) {
@@ -76,24 +162,26 @@ class App {
   /** Start talking to the engine; returns a function that stops. */
   start(): () => void {
     this.client.connect();
-    // Every 1.5 s while someone is looking; every 5 s when the window is hidden or nobody has touched it for a minute
-    const loop = async () => { await this.refresh(); this.timer = setTimeout(loop, document.hidden || fx.idle ? 5000 : 1500); };
-    void loop();
-    const countdown = setInterval(() => { if (this.connection === 'reconnecting' && this.retryIn > 0) this.retryIn--; else if (this.connection === 'reconnecting') this.retryIn = this.client.nextRetryIn; }, 1000);
-    return () => { this.client.close(); if (this.timer) clearTimeout(this.timer); clearInterval(countdown); };
+    // Events still arrive in the background. Only the periodic view refresh sleeps.
+    const stopPolling = visiblePoll(() => this.refresh(), () => fx.idle ? 5000 : 1500);
+    return () => { this.pendingSelection.clear(); clearTimeout(this.selectionTimer); this.client.close(); stopPolling(); };
   }
 
-  async refresh() {
+  readonly refresh = serialRefresh(async () => {
     try {
       const [torrents, stats] = await Promise.all([this.client.get<TorrentRow[]>('/api/torrents'), this.client.get<Stats>('/api/stats')]);
       // an answer that is not the engine's (a proxy's page, an older engine) is a failure, not a list
       if (!Array.isArray(torrents) || !stats || typeof stats !== 'object') throw new Error('The engine answered something else than a list of torrents');
       // Nothing is written when nothing changed, so a quiet engine costs the window nothing to draw
-      const key = JSON.stringify([torrents, stats]);
-      if (key === this.last && this.loaded) return;
-      this.last = key;
-      this.torrents = torrents;
-      this.stats = stats;
+      await this.loadSelection(torrents);
+      const rows = queueSnapshot(this.torrents, torrents);
+      const key = JSON.stringify(stats);
+      if (rows === this.torrents && key === this.lastStats && this.loaded) return;
+      if (rows !== this.torrents) this.torrents = rows;
+      if (key !== this.lastStats) {
+        this.lastStats = key;
+        this.stats = stats;
+      }
       if (this.isDemo && !this.down.length) {
         // the design review has no minute of history to show, so it starts from a believable ramp
         const ramp = (v: number) => Array.from({ length: 19 }, (_, i) => v * Math.min(1, 0.12 + i / 7) * (0.96 + ((i * 37) % 7) / 90));
@@ -104,7 +192,7 @@ class App {
       this.up = [...this.up, stats.uploadRate].slice(-60);
       this.loaded = true;
     } catch { /* the connection state already says what is wrong */ }
-  }
+  });
 
   private onEvent(e: EngineEvent) {
     if (e.type === 'state' && e.newStatus === 'COMPLETED') {
@@ -127,6 +215,12 @@ class App {
 
   /** A link arrived (pasted, dropped, opened from outside): show what it is before anything is added. */
   openLink(text: string): boolean {
+    if (/^peernexus:\/\/room\//i.test(text.trim())) {
+      this.partyInvite = text.trim();
+      this.incoming = null;
+      location.hash = '#/party';
+      return false; // callers only navigate to the download prompt for torrent links
+    }
     const found = parseLink(text);
     if (!found) { this.toast('error', 'That is not a magnet, share link or .torrent address'); return false; }
     this.incoming = found;

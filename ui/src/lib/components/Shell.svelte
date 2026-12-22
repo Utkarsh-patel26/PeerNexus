@@ -23,7 +23,7 @@
     collapsed = !collapsed;
     localStorage.setItem('peernexus.collapsed', collapsed ? '1' : '0');
   }
-  const wipe = $derived(fx.motion && theme.current.motion === 'ink-wipe');
+  const wipe = $derived(theme.entering && fx.motion && theme.current.motion === 'ink-wipe');
   const status = $derived(
     app.connection === 'online' ? (app.isDemo ? 'Design preview, demo data' : 'Engine connected')
       : app.connection === 'reconnecting' ? 'Engine disconnected'

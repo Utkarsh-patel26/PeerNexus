@@ -17,19 +17,40 @@
   $effect(() => { if (!app.network) void run(false); });
 
   const n = $derived(app.network);
-  const checks = $derived(n ? [
-    { name: 'IPv4', ok: n.ipv4, detail: n.ipv4 ? 'Available.' : 'Not available on this connection.' },
-    { name: 'IPv6', ok: n.ipv6, detail: n.ipv6 ? 'A global address is available; more peers can reach you.' : 'Not available. Not a problem.' },
-    { name: 'Public address', ok: (n.publicAddresses?.length ?? 0) > 0, detail: n.publicAddresses?.length ? n.publicAddresses?.join(', ') : 'Unknown: nobody could be asked.' },
-    { name: 'Router (NAT)', ok: !['SYMMETRIC', 'UNKNOWN'].includes(n.nat), detail: n.natDescription },
-    { name: 'Port mapping', ok: !!n.portMapping, detail: n.portMapping ? `Worked (${n.portMapping}).` : 'The router did not open a port.' },
-    { name: 'Carrier-grade NAT', ok: !n.carrierGradeNat, detail: n.carrierGradeNat ? `Likely: ${n.carrierGradeReason ?? 'the provider shares one address'}.` : 'Not detected.' },
-    { name: 'Relay', ok: !n.relay || n.relay.reachable, detail: n.relay ? `${n.relay.endpoint}: ${n.relay.reachable ? `answers in ${n.relay.latencyMillis} ms` : 'does not answer'}` : 'None set. Direct connections do not need one.' }
-  ] : []);
-  const looks = $derived(checks.filter((c) => !c.ok).length);
+  type Check = { name: string; label: string; detail: string; tone: 'ok' | 'mute' | 'warn' };
+  const checks = $derived.by((): Check[] => {
+    if (!n) return [];
+    const observed = !!n.publicAddresses?.length;
+    const natUnknown = n.nat === 'UNKNOWN' || n.nat === 'UNDETERMINED';
+    const restricted = n.nat === 'SYMMETRIC';
+    return [
+      { name: 'IPv4', label: n.ipv4 ? 'Available' : 'Unavailable', tone: n.ipv4 ? 'ok' : n.ipv6 ? 'mute' : 'warn',
+        detail: n.ipv4 ? 'IPv4 peers can be contacted.' : 'No IPv4 connection detected.' },
+      { name: 'IPv6', label: n.ipv6 ? 'Available' : n.ipv4 ? 'Optional' : 'Unavailable', tone: n.ipv6 ? 'ok' : n.ipv4 ? 'mute' : 'warn',
+        detail: n.ipv6 ? 'A global IPv6 address is available.' : n.ipv4 ? 'IPv4 is available for downloads.' : 'No global IPv6 address detected.' },
+      { name: 'Public address', label: observed ? 'Detected' : 'Unknown', tone: observed ? 'ok' : 'mute',
+        detail: observed ? n.publicAddresses.join(', ') : 'No external observer reported your address.' },
+      { name: 'Router (NAT)', label: natUnknown ? 'Unknown' : restricted ? 'Restricted' : 'Detected',
+        tone: natUnknown ? 'mute' : restricted ? 'warn' : 'ok',
+        detail: n.nat === 'UNKNOWN' ? 'The check needs an external observation to identify the router type.' : n.natDescription },
+      { name: 'Port mapping', label: n.portMapping ? 'Mapped' : n.nat === 'NONE' ? 'Unneeded' : 'Unmapped',
+        tone: n.portMapping ? 'ok' : 'mute', detail: n.portMapping || (n.nat === 'NONE' ? 'No NAT detected.' :
+          'No automatic mapping detected. Outgoing connections still work, but fewer peers may reach you.') },
+      { name: 'Carrier-grade NAT', label: n.carrierGradeNat ? 'Likely' : observed ? 'Not detected' : 'Unknown',
+        tone: n.carrierGradeNat ? 'warn' : observed ? 'ok' : 'mute',
+        detail: n.carrierGradeNat ? n.carrierGradeReason || 'Your provider may share an address.' :
+          observed ? 'No sign of a shared provider address.' : 'No public address available for comparison.' },
+      { name: 'Relay', label: n.relay ? n.relay.reachable ? 'Reachable' : 'Offline' : 'Not configured',
+        tone: n.relay ? n.relay.reachable ? 'ok' : 'warn' : 'mute',
+        detail: n.relay ? `${n.relay.endpoint} ${n.relay.reachable ? `responded in ${n.relay.latencyMillis} ms` : 'did not answer'}` :
+          'A relay is optional for direct downloads.' }
+    ];
+  });
+  const warnings = $derived(checks.filter(c => c.tone === 'warn').length);
+  const connected = $derived(app.stats?.totalPeers ?? 0);
 </script>
 
-<Hero title="Network" kicker="doctor" sub={n ? `${checks.length - looks} things work${looks ? `, ${looks} deserve a look` : ''}.` : 'Checking…'} sfx="CHECK">
+<Hero title="Network" kicker="doctor" sub={n ? `${connected} connected peer${connected === 1 ? '' : 's'} / ${warnings} warning${warnings === 1 ? '' : 's'}` : 'Checking...'} sfx="CHECK">
   {#snippet actions()}<button class="btn primary" disabled={busy} onclick={() => run(true)}><Icon name="refresh" size={14} /> {busy ? 'Checking…' : 'Run the check again'}</button>{/snippet}
 </Hero>
 
@@ -38,15 +59,16 @@
     <Panel title="Checks">
       <ul class="checks">
         {#each checks as c}
-          <li class={c.ok ? 'ok' : 'warn'}><span class="mark"><Icon name={c.ok ? 'check' : 'warn'} size={16} /></span>
+          <li class={c.tone}><span class="mark"><Icon name={c.tone === 'ok' ? 'check' : c.tone === 'warn' ? 'warn' : 'info'} size={16} /></span>
             <div><b>{c.name}</b><div class="muted">{c.detail}</div></div>
-            <Chip tone={c.ok ? 'ok' : 'warn'}>{c.ok ? 'ok' : 'look'}</Chip></li>
+            <Chip tone={c.tone}>{c.label}</Chip></li>
         {/each}
       </ul>
     </Panel>
     <div class="stack">
       <Panel title="What to expect">
-        <div class="row wrap"><Chip tone={n.outcome === 'DIRECT' ? 'ok' : 'warn'}>{n.outcomeText}</Chip></div>
+        <div class="row wrap"><Chip tone={n.outcome === 'DIRECT_LIKELY' ? 'ok' : n.outcome === 'UNKNOWN' ? 'mute' : 'warn'}>{n.outcome === 'UNKNOWN' ? 'Inbound reachability unknown' : n.outcomeText}</Chip></div>
+        {#if connected}<p>{connected} peer connection{connected === 1 ? ' is' : 's are'} active. This check estimates whether other peers can initiate connections to you.</p>{/if}
         <ul class="advice">{#each n.advice as a}<li>{a}</li>{/each}</ul>
       </Panel>
       <Panel title="Path to a peer">

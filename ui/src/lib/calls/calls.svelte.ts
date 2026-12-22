@@ -49,6 +49,9 @@ class Calls {
   private mesh: CallMesh | null = null;
   private sfu: SfuCall | null = null;
   private switching = false;
+  private sfuRetry: ReturnType<typeof setTimeout> | null = null;
+  private sfuRetryAttempt = 0;
+  private callGeneration = 0;
   private roomId = '';
   private stops = new Map<string, () => void>();
   private stopLocal: (() => void) | null = null;
@@ -110,13 +113,24 @@ class Calls {
   }
 
   async join(roomId: string, myNodeId: string, name: string, iceServers: RTCIceServer[] = []) {
+    const generation = ++this.callGeneration;
+    this.switching = false;
     this.unsupported = this.check();
     if (this.unsupported) return;
     this.error = null;
+    if (this.sfuRetry) clearTimeout(this.sfuRetry);
+    this.sfuRetry = null;
+    this.sfuRetryAttempt = 0;
     this.roomId = roomId;
     const local = await this.media();
+    if (generation !== this.callGeneration) { local?.getTracks().forEach((track) => track.stop()); return; }
     this.local = local;
     await this.listDevices();
+    if (generation !== this.callGeneration) {
+      local?.getTracks().forEach((track) => track.stop());
+      if (this.local === local) this.local = null;
+      return;
+    }
     this.ice = iceServers;
     this.mesh = new CallMesh(myNodeId, this.signaller(), { iceServers, iceTransportPolicy: localStorage.getItem('peernexus.callRelayOnly') === '1' ? 'relay' : 'all', onChange: () => this.refresh() });
     this.off?.();
@@ -134,6 +148,11 @@ class Calls {
   }
 
   leave() {
+    this.callGeneration++;
+    this.switching = false;
+    if (this.sfuRetry) clearTimeout(this.sfuRetry);
+    this.sfuRetry = null;
+    this.sfuRetryAttempt = 0;
     this.sfu?.disconnect(); this.sfu = null; this.mode = 'mesh'; this.page = 0; this.sfuMissing = false;
     this.mesh?.leave();
     this.off?.(); this.off = null;
@@ -159,42 +178,64 @@ class Calls {
 
   /** Move to the server when the call has outgrown the mesh, and back when it has shrunk. Connect first, then let go (no gap). */
   private async rethink() {
-    if (this.switching || !this.mesh || !this.inCall) return;
+    if (this.switching || this.sfuRetry || !this.mesh || !this.inCall) return;
+    const generation = this.callGeneration;
     const size = this.mesh.size;
-    // a shared movie, and a guest in a browser, always go through the server
+    // Prefer a media server for movies when available. Browser-only guests require one.
     const wantServer = size > MESH_MAX || !!this.mesh.movie || this.mesh.hasServerOnly;
     if (this.mode === 'mesh' && wantServer && !this.sfuMissing) {
+      const mesh = this.mesh;
+      if (!mesh) return;
       this.switching = true;
+      let connecting: SfuCall | null = null;
       try {
         const info = (await app.client.get<{ sfu: { url?: string; token?: string } }>(`/api/rooms/${this.roomId}/sfu`)).sfu;
+        if (generation !== this.callGeneration || this.mesh !== mesh || !this.inCall) return;
         if (!info?.url || !info.token) { this.sfuMissing = true; return; }
-        const mesh = this.mesh;
-        const sfu = new SfuCall(() => this.refresh(), (id) => mesh.present.get(id)?.name ?? id.slice(0, 6));
-        await sfu.connect(info.url, info.token, this.local);
-        if (this.muted) await sfu.setMuted(true);
-        if (this.cameraOff) await sfu.setCameraOff(true);
-        this.sfu = sfu;
+        connecting = new SfuCall(() => this.refresh(), (id) => mesh.present.get(id)?.name ?? id.slice(0, 6));
+        await connecting.connect(info.url, info.token, this.local);
+        if (generation !== this.callGeneration || this.mesh !== mesh || !this.inCall) return;
+        if (this.muted) await connecting.setMuted(true);
+        if (this.cameraOff) await connecting.setCameraOff(true);
+        if (generation !== this.callGeneration || this.mesh !== mesh || !this.inCall) return;
+        const established = connecting;
+        this.sfu = established;
+        connecting = null;
+        this.sfuRetryAttempt = 0;
         this.mode = 'sfu';
         this.applyPage();
         mesh.setLinks(false);
-        for (const watcher of [...this.serverWatchers]) watcher(sfu);
+        for (const watcher of [...this.serverWatchers]) watcher(established);
       } catch (e) {
-        this.error = `Could not move the call to the server (${(e as Error).message}); staying with direct connections.`;
-        this.sfu?.disconnect(); this.sfu = null;
-      } finally { this.switching = false; this.refresh(); }
+        connecting?.disconnect();
+        connecting = null;
+        if (generation === this.callGeneration) {
+          this.error = `Could not move the call to the server (${(e as Error).message}); staying with direct connections.`;
+          this.sfu?.disconnect(); this.sfu = null;
+          const wait = Math.min(30000, 1000 * 2 ** Math.min(this.sfuRetryAttempt++, 5));
+          this.sfuRetry = setTimeout(() => { this.sfuRetry = null; void this.rethink(); }, wait);
+        }
+      } finally {
+        connecting?.disconnect();
+        if (generation === this.callGeneration) { this.switching = false; this.refresh(); }
+      }
     } else if (this.mode === 'sfu' && size <= SHRINK_TO && !this.mesh.movie && !this.mesh.hasServerOnly) {
+      const mesh = this.mesh;
+      if (!mesh) return;
       this.switching = true;
       try {
-        this.mesh.setLinks(true);
+        mesh.setLinks(true);
         await new Promise((r) => setTimeout(r, 1500)); // let the direct connections come up before the server is let go
+        if (generation !== this.callGeneration || this.mesh !== mesh || !this.inCall) return;
         // in that time the host may have shared another movie, or someone who needs the server may have come: stay on it
         // (letting it go now would take the new movie's publication with it)
-        const mesh = this.mesh;
-        if (!mesh || mesh.movie || mesh.hasServerOnly || mesh.size > SHRINK_TO) { mesh?.setLinks(false); return; }
+        if (mesh.movie || mesh.hasServerOnly || mesh.size > SHRINK_TO) { mesh.setLinks(false); return; }
         this.sfu?.disconnect(); this.sfu = null;
         this.mode = 'mesh';
         this.page = 0;
-      } finally { this.switching = false; this.refresh(); }
+      } finally {
+        if (generation === this.callGeneration) { this.switching = false; this.refresh(); }
+      }
     }
   }
 
@@ -214,7 +255,7 @@ class Calls {
   /** The host says which subtitle line is on screen. */
   announceCue(text: string | null) { this.mesh?.announceCue(text); }
 
-  /** Wait until the call runs through the server (a movie needs it), and give that server. */
+  /** Wait for a configured media server or a confirmed direct-only call. */
   async whenServer(ms = 40000): Promise<SfuCall | null> {
     const end = Date.now() + ms;
     while (Date.now() < end) {
@@ -230,6 +271,10 @@ class Calls {
   onServer(watcher: (sfu: SfuCall) => void): () => void {
     this.serverWatchers.add(watcher);
     return () => { this.serverWatchers.delete(watcher); };
+  }
+
+  get directPublisher(): CallMesh | null {
+    return this.mode === 'mesh' && this.sfuMissing && this.inCall ? this.mesh : null;
   }
 
   get server(): SfuCall | null { return this.sfu; }

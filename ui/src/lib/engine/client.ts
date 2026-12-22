@@ -31,7 +31,6 @@ export interface ClientOptions { base?: string; wsUrl?: string; transport?: Tran
 export class Client {
   connection: Connection = 'connecting';
   attempt = 0;
-  /** Seconds until the next try, for the "reconnecting" banner. */
   private listeners = new Set<(c: Connection) => void>();
   private events = new Set<(e: EngineEvent) => void>();
   private auth: string | null = null;
@@ -40,6 +39,7 @@ export class Client {
   private closeSocket: (() => void) | null = null;
   private retry: ReturnType<typeof setTimeout> | null = null;
   private stopped = true;
+  private awaitingUnlock = false;
   readonly base: string;
   readonly wsUrl: string | null;
   private readonly transport: Transport;
@@ -70,30 +70,43 @@ export class Client {
     if (this.connection === 'locked') this.set('connecting');
   }
 
-  async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  async request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
     const headers: Record<string, string> = {};
-    if (this.auth) headers.Authorization = this.auth;
+    const auth = this.auth;
+    if (auth) headers.Authorization = auth;
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     let res: Response;
     try {
-      res = await this.transport.fetch(this.base + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+      res = await this.transport.fetch(this.base + path, { method, headers, signal, body: body === undefined ? undefined : JSON.stringify(body) });
     } catch {
-      this.lost();
+      if (signal?.aborted) throw new ApiError('No reply yet. Retry to confirm this message.', 0);
+      if (auth === this.auth && !this.awaitingUnlock) this.lost();
       throw new ApiError('The engine is not reachable', 0);
     }
     if (res.status === 401) {
-      this.set('locked');
+      // A rejected stream can close after the HTTP response. Keep the form
+      // mounted and suspend retries until the API accepts the new password.
+      if (auth === this.auth) {
+        this.awaitingUnlock = true;
+        this.disconnectStream();
+        this.set('locked');
+      }
       throw new ApiError('The engine asks for a password', 401);
     }
     let json: { success?: boolean; data?: T; error?: string; errors?: Record<string, string> };
     try { json = await res.json(); } catch { throw new ApiError(`Unexpected answer (${res.status})`, res.status); }
-    this.ok();
+    if (auth === this.auth) {
+      const resume = this.awaitingUnlock;
+      this.awaitingUnlock = false;
+      this.ok();
+      if (resume && !this.stopped) this.connect();
+    }
     if (json.success === false || !res.ok) throw new ApiError(json.error ?? `Request failed (${res.status})`, res.status, json.errors ?? {});
     return json.data as T;
   }
 
   get = <T>(path: string) => this.request<T>('GET', path);
-  post = <T>(path: string, body: unknown = {}) => this.request<T>('POST', path, body);
+  post = <T>(path: string, body: unknown = {}, signal?: AbortSignal) => this.request<T>('POST', path, body, signal);
   put = <T>(path: string, body: unknown = {}) => this.request<T>('PUT', path, body);
   del = <T>(path: string) => this.request<T>('DELETE', path);
 
@@ -106,22 +119,26 @@ export class Client {
     if (this.connection !== 'reconnecting') this.set('reconnecting');
   }
 
-  /** Seconds the banner shows until the next attempt. */
-  nextRetryIn = 0;
+  private retryAt = 0;
+
+  /** Read the actual remaining wait even after the window has been hidden. */
+  get nextRetryIn() {
+    return this.retry === null ? 0 : Math.max(0, Math.ceil((this.retryAt - performance.now()) / 1000));
+  }
 
   /** Open the event stream and keep it open: when it ends, say so and try again after a growing wait. */
   connect() {
     this.stopped = false;
-    if (!this.wsUrl || this.closeSocket) return;
+    if (!this.wsUrl || this.closeSocket || this.awaitingUnlock) return;
     this.closeSocket = this.transport.socket(this.wsUrl, {
-      open: () => { this.ok(); },
+      open: () => { if (!this.awaitingUnlock) this.ok(); },
       message: (e) => { for (const fn of this.events) fn(e); },
       close: () => {
         this.closeSocket = null;
-        if (this.stopped) return;
+        if (this.stopped || this.awaitingUnlock) return;
         this.lost();
         const wait = backoffMs(this.attempt++);
-        this.nextRetryIn = Math.ceil(wait / 1000);
+        this.retryAt = performance.now() + wait;
         this.retry = this.timers.set(() => { this.retry = null; this.connect(); }, wait);
       }
     }, this.streamToken ? [this.streamToken] : []);
@@ -129,15 +146,18 @@ export class Client {
 
   /** Try again right now (the banner's button). */
   retryNow() {
-    if (this.retry) { this.timers.clear(this.retry); this.retry = null; }
-    this.closeSocket?.();
-    this.closeSocket = null;
+    this.disconnectStream();
     this.connect();
   }
 
   close() {
     this.stopped = true;
-    if (this.retry) this.timers.clear(this.retry);
+    this.disconnectStream();
+  }
+
+  private disconnectStream() {
+    if (this.retry !== null) this.timers.clear(this.retry);
+    this.retry = null;
     this.closeSocket?.();
     this.closeSocket = null;
   }

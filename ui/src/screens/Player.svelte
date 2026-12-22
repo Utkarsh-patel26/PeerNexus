@@ -4,6 +4,7 @@
   import Bar from '../lib/components/Bar.svelte';
   import Hero from '../lib/components/Hero.svelte';
   import Icon from '../lib/components/Icon.svelte';
+  import { visiblePoll } from '../lib/visiblePoll';
   import { app } from '../lib/store.svelte';
   import { clock } from '../lib/fmt';
   import type { PlayerState } from '../lib/engine/types';
@@ -11,20 +12,21 @@
   let p = $state<PlayerState | null>(app.player);
   let volume = $state(80);
   let dragging = $state(false);
+  let pendingSeek = $state<number | null>(null);
+  let seekSequence = 0;
   let drag = $state(0);
 
   $effect(() => {
     let alive = true;
     const load = async () => { try { const s = await app.client.get<PlayerState>('/api/player'); if (alive) { p = s; app.player = s; } } catch { /* the banner says the engine is away */ } };
-    void load();
-    const timer = setInterval(load, 1000);
-    return () => { alive = false; clearInterval(timer); };
+    const stop = visiblePoll(load, 1000);
+    return () => { alive = false; stop(); };
   });
 
   const playing = $derived(p?.state === 'playing');
   const idle = $derived(!p || p.state === 'idle' || p.state === 'stopped');
   const dur = $derived(p?.durationMs ?? 0);
-  const pos = $derived(dragging ? drag : (p?.positionMs ?? 0));
+  const pos = $derived(dragging ? drag : (pendingSeek ?? p?.positionMs ?? 0));
   const frac = $derived(dur > 0 ? Math.min(1, pos / dur) : 0);
   const ranges = $derived((p?.downloaded as [number, number][] | undefined) ?? []);
   const call = (label: string, path: string, body: unknown = {}) => app.act(label, async () => { p = await app.client.post<PlayerState>(path, body); });
@@ -32,7 +34,11 @@
   function commit(e: Event) {
     const v = Number((e.currentTarget as HTMLInputElement).value);
     dragging = false;
-    void call('Seek', '/api/player/seek', { positionMs: Math.round(v * dur) });
+    const sequence = ++seekSequence;
+    pendingSeek = Math.round(v * dur);
+    void call('Seek', '/api/player/seek', { positionMs: pendingSeek }).finally(() => {
+      if (sequence === seekSequence) pendingSeek = null;
+    });
   }
   const select = (kind: 'audio' | 'subtitle', id: number) => call(kind === 'audio' ? 'Audio track' : 'Subtitles', `/api/player/${kind}`, { id });
 </script>
@@ -51,10 +57,19 @@
       </svg>
       <button class="big-play" aria-label={playing ? 'Pause' : 'Play'} onclick={toggle} disabled={idle}><Icon name={playing ? 'pause' : 'play'} size={34} /></button>
       {#if p?.note}<span class="subtitle">{p.note}</span>{/if}
+      {#if !idle && (pendingSeek !== null || p?.buffering || p?.state === 'loading')}
+        <div class="loading-scene" role="status">
+          <strong class="buffering">Loading {dur ? clock(pos) : 'video'}</strong>
+          {#if pendingSeek === null && p?.buffering}
+            <span>Buffer {Math.round(p.bufferPercent ?? 0)}%{p.bufferEtaSeconds ? ' / about ' + p.bufferEtaSeconds + 's remaining' : ''}</span>
+          {/if}
+        </div>
+      {/if}
     </div>
     <div class="controls">
       <button class="btn small" aria-label={playing ? 'Pause' : 'Play'} onclick={toggle} disabled={idle}><Icon name={playing ? 'pause' : 'play'} size={14} /></button>
       <span class="mono">{clock(pos)}</span>
+
       <div class="seek">
         {#each ranges as r}<i class="have" style={`left:${r[0] * 100}%;width:${Math.max(0, r[1] - r[0]) * 100}%`}></i>{/each}
         <i class="played" style={`width:${frac * 100}%`}></i>
@@ -83,3 +98,10 @@
     <Panel title="Player"><div class="row wrap"><Chip tone={p?.backend ? 'ok' : 'mute'}>{p?.backend ?? 'idle'}</Chip>{#if p?.error}<Chip tone="bad">{p.error}</Chip>{/if}</div></Panel>
   </div>
 </div>
+
+<style>
+  .loading-scene {
+    position: absolute; inset: 0; z-index: 2; background: rgb(0 0 0 / 82%); color: white;
+    display: grid; place-content: center; justify-items: center; gap: 0.6rem;
+  }
+</style>

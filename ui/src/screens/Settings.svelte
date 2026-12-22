@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import Panel from '../lib/components/Panel.svelte';
   import Hero from '../lib/components/Hero.svelte';
   import ThemeCards from '../lib/components/ThemeCards.svelte';
@@ -12,25 +13,37 @@
   let form = $state<Settings>({});
   let errors = $state<Record<string, string>>({});
   let busy = $state(false);
+  let saving = $state(false);
+  let failure = $state('');
 
   async function load() {
-    try { const s = await app.client.get<Settings>('/api/settings'); saved = s; form = { ...s }; app.settings = s; errors = {}; }
-    catch (e) { app.toast('error', `Settings: ${(e as Error).message}`); }
+    if (busy) return;
+    busy = true;
+    try { await reload(); } finally { busy = false; }
   }
-  $effect(() => { void load(); });
+  async function reload() {
+    failure = '';
+    try { const s = await app.client.get<Settings>('/api/settings'); saved = s; form = { ...s }; app.settings = s; errors = {}; }
+    catch (e) { failure = `Could not load settings. ${(e as Error).message}`; }
+  }
+  onMount(() => { void load(); });
 
   const changed = $derived(saved ? Object.keys(form).filter((k) => form[k] !== saved![k]) : []);
   async function save() {
-    busy = true; errors = {};
+    if (busy || !saved || !changed.length) return;
+    busy = true; saving = true; errors = {}; failure = '';
     const patch = Object.fromEntries(changed.map((k) => [k, form[k]]));
+    const expected = Object.fromEntries(changed.map((k) => [k, saved![k]]));
     try {
-      await app.client.put('/api/settings', patch);
+      await app.client.put('/api/settings', { ...patch, expected });
       app.toast('done', 'Settings saved');
-      await load();
+      await reload();
     } catch (e) {
-      if (e instanceof ApiError) { errors = e.fields; app.toast('error', e.message); }
+      if (e instanceof ApiError) errors = e.fields;
+      failure = (e as Error).message;
+    } finally {
+      busy = false; saving = false;
     }
-    busy = false;
   }
   let blocklistPath = $state('');
   async function importBlocklist() {
@@ -44,17 +57,18 @@
 
 {#snippet field(k: string, label: string, hint: string, width = '')}
   <div class="field"><div><b>{label}</b><div class="hint">{hint}</div>{#if errors[k]}<div class="err" role="alert">{errors[k]}</div>{/if}</div>
-    <input class="input" style={width} aria-label={label} aria-invalid={!!errors[k]} {...num(k)} /></div>
+    <input class="input" disabled={busy} style={width} aria-label={label} aria-invalid={!!errors[k]} {...num(k)} /></div>
 {/snippet}
 {#snippet toggle(k: string, label: string, hint: string)}
   <div class="field"><div><b>{label}</b><div class="hint">{hint}</div></div>
-    <button class="switch" class:on={!!form[k]} role="switch" aria-checked={!!form[k]} aria-label={label} onclick={() => flip(k)}></button></div>
+    <button class="switch" disabled={busy} class:on={!!form[k]} role="switch" aria-checked={!!form[k]} aria-label={label} onclick={() => flip(k)}></button></div>
 {/snippet}
 
-<Hero title="Settings" kicker={changed.length ? `${changed.length} unsaved change${changed.length === 1 ? '' : 's'}` : 'saved'} sub="Everything here also works from the command line." sfx="SET">
-  {#snippet actions()}<button class="btn" onclick={load} disabled={!changed.length}>Revert</button><button class="btn primary" onclick={save} disabled={!changed.length || busy}>{busy ? 'Saving…' : 'Save'}</button>{/snippet}
+<Hero title="Settings" kicker={busy && !saving ? 'Loading…' : changed.length ? `${changed.length} unsaved change${changed.length === 1 ? '' : 's'}` : saved ? 'saved' : 'unavailable'} sub="Everything here also works from the command line." sfx="SET">
+  {#snippet actions()}<button class="btn" onclick={load} disabled={busy || (!changed.length && !failure)}>{saved ? 'Revert' : 'Retry'}</button><button class="btn primary" onclick={save} disabled={!changed.length || busy}>{saving ? 'Saving…' : 'Save'}</button>{/snippet}
 </Hero>
 
+{#if failure}<p class="err" role="alert">{failure}</p>{/if}
 {#if saved}
   <div class="grid cols-2e">
     <Panel title="Network">
@@ -63,7 +77,7 @@
       {@render toggle('dhtEnabled', 'DHT', 'find peers without a tracker')}
       {@render field('dhtPort', 'DHT port', 'UDP')}
       <div class="field"><div><b>Encryption</b><div class="hint">of peer connections</div></div>
-        <select class="input" aria-label="Encryption" value={String(form.encryption)} onchange={(e) => (form.encryption = e.currentTarget.value)}>
+        <select class="input" disabled={busy} aria-label="Encryption" value={String(form.encryption)} onchange={(e) => (form.encryption = e.currentTarget.value)}>
           <option value="disabled">Off</option><option value="enabled">Prefer encrypted peers</option><option value="forced">Only encrypted peers</option></select></div>
     </Panel>
     <Panel title="Limits">

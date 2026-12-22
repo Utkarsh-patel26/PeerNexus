@@ -11,7 +11,19 @@ class ThemeState {
   id = $state(initialId());
   current: Theme = $derived(themeById(this.id));
 
+  entering = $state(false);
+  private timer?: ReturnType<typeof setTimeout>;
+
+  finishEntrance() {
+    clearTimeout(this.timer);
+    this.entering = false;
+  }
+
   set(id: string) {
+    if (this.id === themeById(id).id) return;
+    this.finishEntrance();
+    this.entering = true;
+    this.timer = setTimeout(() => this.finishEntrance(), 2200);
     this.id = themeById(id).id;
     localStorage.setItem(KEY, this.id);
   }
@@ -22,6 +34,7 @@ class ThemeState {
     for (const [name, value] of Object.entries(cssVariables(this.current))) {
       root.style.setProperty(name, value);
     }
+    root.dataset.entrance = this.entering ? 'on' : 'off';
     root.dataset.style = this.current.style;
     root.dataset.art = this.current.art;
     root.dataset.chart = this.current.chart;
