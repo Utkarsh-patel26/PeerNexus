@@ -41,7 +41,7 @@ jobs:
           java-version: "21"
           distribution: graalvm-community
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          cache: maven
+      - uses: ./.github/actions/maven-cache
 
       - name: Set up Python (for the checks)
         uses: actions/setup-python@v5
