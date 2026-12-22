@@ -165,6 +165,7 @@ try {
   check(await waitUntil(async () => requests.length === 2 && !(await send.isDisabled()))
     && !!requests[0].messageId && requests[0].messageId === requests[1].messageId
     && await input.inputValue() === 'newer draft', 'retry keeps the original ID and the next draft');
+  if (await retry.isVisible()) console.log('     the page says: ' + await hostPage.locator('.chat-failure').innerText(), requests.length, 'requests');
   await send.click();
   await retry.waitFor({ timeout: 5000 });
   check(await input.inputValue() === 'newer draft', 'disconnect restores untouched input');

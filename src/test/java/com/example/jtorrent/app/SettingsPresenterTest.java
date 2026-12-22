@@ -181,7 +181,8 @@ class SettingsPresenterTest {
                     tempDir.resolve("dl").toString());
             String hash = fixture.torrent.infoHashHex();
             await().atMost(Duration.ofSeconds(60)).until(() -> session.isRunning()
-                    && session.getTorrentFile() != null && session.getDownloadState() != null);
+                    && session.getTorrentFile() != null && session.getDownloadState() != null
+                    && !tracker.announces().isEmpty()); // announced: from here on a stop saves the state
             Form form = changed();
 
             Result result = presenter.apply(form);

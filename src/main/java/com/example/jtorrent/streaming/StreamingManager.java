@@ -262,6 +262,14 @@ public final class StreamingManager {
         }
 
         @Override
+        synchronized long beginRange() {
+            if (fileStream != null) {
+                fileStream.beginRead();
+            }
+            return super.beginRange();
+        }
+
+        @Override
         public synchronized void endPlayback() {
             movieDuration = 0;
             if (fileStream != null) {
@@ -333,6 +341,11 @@ public final class StreamingManager {
         private long playbackDuration;
         private long generation;
         private volatile long bufferOffset = -1;
+        /** Where the player was told to go, until it reads from there; -1 when it is there. */
+        private long seekOffset = -1;
+        private int seekLength;
+        /** The pieces that reads of the player are blocked on. */
+        private final List<BitSet> blocked = new ArrayList<>();
 
         /** The most recent player request, including seeks made directly in mpv. */
         public long bufferOffset() {
@@ -352,6 +365,7 @@ public final class StreamingManager {
                 invalidateRange();
                 playbackDuration = 0;
                 bufferOffset = -1;
+                seekOffset = -1;
                 source.prioritize(new BitSet());
             }
         }
@@ -363,6 +377,7 @@ public final class StreamingManager {
         }
 
         synchronized long beginRange() {
+            seekOffset = -1; // the player asks for what it needs itself now
             if (playbackDuration == 0) {
                 return 0;
             }
@@ -370,8 +385,53 @@ public final class StreamingManager {
             return generation;
         }
 
+        /** A new range of a private share, whose reads carry no token. */
+        synchronized void beginRead() {
+            seekOffset = -1;
+        }
+
         byte[] readRange(long token, long offset, int length) throws Exception {
             return token == 0 ? readData(offset, length) : readAt(token, offset, length);
+        }
+
+        /**
+         * The window while the player is on its way to another place. It acts on a seek only when the read it is in
+         * returns, so that read still gets its pieces; until then only the start of the new place is fetched along
+         * with them, because pieces are fetched in order and the whole window could come first.
+         */
+        private void publishSeek(BitSet reading) {
+            BitSet pieces = new BitSet();
+            reading.stream().filter(piece -> !source.hasPiece(piece)).forEach(pieces::set);
+            if (pieces.isEmpty()) {
+                publishWindow(seekOffset, seekLength);
+                return;
+            }
+            pieces.or(selector().piecesFor(seekOffset, Math.min(seekLength, getFileSize() - seekOffset)));
+            bufferOffset = seekOffset;
+            source.playbackWindow(pieces);
+        }
+
+        private BitSet blockedPieces() {
+            BitSet pieces = new BitSet();
+            blocked.forEach(pieces::or);
+            return pieces;
+        }
+
+        /** Whether a read is the player going on from the place it was told to go to, all of which it has. */
+        private boolean arrived(long offset) {
+            return offset >= seekOffset && java.util.stream.IntStream
+                    .range(selector().pieceAt(seekOffset), selector().pieceAt(offset)).allMatch(source::hasPiece);
+        }
+
+        private void publishRead(long offset, int length) {
+            if (seekOffset >= 0 && playbackDuration != 0 && !arrived(offset)) {
+                BitSet reading = blockedPieces();
+                reading.or(selector().piecesFor(offset, length));
+                publishSeek(reading);
+            } else {
+                seekOffset = -1;
+                publishWindow(offset, length);
+            }
         }
 
         private void publishWindow(long offset, int length) {
@@ -420,7 +480,13 @@ public final class StreamingManager {
             synchronized (this) {
                 // An in-cache seek may keep the existing HTTP connection. Only an actual
                 // replacement range should terminate the old reader.
-                publishWindow(offset, length);
+                if (playbackDuration == 0) {
+                    publishWindow(offset, length);
+                } else {
+                    seekOffset = offset;
+                    seekLength = length;
+                    publishSeek(blockedPieces());
+                }
             }
         }
 
@@ -489,14 +555,25 @@ public final class StreamingManager {
             StreamingPieceSelector selector = selector();
 
             CompletableFuture<Void> cancellation;
+            BitSet needed = selector.piecesFor(offset, wanted);
             synchronized (this) {
                 if (token != 0 && token != generation) {
                     throw new IOException("Playback moved to another range");
                 }
                 cancellation = token == 0 ? null : replaced;
-                publishWindow(offset, wanted);
+                publishRead(offset, wanted);
+                blocked.add(needed);
             }
-            awaitPieces(selector.piecesFor(offset, wanted), cancellation);
+            try {
+                awaitPieces(needed, cancellation);
+            } finally {
+                synchronized (this) {
+                    blocked.removeIf(pieces -> pieces == needed);
+                    if (seekOffset >= 0 && running.get()) {
+                        publishSeek(blockedPieces()); // the player is free to go: now the whole window
+                    }
+                }
+            }
 
             int pieceLength = source.torrentFile().pieceLength();
             byte[] result = new byte[wanted];

@@ -50,10 +50,14 @@ class RealMpvPlaybackIT {
 
     /** Make a 6 second test video with mpv's own encoder, so that no other program is needed. */
     private Path makeVideo(Path mpv) throws Exception {
+        return makeVideo(mpv, "duration=6:size=160x120:rate=10", "200k");
+    }
+
+    private Path makeVideo(Path mpv, String picture, String bitrate) throws Exception {
         Path folder = Files.createDirectories(tempDir.resolve("share"));
         Path video = folder.resolve("test.mkv");
-        Process process = new ProcessBuilder(mpv.toString(), "av://lavfi:testsrc=duration=6:size=160x120:rate=10",
-                "--no-config", "--o=" + video, "--of=matroska", "--ovc=mpeg4", "--ovcopts=b=200k", "--really-quiet")
+        Process process = new ProcessBuilder(mpv.toString(), "av://lavfi:testsrc=" + picture,
+                "--no-config", "--o=" + video, "--of=matroska", "--ovc=mpeg4", "--ovcopts=b=" + bitrate, "--really-quiet")
                 .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
         assertThat(process.waitFor(60, TimeUnit.SECONDS)).as("mpv encodes the test video").isTrue();
         assertThat(process.exitValue()).isZero();
@@ -135,6 +139,78 @@ class RealMpvPlaybackIT {
                 session.seekAndPlay(backend.durationMillis() - 700);
                 await().atMost(Duration.ofSeconds(60)).until(() -> backend.state() == PlayerState.ENDED);
                 assertThat(events).anyMatch(e -> e instanceof PlayerEvent.Ended);
+            } finally {
+                downloading.set(false);
+                streaming.stop();
+            }
+        }
+    }
+
+    /** A film of 130 minutes and someone who cannot decide: 10, 60, 65, 90, 120 and back to 10 minutes. */
+    @Test
+    void jumpingThroughALongFilmEndsAtTheLastPlaceAndTheDownloadLeavesTheOthersAlone() throws Exception {
+        Path mpv = mpv();
+        Path video = makeVideo(mpv, "duration=7800:size=160x120:rate=1", "8k");
+        TorrentFixture fixture = TorrentFixture.fromFolder(Files.createDirectories(tempDir.resolve("t")),
+                video.getParent(), PIECE, "http://127.0.0.1:9/announce");
+        int pieceCount = fixture.torrent.pieceCount();
+        assertThat(pieceCount).as("enough pieces to tell the places apart").isGreaterThan(200);
+        try (DiskStreamSource source = new DiskStreamSource(fixture, tempDir.resolve("dl"))) {
+            StreamingManager streaming = new StreamingManager(0);
+            streaming.start();
+            AtomicBoolean downloading = new AtomicBoolean(true);
+            List<Integer> arrived = new CopyOnWriteArrayList<>();
+            Thread downloader = new Thread(() -> {
+                try {
+                    while (downloading.get()) { // one piece at a time: the first missing one of those asked for
+                        BitSet wanted = source.lastPriority();
+                        for (int piece = wanted.nextSetBit(0); piece >= 0; piece = wanted.nextSetBit(piece + 1)) {
+                            if (source.pieceManager().getPieceState(piece) != PieceState.COMPLETE) {
+                                source.complete(piece);
+                                arrived.add(piece);
+                                break;
+                            }
+                        }
+                        java.util.concurrent.locks.LockSupport.parkNanos(20_000_000L);
+                    }
+                } catch (Exception e) {
+                    // the test is over
+                }
+            }, "simulated-downloader");
+            downloader.setDaemon(true);
+            downloader.start();
+            MpvBackend backend = MpvLauncher.launch(new MpvLauncher.Options(mpv, 0, "PeerNexus test", false, HEADLESS),
+                    MpvBackend.Timeouts.normal());
+            StreamingManager.StreamingSession stream = streaming.startStreaming("aa", source, 0);
+            String url = "http://127.0.0.1:" + streaming.getPort() + "/stream/aa/0";
+            try (PlaybackSession session = new PlaybackSession(stream, backend, url, "test.mkv", List.of())) {
+                session.start();
+                await().atMost(Duration.ofSeconds(20)).until(() -> backend.durationMillis() > 7_000_000);
+                session.play();
+                await().atMost(Duration.ofSeconds(30)).until(() -> backend.positionMillis() > 300);
+
+                for (int minute : new int[] {10, 60, 65, 90, 120, 10}) {
+                    session.seek(minute * 60_000L);
+                    assertThat(backend.positionMillis()).as("the place asked for is shown at once")
+                            .isBetween(minute * 60_000L, minute * 60_000L + 5_000);
+                }
+                int before = arrived.size();
+                await().atMost(Duration.ofSeconds(30)).until(() -> backend.state() == PlayerState.PLAYING
+                        && !backend.isBuffering() && backend.positionMillis() > 601_000);
+                assertThat(backend.positionMillis()).isLessThan(630_000);
+
+                List<Integer> after = List.copyOf(arrived.subList(before, arrived.size()));
+                int tenth = pieceCount * 10 / 130;
+                int twentieth = pieceCount * 25 / 130;
+                System.out.printf("REAL MPV JUMPS: %d pieces, 10 min is piece %d, arrived after the last jump: %s%n",
+                        pieceCount, tenth, after);
+                long elsewhere = after.stream().filter(piece -> piece > twentieth && piece < pieceCount - 5).count();
+                assertThat(elsewhere).as("pieces of the places that were left").isLessThanOrEqualTo(5);
+
+                // the buffer grows past the playhead: five minutes of film are about 5/130 of the pieces
+                await().atMost(Duration.ofSeconds(20)).until(() -> java.util.stream.IntStream
+                        .rangeClosed(tenth + 1, tenth + pieceCount * 5 / 130 - 1)
+                        .allMatch(piece -> source.pieceManager().getPieceState(piece) == PieceState.COMPLETE));
             } finally {
                 downloading.set(false);
                 streaming.stop();
