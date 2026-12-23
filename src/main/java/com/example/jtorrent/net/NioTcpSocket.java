@@ -124,11 +124,13 @@ public final class NioTcpSocket extends Socket {
     if (!dst.hasRemaining()) {
       return 0;
     }
-    if (aheadFrom < aheadTo) {
+    ByteBuffer held = ahead;
+    if (held != null) {
       connected();
-      int n = Math.min(dst.remaining(), aheadTo - aheadFrom);
-      dst.put(ahead, aheadFrom, n);
-      aheadFrom += n;
+      int n = Math.min(dst.remaining(), held.remaining());
+      dst.put(dst.position(), held, held.position(), n).position(dst.position() + n);
+      held.position(held.position() + n);
+      giveBackWhenEmpty(held);
       return n;
     }
     return readChannel(dst);
@@ -177,55 +179,72 @@ public final class NioTcpSocket extends Socket {
     }
   }
 
-  /** What came with the bytes asked for: the start of the next message, so that its length needs no read of its own. */
-  private static final int READ_AHEAD = 256;
-  private final byte[] ahead = new byte[READ_AHEAD]; // these three are used by the reading thread only
-  private int aheadFrom;
-  private int aheadTo;
-
-  private int takeAhead(byte[] b, int off, int len) {
-    int n = Math.min(len, aheadTo - aheadFrom);
-    System.arraycopy(ahead, aheadFrom, b, off, n);
-    aheadFrom += n;
-    return n;
-  }
+  // What came with the bytes asked for: the rest of this block and the ones after it, taken from the system with one call.
+  // Used by the reading thread only, and never null and empty; an idle connection holds no buffer.
+  private ByteBuffer ahead;
 
   private int readHeap(byte[] b, int off, int len) throws IOException {
     java.util.Objects.checkFromIndexSize(off, len, b.length);
     if (len == 0) {
       return 0;
     }
-    if (aheadFrom < aheadTo) {
+    ByteBuffer held = ahead;
+    if (held != null) {
       connected();
-      return takeAhead(b, off, len);
+    } else {
+      SocketChannel c = connected();
+      int timeout = soTimeoutMillis;
+      long deadline = timeout > 0 ? System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout) : Long.MAX_VALUE;
+      while (held == null) {
+        ByteBuffer buffer = ReadBuffers.take();
+        int n = 0;
+        try {
+          n = c.read(buffer);
+        } catch (ClosedChannelException e) {
+          throw new SocketException("Socket closed");
+        } finally {
+          if (n <= 0) {
+            ReadBuffers.giveBack(buffer); // before the wait: hundreds of quiet peers need no memory for this
+          }
+        }
+        if (n < 0) {
+          return -1;
+        }
+        if (n == 0) {
+          awaitReadable(c, deadline);
+        } else {
+          held = buffer.flip();
+          ahead = held;
+        }
+      }
     }
-    // into the array through the buffer of the thread, as a plain socket does (small reads: the 4-byte length, messages)
-    ByteBuffer scratch = Scratch.get();
-    scratch.clear().limit(Math.min(len + READ_AHEAD, scratch.capacity()));
-    int n = readChannel(scratch);
-    if (n <= 0) {
-      return n;
-    }
-    scratch.flip();
-    int wanted = Math.min(n, len);
-    scratch.get(b, off, wanted);
-    aheadFrom = 0;
-    aheadTo = n - wanted;
-    scratch.get(ahead, 0, aheadTo);
-    return wanted;
+    int n = Math.min(len, held.remaining());
+    held.get(b, off, n);
+    giveBackWhenEmpty(held);
+    return n;
   }
 
-  /** One buffer a thread, for the reads into arrays. */
-  private static final class Scratch {
-    private static final ThreadLocal<ByteBuffer> BUFFER = new ThreadLocal<>();
+  private void giveBackWhenEmpty(ByteBuffer held) {
+    if (!held.hasRemaining()) {
+      ahead = null;
+      ReadBuffers.giveBack(held);
+    }
+  }
 
-    static ByteBuffer get() {
-      ByteBuffer b = BUFFER.get();
-      if (b == null) {
-        b = ByteBuffer.allocateDirect(32 * 1024);
-        BUFFER.set(b);
-      }
-      return b;
+  /** Buffers for the reads into arrays, shared by all connections; the one used last, still in the CPU's cache, goes first. */
+  private static final class ReadBuffers {
+    private static final int SIZE = 64 * 1024; // four blocks
+    private static final int KEPT = 32;
+    private static final java.util.concurrent.LinkedBlockingDeque<ByteBuffer> FREE =
+        new java.util.concurrent.LinkedBlockingDeque<>(KEPT);
+
+    static ByteBuffer take() {
+      ByteBuffer b = FREE.pollFirst();
+      return b != null ? b : ByteBuffer.allocateDirect(SIZE);
+    }
+
+    static void giveBack(ByteBuffer b) {
+      FREE.offerFirst(b.clear()); // with enough kept, this one is left to the collector
     }
   }
 
