@@ -677,6 +677,12 @@ public final class MpvBackend implements PlayerBackend {
       return;
     }
     closing = true;
+    loadFailure.compareAndSet(null, "The player was closed");
+    loaded.countDown(); // whoever waits for a file or a place must not wait for the data any more
+    CountDownLatch waiting = restart.get();
+    if (waiting != null) {
+      waiting.countDown();
+    }
     try {
       commands.submit(() -> {
         commandConnection.out().write("{\"command\":[\"quit\"]}\n".getBytes(StandardCharsets.UTF_8));

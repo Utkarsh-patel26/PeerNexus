@@ -125,6 +125,7 @@ public final class HeadlessServer {
             return;
         }
         webServer.requirePasswordIfReachable();
+        com.example.jtorrent.player.mpv.MpvOrphans.close();
 
         running = true;
         boolean interrupted = false;

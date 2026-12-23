@@ -40,9 +40,11 @@ public final class PlaybackSession implements AutoCloseable {
   }
 
   private final StreamingSession stream;
-  private Runnable unsubscribe = () -> { };
+  private volatile Runnable unsubscribe = () -> { };
   private final PlayerBackend backend;
   private final Object seekLock = new Object();
+  private final Object closeLock = new Object();
+  private boolean closed;
   private final String url;
   private final String fileName;
   private final List<SubtitleSource> subtitles;
@@ -74,20 +76,16 @@ public final class PlaybackSession implements AutoCloseable {
    */
   public PlaybackPlanner.Plan start() throws Exception {
     plan = stream == null ? new PlaybackPlanner.Plan(false, false, -1, 0) : PlaybackPlanner.prepare(stream, fileName);
-    if (stream != null) {
-      stream.playback(backend.durationMillis());
-    }
+    playback(backend.durationMillis());
     if (stream != null) {
       unsubscribe = backend.subscribe(event -> {
         if (event instanceof PlayerEvent.DurationChanged duration && duration.durationMillis() > 0) {
-          stream.playback(duration.durationMillis());
+          playback(duration.durationMillis());
         }
       });
     }
     backend.load(url, 0);
-    if (stream != null) {
-      stream.playback(backend.durationMillis());
-    }
+    playback(backend.durationMillis());
     for (SubtitleSource subtitle : subtitles) {
       try {
         backend.offerSubtitle(subtitle.url(), subtitle.title());
@@ -162,7 +160,7 @@ public final class PlaybackSession implements AutoCloseable {
 
   private void prioritizeAt(long positionMillis) {
     if (stream != null) {
-      stream.playback(backend.durationMillis());
+      playback(backend.durationMillis());
       stream.prioritize(byteAt(positionMillis), SEEK_WINDOW_BYTES);
     }
   }
@@ -208,11 +206,26 @@ public final class PlaybackSession implements AutoCloseable {
     return new Status(backend.state(), position, backend.durationMillis(), waiting, percent, downloaded);
   }
 
+  /** Tell the stream it is being played, unless this player is gone: another one may use the same stream by now. */
+  private void playback(long durationMillis) {
+    synchronized (closeLock) {
+      if (stream != null && !closed) {
+        stream.playback(durationMillis);
+      }
+    }
+  }
+
   @Override
   public void close() {
-    unsubscribe.run();
-    if (stream != null) {
-      stream.endPlayback();
+    synchronized (closeLock) {
+      if (closed) {
+        return;
+      }
+      closed = true;
+      unsubscribe.run();
+      if (stream != null) {
+        stream.endPlayback();
+      }
     }
     backend.close();
   }

@@ -779,6 +779,7 @@ public final class AppServices {
   public synchronized com.example.jtorrent.player.PlayerService player() {
     if (player == null) {
       player = com.example.jtorrent.player.PlayerService.standard(this::streaming, sessions::getSession);
+      sessions.onRemoved(player::removed);
     }
     return player;
   }
@@ -793,6 +794,7 @@ public final class AppServices {
     if (streaming == null) {
       StreamingManager created = new StreamingManager(config.getStreamPort());
       created.start();
+      sessions.onRemoved(created::stopStreaming);
       streaming = created;
     }
     return streaming;

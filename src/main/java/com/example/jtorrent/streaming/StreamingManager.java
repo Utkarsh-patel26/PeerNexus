@@ -131,6 +131,21 @@ public final class StreamingManager {
         }
     }
 
+    /**
+     * Stop every stream of a download that is gone. Without this a download added again would be read from the old one.
+     *
+     * @param hash the download's info hash
+     */
+    public void stopStreaming(String hash) {
+        String prefix = key(hash, 0).replaceFirst("0$", "");
+        for (String key : List.copyOf(sessions.keySet())) {
+            StreamingSession session = key.startsWith(prefix) ? sessions.remove(key) : null;
+            if (session != null) {
+                session.stop();
+            }
+        }
+    }
+
     public StreamingSession getSession(String hash, int fileIndex) {
         return sessions.get(key(hash, fileIndex));
     }
@@ -170,8 +185,8 @@ public final class StreamingManager {
         private final int plainIndex;
         private final int fileNumber;
         private final byte[] shareKey;
-        private StreamingSession manifestStream;
-        private StreamingSession fileStream;
+        private volatile StreamingSession manifestStream;
+        private volatile StreamingSession fileStream;
         private PrivateShareFiles.Entry entry;
         private List<PrivateShareFiles.Entry> allEntries = List.of();
         private PrivateRangeReader reader;
@@ -207,6 +222,7 @@ public final class StreamingManager {
                 throw new IOException("This is not a private share: its manifest is missing");
             }
             manifestStream = new StreamingSession(source, manifestIndex, owner);
+            manifestStream.openWith(opening());
             long manifestSize = manifestStream.getFileSize();
             java.io.ByteArrayOutputStream plain = new java.io.ByteArrayOutputStream();
             PrivateCipher.decrypt(shareKey, 0, new java.io.ByteArrayInputStream(
@@ -222,6 +238,7 @@ public final class StreamingManager {
                 throw new IOException("A file of the share is missing");
             }
             fileStream = new StreamingSession(source, storedIndex, owner);
+            fileStream.openWith(opening());
             if (movieDuration != 0) {
                 fileStream.playback(movieDuration);
             }
@@ -267,6 +284,32 @@ public final class StreamingManager {
                 fileStream.beginRead();
             }
             return super.beginRange();
+        }
+
+        @Override
+        void openWith(CompletableFuture<Void> opening) {
+            super.openWith(opening);
+            StreamingSession manifest = manifestStream;
+            if (manifest != null) {
+                manifest.openWith(opening);
+            }
+            StreamingSession stored = fileStream;
+            if (stored != null) {
+                stored.openWith(opening);
+            }
+        }
+
+        @Override
+        void forgetWindow() {
+            // not synchronized: the read that is being given up holds the lock
+            StreamingSession manifest = manifestStream;
+            if (manifest != null) {
+                manifest.forgetWindow();
+            }
+            StreamingSession stored = fileStream;
+            if (stored != null) {
+                stored.forgetWindow();
+            }
         }
 
         @Override
@@ -340,6 +383,8 @@ public final class StreamingManager {
         private StreamingPieceSelector selector;
         private long playbackDuration;
         private long generation;
+        /** Ends the reads made before the player plays; null when no player is opening the file. */
+        private volatile CompletableFuture<Void> opening;
         private volatile long bufferOffset = -1;
         /** Where the player was told to go, until it reads from there; -1 when it is there. */
         private long seekOffset = -1;
@@ -357,6 +402,45 @@ public final class StreamingManager {
         public synchronized void playback(long durationMillis) {
             if (durationMillis > 0 || playbackDuration == 0) {
                 playbackDuration = Math.max(1, durationMillis);
+            }
+        }
+
+        /**
+         * A player begins to open the file: the reads before it plays can be given up with {@link #abandonOpening}.
+         *
+         * @return what to hand back when the file is open or nobody wants it any more
+         */
+        public CompletableFuture<Void> beginOpening() {
+            CompletableFuture<Void> begun = new CompletableFuture<>();
+            openWith(begun);
+            return begun;
+        }
+
+        /** The player reads for itself now. */
+        public void endOpening(CompletableFuture<Void> begun) {
+            if (opening == begun) {
+                openWith(null);
+            }
+        }
+
+        /** End the reads of a file nobody waits for any more, and stop asking the downloader for their pieces first. */
+        public void abandonOpening(CompletableFuture<Void> begun) {
+            if (begun != null && begun.completeExceptionally(new IOException("The player was stopped")) && opening == begun) {
+                forgetWindow();
+            }
+        }
+
+        void openWith(CompletableFuture<Void> begun) {
+            opening = begun;
+        }
+
+        CompletableFuture<Void> opening() {
+            return opening;
+        }
+
+        synchronized void forgetWindow() {
+            if (playbackDuration == 0) {
+                source.prioritize(new BitSet());
             }
         }
 
@@ -560,7 +644,10 @@ public final class StreamingManager {
                 if (token != 0 && token != generation) {
                     throw new IOException("Playback moved to another range");
                 }
-                cancellation = token == 0 ? null : replaced;
+                cancellation = token == 0 ? opening : replaced;
+                if (cancellation != null && cancellation.isCompletedExceptionally()) {
+                    throw new IOException("The player was stopped");
+                }
                 publishRead(offset, wanted);
                 blocked.add(needed);
             }

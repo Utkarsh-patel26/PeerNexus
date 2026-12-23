@@ -48,13 +48,23 @@ public final class PlayerService implements AutoCloseable {
   private final Function<String, TorrentSession> sessions;
   private final Backends backends;
 
+  /** A film on its way to the screen: it can be given up at any moment, by Stop, another film or a removed download. */
+  private static final class Opening {
+    private String name = "";
+    private String hash = "";
+    private int file = -1;
+    private StreamingSession stream;
+    private java.util.concurrent.CompletableFuture<Void> reads;
+    private PlaybackSession session;
+  }
+
   private PlaybackSession current;
+  private Opening opening;
   private String currentName = "";
   private String currentHash = "";
   private int currentFile = -1;
   private String note = "";
   private volatile String error = "";
-  private volatile boolean loading;
 
   /**
    * Create the service.
@@ -128,15 +138,16 @@ public final class PlayerService implements AutoCloseable {
    * @throws PlayerException if the file cannot be played; the message says why and what to do
    */
   public PlaybackSession play(String hash, int fileIndex, long windowId) throws PlayerException {
-    prepareToPlay();
+    Opening mine = prepareToPlay("", hash.toLowerCase(java.util.Locale.ROOT), fileIndex);
     TorrentSession session = sessions.apply(hash.toLowerCase(java.util.Locale.ROOT));
     if (session == null) {
-      throw refused("No download with this hash");
+      throw refused(mine, "No download with this hash");
     }
     try {
       TorrentFile torrent = checkSelection(session, fileIndex);
       StreamingManager streaming = streams.get();
       StreamingSession stream = streaming.startStreaming(session, fileIndex);
+      reading(mine, stream);
       String name = stream.getFileName();
       if (name == null) {
         throw new PlayerException("The file's name is not known yet");
@@ -160,13 +171,16 @@ public final class PlayerService implements AutoCloseable {
         }
       }
       String url = "http://127.0.0.1:" + streaming.getPort() + "/stream/" + hashHex + "/" + fileIndex;
-      return begin(stream, url, name, subtitles, windowId, hashHex, fileIndex);
+      return begin(mine, stream, url, name, subtitles, windowId);
     } catch (PlayerException e) {
-      fail(e.getMessage());
+      fail(mine, e.getMessage());
       throw e;
     } catch (Exception e) {
-      fail(e.getMessage() == null ? e.toString() : e.getMessage());
-      throw new PlayerException(error, e);
+      String reason = e.getMessage() == null ? e.toString() : e.getMessage();
+      fail(mine, reason);
+      throw new PlayerException(reason, e);
+    } finally {
+      finished(mine);
     }
   }
 
@@ -179,13 +193,13 @@ public final class PlayerService implements AutoCloseable {
    * @throws PlayerException if it cannot be played
    */
   public PlaybackSession playFile(Path file, long windowId) throws PlayerException {
-    prepareToPlay();
+    Opening mine = prepareToPlay(String.valueOf(file.getFileName()), "", -1);
     if (!Files.isRegularFile(file)) {
-      throw refused("There is no file " + file);
+      throw refused(mine, "There is no file " + file);
     }
     String name = file.getFileName().toString();
     if (!PlayableFiles.isPlayable(name)) {
-      throw refused(name + " is not a video or audio file");
+      throw refused(mine, name + " is not a video or audio file");
     }
     try {
       List<PlaybackSession.SubtitleSource> subtitles = new ArrayList<>();
@@ -198,51 +212,114 @@ public final class PlayerService implements AutoCloseable {
               all.get(offer.fileIndex()).toAbsolutePath().toString()));
         }
       }
-      return begin(null, file.toAbsolutePath().toUri().toString(), name, subtitles, windowId, "", -1);
+      return begin(mine, null, file.toAbsolutePath().toUri().toString(), name, subtitles, windowId);
     } catch (PlayerException e) {
-      fail(e.getMessage());
+      fail(mine, e.getMessage());
       throw e;
     } catch (Exception e) {
-      fail(e.getMessage() == null ? e.toString() : e.getMessage());
-      throw new PlayerException(error, e);
+      String reason = e.getMessage() == null ? e.toString() : e.getMessage();
+      fail(mine, reason);
+      throw new PlayerException(reason, e);
     }
   }
 
   /** A refusal the state shows too, so that a caller who did not wait for the answer can still read why. */
-  private PlayerException refused(String message) {
-    fail(message);
+  private PlayerException refused(Opening mine, String message) {
+    fail(mine, message);
     return new PlayerException(message);
   }
 
-  private synchronized void prepareToPlay() {
-    stop();
-    error = "";
-    loading = true;
+  private Opening prepareToPlay(String name, String hash, int file) {
+    Opening mine = new Opening();
+    mine.name = name;
+    mine.hash = hash;
+    mine.file = file;
+    Runnable before;
+    synchronized (this) {
+      before = takeAll();
+      error = "";
+      opening = mine;
+    }
+    before.run();
+    return mine;
   }
 
-  private synchronized PlaybackSession begin(StreamingSession stream, String url, String name,
-      List<PlaybackSession.SubtitleSource> subtitles, long windowId, String hash, int file) throws Exception {
+  /** Leave the service idle, and return what closes the player that was there. Closing may take a second. */
+  private synchronized Runnable takeAll() {
+    PlaybackSession playing = current;
+    Opening given = opening;
+    current = null;
+    opening = null;
+    return () -> {
+      if (playing != null) {
+        playing.close();
+      }
+      if (given != null) {
+        if (given.stream != null) {
+          given.stream.abandonOpening(given.reads);
+        }
+        if (given.session != null) {
+          given.session.close();
+        }
+      }
+    };
+  }
+
+  private synchronized void reading(Opening mine, StreamingSession stream) throws PlayerException {
+    requireWanted(mine);
+    mine.stream = stream;
+    mine.reads = stream.beginOpening();
+  }
+
+  private void requireWanted(Opening mine) throws PlayerException {
+    if (opening != mine) {
+      throw new PlayerException("The player was stopped before the file was open");
+    }
+  }
+
+  /** Opens the file without holding the lock: the data may take minutes, and Stop and the state must not wait for it. */
+  private PlaybackSession begin(Opening mine, StreamingSession stream, String url, String name,
+      List<PlaybackSession.SubtitleSource> subtitles, long windowId) throws Exception {
+    synchronized (this) {
+      requireWanted(mine);
+      mine.name = name;
+    }
     PlayerFactory.Created created = backends.create(name, windowId);
     PlaybackSession session = new PlaybackSession(stream, created.backend(), url, name, subtitles);
     try {
+      synchronized (this) {
+        requireWanted(mine);
+        mine.session = session;
+      }
       session.start();
+      finished(mine);
       session.play();
+      synchronized (this) {
+        requireWanted(mine);
+        opening = null;
+        current = session;
+        currentName = name;
+        currentHash = mine.hash;
+        currentFile = mine.file;
+        note = created.note();
+      }
     } catch (Exception e) {
       session.close();
       throw e;
     }
-    current = session;
-    currentName = name;
-    currentHash = hash;
-    currentFile = file;
-    note = created.note();
-    loading = false;
     return session;
   }
 
-  private void fail(String message) {
+  /** Remember why a file did not open, unless it is not the one that is wanted any more. */
+  private synchronized void fail(Opening mine, String message) {
+    if (opening != mine) {
+      return;
+    }
+    opening = null;
     error = message == null ? "" : message;
-    loading = false;
+    if (mine.stream != null) {
+      mine.stream.abandonOpening(mine.reads);
+    }
   }
 
   /**
@@ -355,13 +432,24 @@ public final class PlayerService implements AutoCloseable {
     required().backend().addSubtitle(file);
   }
 
-  /** Stop playing and close the player. */
-  public synchronized void stop() {
-    PlaybackSession session = current;
-    current = null;
-    if (session != null) {
-      session.close();
+  /** Stop playing, or give up what is still opening, and close the player. */
+  public void stop() {
+    takeAll().run();
+  }
+
+  /**
+   * A download is gone: stop its player and its streams.
+   *
+   * @param hash the download's info hash
+   */
+  public void removed(String hash) {
+    Runnable close = () -> { };
+    synchronized (this) {
+      if (current != null && hash.equalsIgnoreCase(currentHash) || opening != null && hash.equalsIgnoreCase(opening.hash)) {
+        close = takeAll();
+      }
     }
+    close.run();
   }
 
   /**
@@ -370,10 +458,20 @@ public final class PlayerService implements AutoCloseable {
    * @return a map that serializes to JSON
    */
   public Map<String, Object> snapshot() {
-    PlaybackSession session = current();
+    PlaybackSession session;
     Map<String, Object> result = new LinkedHashMap<>();
+    synchronized (this) {
+      session = current;
+      if (session == null) {
+        result.put("state", opening != null ? "loading" : "idle");
+        if (opening != null) {
+          result.put("file", opening.name);
+          result.put("hash", opening.hash);
+          result.put("fileIndex", opening.file);
+        }
+      }
+    }
     if (session == null) {
-      result.put("state", loading ? "loading" : "idle");
       result.put("error", error);
       return result;
     }
@@ -416,6 +514,13 @@ public final class PlayerService implements AutoCloseable {
     result.put("subtitleTracks", tracksJson(backend.subtitleTracks()));
     result.put("error", error);
     return result;
+  }
+
+  /** The thread that opened the file is done with it; other readers of the same file are not concerned by a stop. */
+  private static void finished(Opening mine) {
+    if (mine.stream != null) {
+      mine.stream.endOpening(mine.reads);
+    }
   }
 
   private static List<Object> tracksJson(List<Track> tracks) {

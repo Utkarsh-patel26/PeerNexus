@@ -293,6 +293,9 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y ffmpeg mpv
           npm run e2e:party
 
+      - name: The engine killed while a film plays, quick switches, Stop while opening, and a removed download, with the real mpv
+        run: python3 scripts/bench/playback_recovery.py --jar target/peernexus.jar --mpv "$(command -v mpv)"
+
       - name: Generate SBOM
         run: mvn cyclonedx:makeAggregateBom -B -q
 

@@ -125,6 +125,8 @@ try {
   await hostPage.getByRole('textbox', { name: 'Message' }).press('Enter');
   check(await waitUntil(async () => (await bea.getByTestId('chat-log').innerText()).includes('Ada: hello from the host')), 'the guest receives the host\'s chat message');
 
+  // the guest can have the message before the host's own request is answered: that one must not be taken for the next
+  await hostPage.getByText('Sending…', { exact: true }).waitFor({ state: 'hidden', timeout: 5000 });
   const input = hostPage.getByRole('textbox', { name: 'Message', exact: true });
   const send = hostPage.getByRole('button', { name: 'Send', exact: true });
   const retry = hostPage.locator('.chat-failure button').first();

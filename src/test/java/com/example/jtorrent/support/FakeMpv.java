@@ -42,6 +42,7 @@ public final class FakeMpv implements AutoCloseable {
   private final Map<String, String> failing = new java.util.concurrent.ConcurrentHashMap<>();
   private volatile CountDownLatch holdRestart;
   private volatile CountDownLatch holdSeekEvent;
+  private volatile boolean holdLoads;
   private volatile double duration = 120.0;
 
   /**
@@ -209,6 +210,11 @@ public final class FakeMpv implements AutoCloseable {
    */
   public void holdRestart() {
     this.holdRestart = new CountDownLatch(1);
+  }
+
+  /** Accept files, but never say that one is open. */
+  public void holdLoads() {
+    this.holdLoads = true;
   }
 
   /** Hold back the {@code seek} event of the next seek until {@link #releaseSeekEvent()}. */
@@ -382,7 +388,9 @@ public final class FakeMpv implements AutoCloseable {
             }
             case "loadfile" -> {
               reply(id, "success", null);
-              load(String.valueOf(command.get(1)));
+              if (!holdLoads) {
+                load(String.valueOf(command.get(1)));
+              }
               continue;
             }
             case "seek" -> {

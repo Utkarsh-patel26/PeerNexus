@@ -52,6 +52,36 @@ class PlaybackPlannerTest {
         return manager.startStreaming("aa", source, 0);
     }
 
+    @Test
+    void stoppingWhileTheFirstPiecesAreFetchedEndsTheReadAndLeavesNoPriorityBehind() throws Exception {
+        StreamingManager.StreamingSession stream = open("movie.mkv", new byte[40 * PIECE]);
+        CompletableFuture<Void> opening = stream.beginOpening();
+        CompletableFuture<Throwable> planning = CompletableFuture.supplyAsync(() ->
+                org.assertj.core.api.Assertions.catchThrowable(() -> PlaybackPlanner.prepare(stream, "movie.mkv")));
+        assertThat(source.awaitWaiter(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        assertThat(source.lastPriority().isEmpty()).isFalse();
+
+        stream.abandonOpening(opening);
+
+        assertThat(planning.get(3, java.util.concurrent.TimeUnit.SECONDS)).isInstanceOf(java.io.IOException.class);
+        assertThat(source.lastPriority().isEmpty()).as("nothing is fetched first any more").isTrue();
+        stream.endOpening(opening);
+        source.completeAll();
+        assertThat(stream.readData(0, 10)).as("others can still read the file").hasSize(10);
+    }
+
+    @Test
+    void theStreamsOfARemovedDownloadStopAndItsReturnIsReadFromTheNewOne() throws Exception {
+        StreamingManager.StreamingSession old = open("movie.mkv", new byte[4 * PIECE]);
+
+        manager.stopStreaming("AA");
+
+        assertThat(manager.getSession("aa", 0)).isNull();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> old.readData(0, 10))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(manager.startStreaming("aa", source, 0)).isNotSameAs(old);
+    }
+
     /** The downloader: it fetches the pieces the streaming layer asks for first, and nothing else. */
     private void downloadWhatIsAskedFor(CompletableFuture<?> until) {
         await().atMost(Duration.ofSeconds(30)).pollInterval(Duration.ofMillis(5)).until(() -> {
