@@ -40,7 +40,19 @@ public final class PeerConnectionManager {
 
     // Connection tracking
     // A single listening endpoint can seed several of our torrents simultaneously.
+    // Compared by hand: the native engine runs the equals a record comes with through interpreted method handles, whose
+    // first use takes a lock of the JDK, and workers interrupted at the end of a download spun on it for seconds.
     private record PeerKey(String torrentId, InetSocketAddress address) {
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof PeerKey key && java.util.Objects.equals(address, key.address)
+                    && java.util.Objects.equals(torrentId, key.torrentId);
+        }
+
+        @Override
+        public int hashCode() {
+            return 31 * java.util.Objects.hashCode(torrentId) + java.util.Objects.hashCode(address);
+        }
     }
 
     private final Map<PeerKey, ManagedPeerConnection> activePeers;

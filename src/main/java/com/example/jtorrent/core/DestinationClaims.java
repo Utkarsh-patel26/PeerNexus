@@ -57,6 +57,17 @@ final class DestinationClaims {
     }
 
     private record Key(long high, long low) {
+        // by hand, as the ones a record comes with are slow in the native engine
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof Key key && high == key.high && low == key.low;
+        }
+
+        @Override
+        public int hashCode() {
+            return Long.hashCode(high ^ low);
+        }
+
         static Key of(Path path) {
             String name = path.toString();
             if (path.getFileSystem().getSeparator().equals("\\")) {

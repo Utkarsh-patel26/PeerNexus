@@ -1,0 +1,78 @@
+# Does the native engine end as soon as its download is complete? Many short downloads on one machine's loopback; one that
+# ends late leaves a CPU profile and the stacks of its threads (scripts/bench/late_end.py) in the artifact.
+name: Late end
+
+on:
+  push:
+    paths:
+      - "scripts/bench/late_end.py"
+      - ".github/workflows/late-end.yml"
+      - "src/main/java/com/example/jtorrent/scheduler/PeerConnectionManager.java"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: late-end-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  late-end:
+    name: Late end (linux, part ${{ matrix.part }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: graalvm/setup-graalvm@v1
+        with:
+          java-version: "21"
+          distribution: graalvm-community
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: ./.github/actions/maven-cache
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install psutil
+      - name: Install the tools that look at a running engine
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gdb linux-tools-common linux-tools-generic linux-tools-$(uname -r) || sudo apt-get install -y gdb linux-tools-generic
+          sudo sysctl kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
+      - name: Build the native engine with its function names
+        run: |
+          mvn -B -q compile dependency:build-classpath -Dmdep.outputFile=native-cp.txt -Dmdep.includeScope=runtime
+          CP=$(python - <<'PY'
+          import os
+          jars = [p for p in open("native-cp.txt").read().strip().split(os.pathsep) if "javafx" not in p.lower()]
+          print(os.pathsep.join(["target/classes"] + jars))
+          PY
+          )
+          NATIVE_FLAVOUR=fast NATIVE_IMAGE_EXTRA="-g -H:-DeleteLocalSymbols" sh scripts/native/build.sh "$CP" native-prof
+      - name: Many short downloads
+        run: |
+          PERF=$(ls /usr/lib/linux-tools/*/perf 2>/dev/null | head -1); export PERF=${PERF:-perf}
+          export LATE_END_DIR="$PWD/late"; mkdir -p late
+          printf '#!/bin/sh\nexec python "%s/scripts/bench/late_end.py" "%s/native-prof/peernexus" "$@"\n' "$PWD" "$PWD" > watched.sh
+          chmod +x watched.sh
+          python scripts/bench/loopback.py --peernexus ./watched.sh --size-mb 256 --seeders 8 --seeder-processes 4 \
+            --runs 300 --timeout 60 --out late/runs.json > late/runs.txt
+          tail -5 late/runs.txt
+          for f in late/*.data; do
+            [ -e "$f" ] || continue
+            echo "=== $f"
+            "$PERF" report -i "$f" --stdio --no-children --percent-limit 2 -G 2>/dev/null | grep -v '^$' | head -150 | tee "$f.report.txt"
+            rm "$f"
+          done
+          late=$(ls late/*.stacks.txt 2>/dev/null | wc -l)
+          echo "$late of 300 downloads were still running a second after they were complete" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$late" -eq 0 ]
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: late-end-${{ matrix.part }}
+          path: late

@@ -4419,7 +4419,9 @@ public class TorrentSession implements PeerControl, TransferView {
       requestScheduler.blockReceived(from, pieceIndex, begin, request.getLength());
       cancelDuplicateRequests(requestTracker.fulfillBlock(pieceIndex, begin, from), pieceIndex, begin, request.getLength());
       claimed = true;
-      pieceContributors.computeIfAbsent(pieceIndex, k -> ConcurrentHashMap.newKeySet()).add(from);
+      Set<InetSocketAddress> contributors = pieceContributors.get(pieceIndex); // for every block: the lookup alone takes no lock
+      (contributors != null ? contributors
+          : pieceContributors.computeIfAbsent(pieceIndex, k -> ConcurrentHashMap.newKeySet())).add(from);
       BlockWriter.Completion done = failure -> {
         try {
           boolean complete;
