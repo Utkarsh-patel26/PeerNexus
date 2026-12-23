@@ -9,6 +9,7 @@ changing the volume must leave it in front. Prints one JSON line.
 import argparse
 import ctypes
 from ctypes import wintypes
+import faulthandler
 import io
 import json
 import os
@@ -26,14 +27,13 @@ from profile_restart import daemon, require
 
 user32 = ctypes.WinDLL("user32")
 user32.GetForegroundWindow.restype = wintypes.HWND
-user32.GetWindow.restype = wintypes.HWND
-user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
+EACH_WINDOW = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+user32.EnumWindows.argtypes = [EACH_WINDOW, wintypes.LPARAM]
 user32.GetAncestor.restype = wintypes.HWND
 user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
 user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
 user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
 user32.IsWindowVisible.argtypes = [wintypes.HWND]
-user32.GetTopWindow.restype = wintypes.HWND
 user32.SetForegroundWindow.argtypes = [wintypes.HWND]
 TOPMOST = 0x8
 
@@ -45,12 +45,15 @@ def owner(window):
 
 
 def stack():
-    """Visible windows from the front to the back."""
-    window, found = user32.GetTopWindow(None), []
-    while window:
+    """Visible windows from the front to the back. (Going from one to the next by hand can go round for ever.)"""
+    found = []
+
+    def each(window, _):
         if user32.IsWindowVisible(window):
             found.append(window)
-        window = user32.GetWindow(window, 2)
+        return True
+
+    user32.EnumWindows(EACH_WINDOW(each), 0)
     return found
 
 
@@ -142,6 +145,7 @@ def main():
     chosen.add_argument("--engine")
     parser.add_argument("--mpv", required=True)
     args = parser.parse_args()
+    faulthandler.dump_traceback_later(180, exit=True)  # a check that hangs says where
     with tempfile.TemporaryDirectory(prefix="pn-window-", ignore_cleanup_errors=True) as folder:
         root = Path(folder)
         (root / "mpv").mkdir()

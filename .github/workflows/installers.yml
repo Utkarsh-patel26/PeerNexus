@@ -237,6 +237,7 @@ jobs:
 
       - name: Install the Windows setup and check what it put there
         if: matrix.label == 'windows'
+        timeout-minutes: 15
         shell: pwsh
         run: |
           $setup = Get-ChildItem installers/*-setup.exe | Select-Object -First 1

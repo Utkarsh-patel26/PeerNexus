@@ -10,6 +10,7 @@ computer. Prints one line per check; exit status 0 only if all hold.
 """
 import argparse
 import base64
+import faulthandler
 import hashlib
 import json
 import os
@@ -90,6 +91,7 @@ def main():
     engine.add_argument("--jar")
     ap.add_argument("--data", required=True)
     args = ap.parse_args()
+    faulthandler.dump_traceback_later(180, exit=True)  # a check that hangs says where
     command = ["java", "-jar", os.path.abspath(args.jar)] if args.jar else [os.path.abspath(args.engine)]
     data = Path(args.data).resolve()
     data.mkdir(parents=True, exist_ok=True)
