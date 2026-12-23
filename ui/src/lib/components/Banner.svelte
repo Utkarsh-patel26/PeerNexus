@@ -22,7 +22,7 @@
 {#if app.connection === 'reconnecting'}
   <div class="banner bad" role="alert">
     <Icon name="offline" size={18} />
-    <div class="msg"><b>Engine disconnected.</b> Reconnecting{retryIn > 0 ? ` in ${retryIn} s` : '…'} <span class="muted">Downloads resume when the desktop app restarts it, or choose Restart engine in its tray menu.</span></div>
+    <div class="msg"><b>Engine disconnected.</b> Reconnecting{retryIn > 0 ? ` in ${retryIn} s.` : '…'} <span class="muted">If reconnecting fails, choose Restart engine from the PeerNexus tray menu.</span></div>
     <button class="btn small" onclick={() => app.client.retryNow()}><Icon name="refresh" size={14} /> Try now</button>
   </div>
 {:else if app.connection === 'locked'}
