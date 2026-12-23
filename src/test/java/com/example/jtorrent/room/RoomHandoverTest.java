@@ -126,6 +126,7 @@ class RoomHandoverTest {
         offerTo(benNode, atBen);
         ben.answerOffer(true);
         await().atMost(RoomHarness.WAIT).until(() -> ben.isHost() && ada.isConnected());
+        assertThat(ben.callName()).as("the call keeps its secret name").isNotEqualTo(ben.id()).isEqualTo(ada.callName());
 
         RoomLink fresh = RoomLink.parse(ben.link().peerNexus());
         assertThatThrownBy(() -> dora.join(fresh)).hasMessageContaining("locked");

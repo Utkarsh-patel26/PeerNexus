@@ -62,10 +62,10 @@ try {
   browser = await launchBrowser();
   console.log(`browser: ${browserName}`);
   const seen = [];
-  let missing = 0;
+  const missing = [];
   function watchAssets(page) {
-    page.on('response', r => { if (r.status() === 404) missing++; });
-    page.on('console', m => { if (m.type() === 'error' && /\b404\b/.test(m.text())) missing++; });
+    page.on('response', r => { if (r.status() === 404) missing.push(new URL(r.url()).pathname); });
+    page.on('console', m => { if (m.type() === 'error' && /\b404\b/.test(m.text())) missing.push(m.location().url ? new URL(m.location().url).pathname : m.text()); });
   }
   async function verifyIcon(page, path) {
     const ok = await page.evaluate(async expected => {
@@ -199,13 +199,21 @@ try {
   check((await cy.getByTestId('guest-message').innerText()).includes('You left'), 'the leaving guest is told');
   await input.fill('old room draft');
   await guestInput.fill('guest draft');
+  // the room ends exactly between the page asking for it and asking what it watches: the engine rightly says 404
+  let ended = () => {}; const end = new Promise((r) => { ended = r; });
+  let caught = () => {}; const held = new Promise((r) => { caught = r; });
+  await hostPage.route(`**/api/rooms/${room.id}/watch`, async (route) => { caught(); await end; await route.continue(); });
+  await Promise.race([held, sleep(10000)]);
   await api('DELETE', '/api/rooms/' + room.id);
+  ended();
   await api('POST', '/api/rooms', { name: 'Second room', displayName: 'Ada' });
   await hostPage.getByText(/Second room/i).first().waitFor({ timeout: 15000 });
   check(await input.inputValue() === '' && !await retry.isVisible(), 'a new room never inherits the previous draft');
   check(await waitUntil(async () => await bea.getByLabel('Unsent message').count() === 1)
     && await guestInput.inputValue() === 'guest draft', 'guest can copy unsent text after a host disconnect');
-  check(missing === 0, 'host and guest pages reported no browser 404s');
+  const unexpected = missing.filter((path) => !path.startsWith(`/api/rooms/${room.id}/`)); // of the room that has ended
+  check(missing.length > unexpected.length, 'the page asked about the room just as it ended, and went on to the new one');
+  check(unexpected.length === 0, `host and guest pages reported no other browser 404s${unexpected.length ? ': ' + unexpected.join(', ') : ''}`);
 } catch (e) { failed++; console.log('FAIL', e.stack ?? e.message); }
 finally {
   await browser?.close().catch(() => {});

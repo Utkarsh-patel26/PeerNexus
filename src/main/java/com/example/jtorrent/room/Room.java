@@ -78,6 +78,12 @@ public final class Room implements AutoCloseable {
   static final int T_STATE = 11;
   /** Host to all: the room is over. */
   static final int T_ENDED = 12;
+  /**
+   * Host to one member: the secret name the room's call has on a media server. The relay lets anybody enter a call whose
+   * name they know, and whoever was removed, or has the invitation of a locked room, knows the room's id.
+   */
+  static final int T_CALL = 13;
+  private static final int CALL_NAME_BYTES = 16;
   private static final int MAX_REMOVED = 200;
   static final int T_CHAT = 64;
   static final int T_REACT = 65;
@@ -121,6 +127,8 @@ public final class Room implements AutoCloseable {
   private volatile boolean closed;
   private volatile boolean leaving;
   private byte[] hostId;
+  /** Empty until somebody was removed or the room was locked: until then the call goes by the room's id. */
+  private byte[] callSecret = new byte[0];
   private long epoch;
   private long nextOrder;
   private long myCounter;
@@ -579,6 +587,9 @@ public final class Room implements AutoCloseable {
       conn.lastSeen = clock.getAsLong();
       emit(conn, K_DIRECT, T_MEMBERS, membersBody());
       emit(conn, K_DIRECT, T_STATE, stateBody());
+      if (callSecret.length > 0) {
+        emit(conn, K_DIRECT, T_CALL, callSecret);
+      }
       broadcastMembers(id);
       RoomMember member = toMember(entry);
       fire(isNew ? new RoomEvent.MemberJoined(member) : new RoomEvent.PresenceChanged(member));
@@ -699,6 +710,7 @@ public final class Room implements AutoCloseable {
         emit(conn, K_DIRECT, T_REMOVED, new byte[0]);
         conn.closeAfterFlush();
       }
+      moveCall();
     }
     if (conn != null) {
       awaitFlushed(List.of(conn));
@@ -722,6 +734,35 @@ public final class Room implements AutoCloseable {
       locked = on;
       emitAll(new ArrayList<>(downlinks.values()), K_DIRECT, T_STATE, stateBody());
       fire(new RoomEvent.LockChanged(on));
+      if (on) {
+        moveCall();
+      }
+    }
+  }
+
+  /** Give the call a name that only those who may be in it now get to know. Called under the lock, by the host. */
+  private void moveCall() {
+    byte[] next = new byte[CALL_NAME_BYTES];
+    new SecureRandom().nextBytes(next);
+    callSecret = next;
+    List<Conn> staying = new ArrayList<>();
+    downlinks.forEach((id, conn) -> {
+      if (!removed.contains(id)) {
+        staying.add(conn);
+      }
+    });
+    emitAll(staying, K_DIRECT, T_CALL, next);
+    fire(new RoomEvent.CallMoved());
+  }
+
+  /**
+   * The name the room's call has on a media server.
+   *
+   * @return the room's id, or a secret name once somebody was removed or the room was locked
+   */
+  public String callName() {
+    synchronized (lock) {
+      return callSecret.length == 0 ? id() : HexFormat.of().formatHex(callSecret);
     }
   }
 
@@ -1215,6 +1256,17 @@ public final class Room implements AutoCloseable {
         Thread.ofPlatform().daemon().name("room-ended").start(() -> shutdown("The host ended the party"));
       }
       case T_STATE -> applyState(opened.body());
+      case T_CALL -> {
+        if (opened.body().length != CALL_NAME_BYTES) {
+          throw new IOException("The name of the call is cut short");
+        }
+        synchronized (lock) {
+          if (!Arrays.equals(callSecret, opened.body())) {
+            callSecret = opened.body();
+            fire(new RoomEvent.CallMoved());
+          }
+        }
+      }
       case T_OFFER -> offered(opened.body());
       case T_HANDOFF -> {
         if (opened.body().length < 40) {

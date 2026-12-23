@@ -60,6 +60,8 @@ class Calls {
   // state, so that what reads `server` (the movie's quality and picture) is drawn again when the call moves
   private sfu = $state.raw<SfuCall | null>(null);
   private switching = false;
+  /** The room gave its call another name (someone was removed, or the room was locked): the call goes there */
+  private moved = false;
   private sfuRetry: ReturnType<typeof setTimeout> | null = null;
   private sfuRetryAttempt = 0;
   private callGeneration = 0;
@@ -152,6 +154,7 @@ class Calls {
     this.off = app.client.onEvent((e) => {
       if (e.type !== 'room' || e.room !== this.roomId) return;
       if (e.event === 'signal' && typeof e.from === 'string' && typeof e.data === 'string') this.mesh?.receive(e.from, e.data);
+      if (e.event === 'call-moved') { this.moved = true; void this.rethink(); }
       if (e.event === 'left' && typeof e.nodeId === 'string') this.mesh?.forget(e.nodeId);
       // the host asked this member to mute: it is a request, so the microphone can be turned on again
       if (e.event === 'moderation' && e.action === 'mute' && !this.muted) { this.toggleMute(); this.mutedByHost = true; }
@@ -232,16 +235,19 @@ class Calls {
     const size = this.mesh.size;
     // Prefer a media server for movies when available. Browser-only guests require one.
     const wantServer = size > MESH_MAX || !!this.mesh.movie || this.mesh.hasServerOnly;
-    if (this.mode === 'mesh' && wantServer && !this.sfuMissing) {
+    const before = this.mode === 'sfu' && this.moved ? this.sfu : null;
+    if (before || (this.mode === 'mesh' && wantServer && !this.sfuMissing)) {
       const mesh = this.mesh;
       if (!mesh) return;
       this.switching = true;
+      this.moved = false;
       let connecting: SfuCall | null = null;
       try {
         const info = (await app.client.get<{ sfu: { url?: string; token?: string } }>(`/api/rooms/${this.roomId}/sfu`)).sfu;
         if (generation !== this.callGeneration || this.mesh !== mesh || !this.inCall) return;
-        if (!info?.url || !info.token) { this.sfuMissing = true; return; }
+        if (!info?.url || !info.token) { if (before) throw new Error('the relay gave no way in'); this.sfuMissing = true; return; }
         connecting = new SfuCall(() => this.refresh(), (id) => mesh.present.get(id)?.name ?? id.slice(0, 6));
+        connecting.setWatching(this.watching);
         await connecting.connect(info.url, info.token, this.local);
         if (generation !== this.callGeneration || this.mesh !== mesh || !this.inCall) return;
         if (this.muted) await connecting.setMuted(true);
@@ -249,6 +255,7 @@ class Calls {
         if (generation !== this.callGeneration || this.mesh !== mesh || !this.inCall) return;
         const established = connecting;
         this.sfu = established;
+        before?.disconnect();
         connecting = null;
         this.sfuRetryAttempt = 0;
         this.mode = 'sfu';
@@ -261,6 +268,7 @@ class Calls {
         if (generation === this.callGeneration) {
           this.error = `Could not move the call to the server (${(e as Error).message}); staying with direct connections.`;
           this.sfu?.disconnect(); this.sfu = null;
+          if (before) { this.mode = 'mesh'; mesh.setLinks(true); } // nobody stays where someone who was removed can listen
           const wait = Math.min(30000, 1000 * 2 ** Math.min(this.sfuRetryAttempt++, 5));
           this.sfuRetry = setTimeout(() => { this.sfuRetry = null; void this.rethink(); }, wait);
         }

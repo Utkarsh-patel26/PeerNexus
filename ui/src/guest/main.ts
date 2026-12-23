@@ -167,6 +167,7 @@ function buildRoom(myName: string) {
     },
     chat(from: Member | null, text: string) { line(nameOf(from), text); },
     react(from: Member | null, emoji: string) { fly(emoji); notice.textContent = ''; void from; },
+    callMoved() { void call?.follow(); },
     message(from: Member | null, type: number, body: Uint8Array) { call?.onRoomMessage(from, type, body); },
     notice(text: string) { notice.textContent = text; },
     closed(reason: string) {

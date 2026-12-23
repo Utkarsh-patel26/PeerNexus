@@ -10,7 +10,7 @@ import { RelayConnection, relaySocketUrl } from './relay';
 
 // the kinds of frame on a connection, and the types of message (the engine's Room)
 const K_HELLO = 1, K_BROADCAST = 2, K_TO_HOST = 3, K_RELAYED = 4, K_DIRECT = 5;
-const T = { HELLO: 1, MEMBERS: 2, ERROR: 3, PING: 4, PONG: 5, LEAVE: 6, HANDOFF: 7, REMOVED: 8, OFFER: 9, ANSWER: 10, STATE: 11, ENDED: 12, CHAT: 64, REACT: 65 } as const;
+const T = { HELLO: 1, MEMBERS: 2, ERROR: 3, PING: 4, PONG: 5, LEAVE: 6, HANDOFF: 7, REMOVED: 8, OFFER: 9, ANSWER: 10, STATE: 11, ENDED: 12, CALL: 13, CHAT: 64, REACT: 65 } as const;
 const FIRST_EXTENSION_TYPE = 96;
 const MAX_FRAME = 8192;
 const MARKER = utf8.encode('PNXROOM1');
@@ -24,6 +24,8 @@ export interface RoomEvents {
   /** a message of a feature (type 96 and up); `direct` when the host sent it to this node alone */
   message(from: Member | null, type: number, body: Uint8Array, direct: boolean): void;
   notice(text: string): void;
+  /** the call has another name on the media server: whoever is in it goes there */
+  callMoved(): void;
   closed(reason: string): void;
 }
 
@@ -41,6 +43,8 @@ export class GuestRoom {
   members = new Map<string, Member>();
   roomName = '';
   hostId = '';
+  /** The name of the call on the media server: secret once somebody was removed or the room was locked. */
+  private callSecret = '';
   private relay: RelayConnection | null = null;
   private channel: NoiseChannel | null = null;
   private session: import('./relay').Session | null = null;
@@ -63,6 +67,7 @@ export class GuestRoom {
 
   get myId(): string { return hex(this.me.nodeId); }
   get myNodeIdText(): string { return base32Encode(this.me.nodeId); }
+  get callName(): string { return this.callSecret || this.link.idText; }
   get relayUrl(): string { return this.link.relays[0]; }
 
   /** Connect, say hello and wait for the list of members. Rejects with a sentence for the person when the room cannot be joined. */
@@ -184,6 +189,12 @@ export class GuestRoom {
       // a page in a browser cannot run a room, so the host's question gets an answer right away
       case T.OFFER: if (opened.body.some((b) => b !== 0)) this.sendFrame(K_TO_HOST, T.ANSWER, concat(opened.body.slice(0, 8), Uint8Array.of(0))); break;
       case T.HANDOFF: this.next = opened.body.slice(0, 32); this.moved = opened.body.length > 40; break;
+      case T.CALL: {
+        if (opened.body.length !== 16) throw new Error('The name of the call is cut short.');
+        const name = hex(opened.body);
+        if (name !== this.callSecret) { this.callSecret = name; this.events.callMoved(); }
+        break;
+      }
       case T.STATE: case T.PONG: break;
       default:
         if (opened.type >= FIRST_EXTENSION_TYPE) this.events.message(this.memberOf(opened.sender), opened.type, opened.body, true);

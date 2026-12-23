@@ -692,6 +692,9 @@ public final class Cli {
                 case com.example.jtorrent.room.RoomEvent.Reconnected reconnected -> out.println("* connected");
                 case com.example.jtorrent.room.RoomEvent.Notice notice -> err.println("! " + notice.text());
                 case com.example.jtorrent.room.RoomEvent.Closed ended -> closed.countDown();
+                case com.example.jtorrent.room.RoomEvent.CallMoved moved -> {
+                    // the command line takes no part in calls
+                }
                 case com.example.jtorrent.room.RoomEvent.Message other -> {
                     // messages of other features are shown by those features
                 }

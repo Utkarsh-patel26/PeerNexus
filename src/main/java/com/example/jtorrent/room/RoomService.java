@@ -563,7 +563,9 @@ public final class RoomService implements AutoCloseable {
    * @throws RoomException if this node is not in the room
    */
   public Map<String, Object> sfu(String roomId) {
-    Map<String, Object> answer = askRelay(roomId, "/livekit/" + roomId + "/" + identity.nodeIdText());
+    Tracked tracked = rooms.get(roomId);
+    String call = tracked == null ? roomId : tracked.room.callName();
+    Map<String, Object> answer = askRelay(roomId, "/livekit/" + call + "/" + identity.nodeIdText());
     return answer != null && answer.get("url") instanceof String && answer.get("token") instanceof String
         ? Map.of("url", answer.get("url"), "token", answer.get("token")) : Map.of();
   }
@@ -673,6 +675,7 @@ public final class RoomService implements AutoCloseable {
         }
       }
       case RoomEvent.LockChanged changed -> message.put("event", changed.locked() ? "locked" : "unlocked");
+      case RoomEvent.CallMoved moved -> message.put("event", "call-moved");
       case RoomEvent.Reconnecting reconnecting -> message.put("event", "reconnecting");
       case RoomEvent.Reconnected reconnected -> message.put("event", "reconnected");
       case RoomEvent.Notice notice -> {

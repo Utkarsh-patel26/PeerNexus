@@ -4,6 +4,7 @@
 // The picture is a colour that changes four times a second and says which quarter-second it is, so the delay between the
 // host's picture and a viewer's can be measured (all on one computer, so one clock).
 // Needs PEERNEXUS_JAR, a built dist/, ffmpeg on the PATH and LiveKit (docker-compose.livekit-test.yml).
+import { createHmac } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -23,6 +24,20 @@ const procs = [];
 let failed = 0;
 const check = (ok, what) => { if (!ok) failed++; console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** Who is in a call on the media server, asked with its own key (which only the relay and the server have). */
+async function inCall(name) {
+  const part = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const now = Math.floor(Date.now() / 1000);
+  const head = `${part({ alg: 'HS256', typ: 'JWT' })}.${part({ iss: 'peernexus', sub: 'check', nbf: now - 10, exp: now + 60, video: { roomAdmin: true, roomList: true, room: name } })}`;
+  const token = `${head}.${createHmac('sha256', SECRET).update(head).digest('base64url')}`;
+  const ask = async (method, body) => {
+    const res = await fetch(`http://127.0.0.1:7880/twirp/livekit.RoomService/${method}`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (!res.ok) throw new Error(`${method}: ${res.status} ${await res.text()}`); // an error must not pass for an empty call
+    return res.json();
+  };
+  const known = ((await ask('ListRooms', {})).rooms ?? []).map((r) => r.name);
+  return { known, people: known.includes(name) ? ((await ask('ListParticipants', { room: name })).participants ?? []).length : 0 };
+}
 
 // the movies: 12 colours, one every quarter of a second, with a steady tone; one MP4 the browser plays, one Matroska
 // with MPEG-4 part 2 video and AC-3 sound that it does not
@@ -185,6 +200,11 @@ try {
   await pages[0].locator('.tile', { hasText: 'Removed' }).getByTestId('remove-member').click();
   check(await until(async () => (await inUse()) === 0, 20000), 'when the host removes that guest, its camera and microphone are given back');
   check(await until(async () => (await Promise.all(pages.map(async (p) => (await mode(p)) === 'sfu:3'))).every(Boolean), 30000), 'and the apps count three again');
+  // the relay lets anybody into a call whose name they know, and the one who was removed knows the room's id
+  check(await until(async () => (await inCall(room.id)).people === 0, 30000), 'nobody is left in the call the removed guest could still enter');
+  let secret = null;
+  check(await until(async () => { for (const name of (await inCall(room.id)).known) if (/^[0-9a-f]{32}$/.test(name) && (await inCall(name)).people === 3) secret = name; return secret !== null; }, 30000), 'the three apps are together in a call with a secret name');
+  check(await until(async () => (await live(pages[1], '[data-testid=movie-view]')) && (await live(pages[2], '[data-testid=movie-view]')), 60000), 'and both viewers go on seeing the movie');
 
   // quality per person: one takes the low size, the other the high size
   await pages[1].getByTestId('movie-quality').selectOption('low');

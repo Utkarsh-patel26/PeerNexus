@@ -46,6 +46,10 @@ public sealed interface RoomEvent {
   record LockChanged(boolean locked) implements RoomEvent {
   }
 
+  /** The call has another name on the media server now ({@link Room#callName()}); whoever is in it goes there. */
+  record CallMoved() implements RoomEvent {
+  }
+
   /** This node lost its connection to the host and is trying again, or looking for the next host. */
   record Reconnecting() implements RoomEvent {
   }
