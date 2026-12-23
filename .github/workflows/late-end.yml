@@ -7,6 +7,7 @@ on:
     paths:
       - "scripts/bench/late_end.py"
       - ".github/workflows/late-end.yml"
+      - "src/main/java/com/example/jtorrent/scheduler/PeerConnectionManager.java"
   workflow_dispatch:
 
 permissions:
@@ -67,6 +68,9 @@ jobs:
             "$PERF" report -i "$f" --stdio --no-children --percent-limit 2 -G 2>/dev/null | grep -v '^$' | head -150 | tee "$f.report.txt"
             rm "$f"
           done
+          late=$(ls late/*.stacks.txt 2>/dev/null | wc -l)
+          echo "$late of 300 downloads were still running a second after they were complete" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$late" -eq 0 ]
       - uses: actions/upload-artifact@v4
         if: always()
         with:

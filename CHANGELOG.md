@@ -21,6 +21,7 @@ versions follow [Semantic Versioning](https://semver.org/). The version number l
 - Downloads need far fewer calls to the system: neighbouring blocks are written to the disk together, requests to a peer travel in groups, and checking one piece no longer holds up the writing of others.
 
 ### Fixed
+- A finished download sometimes kept every processor core busy for five seconds before the engine ended (native builds).
 - Peers you download from get the blocks they ask for: some were told they may ask and then never answered.
 - Downloads survive interrupted saves, a full disk and denied access, and resume only verified data.
 - Hybrid (v1 and v2) magnet links are accepted, padding files are not saved, and v2-only torrents say why they are refused.
