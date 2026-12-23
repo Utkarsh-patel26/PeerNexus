@@ -284,7 +284,10 @@ public final class RoomService implements AutoCloseable {
     if (rooms.containsKey(parsed.idText())) {
       throw new RoomException("You are in this room already");
     }
-    if (!transport.isReady() && connector != null) {
+    // a relay of the invitation that is this node's own is being connected to already: a second connection with the same
+    // identity would make the relay end the first one, and whatever goes through it
+    boolean own = !java.util.Collections.disjoint(relays.get(), parsed.relays());
+    if (!own && !transport.isReady() && connector != null) {
       try {
         connector.connect(parsed.relays());
       } catch (java.io.IOException e) {

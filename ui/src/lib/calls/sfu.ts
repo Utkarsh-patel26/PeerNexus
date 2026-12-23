@@ -75,16 +75,17 @@ export class SfuCall {
     // we choose which videos to fetch (those on the page shown); audio is always fetched
     await room.connect(url, token, { autoSubscribe: false });
     for (const p of room.remoteParticipants.values()) this.add(p);
-    if (local) {
-      for (const track of local.getTracks()) {
-        const kind = track.kind as 'audio' | 'video';
-        const pub = await room.localParticipant.publishTrack(track, kind === 'video'
-          ? { source: Track.Source.Camera, simulcast: true, name: 'camera' }
-          : { source: Track.Source.Microphone, name: 'microphone' });
-        this.published[kind] = pub;
-      }
-    }
+    for (const track of local?.getTracks() ?? []) await this.publishLocal(track);
     this.onChange();
+  }
+
+  private async publishLocal(track: MediaStreamTrack) {
+    if (!this.room || !this.sdk) return;
+    const { Track } = this.sdk;
+    const kind = track.kind as 'audio' | 'video';
+    this.published[kind] = await this.room.localParticipant.publishTrack(track, kind === 'video'
+      ? { source: Track.Source.Camera, simulcast: true, name: 'camera' }
+      : { source: Track.Source.Microphone, name: 'microphone' });
   }
 
   private add(p: RemoteParticipant) {
@@ -206,6 +207,13 @@ export class SfuCall {
 
   /** Names can arrive after the media does. */
   refreshNames() { for (const [id, view] of this.peers) view.name = this.nameOf(id); }
+
+  /** Send another camera or microphone; the first one of its kind is published. */
+  async replaceTrack(kind: 'audio' | 'video', track: MediaStreamTrack) {
+    const sent = (this.published[kind] as { track?: import('livekit-client').LocalTrack } | null)?.track;
+    if (sent) await sent.replaceTrack(track, true);
+    else await this.publishLocal(track);
+  }
 
   async setMuted(muted: boolean) { await this.toggle('audio', muted); }
 

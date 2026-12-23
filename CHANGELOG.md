@@ -30,6 +30,9 @@ versions follow [Semantic Versioning](https://semver.org/). The version number l
 - A video that cannot be opened in a party says why and can be tried again.
 - Pause and Resume answer at once in every view, and a second click asks nothing more.
 - The player page says paused, finished, failed or buffering instead of always "buffer healthy".
+- A computer without a camera can talk in a call, and one without a microphone can be seen; a device can be turned on later.
+- Changing the microphone or camera during a call through the call server reaches the others.
+- Opening an invite as the first thing after a start no longer fails now and then because two relay connections got in each other's way.
 - A shared movie stops when its room ends or goes to another host.
 - The movie quality picker appears when a call moves to the server.
 

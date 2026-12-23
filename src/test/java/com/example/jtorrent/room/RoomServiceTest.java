@@ -84,4 +84,24 @@ class RoomServiceTest {
         assertThatThrownBy(() -> service.create("Movie night", "Ada")).isInstanceOf(RoomException.class)
                 .hasMessageContaining("not connected to its relay");
     }
+
+    @Test
+    void anInvitationOverThisNodesOwnRelayWaitsForThatConnectionInsteadOfMakingASecondOne() throws Exception {
+        for (String relay : List.of("https://relay.example.org", "https://other.example.org")) {
+            AtomicInteger connections = new AtomicInteger();
+            SlowRelay transport = new SlowRelay(5);
+            NodeIdentity me = new IdentityStore(tempDir.resolve("me")).loadOrCreate();
+            NodeIdentity host = new IdentityStore(tempDir.resolve("host")).loadOrCreate();
+            RoomService service = new RoomService(me, transport, () -> List.of(URI.create("https://relay.example.org")),
+                    RoomOptions.defaults(), asked -> connections.incrementAndGet());
+            Room hosted = Room.create(host, "Ada", "Movie night", List.of(URI.create(relay)), new SlowRelay(0),
+                    RoomOptions.defaults());
+
+            // nobody answers in this test: only how the relay was reached counts
+            assertThatThrownBy(() -> service.join(hosted.link().peerNexus(), "Ben")).isInstanceOf(RoomException.class);
+
+            assertThat(connections.get()).as(relay).isEqualTo(relay.contains("other") ? 1 : 0);
+            hosted.leave();
+        }
+    }
 }
