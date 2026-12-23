@@ -168,6 +168,24 @@ try {
   await gpage.getByTestId('guest-leave').click();
   check(await until(async () => (await Promise.all(pages.map(async (p) => (await mode(p)) === 'sfu:3'))).every(Boolean), 30000), 'when the guest leaves, the apps count three again');
 
+  // another guest is removed by the host during the call: its camera and microphone must be given back
+  const rpage = await (await browser.newContext({ permissions: ['camera', 'microphone'] })).newPage();
+  await rpage.addInitScript(() => {
+    window.devices = [];
+    const ask = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async (what) => { const stream = await ask(what); window.devices.push(...stream.getTracks()); return stream; };
+  });
+  await rpage.goto(`http://127.0.0.1:${BASE + 92}/r/${room.id}#${room.httpsLink.split('#')[1]}`);
+  await rpage.getByTestId('guest-name').fill('Removed');
+  await rpage.getByTestId('guest-join').click();
+  await rpage.getByTestId('join-call').click({ timeout: 60000 });
+  const inUse = () => rpage.evaluate(() => window.devices.filter((t) => t.readyState === 'live').length);
+  check(await until(async () => (await inUse()) >= 2, 30000), 'a second browser guest is in the call with camera and microphone');
+  pages[0].once('dialog', (d) => d.accept());
+  await pages[0].locator('.tile', { hasText: 'Removed' }).getByTestId('remove-member').click();
+  check(await until(async () => (await inUse()) === 0, 20000), 'when the host removes that guest, its camera and microphone are given back');
+  check(await until(async () => (await Promise.all(pages.map(async (p) => (await mode(p)) === 'sfu:3'))).every(Boolean), 30000), 'and the apps count three again');
+
   // quality per person: one takes the low size, the other the high size
   await pages[1].getByTestId('movie-quality').selectOption('low');
   await pages[2].getByTestId('movie-quality').selectOption('high');

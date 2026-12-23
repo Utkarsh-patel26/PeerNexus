@@ -29,6 +29,7 @@ export class GuestCall {
   private known = new Map<string, Known>();
   private signalId = 0;
   private joined = false;
+  private over = false;
   private muted = false;
   private cameraOff = false;
   private movieOn = false;
@@ -59,8 +60,10 @@ export class GuestCall {
   /** Connect to the call server (to watch and listen) and tell the room. */
   async start(): Promise<boolean> {
     const info = await this.token();
+    if (this.over) return false;
     if (!info) { this.events.status('This relay has no call server, so calls and shared videos are not available in the browser.'); return false; }
     const sdk = await import('livekit-client');
+    if (this.over) return false;
     this.sdk = sdk;
     const { Room, RoomEvent, Track } = sdk;
     const lk = new Room({ adaptiveStream: true, dynacast: true });
@@ -159,11 +162,19 @@ export class GuestCall {
     if (!lk) return;
     this.joined = true;
     this.muted = false; this.cameraOff = false;
+    const left = () => !this.joined || this.over;
     await lk.localParticipant.setMicrophoneEnabled(true).catch(() => { this.muted = true; this.events.status('The microphone could not be used.'); });
+    if (left()) { this.release(lk); return; }
     await lk.localParticipant.setCameraEnabled(true).catch(() => { this.cameraOff = true; this.events.status('The camera could not be used.'); });
+    if (left()) { this.release(lk); return; }
     this.attachLocal();
     this.hello(false);
     this.refresh();
+  }
+
+  /** A device can be ready only after the guest left or was removed (the browser was still asking): it must not stay on. */
+  private release(lk: LkRoom) {
+    for (const pub of lk.localParticipant.trackPublications.values()) pub.track?.stop();
   }
 
   private attachLocal() {
@@ -172,8 +183,8 @@ export class GuestCall {
     if (pub?.track) pub.track.attach(this.events.attach(this.room.myNodeIdText) as HTMLVideoElement);
   }
 
-  async setMuted(on: boolean) { this.muted = on; await this.lk?.localParticipant.setMicrophoneEnabled(!on); this.send('*', { k: 'state', muted: this.muted, cameraOff: this.cameraOff }); this.refresh(); }
-  async setCameraOff(on: boolean) { this.cameraOff = on; await this.lk?.localParticipant.setCameraEnabled(!on); if (!on) this.attachLocal(); this.send('*', { k: 'state', muted: this.muted, cameraOff: this.cameraOff }); this.refresh(); }
+  async setMuted(on: boolean) { const lk = this.lk; this.muted = on; await lk?.localParticipant.setMicrophoneEnabled(!on); if (lk && this.over) { this.release(lk); return; } this.send('*', { k: 'state', muted: this.muted, cameraOff: this.cameraOff }); this.refresh(); }
+  async setCameraOff(on: boolean) { const lk = this.lk; this.cameraOff = on; await lk?.localParticipant.setCameraEnabled(!on); if (lk && this.over) { this.release(lk); return; } if (!on) this.attachLocal(); this.send('*', { k: 'state', muted: this.muted, cameraOff: this.cameraOff }); this.refresh(); }
 
   async leaveCall() {
     if (!this.joined) return;
@@ -184,11 +195,16 @@ export class GuestCall {
     this.refresh();
   }
 
+  /** The guest is out of the room, by choice or not: nothing is recorded or played any more. */
   stop() {
-    if (this.joined) this.send('*', { k: 'bye' });
+    if (this.over) return;
+    this.over = true;
+    if (this.joined) { try { this.send('*', { k: 'bye' }); } catch { /* the room is closed already */ } }
     this.joined = false;
-    void this.lk?.disconnect();
+    const lk = this.lk;
     this.lk = null;
+    if (lk) { this.release(lk); void lk.disconnect(); }
+    this.movieEl.remove();
     this.audioHost.remove();
   }
 }

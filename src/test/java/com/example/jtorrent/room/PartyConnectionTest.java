@@ -155,6 +155,47 @@ class PartyConnectionTest {
   }
 
   @Test
+  void whenTheHostsComputerGetsAnotherAddressThePartyOpensThereAndANewInviteWorks() throws Exception {
+    var gone = new java.util.concurrent.atomic.AtomicBoolean();
+    InetAddress loopback = InetAddress.getByName("127.0.0.1");
+    var me = identity("Ada");
+    PartyConnection connection = new PartyConnection(me, new PartyConnection.Addresses() {
+      @Override
+      public InetAddress current() {
+        return loopback;
+      }
+
+      @Override
+      public boolean has(InetAddress address) {
+        return !gone.get();
+      }
+    });
+    var first = connection.host(loopback);
+    Room room = Room.create(me, "Ada", "Movie", List.of(first), connection, quick());
+    connection.onMoved(room::movedTo);
+    try (Party ada = new Party(connection, room)) {
+      var events = new RoomHarness.Events();
+      room.addListener(events);
+      connection.dropForTest();
+      until(connection::isReady);
+      assertThat(room.link().relays()).as("a short interruption changes nothing").containsExactly(first);
+
+      gone.set(true);
+      connection.dropForTest();
+      events.await(RoomEvent.Notice.class, notice -> notice.text().contains("send the new one"));
+      gone.set(false);
+      until(connection::isReady);
+
+      assertThat(room.link().relays()).hasSize(1).doesNotContain(first);
+      assertThatThrownBy(() -> new Socket(loopback, first.getPort()).close()).isInstanceOf(IOException.class);
+      try (Party ben = guest("Ben", room)) {
+        assertThat(ben.room().members()).hasSize(2);
+        assertThat(ada.room().isHost()).isTrue();
+      }
+    }
+  }
+
+  @Test
   void theWayToHostIsNeverChangedSilently() throws Exception {
     var me = identity("Ada");
     try (var rooms = new RoomService(me, new RelayRoomTransport(() -> null, me),

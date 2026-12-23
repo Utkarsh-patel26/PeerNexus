@@ -132,7 +132,7 @@ public final class StreamingManager {
     }
 
     /**
-     * Stop every stream of a download that is gone. Without this a download added again would be read from the old one.
+     * Stop every stream of a download that is gone. Otherwise a download that is added again reads from the old one.
      *
      * @param hash the download's info hash
      */

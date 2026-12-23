@@ -30,7 +30,35 @@ final class PartyConnection implements RoomTransport {
   private volatile boolean closed;
   private boolean reconnecting;
 
+  /** What this computer is reached at on the local network now, and whether it still has an address. */
+  interface Addresses {
+    InetAddress current() throws IOException;
+
+    boolean has(InetAddress address) throws IOException;
+  }
+
+  private static final Addresses SYSTEM = new Addresses() {
+    @Override
+    public InetAddress current() throws IOException {
+      return localAddress();
+    }
+
+    @Override
+    public boolean has(InetAddress address) throws IOException {
+      return NetworkInterface.getByInetAddress(address) != null;
+    }
+  };
+
+  private final Addresses addresses;
+  /** Told the new address of the party when this computer hosts it and got another address. */
+  private volatile java.util.function.Consumer<URI> moved = address -> { };
+
   PartyConnection(NodeIdentity identity) {
+    this(identity, SYSTEM);
+  }
+
+  PartyConnection(NodeIdentity identity, Addresses addresses) {
+    this.addresses = addresses;
     this.identity = identity;
     transport = new RelayRoomTransport(() -> client, identity);
   }
@@ -138,6 +166,7 @@ final class PartyConnection implements RoomTransport {
             return;
           }
           try {
+            followAddress();
             dial(relays);
           } catch (IOException e) {
             java.util.concurrent.TimeUnit.MILLISECONDS.sleep(wait.nextDelayMillis());
@@ -157,6 +186,39 @@ final class PartyConnection implements RoomTransport {
         }
       }
     });
+  }
+
+  void onMoved(java.util.function.Consumer<URI> listener) {
+    this.moved = listener;
+  }
+
+  /**
+   * The party runs on this computer and its address is gone (another Wi-Fi, a new lease): nobody can come through the old
+   * one, so open the party at the address there is now. Guests cannot be told; they need the new invitation.
+   */
+  private void followAddress() throws IOException {
+    RelayServer old;
+    List<URI> before;
+    synchronized (lock) {
+      old = listener;
+      before = relays;
+    }
+    if (old == null || addresses.has(InetAddress.getByName(before.get(0).getHost()))) {
+      return;
+    }
+    InetAddress address = addresses.current();
+    RelayServer own = listen(address);
+    URI uri = addressOf(own, address);
+    synchronized (lock) {
+      if (closed || listener != old) {
+        own.close();
+        return;
+      }
+      listener = own;
+      relays = List.of(uri);
+    }
+    old.close();
+    moved.accept(uri);
   }
 
   /** Cut the connection to the relay the way a network does. */

@@ -618,6 +618,12 @@ public final class RoomService implements AutoCloseable {
   private void track(Room room, PartyConnection connection) {
     Tracked tracked = new Tracked(room, connection);
     rooms.put(room.id(), tracked);
+    if (connection != null) {
+      connection.onMoved(address -> {
+        endCode(tracked); // it opens the old invitation
+        room.movedTo(address);
+      });
+    }
     room.addListener(event -> onEvent(tracked, event));
   }
 

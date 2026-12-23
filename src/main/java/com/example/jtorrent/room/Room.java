@@ -970,6 +970,21 @@ public final class Room implements AutoCloseable {
     recover(me.nodeId(), made.nodeId, relay);
   }
 
+  /**
+   * This node hosts the room on its own computer, which has another address now: invitations made from here on carry it.
+   *
+   * @param relay the new address
+   */
+  void movedTo(URI relay) {
+    synchronized (lock) {
+      if (closed) {
+        return;
+      }
+      relays = List.of(relay);
+    }
+    fire(new RoomEvent.Notice("This computer has a new network address. The old invite no longer works: send the new one"));
+  }
+
   /** The address of a relay on a member's computer: plain http to a private or loopback address, nothing else. */
   private static URI checkedRelay(byte[] address) throws IOException {
     URI uri = URI.create(new String(address, StandardCharsets.UTF_8));

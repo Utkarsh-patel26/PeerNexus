@@ -170,6 +170,7 @@ function buildRoom(myName: string) {
     message(from: Member | null, type: number, body: Uint8Array) { call?.onRoomMessage(from, type, body); },
     notice(text: string) { notice.textContent = text; },
     closed(reason: string) {
+      call?.stop(); // removed, or the party is over: the camera and the microphone must not stay on
       show(reason === 'left' ? 'You left the room. You can close this page.' : `The room is closed for you: ${reason}`, reason === 'left' ? 'info' : 'error');
       if (input.value && reason !== 'left') {
         input.readOnly = true;

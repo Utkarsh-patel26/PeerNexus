@@ -98,6 +98,12 @@ try {
     });
     page.on('pageerror', (e) => console.log(`  [${d.name}] page error: ${e.message}`));
     await page.addInitScript(([pw, relayOnly]) => { localStorage.setItem('peernexus.setup', '1'); if (relayOnly) localStorage.setItem('peernexus.callRelayOnly', '1'); sessionStorage.setItem('peernexus.pw', pw); }, [PASSWORD, TURN_ONLY]);
+    // every camera and microphone track the page is given, to see that each one is given back
+    await page.addInitScript(() => {
+      window.devices = [];
+      const ask = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      navigator.mediaDevices.getUserMedia = async (what) => { const stream = await ask(what); window.devices.push(...stream.getTracks()); return stream; };
+    });
     await page.goto(`http://127.0.0.1:${d.port}/?ws=${d.ws}#/party`);
     await page.getByLabel('Engine password').fill(PASSWORD, { timeout: 1500 }).then(() => page.getByRole('button', { name: 'Unlock' }).click()).catch(() => {});
     await page.getByTestId('join-call').waitFor({ timeout: 30000 });
@@ -204,6 +210,11 @@ try {
     for (let i = 0; i < N; i++) console.log(`  ${NAMES[i]} shows the tiles:`, JSON.stringify(await within(pages[i].evaluate(() => [...document.querySelectorAll('[data-testid=call-tile]')].map((t) => t.dataset.name)).catch((e) => String(e)))));
   }
   check(gone, `${NAMES[N - 1]} disappears from the others after leaving the call`);
+  const devices = (page) => page.evaluate(() => ({ used: window.devices.length, live: window.devices.filter((t) => t.readyState === 'live').length }));
+  if (browserName === 'chromium') {
+    check(await waitUntil(async () => { const d = await devices(pages[N - 1]); return d.used >= 2 && d.live === 0; }), `${NAMES[N - 1]}'s camera and microphone are given back after leaving`);
+    check((await devices(pages[0])).live >= 2, `${NAMES[0]}'s are still in use`);
+  }
 
   // the host's powers: ask someone to mute, lock the room, remove someone
   if (!TURN_ONLY) {
@@ -253,10 +264,16 @@ try {
     const refused = await api(daemons[0], 'GET', '/api/rooms').then((r) => r[0].locked === true);
     check(refused, 'the engine reports the room as locked');
 
+    // whoever is removed during a call must not go on being recorded
+    if (browserName === 'chromium') {
+      await pages[N - 1].getByTestId('join-call').click();
+      check(await waitUntil(async () => (await devices(pages[N - 1])).live >= 2, 20000), `${NAMES[N - 1]} is in the call again`);
+    }
     const last = pages[0].locator('.tile', { hasText: NAMES[N - 1] });
     pages[0].once('dialog', (d) => d.accept());
     await last.getByTestId('remove-member').click();
     check(await pages[N - 1].getByText('Start a room').waitFor({ timeout: 20000 }).then(() => true, () => false), `${NAMES[N - 1]} is taken out of the room and sees the start page again`);
+    if (browserName === 'chromium') check(await waitUntil(async () => (await devices(pages[N - 1])).live === 0), `${NAMES[N - 1]}'s camera and microphone are given back after the removal`);
     check(await pages[0].locator('.tile', { hasText: NAMES[N - 1] }).waitFor({ state: 'detached', timeout: 20000 }).then(() => true, () => false), `${NAMES[N - 1]} is gone from the host's list`);
   }
   }

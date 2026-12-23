@@ -33,6 +33,8 @@ versions follow [Semantic Versioning](https://semver.org/). The version number l
 - A computer without a camera can talk in a call, and one without a microphone can be seen; a device can be turned on later.
 - Changing the microphone or camera during a call through the call server reaches the others.
 - Opening an invite as the first thing after a start no longer fails now and then because two relay connections got in each other's way.
+- A guest in a browser who is removed, or whose party ends, no longer keeps the camera and microphone on.
+- When the computer that hosts a party on the local network gets another address, the party opens there and shows a new invite.
 - Stop works at once while a film is still opening, and the player page no longer freezes meanwhile.
 - Removing a download also closes the player that shows it; added again, it plays from the new download.
 - A player window left behind by a crash is closed at the next start.
