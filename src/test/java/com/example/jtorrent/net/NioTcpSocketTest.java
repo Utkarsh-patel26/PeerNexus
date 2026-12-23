@@ -122,6 +122,23 @@ class NioTcpSocketTest {
     }
 
     @Test
+    void anInterruptEndsAWriteTheOtherSideDoesNotRead() throws Exception {
+        CompletableFuture<Throwable> outcome = new CompletableFuture<>();
+        Thread writer = Thread.ofVirtual().start(() -> {
+            try {
+                client.getOutputStream().write(new byte[64 * 1024 * 1024]);
+                outcome.complete(null);
+            } catch (Throwable e) {
+                outcome.complete(e);
+            }
+        });
+        assertThat(accepted.getInputStream().read()).isZero(); // it is under way, and more than the buffers hold
+        writer.interrupt();
+        assertThat(outcome.get(5, TimeUnit.SECONDS)).isInstanceOf(java.io.InterruptedIOException.class);
+        assertThat(client.isClosed()).isTrue();
+    }
+
+    @Test
     void severalMegabytesPassWhileTheOtherSideReadsSlowly() throws Exception {
         byte[] data = new byte[8 * 1024 * 1024];
         new java.util.Random(3).nextBytes(data);

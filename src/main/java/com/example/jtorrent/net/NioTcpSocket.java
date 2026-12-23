@@ -242,6 +242,11 @@ public final class NioTcpSocket extends Socket {
         }
       } catch (ClosedChannelException e) {
         throw new SocketException("Socket closed");
+      } catch (java.io.InterruptedIOException e) {
+        if (src.position() > off) {
+          close(); // half a message went out: nothing that follows it could be understood
+        }
+        throw e;
       }
     }
   }
@@ -258,6 +263,9 @@ public final class NioTcpSocket extends Socket {
       selector.selectedKeys().clear();
     } catch (java.nio.channels.ClosedSelectorException e) {
       throw new SocketException("Socket closed");
+    }
+    if (Thread.currentThread().isInterrupted()) { // select returns at once from now on: waiting on is a busy loop
+      throw new java.io.InterruptedIOException("Interrupted while writing");
     }
     if (closed) {
       throw new SocketException("Socket closed");
