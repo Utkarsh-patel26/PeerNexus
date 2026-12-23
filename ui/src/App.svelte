@@ -35,7 +35,7 @@
 
   let current = $state(parse());
   $effect(() => theme.apply());
-  $effect(() => { if (!fx.motion) theme.finishEntrance(); });
+  $effect(() => { if (theme.entering && !fx.motion) theme.finishEntrance(); });
   $effect(() => fx.apply());
   $effect(() => (fx.motion ? startAmbient() : undefined));
   $effect(() => app.start());
