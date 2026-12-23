@@ -101,10 +101,13 @@ def check(command, root):
         return user32.GetForegroundWindow() == mine() and (not film or windows.index(mine()) < windows.index(film))
 
     def back_to_work():
-        # Windows lets a program take the front only right after input, so press and release Alt first
+        # Windows lets a program take the front only right after input, so press a key that means nothing to anybody
+        # (Alt opens the menu of a window that is in front already, and that waits for the person for ever)
+        if wait(in_front, .2):
+            return True
         for _ in range(5):
-            user32.keybd_event(0x12, 0, 0, 0)
-            user32.keybd_event(0x12, 0, 2, 0)
+            user32.keybd_event(0xE8, 0, 0, 0)
+            user32.keybd_event(0xE8, 0, 2, 0)
             user32.SetForegroundWindow(mine())
             if wait(in_front, 1):
                 return True
