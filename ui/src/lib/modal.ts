@@ -1,7 +1,7 @@
 /** The sheet lives outside the shell so inert also excludes background controls from the accessibility tree. */
 export function modal(sheet: HTMLElement, close: () => void) {
   const opener = document.activeElement;
-  const shell = document.querySelector<HTMLElement>('.app');
+  const shell = document.querySelector<HTMLElement>('.app, main.setup');
   const inert = shell?.inert ?? false;
   if (shell) shell.inert = true;
   const controls = () => Array.from(sheet.querySelectorAll<HTMLElement>(

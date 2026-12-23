@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { modal } from '../modal';
   import { app } from '../store.svelte';
   import { theme } from '../theme.svelte';
   import { fx } from '../fx.svelte';
@@ -8,8 +9,6 @@
 
   let query = $state('');
   let active = $state(0);
-  let input = $state<HTMLInputElement>();
-  let opener: Element | null = null;
 
   const go = (hash: string) => () => { location.hash = hash; };
   const commands: (Command & { run: () => void })[] = [
@@ -35,14 +34,12 @@
     const onKey = (e: KeyboardEvent) => {
       if (!app.paletteOpen && document.querySelector('[aria-modal=true]')) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); app.paletteOpen = !app.paletteOpen; }
-      else if (e.key === 'Escape' && app.paletteOpen) app.paletteOpen = false;
     };
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
   });
   $effect(() => {
-    if (app.paletteOpen) { opener = document.activeElement; query = ''; queueMicrotask(() => input?.focus()); }
-    else if (opener instanceof HTMLElement) { opener.focus(); opener = null; }
+    if (!app.paletteOpen) query = '';
   });
 
   function key(e: KeyboardEvent) {
@@ -56,9 +53,9 @@
 
 {#if app.paletteOpen}
   <div class="scrim palette-scrim" role="presentation" onclick={(e) => { if (e.target === e.currentTarget) app.paletteOpen = false; }}>
-    <div class="palette" role="dialog" aria-modal="true" aria-label="Command palette">
+    <div class="palette" use:modal={() => app.paletteOpen = false} role="dialog" aria-modal="true" aria-label="Command palette">
       <label class="pal-input"><Icon name="cmd" size={18} />
-        <input bind:this={input} bind:value={query} onkeydown={key} placeholder="Type a command or a screen" role="combobox" aria-label="Find a command or screen" aria-expanded="true" aria-controls="pal-list" aria-activedescendant={shown[active] ? `pal-${shown[active].id}` : undefined} autocomplete="off" spellcheck="false" />
+        <input bind:value={query} onkeydown={key} placeholder="Type a command or a screen" role="combobox" aria-label="Find a command or screen" aria-expanded="true" aria-controls="pal-list" aria-activedescendant={shown[active] ? `pal-${shown[active].id}` : undefined} autocomplete="off" spellcheck="false" />
         <kbd>Esc</kbd>
       </label>
       <ul id="pal-list" role="listbox" aria-label="Commands">

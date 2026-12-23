@@ -40,6 +40,13 @@ try {
   await page.getByRole('dialog').waitFor({ state: 'hidden' });
   assert.ok(await add.evaluate(el => document.activeElement === el), 'Add opener lost focus');
   await page.locator('.palette-btn').click();
+  // Chromium excludes inert subtrees from its accessibility tree even when role locators match them.
+  const session = await page.context().newCDPSession(page);
+  const { nodes } = await session.send('Accessibility.getFullAXTree');
+  await session.detach();
+  assert.ok(await page.locator('.app').evaluate(el => el.inert));
+  assert.deepEqual(nodes.filter(n => n.role.value === 'combobox').map(n => n.name.value), ['Find a command or screen'],
+    'Palette exposes background controls');
   await page.keyboard.press('Escape');
   assert.ok(await page.locator('.palette-btn:focus').count());
   await open(page, server.base, themes[0], 'toasts');
