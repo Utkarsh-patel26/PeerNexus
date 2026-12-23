@@ -155,7 +155,8 @@ public final class PerformanceMetrics implements AutoCloseable {
      * @param amount amount to add
      */
     public void incrementCounter(String name, long amount) {
-        counters.computeIfAbsent(name, k -> new LongAdder()).add(amount);
+        LongAdder counter = counters.get(name); // called for every block: the lookup alone takes no lock
+        (counter != null ? counter : counters.computeIfAbsent(name, k -> new LongAdder())).add(amount);
     }
 
     /**

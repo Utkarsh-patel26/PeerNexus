@@ -411,6 +411,8 @@ def benchmark(args, work, cleanup):
     for run in range(args.runs):
         for name, runner, options in participants[::1 if run % 2 == 0 else -1]:
             with tempfile.TemporaryDirectory(prefix=f"pn-run-{name}-", dir=work) as workdir:
+                if hasattr(os, "sync"):
+                    os.sync()  # the payload just made, or the last run's file, must not be written out during this one
                 sent = sum(c.value for c in counters)
                 result = runner(options, torrent, workdir, size)
                 result["client"] = name

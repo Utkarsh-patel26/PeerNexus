@@ -223,7 +223,11 @@ public final class BlockWriter implements AutoCloseable {
                 batch.clear();
                 batch.add(queue.take());
                 queue.drainTo(batch, MAX_BATCH - 1);
-                boolean stop = batch.remove(STOP); // nothing is ever queued after it
+                // nothing is ever queued after it; by reference, as comparing records is slow in the native engine
+                boolean stop = batch.getLast() == STOP;
+                if (stop) {
+                    batch.removeLast();
+                }
                 if (batch.size() > 1) {
                     batch.sort(java.util.Comparator.comparingInt(Job::piece).thenComparingInt(Job::offset));
                 }
