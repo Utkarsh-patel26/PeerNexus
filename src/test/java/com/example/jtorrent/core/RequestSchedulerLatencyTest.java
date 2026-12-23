@@ -3,7 +3,6 @@ package com.example.jtorrent.core;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.example.jtorrent.logging.Logger;
@@ -42,7 +41,7 @@ class RequestSchedulerLatencyTest {
         BlockRequestTracker tracker = new BlockRequestTracker();
         tracker.setLimits(4000, 100_000);
         tracker.setClock(() -> now[0]);
-        PeerConnection connection = mock(PeerConnection.class);
+        PeerConnection connection = FakePeers.connection();
         InetSocketAddress address = new InetSocketAddress("127.0.0.1", 6881);
         BitSet all = new BitSet(PIECES);
         all.set(0, PIECES);

@@ -16,6 +16,16 @@ type Layout = 'grid' | 'speaker' | 'beside';
 interface Devices { audio: MediaDeviceInfo[]; video: MediaDeviceInfo[] }
 
 /** The call of the room on this screen: the media, the mesh and what the panel shows. */
+/** Why a camera or microphone did not open, for a person. */
+export function deviceProblem(e: unknown): string {
+  switch ((e as DOMException)?.name) {
+    case 'NotAllowedError': case 'SecurityError': return 'it is not allowed; allow it for PeerNexus in the browser and in the privacy settings of the system';
+    case 'NotFoundError': case 'OverconstrainedError': return 'none was found';
+    case 'NotReadableError': case 'AbortError': return 'another program is using it';
+    default: return (e as Error)?.message || 'it did not start';
+  }
+}
+
 class Calls {
   inCall = $state(false);
   muted = $state(false);
@@ -50,6 +60,8 @@ class Calls {
   // state, so that what reads `server` (the movie's quality and picture) is drawn again when the call moves
   private sfu = $state.raw<SfuCall | null>(null);
   private switching = false;
+  /** The room gave its call another name (someone was removed, or the room was locked): the call goes there */
+  private moved = false;
   private sfuRetry: ReturnType<typeof setTimeout> | null = null;
   private sfuRetryAttempt = 0;
   private callGeneration = 0;
@@ -101,16 +113,20 @@ class Calls {
     } catch { /* the list stays as it was */ }
   }
 
+  private wanted(kind: 'audio' | 'video'): MediaTrackConstraints {
+    const id = kind === 'audio' ? this.audioId : this.videoId;
+    return { ...(id ? { deviceId: { exact: id } } : {}), ...(kind === 'audio' ? { echoCancellation: true, noiseSuppression: true } : { width: { ideal: 640 }, height: { ideal: 360 } }) };
+  }
+
+  /** The camera and the microphone, or the one of them that there is: without a camera a person can still talk. */
   private async media(): Promise<MediaStream | null> {
-    try {
-      return await navigator.mediaDevices.getUserMedia({
-        audio: this.audioId ? { deviceId: { exact: this.audioId }, echoCancellation: true, noiseSuppression: true } : { echoCancellation: true, noiseSuppression: true },
-        video: this.videoId ? { deviceId: { exact: this.videoId }, width: { ideal: 640 }, height: { ideal: 360 } } : { width: { ideal: 640 }, height: { ideal: 360 } }
-      });
-    } catch (e) {
-      this.error = `The camera and microphone could not be used (${(e as Error).name}). You can still watch and listen.`;
-      return null;
-    }
+    const ask = (kinds: ('audio' | 'video')[]) => navigator.mediaDevices.getUserMedia(Object.fromEntries(kinds.map((k) => [k, this.wanted(k)])));
+    let why = '';
+    try { return await ask(['audio', 'video']); } catch (e) { why = deviceProblem(e); }
+    try { const only = await ask(['audio']); this.error = `The camera could not be used: ${why}. The others can hear you.`; return only; } catch (e) { why = deviceProblem(e); }
+    try { const only = await ask(['video']); this.error = `The microphone could not be used: ${why}. The others can see you but not hear you.`; return only; } catch (e) { why = deviceProblem(e); }
+    this.error = `The camera and microphone could not be used: ${why}. You can still watch and listen.`;
+    return null;
   }
 
   async join(roomId: string, myNodeId: string, name: string, iceServers: RTCIceServer[] = []) {
@@ -138,11 +154,15 @@ class Calls {
     this.off = app.client.onEvent((e) => {
       if (e.type !== 'room' || e.room !== this.roomId) return;
       if (e.event === 'signal' && typeof e.from === 'string' && typeof e.data === 'string') this.mesh?.receive(e.from, e.data);
+      if (e.event === 'call-moved') { this.moved = true; void this.rethink(); }
       if (e.event === 'left' && typeof e.nodeId === 'string') this.mesh?.forget(e.nodeId);
       // the host asked this member to mute: it is a request, so the microphone can be turned on again
       if (e.event === 'moderation' && e.action === 'mute' && !this.muted) { this.toggleMute(); this.mutedByHost = true; }
     });
     this.mesh.join(local, name);
+    // what is not there is off, for the others as well
+    if (local && !local.getAudioTracks().length) this.mesh.setMuted(true);
+    if (local && !local.getVideoTracks().length) this.mesh.setCameraOff(true);
     if (local) this.stopLocal = watchSpeaking(local, (s) => { this.localSpeaking = s; });
     this.measuring = setInterval(() => void this.mesh?.measure(), 3000);
     this.refresh();
@@ -166,15 +186,46 @@ class Calls {
     this.mesh = null;
   }
 
-  toggleMute() { this.mutedByHost = false; const next = !this.muted; this.mesh?.setMuted(next); void this.sfu?.setMuted(next); }
-  toggleCamera() { const next = !this.cameraOff; this.mesh?.setCameraOff(next); void this.sfu?.setCameraOff(next); }
+  toggleMute() {
+    this.mutedByHost = false;
+    if (this.muted && !this.local?.getAudioTracks().length) { void this.open('audio'); return; }
+    const next = !this.muted; this.mesh?.setMuted(next); void this.sfu?.setMuted(next);
+  }
+  toggleCamera() {
+    if (this.cameraOff && !this.local?.getVideoTracks().length) { void this.open('video'); return; }
+    const next = !this.cameraOff; this.mesh?.setCameraOff(next); void this.sfu?.setCameraOff(next);
+  }
+
+  /** Turn on a device that was not there when the call was joined: it may be plugged in or allowed by now. */
+  private async open(kind: 'audio' | 'video') {
+    if (!await this.use(kind)) return;
+    if (kind === 'audio') { this.mesh?.setMuted(false); void this.sfu?.setMuted(false); }
+    else { this.mesh?.setCameraOff(false); void this.sfu?.setCameraOff(false); }
+  }
 
   async pick(kind: 'audio' | 'video', deviceId: string) {
+    const before = kind === 'audio' ? this.audioId : this.videoId;
     if (kind === 'audio') this.audioId = deviceId; else this.videoId = deviceId;
+    if (await this.use(kind)) return;
+    if (kind === 'audio') this.audioId = before; else this.videoId = before; // the one that worked goes on
+  }
+
+  /** Open the chosen device and send it to everybody, over whatever carries the call now. */
+  private async use(kind: 'audio' | 'video'): Promise<boolean> {
+    const generation = this.callGeneration;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia(kind === 'audio' ? { audio: { deviceId: { exact: deviceId } } } : { video: { deviceId: { exact: deviceId } } });
-      await this.mesh?.replaceTrack(kind, stream.getTracks()[0]);
-    } catch (e) { this.error = `That device could not be used (${(e as Error).name}).`; }
+      const stream = await navigator.mediaDevices.getUserMedia({ [kind]: this.wanted(kind) });
+      const track = stream.getTracks()[0];
+      if (generation !== this.callGeneration || !this.mesh) { track.stop(); return false; } // the call was left meanwhile
+      this.local = await this.mesh.replaceTrack(kind, track);
+      await this.sfu?.replaceTrack(kind, track);
+      this.error = null;
+      if (kind === 'audio') { this.stopLocal?.(); this.stopLocal = watchSpeaking(this.local, (s) => { this.localSpeaking = s; }); }
+      return true;
+    } catch (e) {
+      if (generation === this.callGeneration) this.error = `That ${kind === 'audio' ? 'microphone' : 'camera'} could not be used: ${deviceProblem(e)}.`;
+      return false;
+    }
   }
 
   /** Move to the server when the call has outgrown the mesh, and back when it has shrunk. Connect first, then let go (no gap). */
@@ -184,16 +235,19 @@ class Calls {
     const size = this.mesh.size;
     // Prefer a media server for movies when available. Browser-only guests require one.
     const wantServer = size > MESH_MAX || !!this.mesh.movie || this.mesh.hasServerOnly;
-    if (this.mode === 'mesh' && wantServer && !this.sfuMissing) {
+    const before = this.mode === 'sfu' && this.moved ? this.sfu : null;
+    if (before || (this.mode === 'mesh' && wantServer && !this.sfuMissing)) {
       const mesh = this.mesh;
       if (!mesh) return;
       this.switching = true;
+      this.moved = false;
       let connecting: SfuCall | null = null;
       try {
         const info = (await app.client.get<{ sfu: { url?: string; token?: string } }>(`/api/rooms/${this.roomId}/sfu`)).sfu;
         if (generation !== this.callGeneration || this.mesh !== mesh || !this.inCall) return;
-        if (!info?.url || !info.token) { this.sfuMissing = true; return; }
+        if (!info?.url || !info.token) { if (before) throw new Error('the relay gave no way in'); this.sfuMissing = true; return; }
         connecting = new SfuCall(() => this.refresh(), (id) => mesh.present.get(id)?.name ?? id.slice(0, 6));
+        connecting.setWatching(this.watching);
         await connecting.connect(info.url, info.token, this.local);
         if (generation !== this.callGeneration || this.mesh !== mesh || !this.inCall) return;
         if (this.muted) await connecting.setMuted(true);
@@ -201,6 +255,7 @@ class Calls {
         if (generation !== this.callGeneration || this.mesh !== mesh || !this.inCall) return;
         const established = connecting;
         this.sfu = established;
+        before?.disconnect();
         connecting = null;
         this.sfuRetryAttempt = 0;
         this.mode = 'sfu';
@@ -213,6 +268,7 @@ class Calls {
         if (generation === this.callGeneration) {
           this.error = `Could not move the call to the server (${(e as Error).message}); staying with direct connections.`;
           this.sfu?.disconnect(); this.sfu = null;
+          if (before) { this.mode = 'mesh'; mesh.setLinks(true); } // nobody stays where someone who was removed can listen
           const wait = Math.min(30000, 1000 * 2 ** Math.min(this.sfuRetryAttempt++, 5));
           this.sfuRetry = setTimeout(() => { this.sfuRetry = null; void this.rethink(); }, wait);
         }

@@ -170,6 +170,7 @@ public final class MpvLauncher {
     } catch (IOException e) {
       throw new PlayerException("mpv could not be started (" + options.executable() + "): " + e.getMessage(), e);
     }
+    MpvOrphans.remember(started.toHandle());
     ConcurrentLinkedDeque<String> lastLines = new ConcurrentLinkedDeque<>();
     Thread drain = new Thread(() -> {
       try (BufferedReader reader = new BufferedReader(

@@ -303,17 +303,19 @@ export class CallMesh {
   }
 
   /** Use another microphone or camera without ending the call. */
-  async replaceTrack(kind: 'audio' | 'video', track: MediaStreamTrack) {
-    const old = this.local?.getTracks().filter((t) => t.kind === kind) ?? [];
-    for (const t of old) { this.local?.removeTrack(t); t.stop(); }
-    this.local?.addTrack(track);
+  async replaceTrack(kind: 'audio' | 'video', track: MediaStreamTrack): Promise<MediaStream> {
+    const local = this.local ??= new MediaStream();
+    const old = local.getTracks().filter((t) => t.kind === kind);
+    for (const t of old) { local.removeTrack(t); t.stop(); }
+    local.addTrack(track);
     track.enabled = kind === 'audio' ? !this.muted : !this.cameraOff;
     for (const link of this.links.values()) {
-      const sender = link.pc.getSenders().find((s) => s.track?.kind === kind || (!s.track && link.senders.includes(s)));
+      const sender = link.senders.find((s) => s.track?.kind === kind); // never the sender of a movie
       if (sender) await sender.replaceTrack(track);
-      else link.senders.push(link.pc.addTrack(track, this.local!));
+      else link.senders.push(link.pc.addTrack(track, local));
     }
     this.changed();
+    return local;
   }
 
   /** Read the connection quality of everyone from the browser's own statistics. */

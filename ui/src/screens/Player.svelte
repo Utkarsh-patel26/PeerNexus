@@ -8,6 +8,7 @@
   import { app } from '../lib/store.svelte';
   import { Freshness, latestOnly } from '../lib/latest';
   import { clock } from '../lib/fmt';
+  import { playerLabel, waitingReason } from '../lib/playerLabel';
   import type { PlayerState } from '../lib/engine/types';
 
   let p = $state<PlayerState | null>(app.player);
@@ -27,8 +28,8 @@
   const playing = $derived(p?.state === 'playing');
   const idle = $derived(!p || p.state === 'idle' || p.state === 'stopped');
   const volume = $derived(volumeDrag ?? Math.min(100, p?.volume ?? 100));
-  const doing = $derived(({ paused: 'paused', ended: 'finished', failed: 'stopped with an error', loading: 'opening' } as Record<string, string>)[p?.state ?? ''] ?? 'playing while it downloads');
-  const why = $derived(({ resume: 'The download is paused.', peers: 'No peers are connected. Looking for more.', pieces: 'Nobody who is connected has this part yet. Looking for more.' } as Record<string, string>)[p?.waitingFor ?? '']);
+  const label = $derived(playerLabel(p));
+  const why = $derived(waitingReason(p));
   const dur = $derived(p?.durationMs ?? 0);
   const pos = $derived(dragging ? drag : (pendingSeek ?? p?.positionMs ?? 0));
   const frac = $derived(dur > 0 ? Math.min(1, pos / dur) : 0);
@@ -46,17 +47,22 @@
     pendingSeek = Math.round(v * dur);
     void seek(pendingSeek).then((last) => { if (last) pendingSeek = null; });
   }
-  const select = (kind: 'audio' | 'subtitle', id: number) => call(kind === 'audio' ? 'Audio track' : 'Subtitles', `/api/player/${kind}`, { id });
+  async function select(kind: 'audio' | 'subtitle', menu: HTMLSelectElement) {
+    await call(kind === 'audio' ? 'Audio track' : 'Subtitles', `/api/player/${kind}`, { id: Number(menu.value) });
+    // the menu says what is in use, also when the player refused the choice
+    const used = (kind === 'audio' ? p?.audioTracks : p?.subtitleTracks)?.find((t) => t.selected)?.id ?? (kind === 'subtitle' ? -1 : null);
+    if (used !== null) menu.value = String(used);
+  }
 </script>
 
-<Hero title="Player" kicker={p?.file ? `${p.file}` : 'Nothing is playing'} sub={p && !idle ? `${p.backend ?? ''} · ${p.buffering ? 'buffering ' + Math.round(p.bufferPercent ?? 0) + '%' : doing}` : 'Open a torrent and choose “Watch while it downloads”.'} sfx="PLAY">
-  {#snippet actions()}{#if p?.hash}<Chip tone={p.buffering ? 'warn' : 'ok'}>{p.buffering ? 'buffering' : 'buffer healthy'}</Chip><a class="btn" href={`#/torrent/${p.hash}/overview`}>Back to torrent</a>{:else}<a class="btn" href="#/dashboard">Pick a torrent</a>{/if}{/snippet}
+<Hero title="Player" kicker={p?.file ? `${p.file}` : 'Nothing is playing'} sub={p && !idle ? `${p.backend ?? ''} · ${label.doing}` : 'Open a torrent and choose “Watch while it downloads”.'} sfx="PLAY">
+  {#snippet actions()}{#if p?.hash}<Chip tone={label.tone}>{label.chip}</Chip><a class="btn" href={`#/torrent/${p.hash}/overview`}>Back to torrent</a>{:else}<a class="btn" href="#/dashboard">Pick a torrent</a>{/if}{/snippet}
 </Hero>
 
 <div class="grid cols-player">
   <Panel class="player-panel">
     <div class="screen">
-      <svg viewBox="0 0 640 360" preserveAspectRatio="xMidYMid slice" role="img" aria-label={idle ? 'Nothing is playing' : `Playing ${p?.file} in ${p?.backend}`}>
+      <svg viewBox="0 0 640 360" preserveAspectRatio="xMidYMid slice" role="img" aria-label={label.picture}>
         <defs><linearGradient id="vidSky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--accent)" stop-opacity="0.45" /><stop offset="1" stop-color="var(--accent2)" stop-opacity="0.3" /></linearGradient></defs>
         <rect width="640" height="360" fill="url(#vidSky)" /><circle cx="470" cy="130" r="54" fill="var(--text)" opacity="0.8" />
         <path d="M0,300 L120,200 L210,270 L330,160 L460,280 L560,210 L640,290 V360 H0Z" fill="var(--bg)" opacity="0.88" />
@@ -68,7 +74,7 @@
           <strong class="buffering">Loading {dur ? clock(pos) : 'video'}</strong>
           {#if pendingSeek === null && p?.buffering && why}
             <span>{why}</span>
-            {#if p.waitingFor === 'resume' && p.hash}<button class="btn small" onclick={() => p?.hash && app.resume(p.hash, false)}>Resume download</button>{/if}
+            {#if p.waitingFor === 'resume' && p.hash}<button class="btn small" disabled={!!app.changing[p.hash]} onclick={() => p?.hash && app.resume(p.hash, false)}>{app.changing[p.hash] ?? 'Resume download'}</button>{/if}
           {:else if pendingSeek === null && p?.buffering}
             <span>Buffer {Math.round(p.bufferPercent ?? 0)}%{p.bufferEtaSeconds ? ' / about ' + p.bufferEtaSeconds + 's remaining' : ''}</span>
           {/if}
@@ -97,10 +103,10 @@
     </Panel>
     <Panel title="Tracks">
       <div class="field"><div><b>Audio</b></div>
-        <select class="input" aria-label="Audio track" onchange={(e) => select('audio', Number(e.currentTarget.value))} disabled={!p?.audioTracks?.length}>
+        <select class="input" aria-label="Audio track" onchange={(e) => select('audio', e.currentTarget)} disabled={!p?.audioTracks?.length}>
           {#each p?.audioTracks ?? [] as t}<option value={t.id} selected={t.selected}>{t.label}</option>{:else}<option>none</option>{/each}</select></div>
       <div class="field"><div><b>Subtitles</b></div>
-        <select class="input" aria-label="Subtitles" onchange={(e) => select('subtitle', Number(e.currentTarget.value))} disabled={!p?.subtitleTracks?.length}>
+        <select class="input" aria-label="Subtitles" onchange={(e) => select('subtitle', e.currentTarget)} disabled={!p?.subtitleTracks?.length}>
           <option value="-1">Off</option>{#each p?.subtitleTracks ?? [] as t}<option value={t.id} selected={t.selected}>{t.label}</option>{/each}</select></div>
       <div class="row wrap">{#each [0.75, 1, 1.25, 1.5, 2] as s}<button class="chip-btn" aria-pressed={!idle && p?.speed === s} onclick={() => call('Speed', '/api/player/speed', { speed: s })} disabled={idle}>{s}×</button>{/each}</div>
     </Panel>

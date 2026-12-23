@@ -62,7 +62,7 @@ public final class WebSocketSocket extends Socket {
    * @throws IOException if the request is not a valid upgrade; a short HTTP error has been sent
    */
   static WebSocketSocket server(Socket raw, boolean trustForwardedFor) throws IOException {
-    return server(raw, trustForwardedFor, path -> null);
+    return server(raw, trustForwardedFor, (path, from) -> null);
   }
 
   /**
@@ -71,11 +71,12 @@ public final class WebSocketSocket extends Socket {
    *
    * @param raw the accepted socket (TLS already established for wss)
    * @param trustForwardedFor believe X-Forwarded-For
-   * @param plain maps a request path to a complete HTTP response, or null for none
+   * @param plain maps a request path and who asks to a complete HTTP response, or null for none
    * @return the WebSocket socket
    * @throws IOException if the request is not an upgrade (a plain answer may have been sent)
    */
-  static WebSocketSocket server(Socket raw, boolean trustForwardedFor, java.util.function.Function<String, String> plain)
+  static WebSocketSocket server(Socket raw, boolean trustForwardedFor, 
+      java.util.function.BiFunction<String, InetAddress, String> plain)
       throws IOException {
     DataInputStream in = new DataInputStream(new BufferedInputStream(raw.getInputStream()));
     Map<String, String> headers;
@@ -90,7 +91,9 @@ public final class WebSocketSocket extends Socket {
         && headers.getOrDefault("connection", "").toLowerCase(Locale.ROOT).contains("upgrade")
         && "13".equals(headers.get("sec-websocket-version")) && key != null && keyIsValid(key);
     if (!valid) {
-      String answer = key == null ? plain.apply(headers.get(":request")) : null;
+      InetAddress from = trustForwardedFor ? lastForwardedAddress(headers.get("x-forwarded-for")) : null;
+      String answer = key == null
+          ? plain.apply(headers.get(":request"), from == null ? raw.getInetAddress() : from) : null;
       if (answer != null) {
         try {
           raw.getOutputStream().write(answer.getBytes(StandardCharsets.UTF_8));

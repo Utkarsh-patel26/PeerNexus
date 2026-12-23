@@ -1,7 +1,6 @@
 package com.example.jtorrent.core;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.example.jtorrent.logging.Logger;
@@ -52,7 +51,7 @@ class RequestSchedulerConcurrencyTest {
         RequestScheduler scheduler = new RequestScheduler(new BlockRequestTracker(60_000L), pieces,
                 new TransferStats(Logger.getLogger("race-stats"), "t"), Logger.getLogger("race"), () -> 4);
         InetSocketAddress address = new InetSocketAddress("127.0.0.9", 6881);
-        PeerConnection connection = mock(PeerConnection.class);
+        PeerConnection connection = FakePeers.connection();
         BitSet all = new BitSet();
         all.set(0);
         when(connection.isConnected()).thenReturn(true);

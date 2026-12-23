@@ -12,6 +12,8 @@ public final class RoomOptions {
   long helloTimeoutMillis = 10_000;
   long dialTimeoutMillis = 8_000;
   long retryPauseMillis = 250;
+  long offerMillis = 60_000;
+  long lostHostMillis = 60_000;
 
   /** @return the defaults */
   public static RoomOptions defaults() {
@@ -85,6 +87,20 @@ public final class RoomOptions {
   public RoomOptions timeouts(long helloMillis, long dialMillis) {
     this.helloTimeoutMillis = Math.max(50, helloMillis);
     this.dialTimeoutMillis = Math.max(50, dialMillis);
+    return this;
+  }
+
+  /**
+   * How long an offer to take over the room stands, and how long a room whose relay ran on the host's computer waits for
+   * that computer before it ends.
+   *
+   * @param offer the time to answer an offer
+   * @param lostHost the time to wait for the host's computer
+   * @return this
+   */
+  public RoomOptions handover(long offer, long lostHost) {
+    this.offerMillis = Math.max(50, offer);
+    this.lostHostMillis = Math.max(50, lostHost);
     return this;
   }
 

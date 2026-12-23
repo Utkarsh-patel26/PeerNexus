@@ -1079,7 +1079,9 @@ public class TorrentSession implements PeerControl, TransferView {
       links.add(linkTo(peer));
     }
     for (ActivePeer peer : inboundPeers.values()) {
-      links.add(linkTo(peer));
+      if (activePeers.get(peer.getAddress()) != peer) {
+        links.add(linkTo(peer));
+      }
     }
     new KeepAliveManager(clock, KeepAliveManager.KEEP_ALIVE_AFTER_MS, config.getPeerTimeoutSeconds() * 1000L)
         .tick(links);
@@ -1741,7 +1743,8 @@ public class TorrentSession implements PeerControl, TransferView {
     }
     java.util.Map<InetSocketAddress, Integer> current = new java.util.LinkedHashMap<>();
     for (ActivePeer active : activePeers.values()) {
-      if (active.isConnected() && !isBanned(active.getAddress())) {
+      // an inbound peer's address has the port it dialled from, where nobody can reach it
+      if (active.isConnected() && !isBanned(active.getAddress()) && !isInbound(active)) {
         current.put(active.getAddress(), pexFlags(active.getConnection().isPeerSeeder(), active.getConnection().isEncrypted(),
             holepunchAllowed()));
       }
@@ -3397,7 +3400,7 @@ public class TorrentSession implements PeerControl, TransferView {
   }
 
   /**
-   * Handle an incoming peer connection (for upload).
+   * Handle an incoming peer connection: it is served, and downloaded from while we lack something it has.
    */
   private void handleIncomingPeer(Socket clientSocket, InetSocketAddress remoteAddress, byte[] remoteHandshake,
       java.io.InputStream in, java.io.OutputStream out, boolean encrypted) {
@@ -3406,6 +3409,8 @@ public class TorrentSession implements PeerControl, TransferView {
     String torrentId = torrentFile.infoHashHex();
     boolean halfOpen = false;
     boolean registered = false;
+    ActivePeer own = null;
+    boolean downloading = false;
 
     try {
       // The listener already checked the ban list and the connection limits and reserved a slot for us
@@ -3444,7 +3449,8 @@ public class TorrentSession implements PeerControl, TransferView {
       // Register with choker
       PeerStats chokerStats = choker.addPeer(peerIdStr);
       peerIdToConnection.put(peerIdStr, peer);
-      inboundPeers.put(remoteAddress, new ActivePeer(remoteAddress, peer, chokerStats));
+      own = new ActivePeer(remoteAddress, peer, chokerStats);
+      inboundPeers.put(remoteAddress, own);
       PerformanceMetrics.shared().incrementCounter(PerformanceMetrics.PEERS_CONNECTED);
 
       // Send our bitfield
@@ -3512,7 +3518,16 @@ public class TorrentSession implements PeerControl, TransferView {
               if (havePayload.length >= 4) {
                 int pieceIdx = java.nio.ByteBuffer.wrap(havePayload).getInt();
                 peer.updatePeerHasPiece(pieceIdx, pieceManager.getPieceCount());
+                if (downloading) {
+                  pieceManager.peerHasPiece(peerIdStr, pieceIdx);
+                } else {
+                  downloading = downloadFromInbound(own, false);
+                }
               }
+              break;
+
+            case Message.PIECE:
+              takeBlock(msg, own, incomingStats, chokerStats);
               break;
 
             case Message.BITFIELD:
@@ -3521,6 +3536,7 @@ public class TorrentSession implements PeerControl, TransferView {
               peer.setPeerBitfield(bitfield, pieceManager.getPieceCount());
               logger.debug("[UPLOAD] Received BITFIELD from incoming peer %s (%d pieces)",
                   remoteAddress, bitfield.cardinality());
+              downloading = downloadFromInbound(own, downloading);
               break;
 
             case Message.KEEP_ALIVE:
@@ -3532,8 +3548,12 @@ public class TorrentSession implements PeerControl, TransferView {
               break;
 
             case Message.CHOKE:
+              requestTracker.cancelPeerRequests(remoteAddress);
+              break;
+
             case Message.UNCHOKE:
-              // Track peer's choking state for potential reciprocal download
+              recordUnchokedByPeer(remoteAddress);
+              downloading = downloadFromInbound(own, downloading);
               break;
 
             default:
@@ -3553,6 +3573,9 @@ public class TorrentSession implements PeerControl, TransferView {
       // Cleanup
       if (halfOpen) {
         connectionManager.endConnect(torrentId);
+      }
+      if (downloading) {
+        releaseActivePeer(remoteAddress, own);
       }
       if (registered) {
         if (peerIdToConnection.remove(peerIdStr, peer)) {
@@ -3988,12 +4011,12 @@ public class TorrentSession implements PeerControl, TransferView {
         return;
       }
 
-      // Wait for UNCHOKE before sending any REQUEST.
-      // Many peers will close the connection if we request while choked.
-      // Remote peers' choking algorithms typically run every 10-30 seconds,
-      // so we need to wait longer than 10s to give them time to unchoke us.
-      long unchokeDeadline = System.currentTimeMillis() + 60000; // 60s (increased from 10s)
-      while (running.get() && peer.peerChoking() && System.currentTimeMillis() < unchokeDeadline) {
+      // Wait for UNCHOKE before sending any REQUEST: many peers close the connection if we request while choked. A busy
+      // peer may let us in only after minutes, sooner if it gets something from us, so it is served meanwhile; we wait
+      // as long as nobody else could use the place.
+      PeerTurn waiting = new PeerTurn(System.currentTimeMillis());
+      while (running.get() && peer.peerChoking() && !pieceManager.isComplete()
+          && !waiting.over(System.currentTimeMillis(), false, false, othersWaiting(torrentId))) {
         try {
           Message msg = peer.receive();
           if (msg == null) {
@@ -4029,6 +4052,8 @@ public class TorrentSession implements PeerControl, TransferView {
             }
           } else if (msg.type() == Message.EXTENDED) {
             handleExtended(peer, peerAddress, msg);
+          } else {
+            serve(peer, peerAddress, msg, stats, chokerStats);
           }
         } catch (java.net.SocketTimeoutException e) {
           // Timeout is normal; keep waiting a bit
@@ -4067,12 +4092,10 @@ public class TorrentSession implements PeerControl, TransferView {
 
       logger.info("Starting download from peer %s", peerAddress);
 
-      // Send UNCHOKE to peer for reciprocity (so they'll upload to us)
-      try {
-        peer.send(new Message(Message.UNCHOKE));
-        logger.debug("Sent UNCHOKE to peer %s (reciprocity)", peerAddress);
-      } catch (IOException e) {
-        logger.debug("Failed to send UNCHOKE: %s", e.getMessage());
+      // It gives to us, so it may have from us: with a free slot at once, otherwise when the choker says so. An UNCHOKE
+      // that nobody here knows of would make the peer ask and never get an answer.
+      if (chokerStats.isPeerInterested()) {
+        unchokeAtOnceIfSlotFree(peerIdStr, peer);
       }
 
       // Register as active peer for scheduler
@@ -4085,36 +4108,20 @@ public class TorrentSession implements PeerControl, TransferView {
         senderPathUp(peerAddress, peer);
       }
 
-      // Download pieces - timeout after 5 minutes per peer
       long startTime = System.currentTimeMillis();
       int blocksDownloaded = 0;
-      final long maxTime = 300000; // 5 minutes per peer
-      long lastSuccessTime = System.currentTimeMillis();
-      final long maxIdleTime = 30000; // 30 seconds without progress = move on
+      PeerTurn turn = new PeerTurn(startTime);
 
       // Track peer stats
       transferStats.recordPeerConnected();
       requestScheduler.refill(activePeer);
 
       while (running.get() && !pieceManager.isComplete()) {
-        long elapsed = System.currentTimeMillis() - startTime;
-        if (elapsed > maxTime) {
-          logger.debug("Peer %s max time exceeded (%dms), downloaded %d blocks",
-              peerAddress, elapsed, blocksDownloaded);
-          break;
-        }
-
-        // Check for idle timeout (disconnect slow/dead peers)
-        if (blocksDownloaded > 0 && System.currentTimeMillis() - lastSuccessTime > maxIdleTime) {
-          logger.debug("Peer %s idle for %dms, disconnecting (downloaded %d blocks)",
-              peerAddress, System.currentTimeMillis() - lastSuccessTime, blocksDownloaded);
-          transferStats.recordPeerFailed();
-          break;
-        }
-
-        // Disconnect if peer delivered 0 bytes after 60 seconds
-        if (blocksDownloaded == 0 && elapsed > 60000) {
-          logger.debug("Peer %s delivered 0 blocks in 60s, disconnecting", peerAddress);
+        long now = System.currentTimeMillis();
+        if (turn.quiet(now) && turn.over(now, requestTracker.getRequestCount(peerAddress) > 0,
+            activePeer.isDeprioritized(), othersWaiting(torrentId))) {
+          logger.debug("Leaving peer %s after %dms: it has gone quiet (downloaded %d blocks)", peerAddress,
+              now - startTime, blocksDownloaded);
           transferStats.recordPeerFailed();
           break;
         }
@@ -4131,52 +4138,9 @@ public class TorrentSession implements PeerControl, TransferView {
               handledMessage = true;
 
               if (incomingMsg.type() == Message.PIECE) {
-                // SUCCESS! We got a piece block
-                // the two numbers at the front are read where they are: copying the 16 KiB block for that was a copy
-                // per block and the largest allocation of the loop
-                int payloadSize = incomingMsg.payloadSize();
-                if (payloadSize >= 8) {
-                  int pieceIndex = incomingMsg.pieceIndex();
-                  int blockSize = payloadSize - 8;
-
-                  try {
-                    // Handle piece data
-                    long latency = handlePieceData(incomingMsg, pieceIndex, peerAddress);
-                    if (latency < 0) {
-                      continue;
-                    }
-                    blocksDownloaded++;
-                    lastSuccessTime = System.currentTimeMillis();
-
-                    // Record success for peer scoring
-                    activePeer.recordSuccess();
-
-                    // Update stats
-                    if (stats != null) {
-                      stats.recordDownload(blockSize);
-                      stats.recordSuccess(latency);
-                    }
-
-                    // Update choker stats for tit-for-tat
-                    if (chokerStats != null) {
-                      chokerStats.recordDownload(blockSize);
-                    }
-
-                    // Update transfer stats (aggregated logging)
-                    transferStats.recordDownload(blockSize);
-
-                    // A block arrived, so this peer has room: top its queue up now rather than at the next tick
-                    requestScheduler.refill(activePeer);
-
-                  } catch (Exception e) {
-                    logger.warn("Failed to handle PIECE data: %s", e.getMessage());
-                    if (stats != null) {
-                      stats.recordFailure();
-                    }
-                    activePeer.recordFailure();
-                  }
-                } else {
-                  incomingMsg.release();
+                if (takeBlock(incomingMsg, activePeer, stats, chokerStats)) {
+                  blocksDownloaded++;
+                  turn.blockArrived(System.currentTimeMillis());
                 }
 
               } else if (incomingMsg.type() == Message.UNCHOKE) {
@@ -4217,58 +4181,14 @@ public class TorrentSession implements PeerControl, TransferView {
                   }
                 }
 
-              } else if (incomingMsg.type() == Message.REQUEST) {
-                // INCOMING REQUEST FROM PEER - they want a block from us!
-                byte[] reqPayload = incomingMsg.payload();
-                if (reqPayload != null && reqPayload.length >= 12) {
-                  java.nio.ByteBuffer buf = java.nio.ByteBuffer.wrap(reqPayload);
-                  int pieceIdx = buf.getInt();
-                  int offset = buf.getInt();
-                  int length = buf.getInt();
-
-                  logger.debug("[UPLOAD-REQUEST] Peer %s requested piece=%d offset=%d len=%d",
-                      peerAddress, pieceIdx, offset, length);
-
-                  // Track upload request
-                  transferStats.recordUploadRequest();
-
-                  // *** FIXED: Check if we've actually sent UNCHOKE to this peer ***
-                  boolean shouldSend = currentlyUnchokedPeers.contains(peerIdStr);
-                  if (!shouldSend) {
-                    logger.debug("Not sending to %s - peer is CHOKED (no UNCHOKE sent)", peerAddress);
-                  }
-
-                  if (shouldSend) {
-                    // Use UploadHandler to send piece
-                    boolean sent = uploadHandler.sendPiece(peer, peerAddress, pieceIdx, offset, length,
-                        stats, chokerStats);
-                    if (sent) {
-                      logger.debug("[UPLOAD] Sent piece=%d offset=%d len=%d to %s",
-                          pieceIdx, offset, length, peerAddress);
-                    }
-                  }
-                }
-
               } else if (incomingMsg.type() == Message.EXTENDED) {
                 handleExtended(peer, peerAddress, incomingMsg);
 
               } else if (incomingMsg.type() == Message.KEEP_ALIVE) {
                 // Ignore keep-alive
 
-              } else if (incomingMsg.type() == Message.INTERESTED) {
-                logger.info("[PEER-INTERESTED] Peer %s is INTERESTED in us", peerAddress);
-                if (chokerStats != null) {
-                  chokerStats.setPeerInterested(true);
-                  logger.info(
-                      "[PEER-INTERESTED] Peer %s marked as interested (choked=%s), will be unchoked in next choking cycle",
-                      peerAddress, chokerStats.isChoked());
-                }
-
-              } else if (incomingMsg.type() == Message.NOT_INTERESTED) {
-                logger.info("[PEER-NOT-INTERESTED] Peer %s is NOT_INTERESTED in us", peerAddress);
-                if (chokerStats != null) {
-                  chokerStats.setPeerInterested(false);
-                }
+              } else {
+                serve(peer, peerAddress, incomingMsg, stats, chokerStats);
               }
             }
           } catch (java.net.SocketTimeoutException e) {
@@ -4365,6 +4285,103 @@ public class TorrentSession implements PeerControl, TransferView {
           logger.debug("Error closing peer %s: %s", peerAddress, e.getMessage());
         }
       }
+    }
+  }
+
+  /** Whether a place taken by a peer that gives nothing could go to somebody else. */
+  private boolean othersWaiting(String torrentId) {
+    return !deferredPeers.isEmpty() || !connectionManager.canAcceptMorePeers(torrentId);
+  }
+
+  /**
+   * A block came from a peer: store it, credit the peer and top its queue up, as it has room now.
+   *
+   * @return whether it was a block we had asked for and lacked
+   */
+  private boolean takeBlock(Message block, ActivePeer from, PeerStats stats, PeerStats chokerStats)
+      throws InterruptedException {
+    int size = block.payloadSize() - 8;
+    if (size < 0) {
+      block.release();
+      return false;
+    }
+    try {
+      long latency = handlePieceData(block, block.pieceIndex(), from.getAddress());
+      if (latency < 0) {
+        return false;
+      }
+      from.recordSuccess();
+      stats.recordDownload(size);
+      stats.recordSuccess(latency);
+      if (chokerStats != stats) {
+        chokerStats.recordDownload(size); // tit for tat
+      }
+      transferStats.recordDownload(size);
+      requestScheduler.refill(from);
+      return true;
+    } catch (RuntimeException e) {
+      logger.warn("Failed to handle PIECE data: %s", e.getMessage());
+      stats.recordFailure();
+      from.recordFailure();
+      return false;
+    }
+  }
+
+  /**
+   * A peer that dialled us may have what we lack: say so, and once it lets us in, ask it like any peer we dialled.
+   *
+   * @param registered whether the scheduler has this peer already
+   * @return whether it has it now
+   */
+  private boolean downloadFromInbound(ActivePeer own, boolean registered) throws IOException {
+    PeerConnection peer = own.getConnection();
+    if (pieceManager.isComplete()) {
+      return registered;
+    }
+    if (!peer.amInterested()) {
+      if (!pieceManager.needsAnyOf(own.schedulingBitfield())) {
+        return registered;
+      }
+      peer.send(new Message(Message.INTERESTED));
+    }
+    if (peer.peerChoking()) {
+      return registered;
+    }
+    if (!registered) {
+      logger.info("Starting download from peer %s, which connected to us", own.getAddress());
+      registerActivePeer(own.getAddress(), own);
+    }
+    requestScheduler.refill(own);
+    return true;
+  }
+
+  private boolean isInbound(ActivePeer peer) {
+    return inboundPeers.get(peer.getAddress()) == peer;
+  }
+
+  /** What a peer we download from wants for itself: it says whether it is interested, and asks for blocks. */
+  private void serve(PeerConnection peer, InetSocketAddress address, Message message, PeerStats stats,
+      PeerStats chokerStats) {
+    String id = address.toString();
+    switch (message.type()) {
+      case Message.INTERESTED -> {
+        logger.debug("[UPLOAD] Peer %s is interested", address);
+        chokerStats.setPeerInterested(true);
+        unchokeAtOnceIfSlotFree(id, peer);
+      }
+      case Message.NOT_INTERESTED -> chokerStats.setPeerInterested(false);
+      case Message.REQUEST -> {
+        byte[] request = message.payload();
+        if (request.length < 12) {
+          return;
+        }
+        transferStats.recordUploadRequest();
+        if (currentlyUnchokedPeers.contains(id)) {
+          java.nio.ByteBuffer fields = java.nio.ByteBuffer.wrap(request);
+          uploadHandler.sendPiece(peer, address, fields.getInt(), fields.getInt(), fields.getInt(), stats, chokerStats);
+        }
+      }
+      default -> message.release();
     }
   }
 
@@ -4475,7 +4492,7 @@ public class TorrentSession implements PeerControl, TransferView {
     downloadState.recordVerifiedPiece(pieceIndex, pieceManager.getPieceLength(pieceIndex));
     pieceManager.setPieceState(pieceIndex, PieceState.COMPLETE);
     PerformanceMetrics.shared().incrementCounter(PerformanceMetrics.PIECES_VERIFIED);
-    logger.info("Piece %d verified and marked COMPLETE", pieceIndex);
+    logger.info("Piece " + pieceIndex + " verified and marked COMPLETE");
     try {
       blamePieceContributors(pieceIndex, true);
       announcePiece(pieceIndex, true);
@@ -4524,8 +4541,12 @@ public class TorrentSession implements PeerControl, TransferView {
   private void releaseDownloadConnections() {
     for (ActivePeer peer : List.copyOf(activePeers.values())) {
       try {
+        if (isInbound(peer)) {
+          peer.getConnection().send(new Message(Message.NOT_INTERESTED)); // it stays, and its slot is free for others
+          continue;
+        }
         peer.getConnection().close();
-      } catch (RuntimeException e) {
+      } catch (IOException | RuntimeException e) {
         logger.debug("[DOWNLOAD] closing %s after completion: %s", peer.getAddress(), e.getMessage());
       }
     }
@@ -4600,7 +4621,8 @@ public class TorrentSession implements PeerControl, TransferView {
     for (Map.Entry<String, PeerConnection> entry : peerIdToConnection.entrySet()) {
       try {
         PeerConnection conn = entry.getValue();
-        if (conn != null && conn.isConnected()) {
+        // whoever has the piece already will not ask for it: a seeder needs no word of each one
+        if (conn != null && conn.isConnected() && !conn.peerHas(pieceIndex)) {
           conn.send(haveMsg);
           sentCount++;
         }
@@ -4612,7 +4634,7 @@ public class TorrentSession implements PeerControl, TransferView {
     }
 
     if (sentCount > 0) {
-      logger.info("[UPLOAD] Broadcast HAVE for piece %d to %d peer(s)%s",
+      logger.debug("[UPLOAD] Broadcast HAVE for piece %d to %d peer(s)%s",
           pieceIndex, sentCount, failCount > 0 ? " (" + failCount + " failed)" : "");
     }
   }
@@ -4712,6 +4734,34 @@ public class TorrentSession implements PeerControl, TransferView {
   public Path getContentDirectory() {
     Path dir = contentDir;
     return dir != null ? dir : outputDir;
+  }
+
+  /**
+   * The files on disk that are not all here yet.
+   *
+   * @return their real paths; empty when the download is complete
+   */
+  public List<Path> unfinishedFiles() {
+    TorrentFile torrent = torrentFile;
+    if (torrent == null || isComplete()) {
+      return List.of();
+    }
+    List<com.example.jtorrent.parser.FileEntry> entries = torrent.files();
+    List<Long> sizes = entries == null || entries.isEmpty() ? List.of(torrent.totalLength())
+        : entries.stream().map(com.example.jtorrent.parser.FileEntry::length).toList();
+    var progress = com.example.jtorrent.app.FileProgressPresenter.compute(
+        java.util.Collections.nCopies(sizes.size(), ""), sizes, torrent.pieceLength(), getCompletedPiecesSnapshot());
+    List<Path> out = new ArrayList<>();
+    for (int i = 0; i < progress.size(); i++) {
+      if (progress.get(i).doneBytes() < sizes.get(i)) {
+        try {
+          out.add(savedPath(i).toRealPath());
+        } catch (IOException e) {
+          continue; // nothing of it is on disk yet
+        }
+      }
+    }
+    return out;
   }
 
   /**
@@ -4834,7 +4884,12 @@ public class TorrentSession implements PeerControl, TransferView {
     if (activePeers != null) {
       snapshot.addAll(activePeers.values());
     }
-    snapshot.addAll(inboundPeers.values());
+    for (ActivePeer peer : inboundPeers.values()) {
+      if (activePeers.get(peer.getAddress()) != peer) { // one we also download from is in the list already
+        snapshot.add(peer);
+      }
+    }
+    snapshot.removeIf(peer -> !peer.isConnected()); // closed a moment ago; its own thread takes it out of the lists
     return snapshot;
   }
 

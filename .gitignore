@@ -110,3 +110,6 @@ __pycache__/
 deploy/relay/generated/
 ui/dist-guest/
 target-*/
+
+# made next to the settings while an engine runs
+*.server.lock

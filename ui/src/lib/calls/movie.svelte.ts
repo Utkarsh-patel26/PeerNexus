@@ -23,6 +23,10 @@ class HostMovie {
   private info: Shared | null = null;
   private roomId = '';
   private captured: MediaStream | null = null;
+  /** Counts what was started and stopped: work that belongs to an older number must not go on. */
+  private run = 0;
+
+  private still(run: number) { if (run !== this.run) throw new Error('Sharing was stopped'); }
 
   /** Make (or get) the element; the panel puts it on the page. */
   element(): HTMLVideoElement {
@@ -36,19 +40,27 @@ class HostMovie {
   }
 
   async share(roomId: string, path: string) {
-    this.error = null; this.busy = true; this.roomId = roomId;
+    const run = ++this.run;
+    this.error = null; this.busy = true; this.roomId = roomId; this.title = 'Preparing…';
     try {
       const reply = await app.client.post<{ movie: Shared }>(`/api/rooms/${roomId}/movie`, { path });
+      if (run !== this.run) {
+        // it was stopped before the engine answered: the link the engine just made must not stay open
+        if (!this.busy && !this.sharing) await app.client.del(`/api/rooms/${roomId}/movie`).catch(() => {});
+        return;
+      }
       this.info = reply.movie;
       this.title = reply.movie.name;
       calls.announceMovie(reply.movie.name);
       this.transcoded = false;
-      await this.play(reply.movie.url);
-      this.sharing = true;
+      await this.play(reply.movie.url, 0, run);
+      this.still(run);
+      this.sharing = true; this.busy = false;
     } catch (e) {
+      if (run !== this.run) return; // stopped on purpose: nothing to report, and stop() cleaned up
       this.error = (e as Error).message;
       await this.stop();
-    } finally { this.busy = false; }
+    }
   }
 
   /**
@@ -57,11 +69,13 @@ class HostMovie {
    * It goes through the call server like a movie, so the others watch it the same way.
    */
   async shareScreen(roomId: string) {
-    this.error = null; this.busy = true; this.roomId = roomId;
+    const run = ++this.run;
+    this.error = null; this.busy = true; this.roomId = roomId; this.title = 'Screen share';
     try {
       if (!navigator.mediaDevices?.getDisplayMedia) throw new Error('this browser cannot share a screen; use a recent Chrome, Edge or Firefox');
       calls.announceMovie('Screen share');
       const stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: true });
+      if (run !== this.run) { stream.getTracks().forEach((t) => t.stop()); return; }
       this.captured = stream;
       this.title = 'Screen share';
       this.screen = true;
@@ -71,15 +85,17 @@ class HostMovie {
       // the browser's own "stop sharing" button ends the track
       stream.getVideoTracks()[0]?.addEventListener('ended', () => { void this.stop(); });
       await this.publish(stream);
-      this.sharing = true;
+      this.still(run);
+      this.sharing = true; this.busy = false;
     } catch (e) {
+      if (run !== this.run) return;
       this.error = (e as DOMException).name === 'NotAllowedError' ? 'Sharing was not allowed. Choose a screen or window in the browser\'s box.' : (e as Error).message;
       await this.stop();
-    } finally { this.busy = false; }
+    }
   }
 
   /** Play from a link; when the browser cannot play the file, ask the engine's FFmpeg for a version it can. */
-  private async play(url: string, fallbackStart = 0): Promise<void> {
+  private async play(url: string, fallbackStart: number, run: number): Promise<void> {
     const el = this.element();
     const failed = new Promise<never>((_, reject) => {
       const onError = () => reject(new Error(el.error?.message || 'the browser cannot play this file'));
@@ -92,23 +108,26 @@ class HostMovie {
       for (let i = 0; i < 50 && el.readyState < 1; i++) await new Promise((r) => setTimeout(r, 100));
       if (!el.videoWidth) throw new Error('the browser cannot show the picture of this file');
     } catch (e) {
+      this.still(run);
       if (!this.transcoded && this.info?.ffmpeg) {
         this.transcoded = true;
-        return this.play(`${this.info.mp4}?start=${fallbackStart}`);
+        return this.play(`${this.info.mp4}?start=${fallbackStart}`, fallbackStart, run);
       }
       if (!this.info?.ffmpeg) throw new Error('This video cannot be played by the browser and FFmpeg is not installed. Install FFmpeg, or choose an MP4 or WebM file.');
       throw e;
     }
-    await this.send();
+    this.still(run);
+    await this.send(run);
   }
 
   /** Capture what the element plays and publish it; again when the element's picture changes tracks (after a jump). */
-  private async send() {
+  private async send(run: number) {
     const el = this.element();
     const capture = (el as HTMLVideoElement & { captureStream?: () => MediaStream }).captureStream;
     if (!capture) throw new Error('this browser cannot send a playing video; use a recent Chrome or Edge');
     // a made stream needs a moment before there is a first picture
     for (let i = 0; i < 300 && (el.readyState < 2 || !el.videoWidth); i++) await new Promise((r) => setTimeout(r, 100));
+    this.still(run);
     const stream = capture.call(el);
     this.captured = stream;
     for (let i = 0; i < 100 && stream.getVideoTracks().length === 0; i++) await new Promise((r) => setTimeout(r, 100));
@@ -119,6 +138,7 @@ class HostMovie {
       if (settings.height === el.videoHeight && settings.width === el.videoWidth) break;
       await new Promise((r) => setTimeout(r, 100));
     }
+    this.still(run);
     await this.publish(stream);
   }
 
@@ -132,6 +152,7 @@ class HostMovie {
     if (this.captured !== stream) return;
     if (!sfu) throw new Error('Join a call to share the movie.');
     await sfu.publishMovie(stream);
+    if (this.captured !== stream) { await sfu.unpublishMovie(); return; } // stopped while it was being sent
     this.published = sfu;
     if (sfu === calls.directPublisher) {
       stream.addEventListener('addtrack', e => {
@@ -145,8 +166,35 @@ class HostMovie {
       // the server the movie went through was let go and another one came: the picture and the sound go there as well
       if (this.captured !== stream || this.published === next) return;
       this.published = next;
-      void next.publishMovie(stream).catch((e) => { this.error = `The movie could not be sent again after the call moved: ${(e as Error).message}`; });
+      void this.sendAgain();
     });
+  }
+
+  /** The call moved to another server and what is shared did not get there: the others see nothing until it is sent again. */
+  unsent = $state(false);
+
+  /** Send what is shared to the server the call is on now: a few tries, then the host is told and can ask for it again. */
+  async sendAgain() {
+    const stream = this.captured;
+    const to = this.published as { publishMovie(s: MediaStream): Promise<void>; unpublishMovie(): Promise<void> } | null;
+    const wanted = () => this.captured === stream && this.published === to;
+    if (!stream || !to) return;
+    this.unsent = false; this.error = null;
+    for (let tries = 1; wanted(); tries++) {
+      try {
+        await to.publishMovie(stream);
+        if (this.captured !== stream) await to.unpublishMovie(); // stopped while it was being sent
+        return;
+      } catch (e) {
+        if (!wanted()) return;
+        if (tries === 3) {
+          this.unsent = true;
+          this.error = `The others cannot see what you share: it could not be sent again after the call moved (${(e as Error).message}).`;
+          return;
+        }
+        await new Promise((r) => setTimeout(r, tries * 1000));
+      }
+    }
   }
 
   /** Jump to a place: a file the browser plays itself seeks; a made stream starts again from there. */
@@ -177,6 +225,7 @@ class HostMovie {
   }
 
   async stop() {
+    this.run++;
     this.unwatch?.(); this.unwatch = null;
     try { await (this.published as { unpublishMovie(): Promise<void> } | null ?? calls.server)?.unpublishMovie(); } catch { /* the server may be gone already */ }
     this.published = null;
@@ -187,7 +236,7 @@ class HostMovie {
     if (this.roomId) await app.client.del(`/api/rooms/${this.roomId}/movie`).catch(() => {});
     if (this.cueTimer) { clearInterval(this.cueTimer); this.cueTimer = null; }
     this.cues = []; this.cue = null; this.offset = 0;
-    this.sharing = false; this.screen = false; this.title = ''; this.transcoded = false; this.info = null;
+    this.unsent = false; this.sharing = false; this.busy = false; this.screen = false; this.title = ''; this.transcoded = false; this.info = null;
   }
 }
 

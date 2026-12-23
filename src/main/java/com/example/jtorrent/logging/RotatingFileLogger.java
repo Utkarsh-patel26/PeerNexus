@@ -62,8 +62,10 @@ public class RotatingFileLogger implements AutoCloseable {
    * @param throwable exception whose stack trace follows the entry, may be null
    */
   public void log(Logger.LogLevel level, String loggerName, String message, Throwable throwable) {
-    StringBuilder entry = new StringBuilder(String.format("%s [%-5s] [%s] %s",
-        LocalDateTime.now().format(TIMESTAMP_FORMAT), level.name(), loggerName, message));
+    StringBuilder entry = new StringBuilder(message.length() + 64)
+        .append(LocalDateTime.now().format(TIMESTAMP_FORMAT))
+        .append(level.name().length() < 5 ? " [" + level.name() + " ] [" : " [" + level.name() + "] [")
+        .append(loggerName).append("] ").append(message);
     if (throwable != null) {
       StringWriter trace = new StringWriter();
       throwable.printStackTrace(new PrintWriter(trace));

@@ -2,6 +2,7 @@ package com.example.jtorrent.player;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -18,6 +19,9 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -123,6 +127,67 @@ class PlayerServiceTest {
     player.stop();
     assertThat(player.current()).isNull();
     assertThat(player.snapshot()).containsEntry("state", "idle");
+  }
+
+  /** A player whose film does not open until it is closed, as on a download whose first pieces nobody sends. */
+  private static final class StuckBackend extends ScriptedBackend {
+    private final CountDownLatch loading = new CountDownLatch(1);
+    private final CountDownLatch closed = new CountDownLatch(1);
+
+    @Override
+    public void load(String url, long startMillis) throws PlayerException {
+      loading.countDown();
+      try {
+        if (!closed.await(15, TimeUnit.SECONDS)) {
+          throw new PlayerException("never closed");
+        }
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+      throw new PlayerException("The player was closed");
+    }
+
+    @Override
+    public void close() {
+      super.close();
+      closed.countDown();
+    }
+  }
+
+  @Test
+  void aFilmThatIsStillOpeningCanBeStoppedAndTheStateCanBeReadMeanwhile() throws Exception {
+    StuckBackend stuck = new StuckBackend();
+    PlayerService player = new PlayerService(() -> null, hash -> null, (n, w) -> new PlayerFactory.Created(stuck, ""));
+    Path movie = file("slow.mkv");
+    CompletableFuture<Throwable> opening = CompletableFuture.supplyAsync(
+        () -> catchThrowable(() -> player.playFile(movie, 0)));
+    assertThat(stuck.loading.await(5, TimeUnit.SECONDS)).isTrue();
+
+    Map<String, Object> meanwhile = CompletableFuture.supplyAsync(player::snapshot).get(2, TimeUnit.SECONDS);
+    CompletableFuture.runAsync(player::stop).get(2, TimeUnit.SECONDS);
+
+    assertThat(meanwhile).containsEntry("state", "loading").containsEntry("file", "slow.mkv");
+    assertThat(opening.get(2, TimeUnit.SECONDS)).isInstanceOf(PlayerException.class);
+    assertThat(player.snapshot()).as("stopping is not a failure").containsEntry("state", "idle").containsEntry("error", "");
+  }
+
+  @Test
+  void anotherFilmTakesOverFromOneThatIsStillOpening() throws Exception {
+    StuckBackend stuck = new StuckBackend();
+    PlayerService player = new PlayerService(() -> null, hash -> null,
+        (name, w) -> new PlayerFactory.Created(name.startsWith("slow") ? stuck : backend, ""));
+    Path slow = file("slow.mkv");
+    Path quick = file("quick.mkv");
+    CompletableFuture<Throwable> opening = CompletableFuture.supplyAsync(
+        () -> catchThrowable(() -> player.playFile(slow, 0)));
+    assertThat(stuck.loading.await(5, TimeUnit.SECONDS)).isTrue();
+
+    player.playFile(quick, 0);
+
+    assertThat(opening.get(2, TimeUnit.SECONDS)).isInstanceOf(PlayerException.class);
+    assertThat(player.snapshot()).containsEntry("file", "quick.mkv").containsEntry("state", "playing")
+        .containsEntry("error", "");
+    assertThat(backend.calls).doesNotContain("close");
   }
 
   @Test

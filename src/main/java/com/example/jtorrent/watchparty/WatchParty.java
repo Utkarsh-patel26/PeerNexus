@@ -138,6 +138,7 @@ public final class WatchParty implements AutoCloseable {
   private long highestSeq;
   private BufferingPolicy policy = BufferingPolicy.PAUSE_ROOM;
   private Source source;
+  private volatile String openError;
   private boolean autoPaused;
   private boolean reportedBuffering;
   private boolean forceNext = true;
@@ -852,7 +853,25 @@ public final class WatchParty implements AutoCloseable {
     }
   }
 
+  /** @return why what the room watches could not be opened here, or null when nothing is wrong */
+  public String openError() {
+    return openError;
+  }
+
+  /** Open what the room watches again, after it failed here. The others are not touched. */
+  public void retryOpen() {
+    post(() -> {
+      if (source != null) {
+        open(source);
+      }
+    });
+  }
+
   private void open(Source wanted) {
+    if (openError != null) {
+      openError = null;
+      changed("error", java.util.Collections.singletonMap("error", null));
+    }
     options.opener.execute(() -> {
       try {
         opener.open(wanted.locator(), wanted.fileIndex());
@@ -862,6 +881,12 @@ public final class WatchParty implements AutoCloseable {
         });
       } catch (Exception e) {
         LOG.warn("The source of the watch party could not be opened: %s", e.getMessage());
+        post(() -> {
+          if (source != null && source.equals(wanted)) { // a failure of what was replaced meanwhile is nobody's concern
+            openError = e.getMessage() == null ? "The video could not be opened" : e.getMessage();
+            changed("error", java.util.Map.of("error", openError));
+          }
+        });
       }
     });
   }

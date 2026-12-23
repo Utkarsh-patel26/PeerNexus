@@ -121,6 +121,7 @@ public final class WatchPartyService implements AutoCloseable {
     out.put("synced", party.isSynced());
     out.put("clockOffsetMs", party.clockOffsetMillis());
     out.put("policy", party.policy().name());
+    out.put("error", party.openError());
     out.put("canControl", party.canControl());
     out.put("controllers", party.controllerIds());
     out.put("queue", party.queueView());

@@ -228,4 +228,36 @@ class MovieServiceTest {
         assertThatThrownBy(() -> movies.shareSubtitles("room", big.toString())).hasMessageContaining("too big");
         assertThatThrownBy(() -> movies.shareSubtitles("room", " ")).isInstanceOf(IllegalArgumentException.class);
     }
+
+    @Test
+    void theVideosToChooseFromAreThoseInTheFoldersAndNothingElse() throws Exception {
+        Path series = Files.createDirectories(downloads.resolve("Séries, été/Season 1"));
+        Path film = video(downloads, "Film.mp4");
+        Path episode = video(series, "Episode 1.MKV");
+        video(downloads, "notes.txt");
+        video(elsewhere, "Secret.mp4");
+        Files.setLastModifiedTime(episode, java.nio.file.attribute.FileTime.fromMillis(1_000));
+
+        List<MovieService.Video> videos = movies.videos();
+
+        assertThat(videos).extracting(MovieService.Video::file).containsExactly(film.toRealPath(), episode.toRealPath());
+        assertThat(videos.get(1).folder()).isEqualTo(Path.of("downloads", "Séries, été", "Season 1").toString());
+        for (MovieService.Video video : videos) {
+            assertThat(movies.share("r", video.file().toString()).file()).isEqualTo(video.file());
+        }
+        assertThat(new MovieService(() -> List.of(tempDir.resolve("gone")), () -> null).videos()).isEmpty();
+    }
+
+    @Test
+    void aVideoThatIsGoneIsRefusedAndTheOneThatPlaysStays() throws Exception {
+        MovieService.Shared playing = movies.share("r", video(downloads, "Film.mp4").toString());
+        Path gone = video(downloads, "Gone.mp4");
+        assertThat(movies.videos()).hasSize(2);
+        Files.delete(gone);
+
+        assertThatThrownBy(() -> movies.share("r", gone.toString())).isInstanceOf(IllegalArgumentException.class);
+
+        assertThat(movies.byRoom("r")).contains(playing);
+        assertThat(movies.videos()).hasSize(1);
+    }
 }

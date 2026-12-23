@@ -2,7 +2,6 @@ package com.example.jtorrent.core;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -28,7 +27,7 @@ class RequestSchedulerPriorityTest {
 
     private final PieceManager pieceManager = new PieceManager(PIECES, PIECE, (long) PIECES * PIECE);
     private final BlockRequestTracker tracker = new BlockRequestTracker();
-    private final PeerConnection connection = mock(PeerConnection.class);
+    private final PeerConnection connection = FakePeers.connection();
     private final InetSocketAddress address = new InetSocketAddress("127.0.0.1", 6881);
     private final ActivePeer peer = new ActivePeer(address, connection, new PeerStats("p", address));
     private final Logger logger = Logger.getLogger("priority");
@@ -140,7 +139,7 @@ class RequestSchedulerPriorityTest {
             BlockRequestTracker requests = new BlockRequestTracker();
             requests.addRequest(new com.example.jtorrent.storage.BlockRequest(0, 0, PIECE,
                     new InetSocketAddress("127.0.0.2", 6881)));
-            PeerConnection conn = mock(PeerConnection.class);
+            PeerConnection conn = FakePeers.connection();
             BitSet both = new BitSet(2);
             both.set(0, 2);
             when(conn.isConnected()).thenReturn(true);

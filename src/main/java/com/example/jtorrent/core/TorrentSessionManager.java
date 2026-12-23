@@ -43,6 +43,8 @@ public final class TorrentSessionManager {
             });
 
     private volatile com.example.jtorrent.persistence.DownloadList downloadList;
+    private final java.util.List<java.util.function.Consumer<String>> removalListeners =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
     // Order explicit queue changes and their saved pause flags without blocking scheduler ticks on file I/O.
     private final java.util.concurrent.locks.ReentrantLock commands = new java.util.concurrent.locks.ReentrantLock();
 
@@ -347,6 +349,15 @@ public final class TorrentSessionManager {
                 });
     }
 
+    /**
+     * Something to do when a download is taken out, before its files may be deleted.
+     *
+     * @param listener gets the info hash
+     */
+    public void onRemoved(java.util.function.Consumer<String> listener) {
+        removalListeners.add(listener);
+    }
+
     public void removeTorrent(String hash) throws Exception {
         synchronized (queue) {
             TorrentSession removed = sessions.remove(hash);
@@ -360,6 +371,7 @@ public final class TorrentSessionManager {
         if (list != null) {
             list.remove(hash);
         }
+        removalListeners.forEach(listener -> listener.accept(hash));
         byte[] infoHashBytes = hexToBytes(hash);
         eventBus.publish(new TorrentRemovedEvent(infoHashBytes, false));
         logger.info("Removed torrent: %s", hash);

@@ -12,6 +12,7 @@ class FakeServer {
   async setMuted() { /* no */ }
   async setCameraOff() { /* no */ }
   setVisible() { /* no */ }
+  setWatching() { /* no */ }
   async publishMovie(stream: unknown) { this.published.push(stream); }
 }
 vi.mock('../src/lib/calls/sfu', () => ({ SfuCall: FakeServer }));
@@ -90,5 +91,28 @@ describe('waiting for a server to send through', () => {
     const wait = calls.whenServer(1000);
     await vi.advanceTimersByTimeAsync(1500);
     expect(await wait).toBeNull();
+  });
+});
+
+describe('a call whose name changed, because someone was removed or the room was locked', () => {
+  const moving = calls as unknown as Inside & { moved: boolean; muted: boolean };
+  it('goes to the new one and lets go of the old one', async () => {
+    const old = new FakeServer(); inside.mesh = fakeMesh({ size: 6 }); inside.sfu = old; inside.mode = 'sfu';
+    moving.moved = true;
+    await inside.rethink();
+    expect(old.disconnected).toBe(true);
+    expect(inside.sfu).toBe(servers[1]); expect(servers[1].connected).toBe(true); expect(inside.mode).toBe('sfu');
+    await inside.rethink();
+    expect(servers).toHaveLength(2); // once
+  });
+  it('does not stay on the old one when the new one cannot be reached', async () => {
+    const old = new FakeServer(); const mesh = fakeMesh({ size: 6 }); inside.mesh = mesh; inside.sfu = old; inside.mode = 'sfu';
+    const connect = vi.spyOn(FakeServer.prototype, 'connect').mockRejectedValueOnce(new Error('away'));
+    moving.moved = true;
+    await inside.rethink();
+    expect(old.disconnected).toBe(true); expect(mesh.linksOn).toBe(true); expect(inside.mode).toBe('mesh');
+    connect.mockRestore();
+    await vi.advanceTimersByTimeAsync(1100); // and it tries again
+    expect(inside.mode).toBe('sfu'); expect(mesh.linksOn).toBe(false);
   });
 });

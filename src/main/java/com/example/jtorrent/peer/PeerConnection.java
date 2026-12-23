@@ -460,7 +460,8 @@ public class PeerConnection implements AutoCloseable {
     this.socket = acceptedSocket;
     this.punched = com.example.jtorrent.net.PunchedSockets.isMarked(acceptedSocket);
     socket.setSoTimeout(timeout);
-    in = input;
+    // a peer that downloads from here sends 17 bytes for each block: many of them are read at once
+    in = new java.io.BufferedInputStream(input, 1024);
     out = output;
     encrypted = isEncrypted;
     connected.set(true);
@@ -595,34 +596,74 @@ public class PeerConnection implements AutoCloseable {
     // send HAVEs and keep-alives, and their bytes must never land in the middle of it
     sendLock.lock();
     try {
-      byte[] data = message.wireBytes();
-
-      // Apply the upload cap: write in the chunks the limiter allows, waiting for tokens between them
-      if (bandwidthLimiter != null && socketId != null) {
-        int offset = 0;
-        while (offset < data.length) {
-          long allowed;
-          try {
-            allowed = bandwidthLimiter.acquireUpload(socketId, data.length - offset);
-          } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IOException("Interrupted while waiting for bandwidth", e);
-          }
-          int chunkSize = (int) Math.min(allowed, data.length - offset);
-          out.write(data, offset, chunkSize);
-          offset += chunkSize;
-        }
-      } else {
-        // No bandwidth limiting - send directly
-        out.write(data);
-      }
-
-      out.flush();
+      writeLimited(message.wireBytes());
     } finally {
       sendLock.unlock();
     }
     lastSentAt = clock.getAsLong();
+    afterSending(message);
+  }
 
+  /**
+   * Send several small messages with one write: a pipeline is filled with one packet instead of one for each request.
+   *
+   * @param messages the messages, in order
+   * @throws IOException if sending fails; the peer may then have some of them
+   */
+  public void sendAll(java.util.List<Message> messages) throws IOException {
+    if (messages.size() == 1) {
+      send(messages.get(0));
+      return;
+    }
+    if (messages.isEmpty()) {
+      return;
+    }
+    if (!connected.get()) {
+      throw new IOException("Not connected");
+    }
+    if (!handshakeComplete.get()) {
+      throw new IOException("Handshake not complete");
+    }
+    java.io.ByteArrayOutputStream frames = new java.io.ByteArrayOutputStream(messages.size() * 17);
+    for (Message message : messages) {
+      frames.writeBytes(message.wireBytes());
+    }
+    sendLock.lock();
+    try {
+      writeLimited(frames.toByteArray());
+    } finally {
+      sendLock.unlock();
+    }
+    lastSentAt = clock.getAsLong();
+    messages.forEach(this::afterSending);
+  }
+
+  /** Write within the upload cap. Called with the send lock held. */
+  private void writeLimited(byte[] data) throws IOException {
+    // Apply the upload cap: write in the chunks the limiter allows, waiting for tokens between them
+    if (bandwidthLimiter != null && socketId != null) {
+      int offset = 0;
+      while (offset < data.length) {
+        long allowed;
+        try {
+          allowed = bandwidthLimiter.acquireUpload(socketId, data.length - offset);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          throw new IOException("Interrupted while waiting for bandwidth", e);
+        }
+        int chunkSize = (int) Math.min(allowed, data.length - offset);
+        out.write(data, offset, chunkSize);
+        offset += chunkSize;
+      }
+    } else {
+      // No bandwidth limiting - send directly
+      out.write(data);
+    }
+
+    out.flush();
+  }
+
+  private void afterSending(Message message) {
     // Update state based on message type
     switch (message.type()) {
       case Message.CHOKE:
@@ -955,8 +996,16 @@ public class PeerConnection implements AutoCloseable {
    * @return peer bitfield or null if not received
    */
   public java.util.BitSet getPeerBitfield() {
+    // a copy; to ask about one piece see peerHas
     synchronized (bitfieldLock) {
       return peerBitfield != null ? (java.util.BitSet) peerBitfield.clone() : null;
+    }
+  }
+
+  /** Whether the peer has said that it has a piece. */
+  public boolean peerHas(int pieceIndex) {
+    synchronized (bitfieldLock) {
+      return peerBitfield != null && peerBitfield.get(pieceIndex);
     }
   }
 

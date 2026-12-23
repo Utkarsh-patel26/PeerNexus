@@ -72,6 +72,30 @@ class StreamingReadTest {
         assertThat(stream.beginRange()).isZero();
     }
 
+    @Test
+    void afterAJumpBackwardsThePieceThePlayerIsStuckOnDoesNotWaitForTheWholeNewPlace() throws Exception {
+        TorrentFixture fixture = TorrentFixture.create(tempDir, 40, 16_384, "http://127.0.0.1:9/announce");
+        try (DiskStreamSource source = new DiskStreamSource(fixture, tempDir.resolve("back"));
+                var pool = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            StreamingManager streams = new StreamingManager(0);
+            StreamingManager.StreamingSession stream = streams.startStreaming("aa", source, 0);
+            stream.playback(60_000);
+            long token = stream.beginRange();
+            var stuck = pool.submit(() -> stream.readRange(token, 30 * 16_384L, 512));
+            assertThat(source.awaitWaiter(5, TimeUnit.SECONDS)).isTrue();
+
+            stream.prioritize(2 * 16_384L, 20 * 16_384);
+
+            java.util.BitSet expected = new java.util.BitSet();
+            expected.set(2);
+            expected.set(30);
+            assertThat(source.lastPriority()).as("one piece of the new place, then the one mpv waits for").isEqualTo(expected);
+            source.complete(30);
+            stuck.get(5, TimeUnit.SECONDS);
+            assertThat(source.lastPriority().get(2, 22).cardinality()).as("then the new place").isEqualTo(20);
+        }
+    }
+
     /** mpv acts on a seek only when the read it is in returns: without its piece it would stay where it is for ever. */
     @Test
     void aSeekKeepsTheReadThePlayerIsBlockedOnAliveButDoesNotLetItTakeTheWindowBack() throws Exception {

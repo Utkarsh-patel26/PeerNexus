@@ -184,6 +184,11 @@ public final class RelayClient implements AutoCloseable {
     return observed;
   }
 
+  /** @return this computer's own address on the connection to the relay */
+  public InetAddress localAddress() {
+    return socket.getLocalAddress();
+  }
+
   /**
    * Ask the relay to connect this node to another.
    *

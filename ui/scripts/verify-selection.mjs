@@ -87,6 +87,7 @@ try {
   const pausing = page.getByRole('button', { name: 'Pausing...', exact: true });
   await pausing.waitFor({ timeout: 1500 });
   assert.ok(await pausing.isDisabled());
+  await page.waitForFunction(() => typeof window.releasePause === 'function'); // the button answers before the request is on its way
   await page.evaluate(() => window.releasePause());
   await page.getByRole('button', { name: 'Resume', exact: true }).waitFor();
   await page.getByRole('tab', { name: 'Trackers' }).click();

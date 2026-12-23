@@ -42,7 +42,11 @@ export interface NetworkReport {
 
 interface Member { nodeId: string; name: string; order: number; present: boolean; host: boolean; me: boolean }
 export interface ChatLine { room: string; event: string; from?: string; nodeId?: string; text?: string; at?: number; emoji?: string }
-export interface Room { localParty?: boolean; id: string; name: string; host: boolean; locked?: boolean; epoch: number; closed: boolean; link: string; httpsLink: string; members: Member[]; messages: ChatLine[] }
+/** How this node could host a party now (GET /api/rooms/hosting). */
+export interface Hosting { relay: string | null; relayConnected: boolean; localAddress: string | null; localProblem: string | null }
+/** A video the host can send (GET /api/rooms/{id}/videos). */
+export interface SharableVideo { path: string; name: string; folder: string; size: number; finished: boolean }
+export interface Room { localParty?: boolean; connected?: boolean; offeredTo?: string | null; code?: string | null; codeExpiresAt?: number | null; id: string; name: string; host: boolean; locked?: boolean; epoch: number; closed: boolean; link: string; httpsLink: string; members: Member[]; messages: ChatLine[] }
 
 export interface PlayerState {
   state: string; file?: string | null; hash?: string | null; fileIndex?: number; backend?: string; note?: string | null;

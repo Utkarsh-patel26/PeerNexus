@@ -127,6 +127,7 @@
                     <argLine>@{argLine} -Xmx1536m</argLine>
                     <systemPropertyVariables>
                         <peernexus.claims.dir>${project.build.directory}/claims</peernexus.claims.dir>
+                        <peernexus.players.dir>${project.build.directory}/players</peernexus.players.dir>
                     </systemPropertyVariables>
                     <environmentVariables>
                         <!-- the tests run the direct-buffer receive path, which is off by default -->
@@ -152,6 +153,7 @@
                     <argLine>@{argLine} -Xmx1536m</argLine>
                     <systemPropertyVariables>
                         <peernexus.claims.dir>${project.build.directory}/claims</peernexus.claims.dir>
+                        <peernexus.players.dir>${project.build.directory}/players</peernexus.players.dir>
                     </systemPropertyVariables>
                     <includes>
                         <include>${it.includes}</include>

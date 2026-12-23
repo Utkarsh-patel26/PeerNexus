@@ -20,7 +20,6 @@
   let peerList = $state<PeerRow[]>([]);
   let missing = $state(false);
   let loadError = $state('');
-  let pending = $state('');
   let selected = $state<{ hash: string; index: number }>();
   let saving = $state(false);
   let starting = $state(false);
@@ -78,21 +77,12 @@
     : !detail?.files.length || t?.metadataStatus ? 'Playback needs the file list.'
     : !current ? 'Include a video or audio file in Files to play it.' : '');
   const canWatch = $derived(!reason && !saving && !starting && !!current);
+  const pending = $derived(app.changing[id] ?? '');
   async function toggle() {
-    if (pending) return;
     const hash = id;
-    const pause = running;
-    pending = pause ? 'Pausing...' : 'Resuming...';
-    try {
-      await app.client.post(`/api/torrents/${hash}/${pause ? 'stop' : 'start'}`);
-      if (!pause && !t?.size) app.waitForSelection(hash);
-      if (id === hash && detail && t?.state === 'COMPLETED') detail = { ...detail, running: !pause };
-    } catch (error) {
-      app.toast('error', (error as Error).message);
-    } finally {
-      await app.refresh();
-      pending = '';
-    }
+    const pause = !!running;
+    const done = await app.change(hash, pause, !t?.size);
+    if (done && id === hash && detail && t?.state === 'COMPLETED') detail = { ...detail, running: !pause };
   }
   const move = (where: 'top' | 'up' | 'down' | 'bottom') => app.act('Queue', async () => { await app.client.post(`/api/torrents/${id}/queue`, { move: where }); await app.refresh(); });
   async function remove() {
@@ -236,7 +226,7 @@
     {:else if tab === 'peers'}
       <Panel title="Peers">
         {#snippet actions()}<Chip tone="ok">{peerList.length} connected</Chip>{#if detail?.connectingPeers != null}<Chip>{detail.connectingPeers} connecting</Chip><Chip>{detail.waitingPeers ?? 0} queued</Chip>{/if}{/snippet}
-        <p class="muted">Only live connections are listed. Peers may be offline, busy or unable to accept connections.</p>
+        <p class="muted">Only live connections are listed. Queued addresses are tried when there is room; many are offline.</p>
         <div class="table-scroll"><table class="fixed peers">
           <colgroup><col style="width:28%" /><col /><col style="width:76px" /><col style="width:110px" /><col style="width:110px" /><col style="width:126px" /><col style="width:166px" /></colgroup>
           <thead><tr><th>Address</th><th>Client</th><th>Flags</th><th class="num">Down</th><th class="num">Up</th><th>Via</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
@@ -260,6 +250,7 @@
     {:else if tab === 'trackers'}
       <Panel title="Trackers">
         {#snippet actions()}<span class="muted">{trackerCounts.ok} working / {trackerCounts.failed} failed / {trackerCounts.waiting} waiting</span>{/snippet}
+        <p class="muted" style="margin:0" data-testid="tracker-help">{!detail ? '' : trackerCounts.ok || !trackerCounts.failed ? 'Trackers only help to find people who have the files. One that works is enough.' : peerList.length ? 'No tracker answers right now. The download goes on with the people already found.' : 'No tracker answers and nobody is connected yet. PeerNexus keeps asking, and looks in other ways where the torrent allows it.'}</p>
         <div class="table-scroll"><table class="fixed trackers">
           <colgroup><col /><col style="width:122px" /><col style="width:84px" /><col style="width:84px" /><col style="width:90px" /></colgroup>
           <thead><tr><th>Address</th><th>State</th><th class="num">Seeds</th><th class="num">Leechers</th><th class="num">Announces</th></tr></thead>

@@ -9,6 +9,9 @@
   import Empty from './Empty.svelte';
   import { app } from '../lib/store.svelte';
   import { bytes, eta, percent, rate } from '../lib/fmt';
+  import { visiblePoll } from '../lib/visiblePoll';
+  import { playerLine } from '../lib/playerLabel';
+  import type { PlayerState } from '../lib/engine/types';
 
   const filters = [['all', 'All'], ['down', 'Downloading'], ['done', 'Complete'], ['stopped', 'Paused']] as const;
   let filter = $state<(typeof filters)[number][0]>('all');
@@ -20,6 +23,10 @@
     })
   );
   const s = $derived(app.stats);
+  $effect(() => visiblePoll(async () => {
+    try { app.player = await app.client.get<PlayerState>('/api/player'); } catch { /* the banner says the engine is away */ }
+  }, 2000));
+  const film = $derived(playerLine(app.player));
   const mb = (a: number[]) => a.map((v) => v / 1024 ** 2);
   const peak = $derived(Math.max(0, ...app.down));
 </script>
@@ -47,7 +54,7 @@
         <tbody>
           {#each list as t, i (t.hash)}
             <tr class:sel={i === 0} class="link" onclick={() => (location.hash = `#/torrent/${t.hash}/overview`)}>
-              <td><a class="tname" href={`#/torrent/${t.hash}/overview`} title={t.name}>{t.name}</a><div class="muted sub">{#if t.error || t.metadataStatus}{t.error ?? t.metadataStatus}{:else if !t.size && t.state === 'STOPPED'}Resume to get the file list{:else}{bytes(t.size)} · ratio {t.downloaded ? (t.uploaded / t.downloaded).toFixed(2) : '0.00'}{/if}</div></td>
+              <td><a class="tname" href={`#/torrent/${t.hash}/overview`} title={t.name}>{t.name}</a><div class="muted sub">{#if t.error || t.metadataStatus}{t.error ?? t.metadataStatus}{:else if !t.size && t.state === 'STOPPED'}Resume to get the file list{:else}{bytes(t.size)} · ratio {t.downloaded ? (t.uploaded / t.downloaded).toFixed(2) : '0.00'}{/if}</div>{#if film && app.player?.hash === t.hash}<a class="sub" data-testid="now-playing" href="#/player" onclick={(e) => e.stopPropagation()}>{film}</a>{/if}</td>
               <td>
                 <Bar value={t.progress} active={t.state === 'DOWNLOADING'} tone={t.state === 'COMPLETED' ? 'done' : t.state === 'STOPPED' ? 'paused' : ''} />
                 <div class="muted sub">{percent(t.progress)} · {eta(t.size - t.downloaded, t.downloadRate)}</div>
@@ -55,7 +62,7 @@
               <td class="num">{rate(t.downloadRate)}</td><td class="num">{rate(t.uploadRate)}</td><td class="num peers-col">{t.peers}</td>
               <td><Status state={t.state} metadataStatus={t.metadataStatus} />
                 {#if t.state === 'ERROR' || (!t.size && t.state === 'STOPPED')}
-                  <button class="btn small" onclick={(e) => { e.stopPropagation(); void app.resume(t.hash, !t.size); }}>Resume</button>
+                  <button class="btn small" disabled={!!app.changing[t.hash]} aria-busy={!!app.changing[t.hash]} onclick={(e) => { e.stopPropagation(); void app.resume(t.hash, !t.size); }}>{app.changing[t.hash] ?? 'Resume'}</button>
                 {/if}</td>
             </tr>
           {:else}

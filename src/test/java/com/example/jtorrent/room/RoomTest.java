@@ -332,6 +332,48 @@ class RoomTest {
         assertThatThrownBy(() -> bobNode.join(link)).isInstanceOf(RoomException.class).hasMessageContaining("removed");
     }
 
+    /** The relay lets anybody into a call whose name they know, so the name must change for those who may not be in it. */
+    @Test
+    void afterARemovalTheCallHasANameThatOnlyTheMembersKnow() throws Exception {
+        Room host = harness.node("Host").create();
+        RoomLink link = RoomLink.parse(host.link().peerNexus());
+        Node aliceNode = harness.node("Alice");
+        Room alice = aliceNode.join(link);
+        Room bob = harness.node("Bob").join(link);
+        await().atMost(RoomHarness.WAIT).until(() -> host.members().size() == 3);
+        assertThat(List.of(host.callName(), alice.callName(), bob.callName())).containsOnly(host.id());
+        Events aliceEvents = new Events();
+        alice.addListener(aliceEvents);
+
+        host.remove(bob.myNodeId());
+
+        aliceEvents.await(RoomEvent.CallMoved.class, moved -> true);
+        await().atMost(RoomHarness.WAIT).until(bob::isClosed);
+        String name = host.callName();
+        assertThat(name).isNotEqualTo(host.id()).matches("[0-9a-f]{32}");
+        assertThat(alice.callName()).isEqualTo(name);
+        assertThat(bob.callName()).as("the one who was removed is not told").isEqualTo(host.id());
+
+        Room late = harness.node("Late").join(link);
+        await().atMost(RoomHarness.WAIT).until(() -> late.callName().equals(name));
+    }
+
+    @Test
+    void lockingGivesTheCallANewNameAndSomeoneWhoWasAwayGetsItOnComingBack() throws Exception {
+        List<Room> rooms = room("Alice");
+        Room host = rooms.get(0);
+        Room alice = rooms.get(1);
+        host.setLocked(true);
+        String locked = host.callName();
+        assertThat(locked).as("who has the invitation knows the room's id").isNotEqualTo(host.id());
+        await().atMost(RoomHarness.WAIT).until(() -> alice.callName().equals(locked));
+        host.setLocked(false);
+        assertThat(host.callName()).isEqualTo(locked);
+        host.setLocked(true);
+        assertThat(host.callName()).as("whoever came in while it was open and left again").isNotEqualTo(locked);
+        await().atMost(RoomHarness.WAIT).until(() -> alice.callName().equals(host.callName()));
+    }
+
     @Test
     void onlyTheHostCanRemoveAndNotItself() throws Exception {
         List<Room> rooms = room("Alice", "Bob");

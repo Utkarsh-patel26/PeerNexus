@@ -6,7 +6,7 @@
 // Linux (mpv is started through a small script that gives it --vo=null --ao=null, so no screen or sound card is needed).
 // Needs PEERNEXUS_JAR, a built dist/, ffmpeg and mpv (E2E_MPV names it when it is not on the PATH).
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, openSync, readFileSync, chmodSync, statSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, openSync, readFileSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -42,9 +42,10 @@ const rate = Math.round((size / SECONDS) / 1024); // kB a second the video needs
 const LIMIT = Math.max(50, Math.round(rate * 1.4)); // Bea's download is a little faster than the video plays
 console.log(`  the video is ${(size / 1048576).toFixed(1)} MB for ${SECONDS} s (${rate} kB/s); Bea's download is limited to ${LIMIT} kB/s`);
 
-const wrapper = join(work, 'mpv-headless.sh');
-writeFileSync(wrapper, `#!/bin/sh\nexec "${mpvPath}" --vo=null --ao=null --no-config "$@"\n`);
-chmodSync(wrapper, 0o755);
+// mpv draws and plays to nowhere: settings of its own, which works on every system
+const mpvHome = join(work, 'mpv');
+mkdirSync(mpvHome, { recursive: true });
+writeFileSync(join(mpvHome, 'mpv.conf'), 'vo=null\nao=null\n');
 
 procs.push(spawn('java', ['-Xmx200m', '-cp', jar, 'com.example.jtorrent.relay.RelayMain', '--bind', '127.0.0.1', '--tcp-port', String(BASE + 90), '--udp-port', String(BASE + 90), '--http-port', String(BASE + 91), '--ws-port', String(BASE + 92)], {
   stdio: ['ignore', log('relay'), log('relay')], env: { ...process.env, PEERNEXUS_RELAY_REGISTRATIONS_PER_IP_PER_MINUTE: '0', PEERNEXUS_RELAY_CONNECTS_PER_IP_PER_MINUTE: '0', PEERNEXUS_RELAY_MAX_SESSIONS_PER_NODE: '64' }
@@ -58,7 +59,7 @@ const daemons = NAMES.map((name, i) => {
     streamPort: port + 2, sharedRoots: [shareDir, join(dir, 'dl')], relays: [`ws://127.0.0.1:${BASE + 92}`], ...(i === 1 ? { maxDownloadKBps: LIMIT } : {})
   }));
   procs.push(spawn('java', ['-Xmx300m', '-XX:+UseSerialGC', '-jar', jar, 'serve', '--config', config, '--port', String(port), '--ws-port', String(port + 1), '--bind', '127.0.0.1', '--password', PASSWORD, '--ui-dir', join(root, 'dist')], {
-    stdio: ['ignore', log(name), log(name)], env: { ...process.env, PEERNEXUS_MPV: wrapper }
+    stdio: ['ignore', log(name), log(name)], env: { ...process.env, PEERNEXUS_MPV: mpvPath, MPV_HOME: mpvHome }
   }));
   return { name, port, dir, auth: 'Basic ' + Buffer.from(`admin:${PASSWORD}`).toString('base64') };
 });

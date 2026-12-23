@@ -1,7 +1,6 @@
 package com.example.jtorrent.core;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.example.jtorrent.logging.Logger;
@@ -51,7 +50,7 @@ class RequestSchedulerAffinityTest {
         List<ActivePeer> peers = new ArrayList<>();
         List<List<Message>> sent = new ArrayList<>();
         for (int i = 0; i < PEERS; i++) {
-            PeerConnection connection = mock(PeerConnection.class);
+            PeerConnection connection = FakePeers.connection();
             when(connection.isConnected()).thenReturn(true);
             when(connection.peerChoking()).thenReturn(false);
             when(connection.getPeerBitfield()).thenReturn(all);
@@ -118,7 +117,7 @@ class RequestSchedulerAffinityTest {
         List<List<Message>> sent = new ArrayList<>();
         List<ActivePeer> peers = new ArrayList<>();
         for (int i = 0; i < 2; i++) {
-            PeerConnection connection = mock(PeerConnection.class);
+            PeerConnection connection = FakePeers.connection();
             when(connection.isConnected()).thenReturn(true);
             when(connection.peerChoking()).thenReturn(false);
             when(connection.getPeerBitfield()).thenReturn(all);
@@ -154,7 +153,7 @@ class RequestSchedulerAffinityTest {
         List<List<Message>> sent = new ArrayList<>();
         List<ActivePeer> peers = new ArrayList<>();
         for (int i = 0; i < 2; i++) {
-            PeerConnection connection = mock(PeerConnection.class);
+            PeerConnection connection = FakePeers.connection();
             when(connection.isConnected()).thenReturn(true);
             when(connection.peerChoking()).thenReturn(false);
             when(connection.getPeerBitfield()).thenReturn(all);

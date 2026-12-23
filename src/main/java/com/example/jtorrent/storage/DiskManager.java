@@ -36,13 +36,21 @@ public class DiskManager implements AutoCloseable {
 
   /** An open file and how many threads are using it right now (a file in use is never the one closed). */
   private static final class OpenFile {
-    final RandomAccessFile raf;
-    final FileChannel channel; // positional reads and writes from direct buffers; closing either closes both
-    int users;
+    // opened by the first thread that needs it, under the monitor of this object: opening a file can be slow (a virus
+    // scanner looks at it), and only those who want this file wait for it
+    volatile RandomAccessFile raf;
+    volatile FileChannel channel; // positional reads and writes from direct buffers; closing either closes both
+    int users; // guarded by the disk manager's monitor
 
-    OpenFile(RandomAccessFile raf) {
-      this.raf = raf;
-      this.channel = raf.getChannel();
+    void close() {
+      RandomAccessFile opened = raf;
+      if (opened != null) {
+        try {
+          opened.close();
+        } catch (IOException e) {
+          // nothing more can be done with a file that does not close
+        }
+      }
     }
   }
 
@@ -52,7 +60,12 @@ public class DiskManager implements AutoCloseable {
   // in order of use, the least recently used first; guarded by the monitor of this object
   private final Map<FileEntry, OpenFile> openFiles;
   private final int maxOpenFiles;
+  /**
+   * Reads and writes share it, so a piece being hashed does not hold up the blocks of other pieces; only opening the
+   * storage and closing it are exclusive. The monitor of an open file keeps each seek with its read or write.
+   */
   private final ReadWriteLock lock = new ReentrantReadWriteLock();
+  private final java.util.concurrent.atomic.AtomicLong writes = new java.util.concurrent.atomic.AtomicLong();
   private final DiskCache cache;
   private volatile boolean closed;
 
@@ -171,7 +184,7 @@ public class DiskManager implements AutoCloseable {
    */
   public void writeBlock(int pieceIndex, int offset, byte[] data, int dataOffset, int length) throws IOException {
     long waitStart = System.nanoTime();
-    lock.writeLock().lock();
+    lock.readLock().lock();
     long writeStart = System.nanoTime();
     try {
       long globalOffset = (long) pieceIndex * pieceLength + offset;
@@ -179,12 +192,9 @@ public class DiskManager implements AutoCloseable {
       PerformanceMetrics.shared().incrementCounter(PerformanceMetrics.DISK_WRITES);
       com.example.jtorrent.perf.Timeline.shared().diskWrite(writeStart - waitStart, System.nanoTime() - writeStart);
 
-      // Invalidate cache for this piece since it's being modified
-      if (cache != null) {
-        cache.remove(pieceIndex);
-      }
+      forget(pieceIndex);
     } finally {
-      lock.writeLock().unlock();
+      lock.readLock().unlock();
     }
   }
 
@@ -198,25 +208,31 @@ public class DiskManager implements AutoCloseable {
    * @throws IOException if the write fails
    */
   public void writeBlock(int pieceIndex, int offset, ByteBuffer block) throws IOException {
-    if (!DIRECT) {
+    if (!block.isDirect()) {
       byte[] copy = new byte[block.remaining()];
       block.duplicate().get(copy);
       writeBlock(pieceIndex, offset, copy, 0, copy.length);
       return;
     }
     long waitStart = System.nanoTime();
-    lock.writeLock().lock();
+    lock.readLock().lock();
     long writeStart = System.nanoTime();
     try {
       long globalOffset = (long) pieceIndex * pieceLength + offset;
       writeAtGlobalOffset(globalOffset, block.duplicate());
       PerformanceMetrics.shared().incrementCounter(PerformanceMetrics.DISK_WRITES);
       com.example.jtorrent.perf.Timeline.shared().diskWrite(writeStart - waitStart, System.nanoTime() - writeStart);
-      if (cache != null) {
-        cache.remove(pieceIndex);
-      }
+      forget(pieceIndex);
     } finally {
-      lock.writeLock().unlock();
+      lock.readLock().unlock();
+    }
+  }
+
+  /** The piece changed on disk. The count goes up first, so that a reader of the old bytes cannot leave them cached. */
+  private void forget(int pieceIndex) {
+    if (cache != null) {
+      writes.incrementAndGet();
+      cache.remove(pieceIndex);
     }
   }
 
@@ -254,9 +270,11 @@ public class DiskManager implements AutoCloseable {
         for (int attempt = 0; data.hasRemaining(); attempt++) {
           OpenFile open = acquire(file);
           try {
-            long position = offsetInFile;
-            while (data.hasRemaining()) {
-              position += open.channel.write(data, position);
+            synchronized (open.raf) { // on Windows a write at a position moves the pointer the readers use
+              long position = offsetInFile;
+              while (data.hasRemaining()) {
+                position += open.channel.write(data, position);
+              }
             }
             break;
           } catch (ClosedChannelException e) {
@@ -302,11 +320,15 @@ public class DiskManager implements AutoCloseable {
     lock.readLock().lock();
     try {
       long globalOffset = (long) pieceIndex * pieceLength;
+      long before = writes.get();
       byte[] data = readAtGlobalOffset(globalOffset, length);
 
       // Cache the data
       if (cache != null && data != null) {
         cache.put(pieceIndex, data);
+        if (writes.get() != before) {
+          cache.remove(pieceIndex); // something was written meanwhile: these may be the old bytes
+        }
       }
 
       return data;
@@ -537,8 +559,11 @@ public class DiskManager implements AutoCloseable {
         if (!file.isPadding()) {
           OpenFile open = acquire(file);
           try {
-            open.raf.seek(offsetInFile);
-            open.raf.write(data, dataOffset, bytesToWrite);
+            RandomAccessFile raf = open.raf;
+            synchronized (raf) {
+              raf.seek(offsetInFile);
+              raf.write(data, dataOffset, bytesToWrite);
+            }
           } finally {
             release(open);
           }
@@ -649,54 +674,62 @@ public class DiskManager implements AutoCloseable {
    * @return the RandomAccessFile
    * @throws IOException if open fails
    */
-  private synchronized OpenFile acquire(FileEntry file) throws IOException {
-    if (closed) {
-      throw new IOException("The disk manager is closed: " + file.path());
-    }
-    OpenFile open = openFiles.get(file);
-    if (open != null && !open.channel.isOpen()) {
-      // a thread that was interrupted in the middle of a channel operation closed the file for everyone: open it again
-      openFiles.remove(file);
-      try {
-        open.raf.close();
-      } catch (IOException ignored) {
-        // already closed
+  private OpenFile acquire(FileEntry file) throws IOException {
+    OpenFile open;
+    List<OpenFile> unused;
+    synchronized (this) {
+      if (closed) {
+        throw new IOException("The disk manager is closed: " + file.path());
       }
-      open = null;
+      open = openFiles.computeIfAbsent(file, f -> new OpenFile());
+      open.users++; // before the others are let go: a file in use is never the one closed
+      unused = leastRecentlyUsed();
     }
-    if (open == null) {
-      Path filePath = locate(file);
-      open = new OpenFile(new RandomAccessFile(filePath.toFile(), "rw"));
-      openFiles.put(file, open);
-      open.users++; // before the others are closed: the file just opened is in use, so it is not the one closed
-      closeLeastRecentlyUsed();
-    } else {
-      open.users++;
+    unused.forEach(OpenFile::close);
+    boolean ready = false;
+    try {
+      synchronized (open) {
+        // a thread that was interrupted in the middle of a channel operation closed the file for everyone: open it again
+        if (open.raf == null || !open.channel.isOpen()) {
+          open.close();
+          RandomAccessFile raf = new RandomAccessFile(locate(file).toFile(), "rw");
+          open.channel = raf.getChannel();
+          open.raf = raf;
+        }
+      }
+      ready = true;
+      return open;
+    } finally {
+      if (!ready) {
+        release(open);
+      }
     }
-    return open;
   }
 
-  private synchronized void release(OpenFile open) {
-    open.users--;
-    if (open.users == 0 && openFiles.size() > maxOpenFiles) {
-      closeLeastRecentlyUsed();
+  private void release(OpenFile open) {
+    List<OpenFile> unused;
+    synchronized (this) {
+      open.users--;
+      unused = leastRecentlyUsed();
     }
+    unused.forEach(OpenFile::close);
   }
 
-  /** Close files, the one used longest ago first, until no more than the limit are open (files in use stay). */
-  private void closeLeastRecentlyUsed() {
+  /** Take out of the open files the ones used longest ago, until no more than the limit are left (files in use stay). */
+  private List<OpenFile> leastRecentlyUsed() {
+    if (openFiles.size() <= maxOpenFiles) {
+      return List.of();
+    }
+    List<OpenFile> unused = new java.util.ArrayList<>();
     java.util.Iterator<OpenFile> oldest = openFiles.values().iterator();
     while (openFiles.size() > maxOpenFiles && oldest.hasNext()) {
       OpenFile candidate = oldest.next();
       if (candidate.users == 0) {
-        try {
-          candidate.raf.close();
-        } catch (IOException e) {
-          // nothing more can be done with a file that does not close
-        }
         oldest.remove();
+        unused.add(candidate);
       }
     }
+    return unused;
   }
 
   /** How many files are open now (for tests). */
@@ -804,13 +837,7 @@ public class DiskManager implements AutoCloseable {
     lock.writeLock().lock();
     try {
       synchronized (this) {
-        for (OpenFile open : openFiles.values()) {
-          try {
-            open.raf.close();
-          } catch (IOException e) {
-            // Ignore close errors
-          }
-        }
+        openFiles.values().forEach(OpenFile::close);
         openFiles.clear();
       }
     } finally {

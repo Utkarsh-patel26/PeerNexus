@@ -304,7 +304,12 @@ The player reads from a separate loopback stream server (default **8082**). See 
 | `GET` | `/api/rooms` |
 | `POST` | `/api/rooms` |
 | `POST` | `/api/rooms/join` |
+| `GET` | `/api/rooms/hosting` |
 | `GET` | `/api/rooms/{id}` |
+| `POST` | `/api/rooms/{id}/code` |
+| `DELETE` | `/api/rooms/{id}/code` |
+| `GET` | `/api/rooms/{id}/videos` |
+| `POST` | `/api/rooms/{id}/watch/retry` |
 | `DELETE` | `/api/rooms/{id}` |
 | `POST` | `/api/rooms/{id}/say` |
 | `POST` | `/api/rooms/{id}/react` |

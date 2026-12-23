@@ -342,12 +342,17 @@ curl http://localhost:8080/api/stats
 | `POST` | `/api/player/audio` | Use an audio track: `{"id": 2}` |
 | `POST` | `/api/player/subtitle` | Use a subtitle track: `{"id": 1}`, or `{"id": -1}` for none |
 | `GET` | `/api/rooms` | The rooms this node is in, each with its members, its last messages and its invitation links |
-| `POST` | `/api/rooms` | Make a room and host it: `{"name": "Movie night", "displayName": "Ada"}` (both optional); the answer has the links |
-| `POST` | `/api/rooms/join` | Join a room: `{"link": "peernexus://room/...", "displayName": "Bea"}` |
+| `POST` | `/api/rooms` | Make a room and host it: `{"name": "Movie night", "displayName": "Ada"}` (both optional); the answer has the links. With `"autoHost": true` also `"mode"`: `"internet"` (needs a relay) or `"local"` (this network only); a way that does not work is an error, never swapped for the other |
+| `POST` | `/api/rooms/join` | Join a room: `{"link": "peernexus://room/...", "displayName": "Bea"}`; the link may also be a room code |
+| `GET` | `/api/rooms/hosting` | How this node could host now: `{"relay", "relayConnected", "localAddress", "localProblem"}` |
 | `GET` | `/api/rooms/{id}` | One room: members with presence and who the host is, and the last 100 chat lines and reactions |
 | `DELETE` | `/api/rooms/{id}` | Leave a room (the host hands it to the member who has been there longest) |
 | `POST` | `/api/rooms/{id}/say` | Send `{"text": "hello", "messageId": "draft-42"}` (up to 1000 bytes, five messages a second). The ID is optional. |
 | `POST` | `/api/rooms/{id}/react` | React: `{"emoji": "🎉"}` |
+| `POST` | `/api/rooms/{id}/code` | Make a short code for the invitation, good for ten minutes (host only); an earlier one ends |
+| `DELETE` | `/api/rooms/{id}/code` | End the code now (host only) |
+| `GET` | `/api/rooms/{id}/videos` | The videos in the downloads and shared folders, for the host to choose from (host only; the room never gets this list) |
+| `POST` | `/api/rooms/{id}/watch/retry` | Open what the room watches again on this computer, after `error` in the watch state said why it failed |
 | `GET` | `/api/rooms/{id}/ice` | The ICE servers for a call: TURN credentials that the room's relay mints for this room (an hour or so), or an empty list when its relay has no TURN server. No public STUN server is ever assumed |
 | `POST` | `/api/rooms/{id}/moderate` | The host asks someone to mute, removes someone, or locks the room: `{"action": "mute", "nodeId": "..."}`, `"remove"` (the person is told and cannot come back while this node hosts), `{"action": "lock"}` (nobody new can come in; people who were in can come back) and `"unlock"`. Host only |
 | `POST` | `/api/rooms/{id}/movie` | Share a video with the room (host only): `{"path": "/downloads/Film.mkv"}`, a video inside your downloads or shared folders. The page plays it and sends it to the others through the call server in three sizes. Answers `{"movie": {"name", "url", "mp4", "ffmpeg"}}` |
@@ -870,16 +875,30 @@ as you would a key. The relay sees which two nodes talk and how much, not what.
 **Limits.** At most 32 members, a chat message up to 1000 bytes, a reaction up to 32 bytes, a name up to 40 bytes, five
 messages a second per member (a burst of ten); a member that sends faster is told to slow down and the rest is dropped.
 
+**Room codes.** The host can make a code such as `K7QF-2MXA-7TRC@relay.example.net` to read out loud instead of sending the
+link. The invitation is sealed with a key made from the code before it goes to the relay, so the relay cannot read it. A
+code works for ten minutes, ends when the host ends it, leaves or hands the room over, and stops working after eight wrong
+guesses. The part after `@` may be left out when the other person uses the same relay. A locked room stays locked for
+somebody with a code, and the name of a room never opens it.
+
+**Handing the room over.** The host can ask a member to take over. Nothing changes until that person agrees; the offer ends
+after a minute, and the host can take it back. The first host stays as a member, and the lock and the list of removed people
+go along. A guest in a plain browser cannot host, so its page declines.
+
 **Leaving and losing the host.** A member who loses its connection is shown as away and keeps its place for a minute
-if it comes back. When the host leaves, it names the member who has been in the room longest as the next host; when it
-disappears, every member tries the old host for a few seconds and then the others in the same order, so they agree
+if it comes back. In a room on a relay, a host that leaves names the member who has been there longest as the next host; when
+it disappears, every member tries the old host for a few seconds and then the others in the same order, so they agree
 without talking to each other. Everyone who is still there stays; the invitation of the room now names the new host.
 If two groups of members lose each other at the same time, each may end up with a host of its own; the room does not
 repair that.
 
+A party on the local network runs on the host's computer. It ends for everyone when the host leaves, and about a minute
+after that computer can no longer be reached. To let it go on, hand it over first: it then moves to the next host's
+computer with a new invitation, and browser guests have to open that one.
+
 **From a program.** The REST API makes, joins and drives rooms (see `/api/rooms` above), and everything that happens
 arrives on the WebSocket as `{"type": "room", "room": "<id>", "event": "chat" | "reaction" | "joined" | "left" | "away" |
-"back" | "host" | "reconnecting" | "reconnected" | "notice" | "closed", ...}`.
+"back" | "host" | "offer" | "locked" | "unlocked" | "reconnecting" | "reconnected" | "notice" | "closed", ...}`.
 
 ## Measuring speed
 
@@ -1055,6 +1074,39 @@ Open **443/tcp**, **80/tcp** (certificate challenge), **7700/tcp** and **7700/ud
 **Resources.** The relay needs little CPU and about 256-512 MB of memory for a few hundred nodes. What you pay for is
 bandwidth: every relayed byte is received and sent, so a 100 000 kbit/s total cap can use roughly 1 TB a day in each
 direction (the per-node cap of 25 000 kbit/s is about 270 GB a day for one busy node). Set `PEERNEXUS_RELAY_GLOBAL_KBPS` to what your allowance can carry.
+
+### Parties across the internet: what to run, and how to check it
+
+A person far away needs three things from the relay's machine. Only the first is always needed.
+
+| What | Why | How |
+|---|---|---|
+| the relay | carries the room, its messages and the invitation page | `docker-compose.yml`, above |
+| a TURN server | carries voice and video between two networks that cannot reach each other directly | add `docker-compose.turn.yml` |
+| a LiveKit server | calls of more than four people, and guests who only have a browser | add `docker-compose.livekit.yml` |
+
+[`install.sh`](../deploy/relay/install.sh) sets up all three and makes the secrets on that machine; nothing secret is in this
+repository. The movie is never stored on the server: it only passes through.
+
+To try it without a server or a public address:
+
+1. The relay with a certificate of your own: follow the comment at the top of
+   [`docker-compose.local.yml`](../deploy/relay/docker-compose.local.yml), then enter `https://localhost:8443` as the relay.
+2. A call that may use nothing but TURN, with three real engines and browsers with made-up cameras (needs Docker, Node and a
+   built jar). It fails when any path is direct:
+
+   ```bash
+   cd ui && npm ci && npm run build
+   TURN_SECRET=test-secret docker compose -f ../deploy/relay/docker-compose.turn-test.yml up -d
+   PEERNEXUS_JAR=../target/peernexus.jar TURN_ONLY=1 E2E_TURN_SECRET=test-secret \
+     E2E_TURN_URL='turn:127.0.0.1:3478?transport=udp' npm run e2e:calls
+   ```
+
+3. Networks that are really apart: `npm run e2e:netns` (Linux, root) puts each person in a network of their own, slows one down
+   and pulls a cable.
+
+On a running call, `GET /api/rooms/{id}/ice` shows whether the relay hands out a TURN server; each tile's tooltip says whether
+that connection is direct or relayed.
 
 ### Put your relay in the release build
 

@@ -9,9 +9,10 @@
   import { visiblePoll } from '../lib/visiblePoll';
   import { app } from '../lib/store.svelte';
   import { clock } from '../lib/fmt';
-  import type { Room, PlayerState } from '../lib/engine/types';
+  import { hostMovie } from '../lib/calls/movie.svelte';
+  import type { Hosting, Room, PlayerState } from '../lib/engine/types';
 
-  interface Watch { host: boolean; playing: boolean; positionMs: number; speed: number; synced: boolean; clockOffsetMs: number; policy: string; canControl?: boolean; controllers?: string[]; queue?: QueueItem[]; reactions?: Reaction[]; [k: string]: unknown }
+  interface Watch { host: boolean; playing: boolean; positionMs: number; speed: number; synced: boolean; error?: string | null; clockOffsetMs: number; policy: string; canControl?: boolean; controllers?: string[]; queue?: QueueItem[]; reactions?: Reaction[]; [k: string]: unknown }
   interface Reaction { positionMs: number; emoji: string; from: string }
   interface QueueItem { id: number; title: string; addedBy: string; votes: number; voters: string[]; voted: boolean }
   let watch = $state<Watch | null>(null);
@@ -22,6 +23,28 @@
   let joinLink = $state('');
   let relay = $state('');
   let busy = $state('');
+  let hosting = $state<Hosting | null>(null);
+  /** The way to host is this person's choice and stays what they chose; it is never switched for them. */
+  let mode = $state<'internet' | 'local'>(savedMode() ?? 'local');
+  let chose = savedMode() !== null;
+  /** Why the last try to host or join did not work, and why the last party ended, until the next try. */
+  let failed = $state<{ host: boolean; text: string } | null>(null);
+  let ended = $state('');
+  let now = $state(Date.now());
+  const MODE_KEY = 'peernexus.party.mode';
+  function savedMode(): 'internet' | 'local' | null {
+    try { const m = localStorage.getItem('peernexus.party.mode'); return m === 'internet' || m === 'local' ? m : null; } catch { return null; }
+  }
+  function choose(next: 'internet' | 'local') {
+    mode = next; chose = true; failed = null;
+    try { localStorage.setItem(MODE_KEY, next); } catch { /* it lasts until the page closes */ }
+  }
+  async function loadHosting() {
+    hosting = await app.client.get<Hosting>('/api/rooms/hosting').catch(() => null);
+    if (!chose && hosting?.relay) mode = 'internet';
+  }
+  const inRoom = $derived(!!app.room);
+  $effect(() => { if (!inRoom) return visiblePoll(loadHosting, 5000); });
   $effect(() => {
     if (app.partyInvite) {
       joinLink = app.partyInvite;
@@ -37,6 +60,7 @@
   const room = $derived(app.room);
   const draft = $derived(room ? app.drafts.forRoom(room.id) : null);
   let loadVersion = 0;
+  let watched = '';
 
   async function load() {
     const version = ++loadVersion;
@@ -44,36 +68,60 @@
       const rooms = await app.client.get<Room[]>('/api/rooms');
       if (version !== loadVersion) return;
       app.room = rooms[0] ?? null;
-      if (app.room) watch = await app.client.get<Watch>(`/api/rooms/${app.room.id}/watch`).catch(() => null);
-      if (app.room && watch) mine = await app.client.get<PlayerState>('/api/player').catch(() => null);
+      // a question that fails once leaves what is on the screen; only another room starts empty
+      if (app.room?.id !== watched) { watched = app.room?.id ?? ''; watch = null; mine = null; }
+      if (app.room) {
+        const now = await app.client.get<Watch>(`/api/rooms/${app.room.id}/watch`).catch(() => null);
+        if (version !== loadVersion) return; // a late answer may be about a room that is over
+        if (now) watch = now;
+      }
+      if (app.room && watch) mine = await app.client.get<PlayerState>('/api/player').catch(() => mine);
     } catch { /* banner */ }
   }
   $effect(() => visiblePoll(load, 1500));
   $effect(() => app.client.onEvent((e) => {
     if (e.type === 'room') {
-      // the host removed this person: say so, and calls end with the room
-      if (e.event === 'closed' && typeof e.reason === 'string' && /removed/i.test(e.reason)) app.toast('error', e.reason);
+      const who = typeof e.name === 'string' ? e.name : 'Someone';
+      // the room ended without this person leaving it: say why, and calls end with the room
+      if (e.event === 'closed' && typeof e.reason === 'string' && e.reason !== 'left') ended = e.reason;
+      if (e.event === 'host') app.toast('done', app.room?.members.find((m) => m.me)?.nodeId === e.nodeId ? 'You are the host now' : `${who} is the host now`);
+      if (e.event === 'offer' && e.state === 'declined') app.toast('error', `${who} did not want to take over the room`);
+      if (e.event === 'offer' && (e.state === 'failed' || e.state === 'expired')) app.toast('error', typeof e.text === 'string' ? `The room was not handed over. ${e.text}` : 'The offer to take over the room was not answered in time');
+      if (e.event === 'notice' && typeof e.text === 'string') app.toast('error', e.text);
       void load();
     }
   }));
 
   async function enter(host: boolean) {
     if (busy) return;
+    failed = null;
+    ended = '';
     busy = host ? 'Creating...' : 'Joining...';
     try {
-      const body = host ? { name: name.trim() || undefined, autoHost: true, relay: relay.trim() || undefined }
+      const body = host ? { name: name.trim() || undefined, autoHost: true, mode, relay: mode === 'internet' ? relay.trim() || undefined : undefined }
         : { link: joinLink.trim(), useInviteRelay: true };
       app.room = await app.client.post<Room>(host ? '/api/rooms' : '/api/rooms/join',
         { ...body, displayName: display.trim() || undefined });
       joinLink = '';
       await load();
     } catch (e) {
-      app.toast('error', (e as Error).message);
+      failed = { host, text: (e as Error).message };
     } finally {
       busy = '';
     }
   }
-  const leave = () => room && confirm('Leave this room?') && app.act('Leave', async () => { await app.client.del(`/api/rooms/${room.id}`); app.room = null; watch = null; });
+  const leaveQuestion = () => !room ? '' : room.host && room.localParty && here > 1 ? 'End the party for everyone? It runs on this computer. To let it go on, choose "Make host" for somebody first.'
+    : room.host && here > 1 ? 'Leave this room? The person who has been here longest becomes the host.' : 'Leave this room?';
+  const myId = $derived(room?.members.find((m) => m.me)?.nodeId);
+  const offeredName = $derived(room?.members.find((m) => m.nodeId === room.offeredTo)?.name ?? 'them');
+  const makeCode = () => room && app.act('Room code', async () => { await app.client.post(`/api/rooms/${room.id}/code`, {}); await load(); });
+  const endCode = () => room && app.act('Room code', async () => { await app.client.del(`/api/rooms/${room.id}/code`); await load(); });
+  const codeLeft = $derived(room?.codeExpiresAt ? Math.max(0, Math.ceil((room.codeExpiresAt - now) / 60_000)) : 0);
+  $effect(() => { if (room?.code) return visiblePoll(async () => { now = Date.now(); }, 10_000); });
+  const retryWatch = () => room && app.act('Open the video', async () => { await app.client.post(`/api/rooms/${room.id}/watch/retry`, {}); await load(); });
+  // only the host sends a movie: stop when the room went to somebody else or ended
+  $effect(() => { if ((hostMovie.sharing || hostMovie.busy) && !room?.host) void hostMovie.stop(); });
+  const leave = () => room && confirm(leaveQuestion()) && app.act('Leave', async () => { await app.client.del(`/api/rooms/${room.id}`); app.room = null; watch = null; });
   async function send(retry = false) {
     if (!room || !draft || draft.sending) return;
     const id = room.id;
@@ -124,7 +172,7 @@
     return () => clearInterval(timer);
   });
   const attach = () => room && app.act('Attach', async () => { await app.client.post(`/api/rooms/${room.id}/watch`, { locator: locator.trim() }); locator = ''; await load(); });
-  async function copy(text: string) { try { await navigator.clipboard.writeText(text); app.toast('done', 'Invite copied'); } catch { app.toast('error', 'Copying is blocked here; select the invite and copy it by hand'); } }
+  async function copy(text: string, what = 'Invite') { try { await navigator.clipboard.writeText(text); app.toast('done', `${what} copied`); } catch { app.toast('error', 'Copying is blocked here; select the invite and copy it by hand'); } }
   const initials = (n: string) => n.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
   const here = $derived(room?.members.filter((m) => m.present).length ?? 0);
   const chat = $derived((room?.messages ?? []).filter((m) => m.event === 'chat' || m.event === 'reaction'));
@@ -132,22 +180,38 @@
 
 {#if !room}
   <Hero title="Watch party" kicker="No room yet" sub="Make a room, send the invite, and everyone's video stays together." sfx="LIVE!" />
+  {#if ended}
+    <div class="panel" role="status" data-testid="party-ended"><div class="row spread wrap"><span class="grow">{ended}.</span><button class="btn" onclick={() => { ended = ''; }}>OK</button></div></div>
+  {/if}
   <div class="grid cols-2e">
     <Panel title="Start a room">
       <div class="field-row"><label for="rn">Room name</label><input id="rn" class="input" bind:value={name} placeholder="Friday film night" /></div>
       <div class="field-row"><label for="dn">Your name</label><input id="dn" class="input" bind:value={display} placeholder="Shown to the others" /></div>
-      <p class="muted">Uses your configured relay or hosts on this computer for people on the same network.</p>
-      <details>
-        <summary>Friends on another network</summary>
-        <p>Use a shared private network or enter a reachable PeerNexus relay for this party.</p>
-        <label for="relay">Internet relay</label>
-        <input class="input" id="relay" data-paste placeholder="wss://your-relay.example/relay" bind:value={relay} />
-      </details>
+      <fieldset class="modes">
+        <legend>Who can join</legend>
+        <label class="row"><input type="radio" name="mode" value="local" checked={mode === 'local'} onchange={() => choose('local')} data-testid="mode-local" /> People on this network</label>
+        <label class="row"><input type="radio" name="mode" value="internet" checked={mode === 'internet'} onchange={() => choose('internet')} data-testid="mode-internet" /> Friends anywhere, through a relay</label>
+      </fieldset>
+      {#if mode === 'local'}
+        <p class="muted" data-testid="mode-status">{hosting?.localProblem ?? 'The party runs on this computer and is not reachable from the internet. If friends cannot connect, check that everyone is on the same Wi-Fi (not a guest one) and that the firewall allows PeerNexus on private networks.'}</p>
+      {:else}
+        <p class="muted" data-testid="mode-status">{hosting?.relay ? `Your relay: ${hosting.relay} (${hosting.relayConnected ? 'connected' : 'not connected right now'}).` : 'No relay is set up. Enter one here, or add it in Settings.'}</p>
+        <details open={!hosting?.relay}>
+          <summary>{hosting?.relay ? 'Use another relay for this party' : 'Relay'}</summary>
+          <label for="relay">Internet relay</label>
+          <input class="input" id="relay" data-paste placeholder="wss://your-relay.example/relay" bind:value={relay} />
+        </details>
+      {/if}
+      {#if failed?.host}
+        <div role="alert" class="party-failure" data-testid="host-failed"><span>{failed.text}</span>
+          {#if mode === 'internet' && !hosting?.localProblem}<button class="btn" data-testid="host-locally" disabled={!!busy} onclick={() => { choose('local'); void enter(true); }}>Host on this network instead</button>{/if}</div>
+      {/if}
       <button class="btn primary" disabled={!!busy} onclick={() => enter(true)}>{busy === 'Creating...' ? busy : 'Create the room'}</button>
     </Panel>
     <Panel title="Join with an invite">
-      <div class="field-row"><label for="jl">Invite</label><input data-paste id="jl" class="input" bind:value={joinLink} placeholder="peernexus://room/…" /></div>
-      <p class="muted" style="margin:0">Paste the private invite from your host. For local parties, connect to the same network first.</p>
+      <div class="field-row"><label for="jl">Invite</label><input data-paste id="jl" class="input" bind:value={joinLink} placeholder="peernexus://room/… or a room code" /></div>
+      <p class="muted" style="margin:0">Paste the private invite from your host, or type the room code. For local parties, connect to the same network first.</p>
+      {#if failed && !failed.host}<div role="alert" class="party-failure" data-testid="join-failed">{failed.text}</div>{/if}
       <button class="btn primary" disabled={!!busy || !joinLink.trim()} onclick={() => enter(false)}>{busy === 'Joining...' ? busy : 'Join'}</button>
     </Panel>
   </div>
@@ -156,6 +220,28 @@
     {#snippet actions()}<Chip tone="ok">{room.host ? 'host · you' : 'guest'}</Chip>{#if room.host}<button class="btn" data-testid="lock-room" aria-pressed={!!room.locked} onclick={() => moderate(room.locked ? 'unlock' : 'lock')}>{room.locked ? 'Room locked: open it' : 'Lock the room'}</button>{/if}<button class="btn" onclick={() => copy(room.link)}><Icon name="link" size={16} /> Copy invite</button><button class="btn" onclick={leave}>Leave room</button>{/snippet}
   </Hero>
 
+  {#if room.connected === false}
+    <div class="panel" role="status" data-testid="party-reconnecting"><strong>{room.host ? 'Your connection to the relay is down' : 'The connection to the host is down'}</strong><span class="muted"> Trying again. {room.host ? 'Nobody new can join until it is back.' : 'You keep your place; if the host does not come back, somebody else takes over or the party ends.'}</span></div>
+  {/if}
+  {#if room.offeredTo && !room.host && room.offeredTo === myId}
+    <div class="panel" role="alertdialog" aria-label="Take over the room?" data-testid="host-offer">
+      <p>The host asks you to take over the room. You would control what plays, and who can stay.{room.httpsLink.startsWith('http://') ? ' The party would run on your computer, so it ends when you leave.' : ''}</p>
+      <div class="row wrap"><button class="btn primary" data-testid="accept-host" onclick={() => moderate('accept-host')}>Become the host</button><button class="btn" data-testid="decline-host" onclick={() => moderate('decline-host')}>No, thanks</button></div>
+    </div>
+  {:else if room.offeredTo && room.host}
+    <div class="panel" role="status" data-testid="offer-waiting"><div class="row spread wrap"><span class="grow">Waiting for {offeredName} to agree to take over.</span><button class="btn" onclick={() => moderate('cancel-offer')}>Take it back</button></div></div>
+  {/if}
+  {#if room.host}
+    <Panel title="Room code">
+      {#if room.code}
+        <div class="row spread wrap"><output class="mono code" data-testid="room-code">{room.code}</output><span class="muted">works for {codeLeft} more {codeLeft === 1 ? 'minute' : 'minutes'}</span></div>
+        <div class="row wrap"><button class="btn" onclick={() => copy(room.code!, 'Code')}>Copy code</button><button class="btn" data-testid="end-code" onclick={endCode}>End it now</button></div>
+      {:else}
+        <p class="muted" style="margin:0">A short code to read out loud instead of the invite. It works for 10 minutes; the invite keeps working.</p>
+        <button class="btn" data-testid="make-code" onclick={makeCode}>Make a code</button>
+      {/if}
+    </Panel>
+  {/if}
   {#if room.localParty}
     <Panel title="Local party">
       <p>Send the invite to friends using PeerNexus on the same network. Keep this computer connected while you host. Join the call to talk or share a movie.</p>
@@ -166,17 +252,20 @@
     <div class="stack">
       <div class="tiles">
         {#each room.members as m (m.nodeId)}
-          <div class="tile" class:behind={!m.present}>
+          <div class="tile member" class:behind={!m.present}>
             <div class="avatar" aria-hidden="true">{initials(m.name)}</div>
             <div class="tile-meta"><span class="tname" title={m.name}>{m.name}{m.me ? ' (you)' : ''}</span><span class="mono muted">{m.host ? 'host' : 'guest'}{watch?.controllers?.includes(m.nodeId) ? ' · controls playback' : ''}</span></div>
             <Chip tone={m.present ? 'ok' : 'warn'}>{m.present ? 'here' : 'away'}</Chip>
-            {#if room.host && !m.me}<div class="row"><button class="btn" data-testid="toggle-control" aria-pressed={!!watch?.controllers?.includes(m.nodeId)} disabled={!m.present} onclick={() => moderate(watch?.controllers?.includes(m.nodeId) ? 'revoke-control' : 'allow-control', m.nodeId)}>{watch?.controllers?.includes(m.nodeId) ? 'Take back control' : 'Let them control'}</button><button class="btn" data-testid="ask-mute" disabled={!m.present} onclick={() => moderate('mute', m.nodeId)}>Ask to mute</button><button class="btn" data-testid="remove-member" onclick={() => removeMember(m)}>Remove</button></div>{/if}
+            {#if room.host && !m.me}<div class="row"><button class="btn" data-testid="toggle-control" aria-pressed={!!watch?.controllers?.includes(m.nodeId)} disabled={!m.present} onclick={() => moderate(watch?.controllers?.includes(m.nodeId) ? 'revoke-control' : 'allow-control', m.nodeId)}>{watch?.controllers?.includes(m.nodeId) ? 'Take back control' : 'Let them control'}</button><button class="btn" data-testid="ask-mute" disabled={!m.present} onclick={() => moderate('mute', m.nodeId)}>Ask to mute</button><button class="btn" data-testid="offer-host" disabled={!m.present || !!room.offeredTo} onclick={() => moderate('offer-host', m.nodeId)}>Make host</button><button class="btn" data-testid="remove-member" onclick={() => removeMember(m)}>Remove</button></div>{/if}
           </div>
         {/each}
       </div>
       <CallPanel {room} />
       <MoviePanel {room} />
       <Panel title="Now playing">
+        {#if watch?.error}
+          <div role="alert" class="party-failure" data-testid="watch-error"><span>The video cannot be opened on this computer: {watch.error}</span><button class="btn" onclick={retryWatch}>Try again</button></div>
+        {/if}
         {#if watch}
           <div class="row spread wrap"><span class="tname grow">{String(watch.title ?? watch.file ?? 'Attached video')}</span><span class="mono">{clock(watch.positionMs)}</span></div>
           <div class="row wrap">
@@ -256,6 +345,10 @@
 {/if}
 
 <style>
+  .modes { border: 0; margin: 0 0 8px; padding: 0; display: grid; gap: 6px; }
+  .modes legend { padding: 0; margin-bottom: 4px; }
+  .party-failure { display: grid; gap: 8px; justify-items: start; overflow-wrap: anywhere; color: var(--warning); }
+  .code { font-size: 1.2rem; overflow-wrap: anywhere; user-select: all; }
   .chat-failure { display: grid; gap: 8px; overflow-wrap: anywhere; }
   .chat-failure q { max-height: 5em; overflow: auto; }
 </style>

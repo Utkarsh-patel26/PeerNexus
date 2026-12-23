@@ -318,6 +318,18 @@ class MpvBackendTest {
     }
 
     @Test
+    void closingEndsTheWaitForAFileThatIsStillOpening() throws Exception {
+        mpv.holdLoads();
+        CompletableFuture<Throwable> loading = CompletableFuture.supplyAsync(
+                () -> org.assertj.core.api.Assertions.catchThrowable(() -> backend.load("http://x/slow.mkv", 0)));
+        await().atMost(Duration.ofSeconds(5)).until(() -> mpv.count("loadfile") == 1);
+
+        backend.close();
+
+        assertThat(loading.get(3, TimeUnit.SECONDS)).isInstanceOf(PlayerException.class);
+    }
+
+    @Test
     void aFailedLoadDoesNotReturnBeforeTheFailureIsAnnouncedAndTheStateIsIdle() throws Exception {
         mpv.failLoadsOf("broken", "unrecognized file format");
         java.util.concurrent.CountDownLatch inListener = new java.util.concurrent.CountDownLatch(1);

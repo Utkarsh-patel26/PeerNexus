@@ -124,6 +124,17 @@ public final class NioTcpSocket extends Socket {
     if (!dst.hasRemaining()) {
       return 0;
     }
+    if (aheadFrom < aheadTo) {
+      connected();
+      int n = Math.min(dst.remaining(), aheadTo - aheadFrom);
+      dst.put(ahead, aheadFrom, n);
+      aheadFrom += n;
+      return n;
+    }
+    return readChannel(dst);
+  }
+
+  private int readChannel(ByteBuffer dst) throws IOException {
     SocketChannel c = connected();
     int timeout = soTimeoutMillis;
     long deadline = timeout > 0 ? System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout) : Long.MAX_VALUE;
@@ -166,20 +177,42 @@ public final class NioTcpSocket extends Socket {
     }
   }
 
+  /** What came with the bytes asked for: the start of the next message, so that its length needs no read of its own. */
+  private static final int READ_AHEAD = 256;
+  private final byte[] ahead = new byte[READ_AHEAD]; // these three are used by the reading thread only
+  private int aheadFrom;
+  private int aheadTo;
+
+  private int takeAhead(byte[] b, int off, int len) {
+    int n = Math.min(len, aheadTo - aheadFrom);
+    System.arraycopy(ahead, aheadFrom, b, off, n);
+    aheadFrom += n;
+    return n;
+  }
+
   private int readHeap(byte[] b, int off, int len) throws IOException {
     java.util.Objects.checkFromIndexSize(off, len, b.length);
     if (len == 0) {
       return 0;
     }
+    if (aheadFrom < aheadTo) {
+      connected();
+      return takeAhead(b, off, len);
+    }
     // into the array through the buffer of the thread, as a plain socket does (small reads: the 4-byte length, messages)
     ByteBuffer scratch = Scratch.get();
-    scratch.clear().limit(Math.min(len, scratch.capacity()));
-    int n = readDirect(scratch);
-    if (n > 0) {
-      scratch.flip();
-      scratch.get(b, off, n);
+    scratch.clear().limit(Math.min(len + READ_AHEAD, scratch.capacity()));
+    int n = readChannel(scratch);
+    if (n <= 0) {
+      return n;
     }
-    return n;
+    scratch.flip();
+    int wanted = Math.min(n, len);
+    scratch.get(b, off, wanted);
+    aheadFrom = 0;
+    aheadTo = n - wanted;
+    scratch.get(ahead, 0, aheadTo);
+    return wanted;
   }
 
   /** One buffer a thread, for the reads into arrays. */

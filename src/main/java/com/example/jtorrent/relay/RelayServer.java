@@ -55,6 +55,7 @@ public final class RelayServer implements AutoCloseable {
   private final RateLimiter registrations;
   private final RateLimiter connects;
   private final RateLimiter discovery;
+  private final RoomCodes codes;
   private final ScheduledExecutorService timers = Executors.newSingleThreadScheduledExecutor(r -> {
     Thread thread = new Thread(r, "relay-timers");
     thread.setDaemon(true);
@@ -99,6 +100,7 @@ public final class RelayServer implements AutoCloseable {
     this.registrations = new RateLimiter(config.registrationsPerIpPerMinute, 60_000, millis);
     this.connects = new RateLimiter(config.connectsPerIpPerMinute, 60_000, millis);
     this.discovery = new RateLimiter(120, 60_000, millis);
+    this.codes = new RoomCodes(10, millis);
   }
 
   private static long burst(long perSecond) {
@@ -141,6 +143,7 @@ public final class RelayServer implements AutoCloseable {
     http.createContext("/turn/", this::handleAnswer);
     http.createContext("/livekit/", this::handleAnswer);
     http.createContext("/r/", this::handleAnswer);
+    http.createContext("/code/", this::handleAnswer);
     http.createContext("/guest/", this::handleAnswer);
     http.start();
     if (config.webSocketPort >= 0) {
@@ -212,9 +215,13 @@ public final class RelayServer implements AutoCloseable {
    *
    * @return the answer, or null when the path is not one of these
    */
-  private Answer answer(String path) {
+  private Answer answer(String path, InetAddress from) {
     if (path == null) {
       return null;
+    }
+    if (path.startsWith("/code/")) {
+      RoomCodes.Result result = codes.handle(path, from == null ? "" : from.getHostAddress());
+      return new Answer(result.status(), "text/plain", result.text());
     }
     long now = System.currentTimeMillis() / 1000;
     if (path.startsWith("/turn/")) {
@@ -271,7 +278,7 @@ public final class RelayServer implements AutoCloseable {
   }
 
   private void handleAnswer(com.sun.net.httpserver.HttpExchange exchange) throws IOException {
-    Answer answer = answer(exchange.getRequestURI().getPath());
+    Answer answer = answer(exchange.getRequestURI().getPath(), exchange.getRemoteAddress().getAddress());
     if (answer == null) {
       respond(exchange, 404, "not found\n");
       return;
@@ -296,14 +303,17 @@ public final class RelayServer implements AutoCloseable {
    * answers there. The engine asks the same address it connects to, whatever the relay's HTTP port is, so both ports
    * answer.
    */
-  String plainHttpAnswer(String path) {
-    Answer answer = answer(path);
+  String plainHttpAnswer(String path, InetAddress from) {
+    Answer answer = answer(path, from);
     if (answer == null) {
       return null;
     }
     String reason = switch (answer.status()) {
       case 200 -> "OK";
       case 404 -> "Not Found";
+      case 409 -> "Conflict";
+      case 429 -> "Too Many Requests";
+      case 503 -> "Service Unavailable";
       default -> "Bad Request";
     };
     return "HTTP/1.1 " + answer.status() + " " + reason + "\r\nContent-Type: " + answer.type()

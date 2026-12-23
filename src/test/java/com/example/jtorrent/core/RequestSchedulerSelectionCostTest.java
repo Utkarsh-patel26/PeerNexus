@@ -1,7 +1,6 @@
 package com.example.jtorrent.core;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -33,7 +32,7 @@ class RequestSchedulerSelectionCostTest {
 
     private static final class Fixture {
         final PieceManager pieceManager = spy(new PieceManager(PIECES, PIECE, (long) PIECES * PIECE));
-        final PeerConnection connection = mock(PeerConnection.class);
+        final PeerConnection connection = FakePeers.connection();
         final InetSocketAddress address = new InetSocketAddress("127.0.0.1", 6881);
         final RequestScheduler scheduler;
         final ActivePeer peer;
@@ -137,7 +136,7 @@ class RequestSchedulerSelectionCostTest {
                 () -> 100, windows, System::currentTimeMillis);
         List<ActivePeer> peers = new java.util.ArrayList<>();
         for (int i = 0; i < 40; i++) {
-            PeerConnection connection = mock(PeerConnection.class);
+            PeerConnection connection = FakePeers.connection();
             InetSocketAddress address = new InetSocketAddress("127.0.0.1", 7000 + i);
             when(connection.isConnected()).thenReturn(true);
             when(connection.peerChoking()).thenReturn(false);

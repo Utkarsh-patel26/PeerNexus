@@ -8,10 +8,20 @@ versions follow [Semantic Versioning](https://semver.org/). The version number l
 
 ### Added
 - Open a torrent's download folder, or show one of its files in it, from the torrent page.
+- Hand a room to another member, who has to agree; the lock and the removed people go along.
+- Room codes: twelve letters that open an invitation for ten minutes.
+- Choose who can join a party, people on this network or friends through a relay; PeerNexus never swaps one for the other.
+- Pick the movie for a room from a list of your videos.
 - Several `.torrent` files can be dropped or pasted at once and are reviewed one after another.
 - Optional HTTP proxy for trackers, and optional binding of peer connections to one address and interface.
 
+### Changed
+- Peers that connect to you are downloaded from too, not only served.
+- A peer that keeps delivering is kept for as long as it does; before, every connection was closed after five minutes. A busy peer that makes you wait is kept while nobody else needs its place.
+- Downloads need far fewer calls to the system: neighbouring blocks are written to the disk together, requests to a peer travel in groups, and checking one piece no longer holds up the writing of others.
+
 ### Fixed
+- Peers you download from get the blocks they ask for: some were told they may ask and then never answered.
 - Downloads survive interrupted saves, a full disk and denied access, and resume only verified data.
 - Hybrid (v1 and v2) magnet links are accepted, padding files are not saved, and v2-only torrents say why they are refused.
 - A download through a relay no longer ends the connection your rooms and shares use at that relay, or the other way round.
@@ -22,6 +32,24 @@ versions follow [Semantic Versioning](https://semver.org/). The version number l
 - Private magnet links stay private after a restart.
 - Two copies of the app can no longer write the same settings or the same files.
 - A paused torrent keeps its files after a restart: another torrent can no longer overwrite them.
+- Guests of a party on the local network reconnect after a short break, and are told when the host's computer is gone.
+- A video that cannot be opened in a party says why and can be tried again.
+- Pause and Resume answer at once in every view, and a second click asks nothing more.
+- The player page says paused, finished, failed or buffering instead of always "buffer healthy".
+- A computer without a camera can talk in a call, and one without a microphone can be seen; a device can be turned on later.
+- Changing the microphone or camera during a call through the call server reaches the others.
+- Opening an invite as the first thing after a start no longer fails now and then because two relay connections got in each other's way.
+- Someone who was removed from a room, or kept out of a locked one, can no longer enter its call on the media server: the call moves to a secret name that only the members get. All members need this version for that.
+- A shared movie or screen that cannot be sent again after the call moved is tried a few times; then the host is told that nobody sees it and can send it again.
+- When the player refuses an audio track or subtitles, the menu goes back to what is in use.
+- Jumping backwards in a film that is still downloading starts sooner: the new scene no longer waits behind megabytes it does not need yet (3.1 s before, 0.6 s after, one sender at 1.5 MB/s).
+- The dashboard shows which scene a film is loading, and why it waits.
+- A guest in a browser who is removed, or whose party ends, no longer keeps the camera and microphone on.
+- When the computer that hosts a party on the local network gets another address, the party opens there and shows a new invite.
+- Stop works at once while a film is still opening, and the player page no longer freezes meanwhile.
+- Removing a download also closes the player that shows it; added again, it plays from the new download.
+- A player window left behind by a crash is closed at the next start.
+- A shared movie stops when its room ends or goes to another host.
 - The movie quality picker appears when a call moves to the server.
 
 ## [1.0.0] - 2026-12-18
