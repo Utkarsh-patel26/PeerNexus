@@ -18,6 +18,11 @@ import java.util.List;
 public class RequestScheduler {
     private static final int PIPELINE_GOAL = 200; // Increased from 50 for better throughput
     private static final int MAX_PIECE_PICKS = 32; // picks of a piece per block before the peer is left for next tick
+    /** A peer's pipeline is topped up when this part of it is free (or this many requests), so that requests travel together. */
+    private static final int REFILL_FRACTION = 8;
+    private static final int MAX_REFILL_STEP = 16;
+    /** The most requests in one write. */
+    private static final int REQUEST_GROUP = 64;
     private static final int MAX_REQUESTS_PER_PEER = 15; // Increased from 5 for better pipelining
     private final java.util.concurrent.ConcurrentSkipListSet<Integer> startedPieces =
             new java.util.concurrent.ConcurrentSkipListSet<>();
@@ -177,11 +182,11 @@ public class RequestScheduler {
             return;
         }
         int room = queueSizeFor(activePeer.getAddress()) - requestTracker.getRequestCount(activePeer.getAddress());
-        for (int i = 0; i < room && requestTracker.getTotalRequestCount() < pipelineGoal(); i++) {
-            if (!issueRequestToPeer(activePeer)) {
-                break;
-            }
+        // ask in groups while plenty is on its way: one packet for several requests, not one for each block that came in
+        if (room <= 0 || room < Math.min(MAX_REFILL_STEP, queueSizeFor(activePeer.getAddress()) / REFILL_FRACTION)) {
+            return;
         }
+        issueRequests(activePeer, room);
     }
 
     /**
@@ -263,19 +268,7 @@ public class RequestScheduler {
             logger.debug("[SCHEDULER] Issuing up to %d requests to peer %s (current: %d)",
                     requestsToIssue, activePeer.getAddress(), peerRequestCount);
 
-            for (int i = 0; i < requestsToIssue; i++) {
-                if (requestTracker.getTotalRequestCount() >= pipelineGoal()) {
-                    break; // Pipeline full
-                }
-
-                boolean success = issueRequestToPeer(activePeer);
-                if (success) {
-                    requestsIssued++;
-                } else {
-                    logger.debug("[SCHEDULER] Failed to issue request to peer %s", activePeer.getAddress());
-                    break; // No more blocks available for this peer
-                }
-            }
+            requestsIssued += issueRequests(activePeer, requestsToIssue);
         }
 
         if (requestsIssued > 0) {
@@ -294,15 +287,69 @@ public class RequestScheduler {
     private final java.util.concurrent.locks.ReentrantLock reservationLock = new java.util.concurrent.locks.ReentrantLock();
 
     private boolean issueRequestToPeer(ActivePeer activePeer) {
+        return issueRequests(activePeer, 1) == 1;
+    }
+
+    /** Choose up to so many blocks for a peer and ask for them. @return how many were asked for */
+    private int issueRequests(ActivePeer activePeer, int wanted) {
+        int issued = 0;
+        List<BlockRequest> group = new java.util.ArrayList<>(Math.min(Math.max(wanted, 1), REQUEST_GROUP));
+        while (issued < wanted) {
+            group.clear();
+            while (group.size() < REQUEST_GROUP && issued + group.size() < wanted) {
+                BlockRequest request = reserve(activePeer);
+                if (request == null) {
+                    break;
+                }
+                group.add(request);
+            }
+            if (group.isEmpty() || !ask(activePeer, group)) {
+                break;
+            }
+            issued += group.size();
+            if (group.size() < REQUEST_GROUP) {
+                break;
+            }
+        }
+        return issued;
+    }
+
+    private boolean ask(ActivePeer activePeer, List<BlockRequest> group) {
+        List<Message> messages = new java.util.ArrayList<>(group.size());
+        for (BlockRequest request : group) {
+            messages.add(Message.request(request.getPieceIndex(), request.getOffset(), request.getLength()));
+        }
+        try {
+            activePeer.getConnection().sendAll(messages);
+        } catch (IOException e) {
+            reservationLock.lock();
+            try {
+                group.forEach(requestTracker::cancelRequest);
+            } finally {
+                reservationLock.unlock();
+            }
+            logger.warn("[ISSUE_REQUEST] FAILED to send %d requests to peer %s: %s", group.size(), activePeer.getAddress(),
+                    e.getMessage());
+            activePeer.recordFailure();
+            return false;
+        }
+        group.forEach(request -> transferStats.recordDownloadRequest());
+        activePeer.setLastRequestTime(System.currentTimeMillis());
+        endgame.update();
+        return true;
+    }
+
+    /** Choose the next block for a peer and record that it is asked for it. @return null when there is none for it now */
+    private BlockRequest reserve(ActivePeer activePeer) {
         if (activePeer == null) {
             logger.debug("[ISSUE_REQUEST] activePeer is null");
-            return false;
+            return null;
         }
 
         // CRITICAL: Check connection health before attempting to send
         if (!activePeer.isConnected()) {
             logger.debug("[ISSUE_REQUEST] Peer %s is not connected", activePeer.getAddress());
-            return false;
+            return null;
         }
 
         PeerConnection peer = activePeer.getConnection();
@@ -310,14 +357,14 @@ public class RequestScheduler {
 
         if (peer == null || peerAddress == null) {
             logger.debug("[ISSUE_REQUEST] peer or peerAddress is null");
-            return false;
+            return null;
         }
 
         // Get peer's bitfield
         java.util.BitSet peerBitfield = activePeer.schedulingBitfield();
         if (peerBitfield == null) {
             logger.debug("[ISSUE_REQUEST] Peer %s has no bitfield", peerAddress);
-            return false; // No bitfield yet
+            return null; // No bitfield yet
         }
 
         // choosing the block and recording the request are one step: the scheduler thread and a peer's receive
@@ -329,7 +376,7 @@ public class RequestScheduler {
             // Both the tick and the receiver may have observed the same free slot.
             if (requestTracker.getRequestCount(peerAddress) >= queueSizeFor(peerAddress)
                     || requestTracker.getTotalRequestCount() >= pipelineGoal() || activePeer.isPeerChoking()) {
-                return false;
+                return null;
             }
             block = nextRegularBlock(peerBitfield, peerAddress);
             if (block == null && !pieceManager.fillingPlaybackWindow() && endgame.update()) {
@@ -341,12 +388,12 @@ public class RequestScheduler {
                 }
             }
             if (block == null) {
-                return false;
+                return null;
             }
             request = new BlockRequest(block.pieceIndex(), block.offset(), block.length(), peerAddress,
                     clockMillis.getAsLong());
             if (!requestTracker.addRequest(request)) {
-                return false; // a limit is reached: asking anyway would send the same block again and again
+                return null; // a limit is reached: asking anyway would send the same block again and again
             }
             OwnedPiece mine = ownedPiece.get(peerAddress);
             if (mine != null && mine.index == block.pieceIndex()) {
@@ -356,28 +403,7 @@ public class RequestScheduler {
             reservationLock.unlock();
         }
 
-        try {
-            peer.send(Message.request(block.pieceIndex(), block.offset(), block.length()));
-            transferStats.recordDownloadRequest();
-
-            activePeer.setLastRequestTime(System.currentTimeMillis());
-
-            logger.debug("[ISSUE_REQUEST] SUCCESS - Sent REQUEST to %s for piece %d offset %d length %d",
-                    peerAddress, block.pieceIndex(), block.offset(), block.length());
-            endgame.update();
-            return true;
-
-        } catch (IOException e) {
-            reservationLock.lock();
-            try {
-                requestTracker.cancelRequest(request);
-            } finally {
-                reservationLock.unlock();
-            }
-            logger.warn("[ISSUE_REQUEST] FAILED to send REQUEST to peer %s: %s", peerAddress, e.getMessage());
-            activePeer.recordFailure();
-            return false;
-        }
+        return request;
     }
 
     /** Free slots left over from the previous playhead without cancelling verified or pending writes. */

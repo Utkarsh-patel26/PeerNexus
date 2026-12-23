@@ -191,11 +191,11 @@ public class Logger {
     sb.append(" ");
 
     // Level
-    sb.append(String.format("[%-5s]", level.name()));
+    sb.append(level.name().length() < 5 ? "[" + level.name() + " ]" : "[" + level.name() + "]");
     sb.append(" ");
 
     // Logger name
-    sb.append(String.format("[%s]", name));
+    sb.append('[').append(name).append(']');
     sb.append(" ");
 
     // Message

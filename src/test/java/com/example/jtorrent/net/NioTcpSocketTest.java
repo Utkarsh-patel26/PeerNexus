@@ -199,4 +199,34 @@ class NioTcpSocketTest {
             .isInstanceOf(java.net.ConnectException.class);
         refused.close();
     }
+
+    /** A read takes a little more than was asked for; whoever reads next, by stream or into a buffer, gets it in order. */
+    @Test
+    void whatWasReadAheadIsNotLostBetweenTheTwoWaysOfReading() throws Exception {
+        byte[] data = new byte[100_000];
+        new java.util.Random(11).nextBytes(data);
+        CompletableFuture<Void> sender = CompletableFuture.runAsync(() -> {
+            try {
+                accepted.getOutputStream().write(data);
+                accepted.shutdownOutput();
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        InputStream in = client.getInputStream();
+        java.io.ByteArrayOutputStream got = new java.io.ByteArrayOutputStream();
+        ByteBuffer buffer = ByteBuffer.allocateDirect(16393);
+        for (int round = 0; got.size() < data.length; round++) {
+            byte[] some = in.readNBytes(round % 3 == 0 ? 4 : 5000);
+            got.writeBytes(some);
+            buffer.clear().limit(1 + round * 977 % 16393);
+            int n = got.size() < data.length ? client.readDirect(buffer) : 0;
+            byte[] direct = new byte[Math.max(n, 0)];
+            buffer.flip().get(direct);
+            got.writeBytes(direct);
+        }
+        sender.get(5, TimeUnit.SECONDS);
+        assertThat(got.toByteArray()).isEqualTo(data);
+        assertThat(in.read()).isEqualTo(-1);
+    }
 }

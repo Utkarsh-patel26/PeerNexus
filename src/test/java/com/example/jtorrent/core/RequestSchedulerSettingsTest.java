@@ -2,7 +2,6 @@ package com.example.jtorrent.core;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -30,7 +29,7 @@ class RequestSchedulerSettingsTest {
 
     private final PieceManager pieceManager = new PieceManager(PIECES, PIECE, (long) PIECES * PIECE);
     private final InetSocketAddress address = new InetSocketAddress("127.0.0.1", 6881);
-    private final PeerConnection connection = mock(PeerConnection.class);
+    private final PeerConnection connection = FakePeers.connection();
     private final ActivePeer peer = new ActivePeer(address, connection, new PeerStats("p", address));
     private final Logger logger = Logger.getLogger("settings");
 

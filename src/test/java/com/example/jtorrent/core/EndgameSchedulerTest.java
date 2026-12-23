@@ -1,7 +1,6 @@
 package com.example.jtorrent.core;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.example.jtorrent.logging.Logger;
@@ -64,7 +63,7 @@ class EndgameSchedulerTest {
 
         Peer(int n) throws IOException {
             address = new InetSocketAddress("127.0.0." + (n + 20), 6881);
-            PeerConnection connection = mock(PeerConnection.class);
+            PeerConnection connection = FakePeers.connection();
             BitSet all = new BitSet();
             all.set(0);
             when(connection.isConnected()).thenReturn(true);

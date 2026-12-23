@@ -15,6 +15,9 @@ versions follow [Semantic Versioning](https://semver.org/). The version number l
 - Several `.torrent` files can be dropped or pasted at once and are reviewed one after another.
 - Optional HTTP proxy for trackers, and optional binding of peer connections to one address and interface.
 
+### Changed
+- Downloads need far fewer calls to the system: neighbouring blocks are written to the disk together, requests to a peer travel in groups, and checking one piece no longer holds up the writing of others.
+
 ### Fixed
 - Downloads survive interrupted saves, a full disk and denied access, and resume only verified data.
 - Hybrid (v1 and v2) magnet links are accepted, padding files are not saved, and v2-only torrents say why they are refused.

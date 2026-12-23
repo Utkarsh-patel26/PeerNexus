@@ -1,7 +1,6 @@
 package com.example.jtorrent.core;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -29,7 +28,7 @@ class RequestSchedulerStrictPriorityTest {
     @Test
     void aPipelineOfRequestsIsSpentOnFewPiecesSoPiecesCompleteInsteadOfAllStartingAtOnce() throws Exception {
         PieceManager pieceManager = new PieceManager(PIECES, PIECE, (long) PIECES * PIECE);
-        PeerConnection connection = mock(PeerConnection.class);
+        PeerConnection connection = FakePeers.connection();
         InetSocketAddress address = new InetSocketAddress("127.0.0.1", 6881);
         BitSet all = new BitSet(PIECES);
         all.set(0, PIECES);

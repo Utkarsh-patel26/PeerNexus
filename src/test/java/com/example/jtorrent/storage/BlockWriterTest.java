@@ -203,4 +203,65 @@ class BlockWriterTest {
         }
         assertThat(lengths).containsExactly(500);
     }
+
+    /** Blocks that wait together and lie side by side cost one write; when that write fails each block is tried alone. */
+    @Test
+    void neighbouringBlocksAreWrittenTogetherAndEachKeepsItsOwnOutcome() throws Exception {
+        for (boolean togetherFails : new boolean[] {false, true}) {
+            CountDownLatch go = new CountDownLatch(1);
+            CountDownLatch writing = new CountDownLatch(1);
+            List<String> writes = Collections.synchronizedList(new ArrayList<>());
+            List<String> outcomes = Collections.synchronizedList(new ArrayList<>());
+            byte[] disk = new byte[4 * 16384];
+            BlockWriter.Sink sink = new BlockWriter.Sink() {
+                @Override
+                public void write(int piece, int offset, byte[] data, int from, int length) throws IOException {
+                    if (piece == 9) {
+                        writing.countDown();
+                        try {
+                            go.await();
+                        } catch (InterruptedException e) {
+                            throw new IOException(e);
+                        }
+                        return;
+                    }
+                    writes.add(offset / 16384 + "+" + length / 16384);
+                    if (togetherFails && offset == 16384) {
+                        throw new IOException("bad sector");
+                    }
+                    System.arraycopy(data, from, disk, offset, length);
+                }
+
+                @Override
+                public void write(int piece, int offset, java.nio.ByteBuffer block) throws IOException {
+                    writes.add(offset / 16384 + "+" + block.remaining() / 16384);
+                    if (togetherFails) {
+                        throw new IOException("bad sector");
+                    }
+                    block.duplicate().get(disk, offset, block.remaining());
+                }
+            };
+            try (BlockWriter writer = new BlockWriter(sink, 1 << 20)) {
+                writer.submit(9, 0, DATA, 0, DATA.length, failure -> { });
+                org.awaitility.Awaitility.await().until(() -> writing.getCount() == 0);
+                for (int block : new int[] {3, 0, 1}) {
+                    byte[] data = new byte[16384];
+                    java.util.Arrays.fill(data, (byte) (block + 1));
+                    writer.submit(1, block * 16384, data, 0, data.length,
+                            failure -> outcomes.add(block + (failure == null ? " ok" : " " + failure.getMessage())));
+                }
+                go.countDown();
+            }
+            assertThat(disk[0]).isEqualTo((byte) 1);
+            assertThat(disk[3 * 16384]).isEqualTo((byte) 4);
+            if (togetherFails) {
+                assertThat(writes).containsExactly("0+2", "0+1", "1+1", "3+1");
+                assertThat(outcomes).containsExactly("0 ok", "1 bad sector", "3 ok");
+            } else {
+                assertThat(writes).containsExactly("0+2", "3+1");
+                assertThat(outcomes).containsExactly("0 ok", "1 ok", "3 ok");
+                assertThat(disk[2 * 16384 - 1]).isEqualTo((byte) 2);
+            }
+        }
+    }
 }

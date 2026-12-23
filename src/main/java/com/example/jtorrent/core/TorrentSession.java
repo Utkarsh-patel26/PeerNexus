@@ -4475,7 +4475,7 @@ public class TorrentSession implements PeerControl, TransferView {
     downloadState.recordVerifiedPiece(pieceIndex, pieceManager.getPieceLength(pieceIndex));
     pieceManager.setPieceState(pieceIndex, PieceState.COMPLETE);
     PerformanceMetrics.shared().incrementCounter(PerformanceMetrics.PIECES_VERIFIED);
-    logger.info("Piece %d verified and marked COMPLETE", pieceIndex);
+    logger.info("Piece " + pieceIndex + " verified and marked COMPLETE");
     try {
       blamePieceContributors(pieceIndex, true);
       announcePiece(pieceIndex, true);
@@ -4600,7 +4600,8 @@ public class TorrentSession implements PeerControl, TransferView {
     for (Map.Entry<String, PeerConnection> entry : peerIdToConnection.entrySet()) {
       try {
         PeerConnection conn = entry.getValue();
-        if (conn != null && conn.isConnected()) {
+        // whoever has the piece already will not ask for it: a seeder needs no word of each one
+        if (conn != null && conn.isConnected() && !conn.peerHas(pieceIndex)) {
           conn.send(haveMsg);
           sentCount++;
         }
@@ -4612,7 +4613,7 @@ public class TorrentSession implements PeerControl, TransferView {
     }
 
     if (sentCount > 0) {
-      logger.info("[UPLOAD] Broadcast HAVE for piece %d to %d peer(s)%s",
+      logger.debug("[UPLOAD] Broadcast HAVE for piece %d to %d peer(s)%s",
           pieceIndex, sentCount, failCount > 0 ? " (" + failCount + " failed)" : "");
     }
   }
