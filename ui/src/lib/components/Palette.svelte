@@ -33,6 +33,7 @@
 
   $effect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (!app.paletteOpen && document.querySelector('[aria-modal=true]')) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); app.paletteOpen = !app.paletteOpen; }
       else if (e.key === 'Escape' && app.paletteOpen) app.paletteOpen = false;
     };
@@ -57,7 +58,7 @@
   <div class="scrim palette-scrim" role="presentation" onclick={(e) => { if (e.target === e.currentTarget) app.paletteOpen = false; }}>
     <div class="palette" role="dialog" aria-modal="true" aria-label="Command palette">
       <label class="pal-input"><Icon name="cmd" size={18} />
-        <input bind:this={input} bind:value={query} onkeydown={key} placeholder="Type a command or a screen" role="combobox" aria-expanded="true" aria-controls="pal-list" aria-activedescendant={shown[active] ? `pal-${shown[active].id}` : undefined} autocomplete="off" spellcheck="false" />
+        <input bind:this={input} bind:value={query} onkeydown={key} placeholder="Type a command or a screen" role="combobox" aria-label="Find a command or screen" aria-expanded="true" aria-controls="pal-list" aria-activedescendant={shown[active] ? `pal-${shown[active].id}` : undefined} autocomplete="off" spellcheck="false" />
         <kbd>Esc</kbd>
       </label>
       <ul id="pal-list" role="listbox" aria-label="Commands">

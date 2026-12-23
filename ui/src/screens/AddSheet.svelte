@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import Chip from '../lib/components/Chip.svelte';
   import Icon from '../lib/components/Icon.svelte';
+  import { modal } from '../lib/modal';
   import { app } from '../lib/store.svelte';
   import { bytes, shortHash } from '../lib/fmt';
   import { encodeSelection } from '../lib/fileSelection';
@@ -35,19 +36,11 @@
   });
   let busy = $state(false);
   let sheet: HTMLDivElement;
-  onMount(() => {
-    if (!ready) return;
-    const opener = document.activeElement;
-    const route = location.hash;
-    const shell = document.querySelector<HTMLElement>('.app');
-    const wasInert = shell?.inert ?? false;
-    if (shell) shell.inert = true;
-    sheet.querySelector<HTMLInputElement>('input[type=checkbox]')?.focus({ preventScroll: true });
-    return () => {
-      if (shell) shell.inert = wasInert;
-      if (location.hash === route && opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
-    };
-  });
+  function close() {
+    if (busy) return;
+    if (ready) app.selectionDone(ready.hash);
+    else location.hash = '#/dashboard';
+  }
   let linkField = $state<HTMLTextAreaElement>();
   $effect(() => { if (linkField) linkField.focus(); });
 
@@ -203,8 +196,8 @@
 
 <svelte:window onpaste={paste} />
 <div class="scrim">
-  <div bind:this={sheet} class="sheet add-sheet" role="dialog" aria-modal="true" aria-label={ready ? 'Choose files' : 'Add torrent'}>
-    <div class="sheet-head"><h2>{step === 'source' ? 'Add torrent' : 'Choose files'}</h2><button class="btn small ghost" aria-label="Close" disabled={busy} onclick={() => ready ? cancel() : location.hash = '#/dashboard'}><Icon name="x" size={14} /></button></div>
+  <div bind:this={sheet} use:modal={close} class="sheet add-sheet" role="dialog" aria-modal="true" aria-label={ready ? 'Choose files' : 'Add torrent'}>
+    <div class="sheet-head"><h2>{step === 'source' ? 'Add torrent' : 'Choose files'}</h2><button class="btn small ghost" aria-label="Close" disabled={busy} onclick={close}><Icon name="x" size={14} /></button></div>
 
     {#if step === 'source'}
       <div class="tabs" role="tablist">{#each sources as s}<button role="tab" disabled={busy} aria-selected={source === s} onclick={() => { source = s; error = ''; }}>{s}</button>{/each}</div>

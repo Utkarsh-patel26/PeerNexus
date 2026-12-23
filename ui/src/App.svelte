@@ -82,6 +82,7 @@
 <ToastHost />
 <Incoming />
 <PasteMenu />
+{#if current.name === 'add'}{#key link}<AddSheet {link} />{/key}{/if}
 {#if app.selection && showing === app.selection.hash}
   {#key app.selection.hash}<AddSheet ready={app.selection} />{/key}
 {/if}
@@ -91,9 +92,8 @@
   <Banner />
   <Setup />
 {:else}
-  <Shell route={current.name + (current.arg ?? '')} {nav}>
+  <Shell route={current.name === 'add' ? 'dashboard' : current.name + (current.arg ?? '')} {nav}>
     {#if current.name === 'torrent'}<Detail id={current.arg} tab={current.sub ?? 'overview'} back={`#/${app.section}`} />
-    {:else if current.name === 'add'}<Dashboard />{#key link}<AddSheet {link} />{/key}
     {:else if current.name === 'incoming'}<Dashboard />
     {:else if current.name === 'player'}<Player />
     {:else if current.name === 'shares'}<Shares />
