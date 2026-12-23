@@ -11,11 +11,32 @@
     app.incoming = null;
     location.hash = `#/add?link=${encodeURIComponent(l.raw)}`;
   }
-  function close() { app.incoming = null; location.hash = '#/dashboard'; }
+  function close() {
+    app.incoming = null;
+    app.pendingInvite = '';
+    if (location.hash.startsWith('#/incoming')) location.hash = '#/dashboard';
+  }
+
+  function reviewInvite() {
+    const invite = app.pendingInvite;
+    app.pendingInvite = '';
+    app.openLink(invite);
+  }
 </script>
 
 
-{#if l}
+{#if app.pendingInvite}
+  <div class="scrim" role="presentation">
+    <div use:modal={close} class="sheet incoming" role="dialog" aria-modal="true" aria-label="Watch party invitation">
+      <h2>Watch party invitation</h2>
+      <p>Review the invite in Watch party. You choose whether to join.</p>
+      <footer class="sheet-foot">
+        <button class="btn" onclick={close}>Not now</button>
+        <button class="btn primary" onclick={reviewInvite}>Review invite</button>
+      </footer>
+    </div>
+  </div>
+{:else if l}
   <div class="scrim" role="presentation">
     <div use:modal={close} class="sheet incoming" role="dialog" aria-modal="true" aria-label="A link was opened">
       <div class="sheet-head"><h2>A link was opened</h2><button class="btn small ghost" aria-label="Close" onclick={close}><Icon name="x" size={14} /></button></div>

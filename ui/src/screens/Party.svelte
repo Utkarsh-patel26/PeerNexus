@@ -20,7 +20,6 @@
   let mine = $state<PlayerState | null>(null);
   let name = $state('');
   let display = $state('');
-  let joinLink = $state('');
   let relay = $state('');
   let busy = $state('');
   let hosting = $state<Hosting | null>(null);
@@ -47,7 +46,8 @@
   $effect(() => { if (!inRoom) return visiblePoll(loadHosting, 5000); });
   $effect(() => {
     if (app.partyInvite) {
-      joinLink = app.partyInvite;
+      if (app.joinDraft && app.joinDraft !== app.partyInvite) app.earlierInvites.push(app.joinDraft);
+      app.joinDraft = app.partyInvite;
       app.partyInvite = '';
     }
   });
@@ -95,10 +95,11 @@
     busy = host ? 'Creating...' : 'Joining...';
     try {
       const body = host ? { name: name.trim() || undefined, autoHost: true, mode, relay: mode === 'internet' ? relay.trim() || undefined : undefined }
-        : { link: joinLink.trim(), useInviteRelay: true };
+        : { link: app.joinDraft.trim(), useInviteRelay: true };
       app.room = await app.client.post<Room>(host ? '/api/rooms' : '/api/rooms/join',
         { ...body, displayName: display.trim() || undefined });
-      joinLink = '';
+      app.joinDraft = '';
+      app.earlierInvites = [];
       await load();
     } catch (e) {
       failed = { host, text: (e as Error).message };
@@ -205,10 +206,13 @@
       <button class="btn primary" disabled={!!busy} onclick={() => enter(true)}>{busy === 'Creating...' ? busy : 'Create the room'}</button>
     </Panel>
     <Panel title="Join with an invite">
-      <div class="field-row"><label for="jl">Invite</label><input data-paste id="jl" class="input" bind:value={joinLink} placeholder="peernexus://room/… or a room code" /></div>
+      <div class="field-row"><label for="jl">Invite</label><input data-paste id="jl" class="input" bind:value={app.joinDraft} placeholder="peernexus://room/… or a room code" /></div>
+      {#if app.earlierInvites.length}
+        <button class="btn small" disabled={!!busy} onclick={() => app.joinDraft = app.earlierInvites.pop() ?? ''}>Restore previous invite</button>
+      {/if}
       <p class="muted" style="margin:0">Paste the private invite from your host, or type the room code. For local parties, connect to the same network first.</p>
       {#if failed && !failed.host}<div role="alert" class="party-failure" data-testid="join-failed">{failed.text}</div>{/if}
-      <button class="btn primary" disabled={!!busy || !joinLink.trim()} onclick={() => enter(false)}>{busy === 'Joining...' ? busy : 'Join'}</button>
+      <button class="btn primary" disabled={!!busy || !app.joinDraft.trim()} onclick={() => enter(false)}>{busy === 'Joining...' ? busy : 'Join'}</button>
     </Panel>
   </div>
 {:else}

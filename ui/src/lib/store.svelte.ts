@@ -54,6 +54,24 @@ class App {
   dragging = $state(false);
   incoming = $state<Incoming | null>(null);
   partyInvite = $state('');
+  pendingInvite = $state('');
+  joinDraft = $state('');
+  earlierInvites = $state<string[]>([]);
+  // File details are fetched one at a time. Keep the order in which prompts became ready.
+  arrivals = $state<Array<{ kind: 'files'; hash: string } | { kind: 'link'; raw: string }>>([]);
+
+  enqueueLink(text: string) {
+    const raw = text.trim();
+    if (!raw || raw === this.incoming?.raw || raw === this.pendingInvite || raw === this.partyInvite ||
+        this.arrivals.some(item => item.kind === 'link' && item.raw === raw)) return;
+    this.arrivals.push({ kind: 'link', raw });
+  }
+
+  presentLink(raw: string) {
+    this.arrivals.shift();
+    if (raw.toLowerCase().startsWith('peernexus://room/')) this.pendingInvite = raw;
+    else this.openLink(raw);
+  }
   /** Ready file selection survives navigation while other torrents fetch metadata. */
   selection = $state.raw<Detail | null>(null);
   private pendingSelection = new Map<string, number>();
@@ -102,6 +120,7 @@ class App {
   selectionDone(hash: string) {
     this.pendingSelection.delete(hash);
     this.dismissed.add(hash);
+    this.arrivals = this.arrivals.filter(item => item.kind !== 'files' || item.hash !== hash);
     if (this.selection?.hash === hash) this.selection = null;
   }
 
@@ -123,21 +142,35 @@ class App {
         if (this.selection === open && removed) this.selection = null;
       }
     }
+    const waiting = new Set(rows.filter(r => r.state === 'AWAITING_FILES' && !this.dismissed.has(r.hash)).map(r => r.hash));
+    if (this.selection) waiting.add(this.selection.hash);
+    const keep = this.arrivals.filter(item => item.kind === 'link' || waiting.has(item.hash));
+    if (keep.length !== this.arrivals.length) this.arrivals = keep;
+    const queued = new Set(keep.flatMap(item => item.kind === 'files' ? [item.hash] : []));
     for (const row of rows) {
       if (row.state === 'ERROR' || row.state === 'COMPLETED' ||
           (row.state === 'STOPPED' && Date.now() - (this.pendingSelection.get(row.hash) ?? 0) > 10000)) {
         this.pendingSelection.delete(row.hash);
       }
       if (row.state !== 'AWAITING_FILES' || this.dismissed.has(row.hash)) continue;
+      if (!queued.has(row.hash)) {
+        this.arrivals.push({ kind: 'files', hash: row.hash });
+      }
       if (this.selection) { this.pendingSelection.delete(row.hash); continue; }
+      const next = this.arrivals.find(item => item.kind === 'files');
+      if (next?.hash !== row.hash) continue;
       try {
         const detail = await this.detail(row.hash);
         if (detail.awaitingFiles !== false && detail.files.length && !this.selection && !this.dismissed.has(row.hash)) {
           this.selection = detail;
           this.pendingSelection.delete(row.hash);
-          break;
+        } else if (!this.selection) {
+          this.arrivals = this.arrivals.filter(item => item.kind !== 'files' || item.hash !== row.hash);
         }
-      } catch { /* Retry on the next refresh while the engine awaits confirmation. */ }
+      } catch {
+        // A failed detail read must not block other arrivals. Retry on the next refresh.
+        this.arrivals = this.arrivals.filter(item => item.kind !== 'files' || item.hash !== row.hash);
+      }
     }
   }
 
@@ -147,7 +180,7 @@ class App {
     if (!files.length) return;
     void this.inbox.add(files);
     if (location.hash.startsWith('#/add')) return;
-    if (this.incoming || this.selection || this.paletteOpen) {
+    if (this.incoming || this.pendingInvite || this.selection || this.paletteOpen) {
       this.toast('info', 'Open Add torrent to review the dropped files.');
     } else {
       location.hash = '#/add';
@@ -215,7 +248,7 @@ class App {
       // a share of your own is complete from the start: that is not news
       if (!this.shares.some((x) => x.id === e.hash)) this.toast('done', `${t?.name ?? 'A download'} finished`);
       void this.refresh();
-    } else if (e.type === 'link') this.openLink(e.link);
+    } else if (e.type === 'link') this.enqueueLink(e.link);
     else if (e.type === 'torrent') void this.refresh();
   }
 
