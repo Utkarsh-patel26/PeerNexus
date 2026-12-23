@@ -54,9 +54,6 @@ public class DiskManager implements AutoCloseable {
     }
   }
 
-  /** Blocks and pieces move through direct buffers (PEERNEXUS_DIRECT_RECEIVE=on turns that on; it is off by default). */
-  private static final boolean DIRECT = "on".equalsIgnoreCase(System.getenv("PEERNEXUS_DIRECT_RECEIVE"));
-
   // in order of use, the least recently used first; guarded by the monitor of this object
   private final Map<FileEntry, OpenFile> openFiles;
   private final int maxOpenFiles;
@@ -338,12 +335,12 @@ public class DiskManager implements AutoCloseable {
   }
 
   /** Size of the pieces of data hashed at a time: small enough to stay in the processor's cache. */
-  private static final int DIGEST_CHUNK = 256 * 1024;
+  private static final int DIGEST_CHUNK = 64 * 1024;
 
-  /** Buffers not in use; at most this many are kept, so a hundred reader threads do not each keep a quarter of a megabyte. */
+  /** Buffers not in use; at most this many are kept, so a hundred reader threads do not each keep one. */
   private static final int DIGEST_BUFFERS_KEPT = 4;
 
-  /** The arrays of the way it was done before direct buffers (what runs unless PEERNEXUS_DIRECT_RECEIVE=on). */
+  /** For when no direct memory is to be had. */
   private static final java.util.concurrent.ConcurrentLinkedQueue<byte[]> ARRAY_BUFFERS =
       new java.util.concurrent.ConcurrentLinkedQueue<>();
   private static final java.util.concurrent.ConcurrentLinkedQueue<ByteBuffer> DIGEST_BUFFERS =
@@ -354,7 +351,11 @@ public class DiskManager implements AutoCloseable {
   private static ByteBuffer borrowDigestBuffer() {
     ByteBuffer buffer = DIGEST_BUFFERS.poll();
     if (buffer == null) {
-      return ByteBuffer.allocateDirect(DIGEST_CHUNK);
+      try {
+        return ByteBuffer.allocateDirect(DIGEST_CHUNK);
+      } catch (OutOfMemoryError e) {
+        return null;
+      }
     }
     DIGEST_BUFFERS_FREE.decrementAndGet();
     return buffer;
@@ -369,9 +370,10 @@ public class DiskManager implements AutoCloseable {
   }
 
   /**
-   * The SHA-1 of a piece, hashed as it is read in chunks of 256 KiB into a buffer borrowed from a small set: no array the size of
+   * The SHA-1 of a piece, hashed as it is read in chunks of 64 KiB into a buffer borrowed from a small set: no array the size of
    * the piece is made for every piece (a few MiB each, which the collector would have to copy and the system to zero),
    * and the data is hashed while it is still in the processor's cache. Verification always reads the stored payload.
+   * A direct buffer, as the JDK makes a buffer outside the heap for every larger read into an array, and copies through it.
    *
    * @param pieceIndex the piece index
    * @param length the length of the piece
@@ -387,10 +389,10 @@ public class DiskManager implements AutoCloseable {
     } catch (java.security.NoSuchAlgorithmException e) {
       throw new IllegalStateException("SHA-1 is not available", e);
     }
-    if (!DIRECT) {
+    ByteBuffer chunk = borrowDigestBuffer();
+    if (chunk == null) {
       return pieceDigestThroughArrays(digest, pieceIndex, length);
     }
-    ByteBuffer chunk = borrowDigestBuffer();
     lock.readLock().lock();
     try {
       long globalOffset = (long) pieceIndex * pieceLength;

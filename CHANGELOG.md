@@ -20,6 +20,7 @@ versions follow [Semantic Versioning](https://semver.org/). The version number l
 - A peer that keeps delivering is kept for as long as it does; before, every connection was closed after five minutes. A busy peer that makes you wait is kept while nobody else needs its place.
 - Downloads need far fewer calls to the system: neighbouring blocks are written to the disk together, requests to a peer travel in groups, and checking one piece no longer holds up the writing of others.
 - Up to four blocks are read from a peer with one call, and a connected peer that sends nothing holds no read buffer.
+- Checking a piece reads it through one small reused buffer instead of a new large one for every read.
 
 ### Fixed
 - A finished download sometimes kept every processor core busy for five seconds before the engine ended (native builds).

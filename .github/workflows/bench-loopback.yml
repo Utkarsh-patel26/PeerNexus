@@ -8,6 +8,8 @@ on:
     paths:
       - "scripts/bench/loopback.py"
       - "src/main/java/com/example/jtorrent/net/NioTcpSocket.java"
+      - "src/main/java/com/example/jtorrent/storage/DiskManager.java"
+      - "src/main/java/com/example/jtorrent/storage/BlockWriter.java"
       - "scripts/native/loadtest.py"
       - ".github/workflows/bench-loopback.yml"
   workflow_dispatch:
