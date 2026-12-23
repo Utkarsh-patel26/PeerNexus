@@ -34,6 +34,7 @@ versions follow [Semantic Versioning](https://semver.org/). The version number l
 - Changing the microphone or camera during a call through the call server reaches the others.
 - Opening an invite as the first thing after a start no longer fails now and then because two relay connections got in each other's way.
 - Someone who was removed from a room, or kept out of a locked one, can no longer enter its call on the media server: the call moves to a secret name that only the members get. All members need this version for that.
+- A shared movie or screen that cannot be sent again after the call moved is tried a few times; then the host is told that nobody sees it and can send it again.
 - When the player refuses an audio track or subtitles, the menu goes back to what is in use.
 - Jumping backwards in a film that is still downloading starts sooner: the new scene no longer waits behind megabytes it does not need yet (3.1 s before, 0.6 s after, one sender at 1.5 MB/s).
 - The dashboard shows which scene a film is loading, and why it waits.

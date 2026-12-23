@@ -166,8 +166,35 @@ class HostMovie {
       // the server the movie went through was let go and another one came: the picture and the sound go there as well
       if (this.captured !== stream || this.published === next) return;
       this.published = next;
-      void next.publishMovie(stream).catch((e) => { this.error = `The movie could not be sent again after the call moved: ${(e as Error).message}`; });
+      void this.sendAgain();
     });
+  }
+
+  /** The call moved to another server and what is shared did not get there: the others see nothing until it is sent again. */
+  unsent = $state(false);
+
+  /** Send what is shared to the server the call is on now: a few tries, then the host is told and can ask for it again. */
+  async sendAgain() {
+    const stream = this.captured;
+    const to = this.published as { publishMovie(s: MediaStream): Promise<void>; unpublishMovie(): Promise<void> } | null;
+    const wanted = () => this.captured === stream && this.published === to;
+    if (!stream || !to) return;
+    this.unsent = false; this.error = null;
+    for (let tries = 1; wanted(); tries++) {
+      try {
+        await to.publishMovie(stream);
+        if (this.captured !== stream) await to.unpublishMovie(); // stopped while it was being sent
+        return;
+      } catch (e) {
+        if (!wanted()) return;
+        if (tries === 3) {
+          this.unsent = true;
+          this.error = `The others cannot see what you share: it could not be sent again after the call moved (${(e as Error).message}).`;
+          return;
+        }
+        await new Promise((r) => setTimeout(r, tries * 1000));
+      }
+    }
   }
 
   /** Jump to a place: a file the browser plays itself seeks; a made stream starts again from there. */
@@ -209,7 +236,7 @@ class HostMovie {
     if (this.roomId) await app.client.del(`/api/rooms/${this.roomId}/movie`).catch(() => {});
     if (this.cueTimer) { clearInterval(this.cueTimer); this.cueTimer = null; }
     this.cues = []; this.cue = null; this.offset = 0;
-    this.sharing = false; this.busy = false; this.screen = false; this.title = ''; this.transcoded = false; this.info = null;
+    this.unsent = false; this.sharing = false; this.busy = false; this.screen = false; this.title = ''; this.transcoded = false; this.info = null;
   }
 }
 

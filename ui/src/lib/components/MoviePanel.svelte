@@ -107,7 +107,7 @@
           <button class="btn" data-testid="movie-stop" onclick={() => hostMovie.stop()}>Stop sending</button>
         </div>
       {/if}
-      {#if hostMovie.error}<p class="notice" role="alert" data-testid="movie-error">{hostMovie.error}</p>{/if}
+      {#if hostMovie.error}<p class="notice" role="alert" data-testid="movie-error">{hostMovie.error}{#if hostMovie.unsent} <button class="btn small" data-testid="movie-resend" onclick={() => void hostMovie.sendAgain()}>Send it again</button>{/if}</p>{/if}
     {:else if theirs}
       <div class="row spread wrap"><span class="tname grow" data-testid="movie-title">{theirs.title}</span><span class="muted" data-testid="movie-stats">{stats}</span></div>
       {#if !calls.inCall}
