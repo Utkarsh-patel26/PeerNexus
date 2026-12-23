@@ -47,7 +47,12 @@
     pendingSeek = Math.round(v * dur);
     void seek(pendingSeek).then((last) => { if (last) pendingSeek = null; });
   }
-  const select = (kind: 'audio' | 'subtitle', id: number) => call(kind === 'audio' ? 'Audio track' : 'Subtitles', `/api/player/${kind}`, { id });
+  async function select(kind: 'audio' | 'subtitle', menu: HTMLSelectElement) {
+    await call(kind === 'audio' ? 'Audio track' : 'Subtitles', `/api/player/${kind}`, { id: Number(menu.value) });
+    // the menu says what is in use, also when the player refused the choice
+    const used = (kind === 'audio' ? p?.audioTracks : p?.subtitleTracks)?.find((t) => t.selected)?.id ?? (kind === 'subtitle' ? -1 : null);
+    if (used !== null) menu.value = String(used);
+  }
 </script>
 
 <Hero title="Player" kicker={p?.file ? `${p.file}` : 'Nothing is playing'} sub={p && !idle ? `${p.backend ?? ''} · ${label.doing}` : 'Open a torrent and choose “Watch while it downloads”.'} sfx="PLAY">
@@ -98,10 +103,10 @@
     </Panel>
     <Panel title="Tracks">
       <div class="field"><div><b>Audio</b></div>
-        <select class="input" aria-label="Audio track" onchange={(e) => select('audio', Number(e.currentTarget.value))} disabled={!p?.audioTracks?.length}>
+        <select class="input" aria-label="Audio track" onchange={(e) => select('audio', e.currentTarget)} disabled={!p?.audioTracks?.length}>
           {#each p?.audioTracks ?? [] as t}<option value={t.id} selected={t.selected}>{t.label}</option>{:else}<option>none</option>{/each}</select></div>
       <div class="field"><div><b>Subtitles</b></div>
-        <select class="input" aria-label="Subtitles" onchange={(e) => select('subtitle', Number(e.currentTarget.value))} disabled={!p?.subtitleTracks?.length}>
+        <select class="input" aria-label="Subtitles" onchange={(e) => select('subtitle', e.currentTarget)} disabled={!p?.subtitleTracks?.length}>
           <option value="-1">Off</option>{#each p?.subtitleTracks ?? [] as t}<option value={t.id} selected={t.selected}>{t.label}</option>{/each}</select></div>
       <div class="row wrap">{#each [0.75, 1, 1.25, 1.5, 2] as s}<button class="chip-btn" aria-pressed={!idle && p?.speed === s} onclick={() => call('Speed', '/api/player/speed', { speed: s })} disabled={idle}>{s}×</button>{/each}</div>
     </Panel>
