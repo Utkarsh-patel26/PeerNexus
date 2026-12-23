@@ -226,7 +226,7 @@
     {:else if tab === 'peers'}
       <Panel title="Peers">
         {#snippet actions()}<Chip tone="ok">{peerList.length} connected</Chip>{#if detail?.connectingPeers != null}<Chip>{detail.connectingPeers} connecting</Chip><Chip>{detail.waitingPeers ?? 0} queued</Chip>{/if}{/snippet}
-        <p class="muted">Only live connections are listed. Peers may be offline, busy or unable to accept connections.</p>
+        <p class="muted">Only live connections are listed. Queued addresses are tried when there is room; many are offline.</p>
         <div class="table-scroll"><table class="fixed peers">
           <colgroup><col style="width:28%" /><col /><col style="width:76px" /><col style="width:110px" /><col style="width:110px" /><col style="width:126px" /><col style="width:166px" /></colgroup>
           <thead><tr><th>Address</th><th>Client</th><th>Flags</th><th class="num">Down</th><th class="num">Up</th><th>Via</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
@@ -250,6 +250,7 @@
     {:else if tab === 'trackers'}
       <Panel title="Trackers">
         {#snippet actions()}<span class="muted">{trackerCounts.ok} working / {trackerCounts.failed} failed / {trackerCounts.waiting} waiting</span>{/snippet}
+        <p class="muted" style="margin:0" data-testid="tracker-help">{!detail ? '' : trackerCounts.ok || !trackerCounts.failed ? 'Trackers only help to find people who have the files. One that works is enough.' : peerList.length ? 'No tracker answers right now. The download goes on with the people already found.' : 'No tracker answers and nobody is connected yet. PeerNexus keeps asking, and looks in other ways where the torrent allows it.'}</p>
         <div class="table-scroll"><table class="fixed trackers">
           <colgroup><col /><col style="width:122px" /><col style="width:84px" /><col style="width:84px" /><col style="width:90px" /></colgroup>
           <thead><tr><th>Address</th><th>State</th><th class="num">Seeds</th><th class="num">Leechers</th><th class="num">Announces</th></tr></thead>

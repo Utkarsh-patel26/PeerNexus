@@ -7,7 +7,7 @@ const server = await serve();
 const browser = await launch();
 const hash = 'a'.repeat(40);
 const row = { hash, name: 'Film.mkv', size: 1000, progress: 0.4, state: 'DOWNLOADING', downloaded: 400, uploaded: 0, downloadRate: 0, uploadRate: 0, peers: 0 };
-const detail = { hash, name: 'Film.mkv', size: 1000, running: true, files: [{ index: 0, path: 'Film.mkv', size: 1000, progress: 0.4, priority: 'NORMAL' }], pieces: { count: 1, bitfield: 'AA==' }, trackers: [] };
+const detail = { hash, name: 'Film.mkv', size: 1000, running: true, files: [{ index: 0, path: 'Film.mkv', size: 1000, progress: 0.4, priority: 'NORMAL' }], pieces: { count: 1, bitfield: 'AA==' }, trackers: [{ url: 'http://dead.example/announce', state: 'FAILED', seeders: 0, leechers: 0, announces: 3, message: 'timed out' }] };
 let state = 'DOWNLOADING';
 let refuse = false;
 let writes = [];
@@ -57,6 +57,11 @@ try {
   await page.getByText('Pause: the disk is still busy').first().waitFor();
   await button('Pause').waitFor(); // still running, and the view says so
   refuse = false;
+
+  // a tracker that fails is explained, not only counted
+  await page.getByRole('tab', { name: 'Trackers' }).click();
+  await page.getByText('0 working / 1 failed / 0 waiting').waitFor();
+  await page.getByText('No tracker answers and nobody is connected yet.').waitFor();
 
   // what was asked on one page is known on the next
   hold();
