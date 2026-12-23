@@ -68,6 +68,8 @@ public final class BlockBuffers {
   // ---- direct buffers: the block is read from the socket into a buffer outside the heap, and written to the file from
   // the same buffer, so no array is made and no copy is done between the two
 
+  // Off by default: 3 to 5% less CPU in a download from eight fast peers, but its socket waits on a selector, which holds a
+  // system thread for every quiet peer (200 of them: 245 threads and 3826 handles, against 48 and 843).
   private static final boolean DIRECT = ENABLED && "on".equalsIgnoreCase(System.getenv("PEERNEXUS_DIRECT_RECEIVE"));
   private static final ConcurrentLinkedDeque<ByteBuffer> FREE_DIRECT = new ConcurrentLinkedDeque<>();
   private static final AtomicInteger FREE_DIRECT_COUNT = new AtomicInteger();
