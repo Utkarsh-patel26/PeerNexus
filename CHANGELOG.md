@@ -16,9 +16,12 @@ versions follow [Semantic Versioning](https://semver.org/). The version number l
 - Optional HTTP proxy for trackers, and optional binding of peer connections to one address and interface.
 
 ### Changed
+- Peers that connect to you are downloaded from too, not only served.
+- A peer that keeps delivering is kept for as long as it does; before, every connection was closed after five minutes. A busy peer that makes you wait is kept while nobody else needs its place.
 - Downloads need far fewer calls to the system: neighbouring blocks are written to the disk together, requests to a peer travel in groups, and checking one piece no longer holds up the writing of others.
 
 ### Fixed
+- Peers you download from get the blocks they ask for: some were told they may ask and then never answered.
 - Downloads survive interrupted saves, a full disk and denied access, and resume only verified data.
 - Hybrid (v1 and v2) magnet links are accepted, padding files are not saved, and v2-only torrents say why they are refused.
 - A download through a relay no longer ends the connection your rooms and shares use at that relay, or the other way round.
