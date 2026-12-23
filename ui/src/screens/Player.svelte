@@ -8,7 +8,7 @@
   import { app } from '../lib/store.svelte';
   import { Freshness, latestOnly } from '../lib/latest';
   import { clock } from '../lib/fmt';
-  import { playerLabel } from '../lib/playerLabel';
+  import { playerLabel, waitingReason } from '../lib/playerLabel';
   import type { PlayerState } from '../lib/engine/types';
 
   let p = $state<PlayerState | null>(app.player);
@@ -29,7 +29,7 @@
   const idle = $derived(!p || p.state === 'idle' || p.state === 'stopped');
   const volume = $derived(volumeDrag ?? Math.min(100, p?.volume ?? 100));
   const label = $derived(playerLabel(p));
-  const why = $derived(({ resume: 'The download is paused.', peers: 'No peers are connected. Looking for more.', pieces: 'Nobody who is connected has this part yet. Looking for more.' } as Record<string, string>)[p?.waitingFor ?? '']);
+  const why = $derived(waitingReason(p));
   const dur = $derived(p?.durationMs ?? 0);
   const pos = $derived(dragging ? drag : (pendingSeek ?? p?.positionMs ?? 0));
   const frac = $derived(dur > 0 ? Math.min(1, pos / dur) : 0);

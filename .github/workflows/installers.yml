@@ -264,13 +264,24 @@ jobs:
           $ui = (Get-ChildItem $dir.FullName -Filter index.html -Recurse | Select-Object -First 1).DirectoryName
           python packaging/smoke.py --engine $engine.FullName --ui-dir $ui --version "${{ inputs.version }}"
           if ($LASTEXITCODE -ne 0) { throw "the installed engine failed the smoke test" }
+          # the installed player comes to the front on Play, once, and leaves the front alone afterwards
+          python -m pip install --quiet psutil websocket-client
+          $mpv = (Get-ChildItem $dir.FullName -Filter mpv.exe -Recurse | Select-Object -First 1).FullName
+          python scripts/bench/player_window.py --engine $engine.FullName --mpv $mpv
+          if ($LASTEXITCODE -ne 0) { throw "the installed player does not keep its place among the windows" }
           # an upgrade over the installed copy (same installer again) keeps what the app keeps outside its folder
           $data = "$env:APPDATA\dev.peernexus.app"
           New-Item -ItemType Directory -Force $data | Out-Null
           Set-Content "$data\upgrade-marker.txt" "kept"
+          $profile_ = Join-Path $env:RUNNER_TEMP "upgrade-profile"
+          python packaging/upgrade_check.py before --engine $engine.FullName --data $profile_
+          if ($LASTEXITCODE -ne 0) { throw "the download to upgrade with could not be made" }
           $again = Start-Process $setup.FullName -ArgumentList "/S" -Wait -PassThru
           if ($again.ExitCode -ne 0) { throw "the setup over the installed copy exited with $($again.ExitCode)" }
           if ((Get-Content "$data\upgrade-marker.txt") -ne "kept") { throw "an upgrade lost the user's data" }
+          # an unfinished download, its choice of files, its folder and a changed setting are still there
+          python packaging/upgrade_check.py after --engine $engine.FullName --data $profile_
+          if ($LASTEXITCODE -ne 0) { throw "an upgrade lost an unfinished download or a setting" }
           # the portable zip is that folder without the uninstaller, unpacked somewhere else and run there
           $stage = Join-Path $env:RUNNER_TEMP "PeerNexus"
           if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }

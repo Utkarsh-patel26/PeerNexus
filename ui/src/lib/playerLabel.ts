@@ -1,4 +1,5 @@
 import type { PlayerState } from './engine/types';
+import { clock } from './fmt';
 
 export interface PlayerLabel { chip: string; tone: 'ok' | 'warn' | 'bad' | 'mute'; doing: string; picture: string }
 
@@ -17,5 +18,21 @@ export function playerLabel(p: PlayerState | null): PlayerLabel {
     default: return p?.buffering
       ? { chip: 'buffering', tone: 'warn', doing: `buffering ${Math.round(p.bufferPercent ?? 0)}%`, picture: `Waiting for ${file}` }
       : { chip: 'idle', tone: 'mute', doing: 'idle', picture: 'Nothing is playing' };
+  }
+}
+
+/** Why a film waits, when more of the same waiting would not help. */
+export function waitingReason(p: PlayerState | null): string | undefined {
+  return ({ resume: 'The download is paused.', peers: 'No peers are connected. Looking for more.', pieces: 'Nobody who is connected has this part yet. Looking for more.' } as Record<string, string>)[p?.waitingFor ?? ''];
+}
+
+/** One line about the film of a download, for lists; null when nothing of it is on the screen. */
+export function playerLine(p: PlayerState | null): string | null {
+  const at = clock(p?.positionMs ?? 0);
+  switch (p?.state) {
+    case 'loading': return 'Opening the video';
+    case 'paused': return `Paused at ${at}`;
+    case 'playing': return p.buffering ? `Loading ${at}: ${waitingReason(p) ?? `buffer ${Math.round(p.bufferPercent ?? 0)}%`}` : `Playing at ${at}`;
+    default: return null;
   }
 }

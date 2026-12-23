@@ -480,8 +480,9 @@ public final class StreamingManager {
 
         /**
          * The window while the player is on its way to another place. It acts on a seek only when the read it is in
-         * returns, so that read still gets its pieces; until then only the start of the new place is fetched along
-         * with them, because pieces are fetched in order and the whole window could come first.
+         * returns, so that read still gets its pieces; until then only the first piece of the new place is fetched along
+         * with them. Pieces are fetched in order: after a jump backwards every further one comes before the piece the
+         * player is stuck on, and it stands still with the new scene on disk.
          */
         private void publishSeek(BitSet reading) {
             BitSet pieces = new BitSet();
@@ -490,7 +491,7 @@ public final class StreamingManager {
                 publishWindow(seekOffset, seekLength);
                 return;
             }
-            pieces.or(selector().piecesFor(seekOffset, Math.min(seekLength, getFileSize() - seekOffset)));
+            pieces.or(selector().piecesFor(seekOffset, 1));
             bufferOffset = seekOffset;
             source.playbackWindow(pieces);
         }

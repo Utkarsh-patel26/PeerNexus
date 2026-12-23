@@ -237,6 +237,19 @@ jobs:
           npm run e2e:sfu
           docker compose -f ../deploy/relay/docker-compose.livekit-test.yml down
 
+      - name: A call where every path goes through a TURN server (Docker) and nothing else is allowed
+        working-directory: ui
+        env:
+          PEERNEXUS_JAR: ${{ github.workspace }}/target/peernexus.jar
+          TURN_SECRET: test-secret
+          TURN_ONLY: '1'
+          E2E_TURN_SECRET: test-secret
+          E2E_TURN_URL: turn:127.0.0.1:3478?transport=udp
+        run: |
+          docker compose -f ../deploy/relay/docker-compose.turn-test.yml up -d
+          npm run e2e:calls || { docker compose -f ../deploy/relay/docker-compose.turn-test.yml logs --tail 40; exit 1; }
+          docker compose -f ../deploy/relay/docker-compose.turn-test.yml down
+
       - name: A guest in a plain browser joins a room through the relay's page
         working-directory: ui
         env:
@@ -295,6 +308,11 @@ jobs:
 
       - name: The engine killed while a film plays, quick switches, Stop while opening, and a removed download, with the real mpv
         run: python3 scripts/bench/playback_recovery.py --jar target/peernexus.jar --mpv "$(command -v mpv)"
+
+      - name: Jumps in a film while it downloads, with one and four seeders and with none, with the real mpv
+        run: |
+          python3 scripts/bench/seek_report.py --jar target/peernexus.jar --mpv "$(command -v mpv)" --seeders 1
+          python3 scripts/bench/seek_report.py --jar target/peernexus.jar --mpv "$(command -v mpv)" --seeders 4
 
       - name: Generate SBOM
         run: mvn cyclonedx:makeAggregateBom -B -q

@@ -1075,6 +1075,39 @@ Open **443/tcp**, **80/tcp** (certificate challenge), **7700/tcp** and **7700/ud
 bandwidth: every relayed byte is received and sent, so a 100 000 kbit/s total cap can use roughly 1 TB a day in each
 direction (the per-node cap of 25 000 kbit/s is about 270 GB a day for one busy node). Set `PEERNEXUS_RELAY_GLOBAL_KBPS` to what your allowance can carry.
 
+### Parties across the internet: what to run, and how to check it
+
+A person far away needs three things from the relay's machine. Only the first is always needed.
+
+| What | Why | How |
+|---|---|---|
+| the relay | carries the room, its messages and the invitation page | `docker-compose.yml`, above |
+| a TURN server | carries voice and video between two networks that cannot reach each other directly | add `docker-compose.turn.yml` |
+| a LiveKit server | calls of more than four people, and guests who only have a browser | add `docker-compose.livekit.yml` |
+
+[`install.sh`](../deploy/relay/install.sh) sets up all three and makes the secrets on that machine; nothing secret is in this
+repository. The movie is never stored on the server: it only passes through.
+
+To try it without a server or a public address:
+
+1. The relay with a certificate of your own: follow the comment at the top of
+   [`docker-compose.local.yml`](../deploy/relay/docker-compose.local.yml), then enter `https://localhost:8443` as the relay.
+2. A call that may use nothing but TURN, with three real engines and browsers with made-up cameras (needs Docker, Node and a
+   built jar). It fails when any path is direct:
+
+   ```bash
+   cd ui && npm ci && npm run build
+   TURN_SECRET=test-secret docker compose -f ../deploy/relay/docker-compose.turn-test.yml up -d
+   PEERNEXUS_JAR=../target/peernexus.jar TURN_ONLY=1 E2E_TURN_SECRET=test-secret \
+     E2E_TURN_URL='turn:127.0.0.1:3478?transport=udp' npm run e2e:calls
+   ```
+
+3. Networks that are really apart: `npm run e2e:netns` (Linux, root) puts each person in a network of their own, slows one down
+   and pulls a cable.
+
+On a running call, `GET /api/rooms/{id}/ice` shows whether the relay hands out a TURN server; each tile's tooltip says whether
+that connection is direct or relayed.
+
 ### Put your relay in the release build
 
 A build from source has no relay. A release build can carry yours so users change nothing: in the repository's
