@@ -260,7 +260,7 @@
         <tbody>
           {#each detail.files as f, i}{#if !f.padding}
             <tr><td><input type="checkbox" disabled={busy} bind:checked={on[i]} aria-label={`Download ${f.path}`} /></td>
-              <td><span class="tname" title={f.path}>{f.path}</span></td><td class="num">{bytes(f.size)}</td>
+              <td><span class="file-path" title={f.path}>{f.path}</span></td><td class="num">{bytes(f.size)}</td>
               <td><select class="input compact" aria-label={`Priority of ${f.path}`} bind:value={prio[i]} disabled={busy || !on[i]}><option value="NORMAL">Medium</option><option value="HIGH">High</option><option value="LOW">Low</option></select></td></tr>
           {/if}{/each}
         </tbody>
@@ -288,5 +288,17 @@
   .intake-list li { display: flex; align-items: center; gap: 10px; padding: 5px 0; }
   .intake-list li:first-child { color: var(--accent); }
   .reviewing { overflow-wrap: anywhere; }
+  .file-path { display: block; overflow-wrap: anywhere; user-select: text; font-weight: 600; }
+  .files-pick td:first-child { padding-inline: 4px; }
+  @media (max-width: 600px) {
+    .files-pick, .files-pick tbody { display: block; }
+    .files-pick colgroup { display: none; }
+    .files-pick thead { position: absolute; clip-path: inset(50%); width: 1px; overflow: hidden; }
+    .files-pick tr { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; border-top: 1px solid var(--line); }
+    .files-pick td { padding: 6px 2px; border: none; }
+    .files-pick td:nth-child(2) { grid-column: 2 / -1; }
+    .files-pick td.num { grid-column: 2; text-align: left; }
+    .sheet-foot { flex-wrap: wrap; }
+  }
   .destination { overflow-wrap: anywhere; user-select: text; }
 </style>
