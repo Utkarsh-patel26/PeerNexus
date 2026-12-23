@@ -70,7 +70,11 @@
       app.room = rooms[0] ?? null;
       // a question that fails once leaves what is on the screen; only another room starts empty
       if (app.room?.id !== watched) { watched = app.room?.id ?? ''; watch = null; mine = null; }
-      if (app.room) watch = await app.client.get<Watch>(`/api/rooms/${app.room.id}/watch`).catch(() => watch);
+      if (app.room) {
+        const now = await app.client.get<Watch>(`/api/rooms/${app.room.id}/watch`).catch(() => null);
+        if (version !== loadVersion) return; // a late answer may be about a room that is over
+        if (now) watch = now;
+      }
       if (app.room && watch) mine = await app.client.get<PlayerState>('/api/player').catch(() => mine);
     } catch { /* banner */ }
   }

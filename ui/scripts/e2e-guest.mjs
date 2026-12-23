@@ -199,11 +199,12 @@ try {
   check((await cy.getByTestId('guest-message').innerText()).includes('You left'), 'the leaving guest is told');
   await input.fill('old room draft');
   await guestInput.fill('guest draft');
-  // the room ends exactly between the page asking for it and asking what it watches: the engine rightly says 404
+  // the room ends exactly between the page asking for it and asking for its videos: the engine rightly says 404
   let ended = () => {}; const end = new Promise((r) => { ended = r; });
   let caught = () => {}; const held = new Promise((r) => { caught = r; });
-  await hostPage.route(`**/api/rooms/${room.id}/watch`, async (route) => { caught(); await end; await route.continue(); });
+  await hostPage.route(`**/api/rooms/${room.id}/videos`, async (route) => { caught(); await end; await route.continue(); });
   await Promise.race([held, sleep(10000)]);
+  const late = hostPage.waitForResponse((r) => r.status() === 404 && r.url().endsWith(`/api/rooms/${room.id}/videos`), { timeout: 30000 }).then(() => true, () => false);
   await api('DELETE', '/api/rooms/' + room.id);
   ended();
   await api('POST', '/api/rooms', { name: 'Second room', displayName: 'Ada' });
@@ -211,8 +212,9 @@ try {
   check(await input.inputValue() === '' && !await retry.isVisible(), 'a new room never inherits the previous draft');
   check(await waitUntil(async () => await bea.getByLabel('Unsent message').count() === 1)
     && await guestInput.inputValue() === 'guest draft', 'guest can copy unsent text after a host disconnect');
+  const asked = await late;
   const unexpected = missing.filter((path) => !path.startsWith(`/api/rooms/${room.id}/`)); // of the room that has ended
-  check(missing.length > unexpected.length, 'the page asked about the room just as it ended, and went on to the new one');
+  check(asked, 'the page asked about the room just as it ended, and went on to the new one');
   check(unexpected.length === 0, `host and guest pages reported no other browser 404s${unexpected.length ? ': ' + unexpected.join(', ') : ''}`);
 } catch (e) { failed++; console.log('FAIL', e.stack ?? e.message); }
 finally {
