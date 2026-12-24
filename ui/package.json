@@ -21,6 +21,7 @@
     "verify": "node scripts/verify-layout.mjs",
     "controls": "node scripts/verify-pause.mjs && node scripts/verify-share-controls.mjs && node scripts/verify-selection.mjs && node scripts/verify-paste.mjs && node scripts/verify-retry.mjs && node scripts/verify-visibility.mjs",
     "controls:engine": "node scripts/verify-intake.mjs && node scripts/verify-playback-files.mjs && node scripts/verify-tracks.mjs",
+    "overlays": "node scripts/verify-overlays.mjs && node scripts/verify-arrivals.mjs && node scripts/verify-scaling.mjs && node scripts/verify-theme-transfer.mjs && node scripts/verify-walkthrough.mjs",
     "verify:metadata": "node scripts/verify-metadata.mjs",
     "a11y": "node scripts/verify-a11y.mjs",
     "keyboard": "node scripts/verify-keyboard.mjs",

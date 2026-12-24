@@ -53,6 +53,8 @@ jobs:
         run: npm run verify:metadata
       - name: Controls (pause and resume in every view, sharing, file choice, dropped and pasted links, retry, hidden pages)
         run: npm run controls
+      - name: "Dialogs (focus, links that arrive together, scaling, themes during a transfer, a first walkthrough)"
+        run: npm run overlays
       - name: "Accessibility (axe-core on every screen in every theme at desktop and phone widths, 0 violations)"
         run: npm run a11y
       - name: "Keyboard only (a visible ring and a name on every Tab stop, the palette from the keyboard)"
