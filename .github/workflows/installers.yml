@@ -70,7 +70,7 @@ jobs:
 
       - name: Set Maven version
         shell: bash
-        run: mvn versions:set -DnewVersion=${{ inputs.version }} -B -q
+        run: python scripts/set-version.py --pom "${{ inputs.version }}"   # no Maven plugin: its downloads failed a release
 
       - name: Build the interface
         shell: bash
