@@ -70,7 +70,7 @@ jobs:
 
       - name: Set Maven version
         shell: bash
-        run: mvn versions:set -DnewVersion=${{ inputs.version }} -B -q
+        run: mvn org.codehaus.mojo:versions-maven-plugin:2.26.0:set -DnewVersion=${{ inputs.version }} -B -q
 
       - name: Build the interface
         shell: bash
