@@ -16,11 +16,15 @@ versions follow [Semantic Versioning](https://semver.org/). The version number l
 - Optional HTTP proxy for trackers, and optional binding of peer connections to one address and interface.
 
 ### Changed
+- Links and file prompts that arrive together wait their turn, and none replaces what you are typing.
+- Setup is shorter, and the install help no longer tells you to click past your system's security warnings.
 - Peers that connect to you are downloaded from too, not only served.
 - A peer that keeps delivering is kept for as long as it does; before, every connection was closed after five minutes. A busy peer that makes you wait is kept while nobody else needs its place.
 - Downloads need far fewer calls to the system: neighbouring blocks are written to the disk together, requests to a peer travel in groups, and checking one piece no longer holds up the writing of others.
 
 ### Fixed
+- The keyboard stays inside an open dialog and goes back to where it was when the dialog closes; the command palette shows where the focus is.
+- Reduced motion also covers theme switches and notifications, and long file paths wrap instead of being cut off.
 - A finished download sometimes kept every processor core busy for five seconds before the engine ended (native builds).
 - Peers you download from get the blocks they ask for: some were told they may ask and then never answered.
 - Downloads survive interrupted saves, a full disk and denied access, and resume only verified data.

@@ -30,6 +30,14 @@ class WatchPartyRoomTest {
 
     private static final String MOVIE = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567";
 
+    private static final long MIN_DELAY = 50;
+    private static final long MAX_DELAY = 200;
+    /**
+     * An exchange measures the clock wrong by at most half the difference between its two delays, 75 ms here, however good
+     * the code is. The rest is for a busy computer that runs a timer late.
+     */
+    private static final long CLOCK_ERROR = (MAX_DELAY - MIN_DELAY) / 2 + 25;
+
     @TempDir
     Path tempDir;
 
@@ -47,7 +55,7 @@ class WatchPartyRoomTest {
             this.name = name;
             this.player = new FakePlayer(System::currentTimeMillis, rateError);
             SystemScheduler scheduler = new SystemScheduler(() -> System.currentTimeMillis() + skew);
-            JitterChannel channel = new JitterChannel(new RoomChannel(room), seed, 50, 200);
+            JitterChannel channel = new JitterChannel(new RoomChannel(room), seed, MIN_DELAY, MAX_DELAY);
             this.party = new WatchParty(channel, () -> opened.get() ? player : null, (locator, file) -> opened.set(true),
                     scheduler, new WatchParty.Options().stateMillis(1_000).syncMillis(1_000));
             closers.add(party);
@@ -98,8 +106,10 @@ class WatchPartyRoomTest {
         Member ben = new Member("ben", benRoom, -2_500, -0.012, 3);
         await().atMost(RoomHarness.WAIT).until(() -> hostRoom.members().size() == 3 && benRoom.members().size() == 3);
         await().atMost(RoomHarness.WAIT).until(() -> ann.party.isSynced() && ben.party.isSynced());
-        assertThat(ann.party.clockOffsetMillis()).as("the host is 4 s behind ann").isBetween(-4_060L, -3_940L);
-        assertThat(ben.party.clockOffsetMillis()).as("the host is 2.5 s ahead of ben").isBetween(2_440L, 2_560L);
+        assertThat(ann.party.clockOffsetMillis()).as("the host is 4 s behind ann")
+                .isBetween(-4_000 - CLOCK_ERROR, -4_000 + CLOCK_ERROR);
+        assertThat(ben.party.clockOffsetMillis()).as("the host is 2.5 s ahead of ben")
+                .isBetween(2_500 - CLOCK_ERROR, 2_500 + CLOCK_ERROR);
 
         host.party.attach(MOVIE, 0, "A movie");
         await().atMost(RoomHarness.WAIT).until(() -> host.opened.get() && ann.opened.get() && ben.opened.get());
