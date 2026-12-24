@@ -93,6 +93,7 @@ select.theme-pick, select.compact { background: var(--bg); border: var(--border)
 .cols-2 { grid-template-columns: minmax(0, 2.3fr) minmax(0, 1fr); }
 .cols-2e { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .cols-player { grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr); }
+@media (max-width: 1360px) { .cols-player { grid-template-columns: minmax(0, 1fr); } }
 .cols-party { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); }
 .grid > * { min-width: 0; }
 .cols-2, .cols-2e, .cols-3, .cols-player, .cols-party { align-items: start; }

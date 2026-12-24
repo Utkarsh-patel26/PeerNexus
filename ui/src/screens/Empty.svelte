@@ -21,7 +21,7 @@
     {/if}
   </svg>
   <h2>{kind === 'torrents' ? 'No torrents yet' : 'Nothing shared yet'}</h2>
-  <p class="muted">{kind === 'torrents' ? 'Add a .torrent file, paste a magnet link, or drop a file anywhere in this window.' : 'Choose a file or folder and PeerNexus makes a link. The receiver needs only this app.'}</p>
-  {#if kind === 'torrents'}<div class="row"><a class="btn primary" href="#/add"><Icon name="plus" size={16} /> Add torrent</a><a class="btn" href="#/add"><Icon name="link" size={16} /> Paste magnet</a></div>{/if}
+  <p class="muted">{kind === 'torrents' ? 'Paste a magnet link or open a .torrent file to choose what to download and where to save it.' : 'Enter a file or folder path below to create a link. Keep PeerNexus running while the recipient downloads.'}</p>
+  {#if kind === 'torrents'}<div class="row"><a class="btn primary" href="#/add"><Icon name="plus" size={16} /> Add torrent</a></div>{/if}
 </section>
-{#if form}<section class="panel"><header><h2>Share a file</h2></header>{@render form()}</section>{/if}
+{#if form}<section class="panel"><header><h2>Share a file or folder</h2></header>{@render form()}</section>{/if}

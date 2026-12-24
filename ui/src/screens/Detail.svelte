@@ -164,7 +164,9 @@
   <Hero {title} kicker={t?.metadataStatus ?? (t && !t.size && !detail?.files.length ? 'File list unavailable' : t ? `${bytes(t.size)} · ${detail ? files.length : '…'} file${files.length === 1 ? '' : 's'}` : '')} sub={shortHash(id)} sfx={t ? percent(t.progress) : '…'}>
     {#snippet actions()}
       <a class="btn" href={back} aria-label="Back to the list"><Icon name="collapse" size={14} /> Back</a>
-      {#if t}<button class="btn" onclick={toggle} disabled={!!pending} aria-busy={!!pending}><Icon name={pending ? 'clock' : running ? 'pause' : 'play'} size={14} /> {pending || (running ? 'Pause' : 'Resume')}</button>{/if}
+      {#if t?.state === 'AWAITING_FILES'}
+        <button class="btn primary" onclick={() => app.waitForSelection(id)}>Choose files</button>
+      {:else if t}<button class="btn" onclick={toggle} disabled={!!pending} aria-busy={!!pending}><Icon name={pending ? 'clock' : running ? 'pause' : 'play'} size={14} /> {pending || (running ? 'Pause' : 'Resume')}</button>{/if}
       <button class="btn" onclick={remove}><Icon name="trash" size={14} /> Remove</button>
       {#if choices.length > 1}
         <select class="input media-choice" aria-label={current.media === 'audio' ? 'Choose audio file' : 'Choose video'}

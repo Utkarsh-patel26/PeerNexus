@@ -1,8 +1,8 @@
 /* ---- toasts: bottom right, so they never sit on a page header ---- */
 .toasts { position: fixed; right: 22px; bottom: 22px; z-index: 60; display: flex; flex-direction: column; gap: 10px; align-items: flex-end; pointer-events: none; max-width: min(420px, calc(100vw - 24px)); }
-.toasts .toast { position: static; pointer-events: auto; max-width: 100%; }
+.toasts .toast { position: static; pointer-events: none; max-width: 100%; }
 .toast .msg { min-width: 0; overflow-wrap: anywhere; }
-.toast .x { all: unset; cursor: pointer; margin-left: 4px; color: var(--muted); display: inline-flex; padding: 4px; }
+.toast .x { all: unset; pointer-events: auto; cursor: pointer; margin-left: 4px; color: var(--muted); display: inline-flex; padding: 4px; }
 .toast.error { border-color: var(--danger); } .toast.info { border-color: var(--line-strong); }
 [data-style='panel'] .toast.error .stamp { color: var(--danger); }
 
@@ -22,6 +22,7 @@
 .palette-scrim { place-items: start center; padding-top: 12vh; z-index: 80; }
 .palette { width: min(620px, 100%); max-height: 70vh; display: flex; flex-direction: column; background: var(--surface); border: var(--border) solid var(--line-strong); border-radius: var(--radius); box-shadow: 0 24px 80px rgba(0, 0, 0, 0.5); overflow: hidden; }
 .pal-input { display: flex; align-items: center; gap: 10px; padding: 14px 18px; border-bottom: var(--border) solid var(--line); color: var(--muted); }
+.pal-input:focus-within { outline: 2px solid var(--accent); outline-offset: -3px; }
 .pal-input input { all: unset; flex: 1; min-width: 0; color: var(--text); font-size: 17px; }
 .palette ul { list-style: none; margin: 0; padding: 6px; overflow: auto; }
 .palette li[role="option"] { all: unset; box-sizing: border-box; width: 100%; display: flex; gap: 14px; align-items: baseline; padding: 9px 12px; border-radius: calc(var(--radius) * 0.6); cursor: pointer; }

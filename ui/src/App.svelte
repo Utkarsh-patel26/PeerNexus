@@ -35,7 +35,7 @@
 
   let current = $state(parse());
   $effect(() => theme.apply());
-  $effect(() => { if (!fx.motion) theme.finishEntrance(); });
+  $effect(() => { if (theme.entering && !fx.motion) theme.finishEntrance(); });
   $effect(() => fx.apply());
   $effect(() => (fx.motion ? startAmbient() : undefined));
   $effect(() => app.start());
@@ -51,7 +51,7 @@
     return () => window.removeEventListener('hashchange', onHash);
   });
   // A link handed over from outside (the shell, a browser handler): show what it is before adding anything
-  $effect(() => { if (current.name === 'incoming' && location.hash.startsWith('#/incoming') && link && !app.incoming) app.openLink(link); });
+  $effect(() => { if (current.name === 'incoming' && link) untrack(() => app.enqueueLink(link)); });
   $effect(() => { const q = new URLSearchParams(location.search).get('link'); if (q) { history.replaceState(null, '', location.pathname); location.hash = `#/incoming?link=${encodeURIComponent(q)}`; } });
   // First run: ask three questions once
   $effect(() => { if (!app.isDemo && !localStorage.getItem('peernexus.setup') && app.loaded && app.torrents.length === 0 && current.name === 'dashboard') location.hash = '#/setup'; });
@@ -64,10 +64,14 @@
   $effect(() => {
     const ready = app.selection?.hash;
     if (!ready || showing !== ready) showing = '';
-    if (ready && fx.focused && !fx.hidden && !app.paletteOpen && !app.incoming && current.name !== 'add') showing = ready;
+    if (showing || !fx.focused || fx.hidden || app.paletteOpen || app.incoming || app.pendingInvite ||
+        current.name === 'add' || current.name === 'setup' || location.hash.startsWith('#/add')) return;
+    const next = app.arrivals[0];
+    if (next?.kind === 'link') untrack(() => app.presentLink(next.raw));
+    else if (ready) showing = ready;
   });
   // Keep the title stable while hidden. The desktop shell flashes its taskbar icon on a title change.
-  const attention = $derived(!showing && (fx.hidden || !fx.focused) ? app.selection?.hash : undefined);
+  const attention = $derived((fx.hidden || !fx.focused) && app.arrivals.some(item => item.kind === 'link' || item.hash !== showing));
   $effect(() => {
     if (!attention) return;
     const previous = document.title;
@@ -82,6 +86,7 @@
 <ToastHost />
 <Incoming />
 <PasteMenu />
+{#if current.name === 'add'}{#key link}<AddSheet {link} />{/key}{/if}
 {#if app.selection && showing === app.selection.hash}
   {#key app.selection.hash}<AddSheet ready={app.selection} />{/key}
 {/if}
@@ -91,9 +96,8 @@
   <Banner />
   <Setup />
 {:else}
-  <Shell route={current.name + (current.arg ?? '')} {nav}>
+  <Shell route={current.name === 'add' ? 'dashboard' : current.name + (current.arg ?? '')} {nav}>
     {#if current.name === 'torrent'}<Detail id={current.arg} tab={current.sub ?? 'overview'} back={`#/${app.section}`} />
-    {:else if current.name === 'add'}<Dashboard />{#key link}<AddSheet {link} />{/key}
     {:else if current.name === 'incoming'}<Dashboard />
     {:else if current.name === 'player'}<Player />
     {:else if current.name === 'shares'}<Shares />

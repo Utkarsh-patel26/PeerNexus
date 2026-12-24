@@ -20,7 +20,7 @@
   onMount(() => { if (!folder) void loadFolder(); });
   async function finish() {
     // never go on with a folder nobody has seen
-    if (!folder.trim()) { app.toast('error', 'Say where downloads go first'); return; }
+    if (!folder.trim()) { app.toast('error', 'Enter a download folder to continue'); return; }
     if (folder && folder !== app.settings?.downloadDirectory) {
       try { await app.client.put('/api/settings', { downloadDirectory: folder }); } catch (e) { app.toast('error', (e as Error).message); return; }
     }
@@ -32,7 +32,7 @@
 <main class="setup page">
   <div class="setup-head">
     <div class="brand big"><span class="mark">P</span><span>PeerNexus</span></div>
-    <h1 class="hero-title"><span>Welcome. Three quick choices.</span></h1>
+    <h1 class="hero-title"><span>Set up PeerNexus</span></h1>
     <ol class="steps" aria-label="Steps"><li class="now">1 Folder</li><li>2 Relay</li><li>3 Look</li></ol>
   </div>
   <Panel title="1 · Where downloads go">
@@ -41,14 +41,11 @@
     <p class="muted" style="margin:0">{app.stats && app.stats.freeSpace >= 0 ? `${bytes(app.stats.freeSpace)} free on this drive. ` : ''}You can change it for any single torrent.</p>
   </Panel>
   <Panel title="2 · Relay (optional)">
-    <p style="margin:0">A relay helps two computers behind strict routers find each other. PeerNexus ships with none and sends nothing anywhere until you set one up. Share links and watch parties work directly when your router allows it; the <a href="#/network">network page</a> tells you if it does.</p>
+    <p style="margin:0">You can skip this step. Direct sharing and watch parties work when your network allows incoming connections. If a friend cannot connect, check the <a href="#/network">network page</a> for relay options.</p>
   </Panel>
   <Panel title="3 · Pick a look">
     <ThemeCards />
   </Panel>
-  <Panel title="4 · Other computers">
-    <p style="margin:0">Want PeerNexus on another computer too?</p>
-    <InstallHelp />
-  </Panel>
-  <div class="row end"><a class="btn" href="#/dashboard">Back</a><button class="btn primary" onclick={finish}><Icon name="check" size={16} /> Start using PeerNexus</button></div>
+  <InstallHelp />
+  <div class="row end wrap"><button class="btn primary" onclick={finish}><Icon name="check" size={16} /> Start using PeerNexus</button></div>
 </main>
