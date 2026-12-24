@@ -18,7 +18,7 @@ class FreePortsTest {
             int busy = udpHolder.getLocalPort();
             assertThat(FreePorts.freeForBoth(busy)).isFalse();
             AtomicInteger offers = new AtomicInteger();
-            int port = FreePorts.next(() -> offers.getAndIncrement() == 0 ? busy : FreePorts.askTheSystem());
+            int port = FreePorts.next(() -> offers.getAndIncrement() == 0 ? busy : FreePorts.belowTheSystemsOwn());
             assertThat(port).isNotEqualTo(busy);
             assertThat(offers.get()).as("the busy one was offered first and refused").isGreaterThanOrEqualTo(2);
         }
@@ -28,9 +28,16 @@ class FreePortsTest {
     void aPortIsNeverHandedOutTwice() throws Exception {
         int first = FreePorts.next();
         AtomicInteger offers = new AtomicInteger();
-        int second = FreePorts.next(() -> offers.getAndIncrement() == 0 ? first : FreePorts.askTheSystem());
+        int second = FreePorts.next(() -> offers.getAndIncrement() == 0 ? first : FreePorts.belowTheSystemsOwn());
         assertThat(second).isNotEqualTo(first);
         assertThat(offers.get()).as("the first one was offered first and refused").isGreaterThanOrEqualTo(2);
+    }
+
+    @Test
+    void aPortIsNotOneTheSystemCouldGiveToAnotherSocketMeanwhile() throws Exception {
+        for (int i = 0; i < 20; i++) {
+            assertThat(FreePorts.next()).isBetween(FreePorts.FIRST, FreePorts.LAST - 1).isLessThan(32_768);
+        }
     }
 
     private static DatagramSocket reserveUdpOnly() throws Exception {
