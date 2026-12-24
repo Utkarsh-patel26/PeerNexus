@@ -18,7 +18,7 @@ PeerNexus is a **BitTorrent client for Windows, macOS and Linux**. Pick a video,
 
 ## Get PeerNexus
 
-**No public desktop build is available yet.** [Run from source](#run-from-source) to try PeerNexus now. The [release workflow](.github/workflows/installers.yml) builds these packages for [GitHub Releases](https://github.com/Utkarsh-patel26/PeerNexus/releases).
+**The first desktop build is a release candidate and is not signed.** Download it from [GitHub Releases](https://github.com/Utkarsh-patel26/PeerNexus/releases) and check it against the `SHA256SUMS` file there, or [run from source](#run-from-source). The [release workflow](.github/workflows/installers.yml) builds these packages.
 
 | System | Desktop package | How to install |
 | --- | --- | --- |
