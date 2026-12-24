@@ -76,7 +76,11 @@ try {
   assert.equal(await page.locator('#lnk').inputValue(), 'unfinished');
   for (const theme of themes) {
     await page.setViewportSize({ width: 1366, height: 820 });
-    await page.getByLabel('Theme', { exact: true }).selectOption(theme);
+    // The page behind an open dialog is inert, so a person cannot reach this control: change it from the script.
+    await page.getByLabel('Theme', { exact: true }).evaluate((select, value) => {
+      select.value = value;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    }, theme);
     await page.setViewportSize({ width: 390, height: 800 });
     await page.waitForFunction(id => document.documentElement.dataset.theme === id && document.documentElement.dataset.entrance === 'off', theme);
     assert.ok(await page.locator('.intake-list').evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth));
