@@ -3,6 +3,7 @@
 
   python scripts/set-version.py            # from VERSION
   python scripts/set-version.py 1.0.1-rc1  # also updates VERSION
+  python scripts/set-version.py --pom 1.0.1-rc1  # only pom.xml (the installers: Tauri gets its version as an option)
 
 Places: pom.xml (the project's own version), ui/package.json and its lock file, src-tauri/tauri.conf.json,
 src-tauri/Cargo.toml and the entry of the app in src-tauri/Cargo.lock. The Java test VersionSourceTest checks that they agree.
@@ -35,16 +36,27 @@ def sub_once(text, pattern, replacement, what):
 
 
 def main():
-    if len(sys.argv) > 1:
-        version = sys.argv[1]
-        write(path("VERSION"), version + "\n")
+    args = sys.argv[1:]
+    pom_only = args[:1] == ["--pom"]
+    if pom_only:
+        args = args[1:]
+        if not args:
+            raise SystemExit("--pom needs a version")
+    if args:
+        version = args[0]
     else:
         version = read(path("VERSION")).strip()
     if not re.fullmatch(r"\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?", version):
         raise SystemExit("not a version: " + version)
+    if args and not pom_only:
+        write(path("VERSION"), version + "\n")
 
     p = path("pom.xml")
     write(p, sub_once(read(p), r"(<artifactId>jtorrent-cli</artifactId>\s*<version>)[^<]+(</version>)", r"\g<1>" + version + r"\g<2>", p))
+
+    if pom_only:
+        print("version", version, "(pom.xml)")
+        return
 
     p = path("src-tauri", "tauri.conf.json")
     write(p, sub_once(read(p), r'("version"\s*:\s*")[^"]+(")', r"\g<1>" + version + r"\g<2>", p))
